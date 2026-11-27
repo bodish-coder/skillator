@@ -13,7 +13,12 @@
 #   ticket-meta.sh decide <ID> @handle  [decide: @handle] (must decide), box -> [?]
 #   ticket-meta.sh decided <ID>         [?] -> [ ]; the [decide:] tag is cleared
 #   ticket-meta.sh testing <ID> <test>  box -> [%] testing, the line says ` (testing: <test>)`
-#   ticket-meta.sh tested <ID> pass|fail  [%] -> [x] (pass) or [~] (fail); the note stays
+#   ticket-meta.sh tested <ID> pass|fail [--no-live system-test|not-possible]
+#                                       [%], [v] or [^] -> [x] (pass) or [~] (fail); the note stays. F207: a pass
+#                                       from [%] or [v] must say why no live test: --no-live writes
+#                                       ` (no live test: planned for system test|not possible)`; from [^] no reason
+#   ticket-meta.sh live <ID> @handle    F207: [%] or [v] -> [^] live testing, [live-tester: @handle] (a team member
+#                                       with `  role: live-tester`); on [^] it changes the live tester
 #   ticket-meta.sh verify <ID> pass|fail|owner <evidence>  PASS -> [v]; FAIL or OWNER -> [%], with a dated verdict
 #   ticket-meta.sh done <ID> [evidence] box -> [x], tagged, ` **Done <date>: <evidence>**`
 #   ticket-meta.sh block <ID> <on what> box -> [!], the line says ` (blocked: <on what>)`
@@ -48,7 +53,8 @@
 # Apps: folders under apps/*, packages/*, services/*, plus package.json
 # "workspaces" and pnpm-workspace.yaml globs; the folder name is the app.
 # Optional .skillator/apps.map prefixes take precedence. People: .skillator/team.md, lines `- @handle: a@x, b@y`,
-# each optionally followed by an indented `  name: Full Name` line, and at most one
+# each optionally followed by indented `  name: Full Name` and (F207) `  role: live-tester[, ..]`
+# lines in either order, and at most one
 # `lead: @handle` line under the `# Team` heading (F80; none = no lead). No team
 # file = no people (by prints nothing, assign refuses). `team add` creates it.
 # A ticket's commits are the commits on HEAD whose subject names its ID as a
@@ -409,6 +415,16 @@ edit_line() {
   if [ -n "${VERIFY_NOTE:-}" ]; then
     case "$mk" in '%'|v) ;; *) die "$ID is [$mk] - verify requires [%] or [v]" ;; esac
   fi
+  # F207: NEED_MARKS lists the boxes this change may start from (live, tested).
+  if [ -n "${NEED_MARKS:-}" ]; then
+    case $NEED_MARKS in *"$mk"*) ;; *) die "$ID is [$mk] - $NEED_WHY" ;; esac
+  fi
+  if [ -n "${NOLIVE_NOTE:-}" ] && [ "$mk" = '^' ]; then
+    die "$ID is [$mk] - --no-live explains a close from testing [%] or verified [v]; a live test's own result is: tested $ID pass|fail"
+  fi
+  if [ -n "${NOLIVE_NEEDED:-}" ] && [ "$mk" != '^' ]; then
+    die "$ID is [$mk] - a close without a live test says why: tested $ID pass --no-live system-test|not-possible (or send it to live testing: live $ID @handle)"
+  fi
   # F64: REFUSE_MARKS lists the boxes this change may not start from.
   case ${REFUSE_MARKS:-} in *"$mk"*)
     die "$ID is [$mk] (closed) - reopen it first (assign), then $CMD" ;;
@@ -529,7 +545,7 @@ edit_line() {
       sub(/[ \t]+$/, "", line)
       return line note
     }
-    BEGIN { ord_count = split("app src priority severity release depends-on decide owner session tester by working work-history", ORD); re = ENVIRON["RE"] }
+    BEGIN { ord_count = split("app src priority severity release depends-on decide owner session tester live-tester by working work-history", ORD); re = ENVIRON["RE"] }
     { line = $0; cr = ""
       if (sub(/\r$/, "", line)) cr = "\r"
       if (line ~ re) {
@@ -546,6 +562,8 @@ edit_line() {
         if (ENVIRON["WORK_HISTORY"] != "") line = settag(line, "work-history", ENVIRON["WORK_HISTORY"])
         if (ENVIRON["WORKING"] != "") line = settag(line, "working", ENVIRON["WORKING"])
         if (ENVIRON["SET_TESTER"] != "") line = settag(line, "tester", ENVIRON["SET_TESTER"])
+        if (ENVIRON["SET_LIVE_TESTER"] != "") line = settag(line, "live-tester", ENVIRON["SET_LIVE_TESTER"])
+        if (ENVIRON["DROP_LIVE_TESTER"] != "" && find(line, "live-tester")) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
         if (ENVIRON["SET_BY"] != "") line = settag(line, "by", ENVIRON["SET_BY"])
         # (testing: ..) replaces only itself; (blocked: ..) and (deferred: ..)
         # replace either - the line says only the current wait (F64).
@@ -557,6 +575,10 @@ edit_line() {
         if (ENVIRON["DROP_BLOCKED"] != "") sub(/[ \t]*\(blocked:[^()]*\)/, "", line)   # F81 unblock
         if (ENVIRON["DONE_NOTE"] != "")
           line = setnote(line, " **Done " ENVIRON["DONE_NOTE"] "**", "[ \t]*\\*\\*Done [^*]*\\*\\*")
+        # F207: one (no live test: ..) note; live drops it
+        if (ENVIRON["DROP_NOLIVE"] != "") sub(/[ \t]*\(no live test:[^()]*\)/, "", line)
+        if (ENVIRON["NOLIVE_NOTE"] != "")
+          line = setnote(line, " (no live test: " ENVIRON["NOLIVE_NOTE"] ")", "[ \t]*\\(no live test:[^()]*\\)")
         # F72/F167: one verify note - it drops every earlier dated one, new
         # (verified PASS|FAIL|OWNER ..) or old (verify failed ..); the date keeps title words safe
         if (ENVIRON["VERIFY_NOTE"] != "") {
@@ -819,6 +841,7 @@ cmd_pick() {
     if (m == 0) for (i = 1; i <= no; i++) if (mk[ord[i]] ~ /^[ ~!]$/) L[++m] = ord[i]
     for (i = 1; i <= m; i++) { o = ow[L[i]]; b = L[i]; sub(/[a-z]$/, "", b)
       if (mk[L[i]] == "v") { print "skip " L[i] " verified"; continue }
+      if (mk[L[i]] == "^") { print "skip " L[i] " live"; continue }
       if (!(L[i] in mk) && b != L[i]) o = ow[b]   # a sub-part with no row takes its parent owner
       if (ENVIRON["TEAM"] == "" || o == "" || tolower(o) == me) print "pick " L[i]; else print "skip " L[i] " " o } }'
 }
@@ -848,17 +871,42 @@ cmd_testing() {
   SET_MARK='%' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_KEY=testing NOTE_VAL=$t SAME_KEY='' NEED_MARK='' edit_line
 }
 
-# The test's result: [%] -> [x] on pass, [~] on fail; the (testing: ..) note stays as the record.
+# The test's result: [%], [v] or [^] -> [x] on pass, [~] on fail; the (testing: ..) note stays as the record.
+# F207: a pass from [%] or [v] (the dev team closes) must say why there was no live test -
+# `--no-live system-test|not-possible`; from [^] (the live tester's word) it takes no reason.
 cmd_tested() {
-  [ $# -eq 2 ] || die "usage: tested <ID> pass|fail"
+  CMD=tested
+  tu="usage: tested <ID> pass|fail [--no-live system-test|not-possible]"
+  [ $# -eq 2 ] || [ $# -eq 4 ] || die "$tu"
   norm_id "$1"
   # any case, as ticket-meta.ps1 takes it
   case $(printf '%s' "$2" | tr '[:upper:]' '[:lower:]') in
     pass) mk='x' ;;
     fail) mk='~' ;;
-    *) die "usage: tested <ID> pass|fail - not '$2'" ;;
+    *) die "$tu - not '$2'" ;;
   esac
-  SET_MARK=$mk SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='%' edit_line
+  nl=''
+  if [ $# -eq 4 ]; then
+    [ "$3" = --no-live ] || die "$tu - not '$3'"
+    [ "$mk" = x ] || die "--no-live goes with pass - a failed test has no close to explain"
+    case $4 in
+      system-test) nl='planned for system test' ;;
+      not-possible) nl='not possible' ;;
+      *) die "$tu - not '$4'" ;;
+    esac
+  fi
+  need=''
+  [ "$mk" = x ] && [ -z "$nl" ] && need=1
+  SET_MARK=$mk SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='' NEED_MARKS='%v^' NEED_WHY='tested needs a ticket in testing [%], verified [v] or live testing [^]' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} edit_line
+}
+
+# F207: the dev-team tester hands the ticket to a live tester: [%] or [v] -> [^],
+# [live-tester: @handle] (a team member with `  role: live-tester`). On a [^] line it
+# changes the live tester; the same one is a no-op.
+cmd_live() {
+  CMD=live; id_and_handle "$@"
+  is_live_tester "$HANDLE" || die "note: $HANDLE is not a live tester - add \"  role: live-tester\" under $HANDLE in .skillator/team.md"
+  SET_MARK='^' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' SET_LIVE_TESTER=$HANDLE DROP_NOLIVE=1 NOTE_VAL='' SAME_KEY=live-tester SAME_VAL=$HANDLE NEED_MARK='' NEED_MARKS='%v^' NEED_WHY='live needs a ticket in testing [%] or verified [v], or in live testing [^] to change its tester' edit_line
 }
 
 # F64: NOTE <- the words after the id: one line, trimmed, no parentheses (it
@@ -1036,7 +1084,7 @@ cmd_reconcile() {
       if (match(s, /\(testing:[^()]*\)/)) {
         x = substr(s, RSTART + 9, RLENGTH - 10); gsub(/^[ \t]+|[ \t]+$/, "", x)
         if (x != "") return "owed: " x }
-      t = tolower(s)
+      t = tolower(s); gsub(/\(no live test:[^()]*\)/, "", t)   # F207: that note is not an owed live check
       if (t ~ /owner live|live look|live check|live test/) return "the owner must confirm: a live check"
       if (t ~ /release build/) return "the software team must confirm: a release build"
       if (t ~ /hardware|device|(^|[^a-z])rig([^a-z]|$)/) return "the hardware team must confirm: on the device or rig"
@@ -1120,24 +1168,29 @@ cmd_src() {
   SET_SRC=$source_value SAME_KEY=src SAME_VAL=$source_value NEED_MARK='' edit_line
 }
 
-# Members of team file $1, one row each: "@handle<TAB>emails<TAB>name" - the
+# Members of team file $1, one row each: "@handle<TAB>emails<TAB>name<TAB>roles" - the
 # emails as written, trimmed, ", "-joined; the name from an indented `name: ..`
-# line straight under the member line (the readers above never see that line).
+# line straight under the member line (the readers above never see that line);
+# F207: the roles from an indented `role: a, b` line beside it, either order.
 team_members() {
   tr -d '\r' < "$1" | awk '
-    function flush() { if (h != "") print h "\t" em "\t" nm; h = "" }
+    function flush() { if (h != "") print h "\t" em "\t" nm "\t" rl; h = "" }
     /^[ \t]*[-*][ \t]*@[A-Za-z0-9_.-]+[ \t]*:/ {
       flush()
       line = $0; sub(/^[ \t]*[-*][ \t]*/, "", line)
       h = line; sub(/[ \t]*:.*/, "", h)
       rest = line; sub(/^[^:]*:/, "", rest)
-      n = split(rest, e, ","); em = ""; nm = ""
+      n = split(rest, e, ","); em = ""; nm = ""; rl = ""
       for (i = 1; i <= n; i++) {
         x = e[i]; gsub(/^[ \t]+|[ \t]+$/, "", x)
         if (x != "") em = (em == "") ? x : em ", " x
       }
       next }
     h != "" && /^[ \t]+name:/ { x = $0; sub(/^[ \t]+name:[ \t]*/, "", x); sub(/[ \t]+$/, "", x); nm = x; next }
+    h != "" && /^[ \t]+role:/ {
+      x = $0; sub(/^[ \t]+role:[ \t]*/, "", x); n = split(x, e, ",")
+      for (i = 1; i <= n; i++) { y = e[i]; gsub(/^[ \t]+|[ \t]+$/, "", y); if (y != "") rl = (rl == "") ? y : rl ", " y }
+      next }
     { flush() }
     END { flush() }'
 }
@@ -1148,6 +1201,13 @@ team_handle() {
   TH=$1
   case $TH in @*) ;; *) TH="@$TH" ;; esac
   one_line "$TH" && printf '%s' "$TH" | grep -Eqx -- "$2" || die "not a handle (@name, $3): $1"
+}
+
+# F207: 0 when @handle $1 is a team member with the role live-tester.
+is_live_tester() {
+  f=$(team_file) || return 1
+  team_members "$f" | H=$1 awk -F'\t' '$1 == ENVIRON["H"] { n = split($4, r, ", "); for (i = 1; i <= n; i++) if (r[i] == "live-tester") ok = 1 }
+    END { exit ok ? 0 : 1 }'
 }
 
 TEAM_USAGE='usage: team add @handle "Name" email[,email...] | team remove @handle | team list | team lead @handle|-'
@@ -1190,7 +1250,7 @@ team_add() {
   printf -- '- %s: %s\n  name: %s\n' "$TH" "$EMS" "$NAME"
 }
 
-# remove: that member's line and its `name:` line go, every other byte stays.
+# remove: that member's line and its `name:` / `role:` lines go, every other byte stays.
 # Open tickets (not [x], not [-]) still naming the handle in [owner:],
 # [decide:] or [by:] are listed in a warning; the removal goes ahead.
 team_remove() {
@@ -1210,7 +1270,7 @@ team_remove() {
       if (line ~ /^[ \t]*[-*][ \t]*@[A-Za-z0-9_.-]+[ \t]*:/) {
         h = line; sub(/^[ \t]*[-*][ \t]*/, "", h); sub(/[ \t]*:.*/, "", h)
         skip = (h == ENVIRON["H"]); if (skip) next
-      } else if (skip && line ~ /^[ \t]+name:/) next
+      } else if (skip && line ~ /^[ \t]+(name|role):/) next
       else skip = 0
       if (k++) printf "\n"
       printf "%s", $0 }
@@ -1225,11 +1285,11 @@ team_remove() {
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1)
-      if (mk != " " && mk != "~" && mk != "!" && mk != "?" && mk != "%") next   # open: [ ] [~] [!] [?] [%]
+      if (mk != " " && mk != "~" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [!] [?] [%] [^]
       s = $0; hit = 0
-      while (match(s, /\[(owner|decide|tester|by):[^]]*\]/)) {
+      while (match(s, /\[(owner|decide|tester|live-tester|by):[^]]*\]/)) {
         t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-        sub(/^\[[a-z]+:/, "", t); sub(/\]$/, "", t)
+        sub(/^\[[a-z-]+:/, "", t); sub(/\]$/, "", t)
         n = split(t, p, ",")
         for (i = 1; i <= n; i++) { x = p[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == ENVIRON["H"]) hit = 1 }
       }
@@ -1552,7 +1612,7 @@ selftest() {
   eq "testing replaces the note" "$(run testing F42 '  new check ')" "- [%] F42 $D Under test (testing: new check)"
   sh "$self" testing F42 new check > "$T/out" 2>&1 || { echo "FAIL: same testing failed: $(cat "$T/out")"; fail=1; }
   grep -q 'no change' "$T/out" || { echo "FAIL: same testing did not say no change: $(cat "$T/out")"; fail=1; }
-  eq "tested pass, any case" "$(run tested F43 PaSs)" "- [x] F43 $D Passing (testing: unit run)"
+  eq "tested pass, any case" "$(run tested F43 PaSs --no-live system-test)" "- [x] F43 $D Passing (testing: unit run) (no live test: planned for system test)"
   eq "tested fail, any case" "$(run tested F44 fAiL)" "- [~] F44 $D Failing (testing: live check)"
   cp TICKETS.md "$T/f62a.md"
   sh "$self" tested F46 pass > /dev/null 2>&1 && { echo "FAIL: tested flipped a ticket outside Testing and Verified"; fail=1; }
@@ -1568,12 +1628,67 @@ selftest() {
     printf -- '- [%%] F40 %s Built (testing: owner live check in Antigravity) (@cc-dddddd)\n' "$D"
     printf -- '- [%%] F41 %s Plain (testing: unit tests)\n' "$D"
     printf -- '- [%%] F42 %s Under test (testing: new check)\n' "$D"
-    printf -- '- [x] F43 %s Passing (testing: unit run)\n' "$D"
+    printf -- '- [x] F43 %s Passing (testing: unit run) (no live test: planned for system test)\n' "$D"
     printf -- '- [~] F44 %s Failing (testing: live check)\n' "$D"
     printf -- '- [ ] F46 %s Not testing\n' "$D"
   } > "$T/want62.md"
   cmp -s TICKETS.md "$T/want62.md" || { echo "FAIL: F62 board bytes"; diff "$T/want62.md" TICKETS.md; fail=1; }
 
+  # --- F207: [^] live testing - promoted from [%] or [v] to a designated live tester ([live-tester:]),
+  # ruled by tested; a dev-team close from [%] / [v] must say why there was no live test
+  L="$T/f207"
+  mkdir -p "$L/.skillator" "$L/src" && cd "$L" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
+  printf -- '- @vidul: vidul@ikran.in\n  name: Vidul\n  role: live-tester\n- @asha: asha@x.com\n  role: lead, live-tester\n  name: Asha Rao\n- @neo: neo@x.com\n  name: Neo\n' > .skillator/team.md
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [%%] F200 %s Promote (testing: unit run) (@cc-hhhhhh)\n' "$D"
+    printf -- '- [%%] F201 %s Sys (testing: unit run) (@cc-iiiiii)\n' "$D"
+    printf -- '- [%%] F202 %s Nope [tester: @vidul] [live-tester: @asha] (testing: unit run)\n' "$D"
+    printf -- '- [^] F203 %s Live fails [live-tester: @asha] (testing: unit run)\n' "$D"
+    printf -- '- [ ] F204 %s Not built\n' "$D"
+    printf -- '- [^] F205 %s In live [live-tester: @asha]\n' "$D"
+    printf -- '- [%%] F206 %s Reopened (testing: unit run) (no live test: not possible)\n' "$D"
+    printf -- '- [v] F207 %s Checked (verified PASS 2026-01-01: ok)\n' "$D"
+    printf -- '- [ ] F208 %s Reopened later (no live test: not possible)\n' "$D"
+    printf -- '- [v] F209 %s Verified close (verified PASS 2026-01-01: ok)\n' "$D"
+  } > TICKETS.md
+  commit vidul@ikran.in "init" README.md
+  commit vidul@ikran.in "F208: work" src/a.txt
+  cp TICKETS.md "$T/f207a.md"
+  sh "$self" live F206 @nobody > /dev/null 2>&1 && { echo "FAIL: F207: live took an unknown handle"; fail=1; }
+  sh "$self" live F206 @neo > "$T/out" 2>&1 && { echo "FAIL: F207: live took a member who is not a live tester"; fail=1; }
+  grep -qF 'note: @neo is not a live tester - add "  role: live-tester" under @neo in .skillator/team.md' "$T/out" || { echo "FAIL: F207: live refusal for a non-live-tester: $(cat "$T/out")"; fail=1; }
+  sh "$self" live F204 @asha > /dev/null 2>&1 && { echo "FAIL: F207: live took a [ ] ticket"; fail=1; }
+  sh "$self" live F200 > /dev/null 2>&1 && { echo "FAIL: F207: live took no handle"; fail=1; }
+  sh "$self" tested F204 pass > /dev/null 2>&1 && { echo "FAIL: F207: tested flipped a [ ] ticket"; fail=1; }
+  sh "$self" tested F201 pass > "$T/out" 2>&1 && { echo "FAIL: F207: a plain pass closed a [%] ticket with no reason"; fail=1; }
+  grep -qF 'tested F201 pass --no-live system-test|not-possible' "$T/out" || { echo "FAIL: F207: the plain-pass refusal does not name the reasons: $(cat "$T/out")"; fail=1; }
+  sh "$self" tested F209 pass > /dev/null 2>&1 && { echo "FAIL: F207: a plain pass closed a [v] ticket with no reason"; fail=1; }
+  sh "$self" tested F205 pass --no-live not-possible > /dev/null 2>&1 && { echo "FAIL: F207: --no-live accepted on a [^] ticket"; fail=1; }
+  sh "$self" tested F201 fail --no-live system-test > /dev/null 2>&1 && { echo "FAIL: F207: --no-live accepted with fail"; fail=1; }
+  sh "$self" tested F201 pass --no-live later > /dev/null 2>&1 && { echo "FAIL: F207: --no-live took an unknown reason"; fail=1; }
+  sh "$self" tested F201 pass --nolive system-test > /dev/null 2>&1 && { echo "FAIL: F207: tested took an unknown flag"; fail=1; }
+  sh "$self" tested F201 pass --no-live > /dev/null 2>&1 && { echo "FAIL: F207: --no-live took no reason"; fail=1; }
+  sh "$self" verify F205 pass looks fine > /dev/null 2>&1 && { echo "FAIL: F207: verify ruled on a [^] ticket"; fail=1; }
+  cmp -s TICKETS.md "$T/f207a.md" || { echo "FAIL: F207: a refused live/tested/verify changed the board"; diff "$T/f207a.md" TICKETS.md; fail=1; }
+  eq "F207: live from [%]" "$(run live F200 @asha)" "- [^] F200 $D Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: live, same tester" "$(run live F200 @asha)" "- [^] F200 $D Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
+  eq "F207: live changes the live tester" "$(run live F200 @vidul)" "- [^] F200 $D Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: live tester passes" "$(run tested F200 pass)" "- [x] F200 $D Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: close, planned for system test" "$(run tested F201 pass --no-live system-test)" "- [x] F201 $D Sys (testing: unit run) (no live test: planned for system test) (@cc-iiiiii)"
+  eq "F207: close, not possible" "$(run tested F202 PASS --no-live not-possible)" "- [x] F202 $D Nope [tester: @vidul] (testing: unit run) (no live test: not possible)"
+  eq "F207: live tester fails" "$(run tested F203 fail)" "- [~] F203 $D Live fails [live-tester: @asha] (testing: unit run)"
+  eq "F207: live drops a no-live note" "$(run live F206 @asha)" "- [^] F206 $D Reopened [live-tester: @asha] (testing: unit run)"
+  eq "F207: live from [v]" "$(run live F207 @vidul)" "- [^] F207 $D Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
+  eq "F207: close from [v], planned for system test" "$(run tested F209 pass --no-live system-test)" "- [x] F209 $D Verified close (verified PASS 2026-01-01: ok) (no live test: planned for system test)"
+  case "$(run pick F205)" in *"skip F205 live") ;; *) echo "FAIL: F207: pick did not skip a [^] ticket: $(run pick F205)"; fail=1 ;; esac
+  eq "F207: reconcile leaves [^] alone" "$(run reconcile F205 F206)" "no change: nothing to reconcile"
+  case "$(run reconcile F208)" in "F208 [ ] -> [~]  1 commit names it, newest "*) ;; *) echo "FAIL: F207: a no-live note is not an owed live check: $(run reconcile F208)"; fail=1 ;; esac
+  tl=$(run team list)
+  case "$tl" in *"@vidul: vidul@ikran.in (Vidul)"*"@asha: asha@x.com (Asha Rao)"*"@neo: neo@x.com (Neo)"*) ;; *) echo "FAIL: F207: a role line lost a member's name: $tl"; fail=1 ;; esac
+  sh "$self" team remove @asha > "$T/out" 2>&1 || { echo "FAIL: F207: team remove failed: $(cat "$T/out")"; fail=1; }
+  grep -q 'warning: @asha is still named on open tickets: F203, F205, F206 - reassign them' "$T/out" || { echo "FAIL: F207: team remove did not warn about live testers: $(cat "$T/out")"; fail=1; }
+  grep -Eq 'Asha Rao|role: lead' .skillator/team.md && { echo "FAIL: F207: team remove left the member's name or role line: $(cat .skillator/team.md)"; fail=1; }
   # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit
   Q="$T/f64"
   mkdir -p "$Q/apps/web" && cd "$Q" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
@@ -2141,7 +2256,7 @@ teams_post() {
   return 0
 }
 
-[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|testing|tested|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|selftest"
+[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|selftest"
 c=$1; shift
 SUB=$c
 [ "$c" = selftest ] && { selftest; exit 0; }
@@ -2161,6 +2276,7 @@ case $c in
   decided) cmd_decided "$@" ;;
   testing) cmd_testing "$@" && teams_post testing "$@" ;;
   tested) cmd_tested "$@" && teams_post tested "$@" ;;
+  live) cmd_live "$@" && teams_post live "$@" ;;
   verify) cmd_verify "$@" && teams_post verify "$@" ;;
   done) cmd_done "$@" && teams_post done "$@" ;;
   block) cmd_block "$@" && teams_post block "$@" ;;
