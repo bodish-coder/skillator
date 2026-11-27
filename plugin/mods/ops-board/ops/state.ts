@@ -187,7 +187,7 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind !== 'row') return same
   let next = s
   if (a.area === 'tickets' && s.tab === 'tickets' && !s.showTeam && buildModel(viewOf(s)).items.includes(a.id)) next = { ...s, selected: a.id }
-  else if (a.area === 'team' && s.tab === 'tickets' && s.showTeam && s.team.some(m => m.handle === a.id)) return { state: { ...s, teamSelected: a.id, me: a.id }, effects: [] }
+  else if (a.area === 'team' && s.tab === 'tickets' && s.showTeam && s.team.some(m => m.handle === a.id)) return { state: reselect({ ...s, teamSelected: a.id, me: a.id }), effects: [] }
   else if (a.area === 'runs' && s.tab === 'runs' && runsItems(s).includes(a.id)) next = { ...s, runsSelected: a.id }
   else if (a.area === 'messages' && s.tab === 'messages' && s.messages.some(m => m.id === a.id)) next = { ...s, msgSelected: a.id }
   else if (a.area === 'explorer' && s.tab === 'explorer') next = { ...s, explorer: { ...s.explorer, x: { ...s.explorer.x, selected: a.id } } }
@@ -297,12 +297,13 @@ export const viewOf = (s: State): View => ({
 
 export const activeUser = (s: State): string | null => s.me ?? s.teamSelected ?? null
 
+// The selection the model draws: a row no longer drawn (a vanished section's header) gives way
+// to the model's nearest drawn row, as a board reload does. A255: also when the person changes.
+const reselect = (s: State): State => ({ ...s, selected: buildModel(viewOf(s)).selected })
+
 export function onBoard(s: State, board: Board, team: Member[], me: string | null): State {
-  const next: State = { ...s, board, team, me }
-  const m = buildModel(viewOf(next))
-  const selected = m.selected
   const expanded = s.expanded && board.tickets.some(t => t.id === s.expanded) ? s.expanded : null
-  return { ...next, selected, expanded }
+  return { ...reselect({ ...s, board, team, me }), expanded }
 }
 
 // --- words, as the mod says them (assign.tsx, register.tsx, runstab.tsx) ---
@@ -733,15 +734,15 @@ function teamKey(s: State, k: Key): Step {
     return { state: to ? { ...s, teamSelected: to } : s, effects: [] }
   }
   switch (k.name) {
-    case 't': return { state: { ...s, showTeam: false, me: cur ?? s.me }, effects: [] }
+    case 't': return { state: reselect({ ...s, showTeam: false, me: cur ?? s.me }), effects: [] }
     case 'escape': return { state: { ...s, showTeam: false }, effects: [] }
     case 'up': case 'k': return move(-1)
     case 'down': case 'j': return move(1)
     case 'n': return { state: openPerson(s, 'team'), effects: [] }
     case 'delete': case 'backspace': return cur ? { state: { ...s, teamConfirm: cur }, effects: [] } : same
     case 'l': return cur ? makeLead(s, cur) : same
-    case 'return': case 'enter': return cur ? { state: { ...s, showTeam: false, me: cur, teamSelected: cur }, effects: [] } : same
-    case 'space': return cur ? { state: { ...s, me: cur, teamSelected: cur }, effects: [] } : same
+    case 'return': case 'enter': return cur ? { state: reselect({ ...s, showTeam: false, me: cur, teamSelected: cur }), effects: [] } : same
+    case 'space': return cur ? { state: reselect({ ...s, me: cur, teamSelected: cur }), effects: [] } : same
     default: return same
   }
 }

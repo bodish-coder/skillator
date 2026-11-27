@@ -144,6 +144,7 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass --no-live syst
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh live F12 @asha     # [%] or [v] -> [^] live testing, [live-tester: @asha]
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass    # the live tester's word: [^] -> [x]; fail -> [~]
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh done F12 RED/GREEN 3/3, abc1234  # [x] + tag, ` **Done <date>: ..**`
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh done F12 --no-live system-test abc1234  # from [%] or [v]: says why no live test, as tested pass
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh block F12 S3 creds from ops     # [!] ` (blocked: ..)`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh defer F12 after the parser rewrite  # [>] ` (deferred: ..)`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh tag F12         # fill missing app, refresh by
@@ -234,7 +235,7 @@ closed, deferred or in someone else's progress:
   (a merge, a pull). It recomputes `app` and `by` from the commits; with none it
   leaves a hand-set `app` alone.
 - **`done`, `block`, `defer`** (F64) set `[x]`, `[!]`, `[>]` from any box but a
-  cancelled `[-]`; `block` and `defer` also refuse a done `[x]` (reopen with
+  cancelled `[-]` (`done` from `[%]` or `[v]` needs `--no-live`, A255); `block` and `defer` also refuse a done `[x]` (reopen with
   `assign`). `block`/`defer` replace an earlier `(blocked: ..)` or
   `(deferred: ..)` note — the line says only the current wait — and the same
   text again on the same box says `no change`. Tags, other notes and the session
@@ -368,7 +369,11 @@ write the ticket.**
   **no parentheses and no `*`** — ticket-meta refuses them — so write a commit,
   a test result or a quote without them: `RUN-0017 stage 110, bd408c6`, not
   `(RUN-0017, bd408c6)`; `sweep PASS 8/8`, not `**PASS** (8/8)`. It refuses a
-  cancelled `[-]` ticket - reopen it with `assign` first.
+  cancelled `[-]` ticket - reopen it with `assign` first. From testing `[%]` or
+  verified `[v]` it closes only with the no-live reason, exactly as `tested pass`
+  (A255): `done <ID> --no-live system-test|not-possible [evidence]` writes the same
+  ` (no live test: ..)` note; without it, refused. From `[^]` (the live test's
+  ruling) and every other box it asks no reason.
   Not verified, not done.
 - Built, but the verifying test has not run yet and is not yours to run now —
   an owner's live check, a GREEN on another host, a CI run → `[%]` testing,
@@ -377,7 +382,7 @@ write the ticket.**
   **open**: report it at session end, and never build on it as if done. It
   leaves only on the result: `ticket-meta tested <ID> pass` → `[x]`,
   `tested <ID> fail` → back to `[~]` to fix; the `(testing: ..)` note stays as
-  the record. Not for a test you can run yourself this turn — run it.
+  the record (a fail drops a `(verified PASS ..)` note - no longer true, A255). Not for a test you can run yourself this turn — run it.
 - **Two exits from testing (F207).** The dev-team tester either closes - and
   must say why there was no live test: `tested <ID> pass --no-live system-test`
   writes ` (no live test: planned for system test)`, `--no-live not-possible`
@@ -540,7 +545,9 @@ or only the IDs given as arguments — and propose the status it really has.
      the user then asks for it: `ticket-meta team add @who "Name" <email>`
      (it creates the team file), then `decide`.
    - `[x]` → `ticket-meta done <ID> <the evidence>` (it tags the ticket too),
-     the evidence written without parentheses or `*`.
+     the evidence written without parentheses or `*`. A `[%]` or `[v]` ticket
+     closes only with `done <ID> --no-live system-test|not-possible <evidence>` -
+     ask the user which reason (headless: propose only), never pick one.
    - `[!]` → `ticket-meta block <ID> <on what>`.
    - `[!]` → `[ ]` → `ticket-meta unblock <ID>`; `[ ]` → `[~]` → `ticket-meta start <ID>`.
    - `[>]` → `ticket-meta defer <ID> <until what>`.
@@ -593,7 +600,8 @@ never against the line's own claim.
 2. **Record each verdict** in the main session, with ticket-meta only - the
    owner's standing ruling, so no question first, headless included. PASS puts
    the ticket in Verified `[v]`. FAIL and OWNER put it in Testing `[%]`. The current
-   verdict replaces the earlier note. The owner's `done` closes the ticket:
+   verdict replaces the earlier note. The owner's `done <ID> --no-live <reason>`
+   (or `tested <ID> pass --no-live <reason>`, or a live test) closes the ticket:
    - PASS → `ticket-meta verify <ID> pass <evidence>`:
      ` (verified PASS <date>: <evidence>)` on the line.
    - FAIL → `ticket-meta verify <ID> fail <what failed> - <why>` (` - <why>`

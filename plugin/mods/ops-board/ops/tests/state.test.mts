@@ -1733,3 +1733,22 @@ test('F207 l picks the live tester in the assign dialog; Enter runs meta-live', 
   assert.equal(after.dialog, null)
   assert.ok(after.toast?.startsWith('✓ F7 now live testing, live tester @asha'), after.toast ?? '')
 })
+
+// A255: 'Mine to test' is drawn only while something waits on my test; when another person is
+// picked in the Team view and it vanishes, the selection leaves its header for the nearest drawn row
+test('A255: a vanished Mine to test header moves the selection to the nearest drawn row', () => {
+  const b = parseBoard('- [%] F1 — Built [tester: @asha]\n- [ ] F2 — Plain\n', 'T', 1, 1)
+  const on = { ...onBoard(initial(80, 24, 0), b, team, '@asha'), selected: 'head:test' }
+  assert.ok(buildModel(viewOf(on)).items.includes('head:test'))
+  const below = buildModel(viewOf({ ...on, me: '@vidul' })).items.indexOf('head:decide') + 1
+  for (const [how, next] of [
+    ['t', press({ ...on, showTeam: true, teamSelected: '@vidul' }, 't')],
+    ['enter', press({ ...on, showTeam: true, teamSelected: '@vidul' }, 'return')],
+    ['space', press({ ...on, showTeam: true, teamSelected: '@vidul' }, 'space')],
+    ['click', point({ ...on, showTeam: true }, { kind: 'row', area: 'team', id: '@vidul' } as any).state],
+  ] as const) {
+    const items = buildModel(viewOf(next)).items
+    assert.equal(next.me, '@vidul', how)
+    assert.equal(next.selected, items[below], how)
+  }
+})
