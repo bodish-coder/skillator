@@ -83,6 +83,7 @@ LOCK_ME=''
 # Guarded options never come from the inherited environment.
 GUARDED_STATUS='' EXPECT_ROW='' DROP_WAIT='' KEEP_SESSION='' SET_SESSION='' DROP_SESSION='' DROP_DECIDE=''
 FILL_APP='' SET_SRC=''
+SET_TESTER='' NEED_MARKS='' NEED_WHY='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE=''
 
 die() { board_unlock; echo "ticket-meta: $*" >&2; exit 1; }
 
@@ -1188,7 +1189,7 @@ team_members() {
       next }
     h != "" && /^[ \t]+name:/ { x = $0; sub(/^[ \t]+name:[ \t]*/, "", x); sub(/[ \t]+$/, "", x); nm = x; next }
     h != "" && /^[ \t]+role:/ {
-      x = $0; sub(/^[ \t]+role:[ \t]*/, "", x); n = split(x, e, ",")
+      x = $0; sub(/^[ \t]+role:[ \t]*/, "", x); n = split(x, e, ","); rl = ""   # the last role: line wins, as name: and the ps1/ops/teams parsers do
       for (i = 1; i <= n; i++) { y = e[i]; gsub(/^[ \t]+|[ \t]+$/, "", y); if (y != "") rl = (rl == "") ? y : rl ", " y }
       next }
     { flush() }
