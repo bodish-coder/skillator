@@ -839,10 +839,10 @@ cmd_pick() {
     for (i = 1; i <= n; i++) { split(R[i], c, "\t"); if (c[1] != "" && !(c[1] in mk)) { mk[c[1]] = c[2]; ow[c[1]] = c[3]; ord[++no] = c[1] } }
     me = tolower(ENVIRON["ME"]); m = split(ENVIRON["IDS"], L, " ")
     if (m == 0) for (i = 1; i <= no; i++) if (mk[ord[i]] ~ /^[ ~!]$/) L[++m] = ord[i]
-    for (i = 1; i <= m; i++) { o = ow[L[i]]; b = L[i]; sub(/[a-z]$/, "", b)
+    for (i = 1; i <= m; i++) { b = L[i]; sub(/[a-z]$/, "", b)
+      if (!(L[i] in mk) && b != L[i]) o = ow[b]; else o = ow[L[i]]   # a sub-part with no row takes its parent owner (tested before mk[L[i]] is read: reading creates it)
       if (mk[L[i]] == "v") { print "skip " L[i] " verified"; continue }
       if (mk[L[i]] == "^") { print "skip " L[i] " live"; continue }
-      if (!(L[i] in mk) && b != L[i]) o = ow[b]   # a sub-part with no row takes its parent owner
       if (ENVIRON["TEAM"] == "" || o == "" || tolower(o) == me) print "pick " L[i]; else print "skip " L[i] " " o } }'
 }
 
