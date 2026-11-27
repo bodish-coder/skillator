@@ -447,7 +447,7 @@ function bandSegs(s: State): Seg[][] {
 // --- the Tickets tab, as the mock ---
 
 const GROUP_WORD: Record<Box, string> = {
-  '~': 'In progress', '%': 'Testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
+  '~': 'In progress', '%': 'Testing', '^': 'Live testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
 }
 
 function filterLine(s: State): Seg[] {

@@ -12,16 +12,16 @@ export const PRIORITIES: Record<Priority, { color: Color; label: string }> = {
 export type StateColor = 'amber' | 'cyan' | 'red' | 'pink' | 'orange' | 'dim' | 'green' | 'purple'
 // The pane shows state by colour; listView() keeps the bracket codes.
 export const STATE_COLOR: Record<Box, StateColor> = {
-  '~': 'amber', '%': 'cyan', v: 'purple', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
+  '~': 'amber', '%': 'cyan', '^': 'cyan', v: 'purple', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
 }
 // Theme keys follow the person's theme on every surface; dim states are drawn dim.
 export const PAINT: Record<StateColor, Color> = {
   amber: 'warning', cyan: 'suggestion', red: 'error', pink: 'autoAccept', orange: 'claude', dim: 'inactive', green: 'success', purple: 'permission',
 }
 export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
-// Open = [ ] [~] [%] [v] [!] [?] (tickets-zordon, pending); deferred and closed are not.
-// F62: [%] is testing - built, waiting on a test result.
-const OPEN: Box[] = [' ', '~', '%', 'v', '!', '?']
+// Open = [ ] [~] [%] [^] [v] [!] [?] (tickets-zordon, pending); deferred and closed are not.
+// F62: [%] is testing - built, waiting on a test result. F207: [^] is live testing - with a live tester.
+const OPEN: Box[] = [' ', '~', '%', '^', 'v', '!', '?']
 export const isOpen = (t: Ticket) => OPEN.includes(t.box)
 
 export const PRIORITY_FILTERS = [
@@ -73,16 +73,16 @@ export function ticketById(tickets: readonly Ticket[] | undefined, text: string)
   return id ? tickets?.find(t => t.id.toUpperCase() === id) ?? null : null
 }
 export const STATE_NAME: Record<Box, string> = {
-  '~': 'in progress', '%': 'testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
+  '~': 'in progress', '%': 'testing', '^': 'live testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
 }
 export const GROUPS: { box: Box; title: string }[] = [
-  { box: '~', title: 'IN PROGRESS' }, { box: '%', title: 'TESTING' }, { box: 'v', title: 'VERIFIED' }, { box: '!', title: 'BLOCKED' }, { box: '?', title: 'DECIDE' },
+  { box: '~', title: 'IN PROGRESS' }, { box: '%', title: 'TESTING' }, { box: '^', title: 'LIVE TESTING' }, { box: 'v', title: 'VERIFIED' }, { box: '!', title: 'BLOCKED' }, { box: '?', title: 'DECIDE' },
   { box: ' ', title: 'PENDING' }, { box: '>', title: 'DEFERRED' }, { box: 'x', title: 'DONE' }, { box: '-', title: 'CANCELLED' },
 ]
 
 // A ticket line as ticket-meta and pending read it: `- [b]`, blanks, the id
 // ([A-Z]{1,3}[0-9]+[a-z]?), optional historical alias `(was <ID>)`, then an em dash, an en dash or a plain `-`.
-const TICKET = /^([ \t]*)- \[([ ~%v!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)))?[ \t]*(?:—|–|-)[ \t]*(.*)$/
+const TICKET = /^([ \t]*)- \[([ ~%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)))?[ \t]*(?:—|–|-)[ \t]*(.*)$/
 // Anchored on the id, so `F3—re-run the GREEN` keeps "re-run the GREEN".
 const ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
 const HIST_ALIAS = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))/
@@ -106,7 +106,7 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     let session: string | null = null
     const s = SESSION_TAIL.exec(body)
     if (s) { session = s[1]!; body = body.slice(0, s.index) }
-    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|owner|session|working|work-history|tester|by):/)
+    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|owner|session|working|work-history|tester|live-tester|by):/)
     if (cut < 0) cut = body.search(/ \([^()]*\)\s*$/)
     const baseTitle = (cut < 0 ? body : body.slice(0, cut)).trim()
     const title = al ? `${al} ${baseTitle}` : baseTitle
@@ -120,7 +120,8 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
       id: m[3]!, box: m[2] as Box, title, line, parent: stack.length ? stack[stack.length - 1]!.id : null,
       indent, section,
       apps: handles(tag(body, 'app') ?? ''), decide: tag(body, 'decide')?.toLowerCase() ?? null,
-      owner: tag(body, 'owner')?.toLowerCase() ?? null, tester: tag(body, 'tester')?.toLowerCase() ?? null, by: handles(tag(body, 'by') ?? ''), session,
+      owner: tag(body, 'owner')?.toLowerCase() ?? null, tester: tag(body, 'tester')?.toLowerCase() ?? null,
+      liveTester: tag(body, 'live-tester')?.toLowerCase() ?? null, by: handles(tag(body, 'by') ?? ''), session,
       workingSession: tag(body, 'working')?.toLowerCase() ?? null,
       assignedSession: tag(body, 'session')?.toLowerCase() ?? null,
     }
@@ -172,7 +173,7 @@ export function visible(b: Board, f: Filter, me: string | null): Ticket[] {
     if (!f.showDone && (t.box === 'x' || t.box === '-')) return false
     if (app && !t.apps.includes(app)) return false
     if (f.mine && !me) return false
-    if (who && t.owner !== who && t.decide !== who && t.tester !== who && !t.by.includes(who)) return false
+    if (who && t.owner !== who && t.decide !== who && t.tester !== who && t.liveTester !== who && !t.by.includes(who)) return false
     return true
   })
 }
@@ -181,15 +182,15 @@ export function countLine(ts: Ticket[]): string {
   const n = (b: Box) => ts.filter(t => t.box === b).length
   const open = ts.filter(isOpen).length
   const closed = n('x') + n('-')
-  return `${open} open (${n(' ')} pending · ${n('~')} in-progress · ${n('%')} testing${n('v') ? ` · ${n('v')} verified` : ''} · ${n('!')} blocked · ${n('?')} decide)` +
+  return `${open} open (${n(' ')} pending · ${n('~')} in-progress · ${n('%')} testing${n('^') ? ` · ${n('^')} live` : ''}${n('v') ? ` · ${n('v')} verified` : ''} · ${n('!')} blocked · ${n('?')} decide)` +
     ` · ${n('>')} deferred · ${closed} closed (${n('x')} done · ${n('-')} cancelled) · ${ts.length} total`
 }
 
 const TYPE_NAME: Record<string, string> = { B: 'Bugs', F: 'Features', A: 'Agent-found' }
 const TYPE_ORDER = ['B', 'F', 'A']
-const STATUS_RANK: Box[] = ['~', '%', 'v', '!', '?', '>', ' ']
+const STATUS_RANK: Box[] = ['~', '%', '^', 'v', '!', '?', '>', ' ']
 const STATUS_VIEW: { box: Box; title: string }[] = [
-  { box: '~', title: 'In progress' }, { box: '%', title: 'Testing' }, { box: 'v', title: 'Verified' }, { box: '!', title: 'Blocked' }, { box: '?', title: 'Decide' },
+  { box: '~', title: 'In progress' }, { box: '%', title: 'Testing' }, { box: '^', title: 'Live testing' }, { box: 'v', title: 'Verified' }, { box: '!', title: 'Blocked' }, { box: '?', title: 'Decide' },
   { box: '>', title: 'Deferred' }, { box: ' ', title: 'Pending' }, { box: 'x', title: 'Done' }, { box: '-', title: 'Cancelled' },
 ]
 const prefixOf = (id: string) => (/^[A-Za-z]+/.exec(id)?.[0] ?? id).toUpperCase()

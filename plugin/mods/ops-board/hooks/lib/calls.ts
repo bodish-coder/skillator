@@ -6,7 +6,7 @@
 export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' | 'meta-assign-tester' | 'meta-assign-session' | 'meta-decide' | 'meta-decided'
   | 'meta-team-add' | 'meta-team-remove' | 'meta-team-lead'
   | 'meta-intake' | 'intake-files' | 'queue-priority'
-  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-testing' | 'meta-block'
+  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-testing' | 'meta-live' | 'meta-tested' | 'meta-block'
   | 'relay-list' | 'relay-resume' | 'relay-queue-add' | 'relay-push-pending' | 'relay-hold' | 'relay-release' | 'relay-hold-status' | 'relay-watchdog-mode' | 'relay-decide'
   | 'relay-stage-landed'
   | 'usage-level' | 'ops-status'
@@ -57,6 +57,8 @@ const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[];
   'meta-unblock':       { script: META, sh: a => ['unblock', ...a], ps: a => ['unblock', ...a] },
   'meta-start':         { script: META, sh: a => ['start', ...a], ps: a => ['start', ...a] },
   'meta-testing':       { script: META, sh: a => ['testing', ...a], ps: a => ['testing', ...a] },
+  'meta-live':          { script: META, sh: a => ['live', ...a], ps: a => ['live', ...a] },       // F207 [id, @handle]
+  'meta-tested':        { script: META, sh: a => ['tested', ...a], ps: a => ['tested', ...a] },   // F207 [id, pass|fail, --no-live?, reason?]
   'meta-status':       { script: META, sh: a => ['status', ...a], ps: a => ['status', ...a] },
   'meta-block':         { script: META, sh: a => ['block', ...a], ps: a => ['block', ...a] },
   'relay-list':         { script: RELAY, sh: () => ['list'], ps: () => ['-Mode', 'list'] },

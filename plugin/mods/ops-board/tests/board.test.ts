@@ -24,11 +24,29 @@ test('[%] testing parses, is open, groups and lists between in progress and bloc
   expect(STATE_NAME['%']).toBe('testing')
   expect(STATE_COLOR['%']).toBe('cyan')
   expect(paint('%')).toBe('suggestion')
-  expect(GROUPS.map(g => g.box).slice(0, 4)).toEqual(['~', '%', 'v', '!'])
+  expect(GROUPS.map(g => g.box).slice(0, 4)).toEqual(['~', '%', '^', 'v'])
   expect(GROUPS.find(g => g.box === '%')!.title).toBe('TESTING')
   expect(countLine(b.tickets)).toBe('4 open (1 pending · 1 in-progress · 1 testing · 1 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 4 total')
   expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 4)).toEqual(['In progress', 'Testing', 'Blocked', 'Pending'])
   expect(listView(b, '')).toContain('[%] F7 — built thing (testing: owner live check)')
+})
+// F207: [^] live testing - promoted from testing to a live tester. Open; its own group right after
+// Testing; the testing colour; the count line names it only when there is one (as verified).
+test('F207 [^] live testing parses, is open, groups after testing, carries its live tester', () => {
+  const b = parseBoard('- [%] F7 — built [tester: @vidul]\n- [^] F8 — in live test [owner: @sher] [live-tester: @Asha] (testing: unit run)\n- [v] F9 — checked\n', 'T', 0, 0)
+  const t = b.tickets.find(x => x.id === 'F8')!
+  expect([t.box, t.title, t.liveTester, t.tester]).toEqual(['^', 'in live test', '@asha', null])
+  expect(b.tickets.find(x => x.id === 'F7')!.liveTester).toBe(null)
+  expect(isOpen(t)).toBe(true)
+  expect(STATE_NAME['^']).toBe('live testing')
+  expect(STATE_COLOR['^']).toBe('cyan')
+  expect(paint('^')).toBe('suggestion')
+  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', '%', '^', 'v', '!'])
+  expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')
+  expect(countLine(b.tickets)).toBe('3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 3 total')
+  expect(countLine([])).toBe('0 open (0 pending · 0 in-progress · 0 testing · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total')
+  expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 3)).toEqual(['Testing', 'Live testing', 'Verified'])
+  expect(visible(b, { ...NOFILTER, who: '@asha' }, null).map(x => x.id)).toEqual(['F8'])
 })
 test('tags parsed, title kept', () => {
   const t = parseBoard('- [?] F3 — Pick the chart library [app: web, api] [decide: @asha] (@cc-a4f1c9)\n', 'T', 0, 0).tickets[0]!

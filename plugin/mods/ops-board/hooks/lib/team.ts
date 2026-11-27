@@ -5,10 +5,12 @@ import { isOpen } from './board'
 // member line is `^[ \t]*[-*][ \t]*@[A-Za-z0-9_.-]+[ \t]*:` then emails, comma-split
 // and lower-cased; the handle is kept as written, since ticket-meta assign / decide /
 // team remove match it exactly. An indented `  name: Full Name` line straight under a
-// member names it (the last one wins, as in ticket-meta); any other line ends that.
+// member names it (the last one wins, as in ticket-meta); F207: an indented `  role: a, b`
+// line beside it (either order) gives its roles; any other line ends that.
 // F80: the first `lead: @handle` line (ticket-meta lead_of) marks that member lead.
 const MEMBER = /^[ \t]*[-*][ \t]*(@[A-Za-z0-9_.-]+)[ \t]*:(.*)$/
 const NAME = /^[ \t]+name:[ \t]*(.*?)[ \t]*$/
+const ROLE = /^[ \t]+role:(.*)$/
 const LEAD = /^lead:[ \t]*(@[A-Za-z0-9_.-]+)[ \t]*$/m
 
 export function parseTeam(text: string): Member[] {
@@ -24,9 +26,14 @@ export function parseTeam(text: string): Member[] {
       continue
     }
     const n = NAME.exec(raw)
+    const r = ROLE.exec(raw)
     if (n && last) {
       if (n[1]) last.name = n[1]
       else delete last.name
+    } else if (r && last) {
+      const roles = r[1]!.split(',').map(s => s.trim()).filter(Boolean)
+      if (roles.length) last.roles = roles
+      else delete last.roles
     } else last = null
   }
   return out
@@ -88,7 +95,7 @@ export function parseGitConfigEmail(text: string): string | null {
   return null
 }
 
-// "lead · (you) · 3 owned · 1 decide" over the open tickets ([ ] [~] [%] [v] [!] [?]).
+// "lead · (you) · 3 owned · 1 decide" over the open tickets ([ ] [~] [%] [^] [v] [!] [?]).
 export function ticketsOf(m: Member, board: Board | null, me: string | null): string {
   const open = (board?.tickets ?? []).filter(isOpen)
   const owned = open.filter(t => sameHandle(t.owner, m.handle)).length
