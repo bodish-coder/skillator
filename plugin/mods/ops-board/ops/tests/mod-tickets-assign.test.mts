@@ -105,6 +105,10 @@ test('A199 + A200: native pane.tsx, teamview.tsx, register.tsx, and assign.tsx w
   assert.match(assignSrc, /d\.kind\s*===\s*'tester'\s*\?\s*'meta-assign-tester'/)
   assert.match(assignSrc, /d\.kind\s*===\s*'tester'\s*\?\s*'assign-tester'/)
   assert.match(assignSrc, /refreshBoardTicket/)
+  // F207: the live tester radio and its call
+  assert.match(assignSrc, /radio\('live',\s*'live tester'\)/)
+  assert.match(assignSrc, /'kind:live'/)
+  assert.match(assignSrc, /d\.kind\s*===\s*'live'\s*\?\s*'meta-live'/)
 })
 
 test('A200: real temporary-board backend fixture verifies unprivileged teammate can assign/reassign tester while preserving owner, decide, and box state', () => {

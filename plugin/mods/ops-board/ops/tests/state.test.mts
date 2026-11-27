@@ -64,7 +64,7 @@ test('a opens the assign dialog on the selected row, starts on the owner, Enter 
   assert.deepEqual(dialogLines(state), [
     'Assign F1',
     '  Ticket  F1 · [ ] pending · Dark mode',
-    '  (•) implementation   ( ) decision   ( ) tester   a / d / t',
+    '  (•) implementation   ( ) decision   ( ) tester   ( ) live   a / d / t / l',
     '  › @asha     Asha',
     '    @vidul',
     '    + add person',
@@ -106,14 +106,14 @@ test('d on a row opens the Decide chooser; a opens the decision dialog; a / d in
   assert.equal(state.dialog?.kind, 'decide'); assert.equal(state.dialog?.handle, '@asha')
   assert.equal(dialogLines(state)[0], 'Assign F3 for a decision')
   assert.equal(dialogLines(state)[1], '  Ticket  F3 · [?] decide · Pick chart')
-  assert.equal(dialogLines(state)[2], '  ( ) implementation   (•) decision   ( ) tester   a / d / t')
+  assert.equal(dialogLines(state)[2], '  ( ) implementation   (•) decision   ( ) tester   ( ) live   a / d / t / l')
   assert.ok(dialogLines(state).includes('  Change  [?] decide → [?] decide, decide @asha'))
   const flipped = reduce(state, key('a')).state
   assert.equal(flipped.dialog?.kind, 'owner'); assert.equal(dialogLines(flipped)[0], 'Assign F3')
   const toTester = reduce(state, key('t')).state
   assert.equal(toTester.dialog?.kind, 'tester')
   assert.equal(dialogLines(toTester)[0], 'Assign F3 for testing')
-  assert.equal(dialogLines(toTester)[2], '  ( ) implementation   ( ) decision   (•) tester   a / d / t')
+  assert.equal(dialogLines(toTester)[2], '  ( ) implementation   ( ) decision   (•) tester   ( ) live   a / d / t / l')
   const rTester = reduce(toTester, key('return'))
   assert.deepEqual([rTester.effects[0]!.call, rTester.effects[0]!.args], ['meta-assign-tester', ['F3', '@asha']])
   const r = reduce(reduce(flipped, key('d')).state, key('return'))
@@ -1709,4 +1709,27 @@ test('F190: an open board follows working-session transfers and shows heartbeat 
     const checked = await withWorkingStates(board.state.board!, root, Date.now(), host.stat, read)
     assert.equal(checked.tickets[0]?.workingState, 'unknown')
   } finally { board.stop() }
+})
+
+// F207: l picks the live tester kind; the people are only the designated live testers (owner P4)
+test('F207 l picks the live tester in the assign dialog; Enter runs meta-live', () => {
+  const lteam = [{ handle: '@asha', emails: ['a@x'], name: 'Asha', roles: ['live-tester'] }, { handle: '@vidul', emails: ['v@x'] }]
+  const board = parseBoard('- [%] F7 — Built thing [owner: @vidul] (testing: unit run)\n', 'T', 0, 0)
+  let s: State = { ...onBoard(initial(80, 24, 0), board, lteam, '@vidul'), selected: 'F7', open: ['%'] }
+  s = reduce(s, key('a')).state
+  s = reduce(s, key('l')).state
+  assert.equal(s.dialog?.kind, 'live')
+  assert.equal(s.dialog?.handle, '@asha')
+  const lines = dialogLines(s)
+  assert.equal(lines[0], 'Assign F7 for live testing')
+  assert.equal(lines[2], '  ( ) implementation   ( ) decision   ( ) tester   (•) live   a / d / t / l')
+  assert.ok(!lines.some(l => l.includes('@vidul ')) && !lines.some(l => l.trim() === '@vidul'), lines.join('\n'))
+  assert.ok(lines.includes('  Change  [%] testing → [^] live testing, live tester @asha'), lines.join('\n'))
+  assert.ok(lines.includes('  Runs    ticket-meta live F7 @asha'), lines.join('\n'))
+  const step = reduce(s, key('return'))
+  const run = step.effects[0] as unknown as { kind: string; call: string; args: string[] }
+  assert.deepEqual([run.kind, run.call, run.args], ['run', 'meta-live', ['F7', '@asha']])
+  const after = settle(step.effects[0]!.then(ok('- [^] F7 — Built thing [owner: @vidul] [live-tester: @asha] (testing: unit run)\n'))(step.state)).state
+  assert.equal(after.dialog, null)
+  assert.ok(after.toast?.startsWith('✓ F7 now live testing, live tester @asha'), after.toast ?? '')
 })

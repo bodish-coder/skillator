@@ -107,7 +107,7 @@ test('runs and health tabs as the mock; the assign box overlays the body', () =>
   assert.match(text(reduce(s, { name: '8' }).state), /reading runs…/)
   assert.match(text(reduce(onRuns(s, '', {}), { name: '8' }).state), /no open runs - plan one with relay-morpheus \(plan-runs\)/)
   const d = text(reduce(s, { name: 'a' }).state)
-  assert.match(d, /  ┌─ Assign B2 ─+┐\n  │  Ticket  B2 · \[~\] in progress · CSV export drops the last row +│\n  │  \(•\) implementation   \( \) decision   \( \) tester   a \/ d \/ t +│\n  │ +│/)
+  assert.match(d, /  ┌─ Assign B2 ─+┐\n  │  Ticket  B2 · \[~\] in progress · CSV export drops the last row +│\n  │  \(•\) implementation   \( \) decision   \( \) tester   \( \) live   a …│\n  │ +│/)
   assert.match(d, /  │  › @asha +│/)
   assert.match(d, /  │  Change  \[~\] in progress → \[ \] pending, owner @asha +│/)
   assert.match(d, /  └─+┘/)
@@ -1128,4 +1128,17 @@ test('F180: fresh ops board draws every section and status group collapsed', () 
   assert.match(f, /▸ This session \(cc-1ir0\) \(1\)/)
   assert.doesNotMatch(f, /▾/)
   assert.doesNotMatch(f, /F1  Dark mode|F2  Wip/)
+})
+
+// F207: [^] live testing - its own group after Testing, named in the count line only when present;
+// a [^] row's right tag is its live tester; its chips carry live-tester:.
+test('F207 the count line names live only when there is one; a [^] row carries its live tester', () => {
+  const board = parseBoard('- [%] F7 — Built thing\n- [^] F8 — In live test [owner: @sher] [live-tester: @asha]\n- [ ] F9 — Later\n', 'T', 0, 0)
+  const t: State = { ...onBoard(initial(100, 24, 0), board, [], null), open: ['^'] }
+  const f = text(t)
+  assert.match(f, /3 open \(1 pending · 0 in progress · 1 testing · 1 live · 0 blocked · 0 decide\)/)
+  assert.match(f, /Live testing \(1\)/)
+  assert.match(f, /F8 .*In live test.*live @asha/)
+  const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
+  assert.doesNotMatch(plain, / live/)
 })
