@@ -1117,3 +1117,17 @@ test('B35 the filter picker clamps its page and closes on a tab switch', WITH, a
   expect(await ui.find({ key: 'filter:title' })).toBeUndefined()
   await ui.unmount()
 })
+
+// F207: [^] live testing is its own open group right after Testing, in the testing colour; its
+// row carries the live-tester: chip.
+test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': '- [%] F7 — built thing (testing: unit run)\n- [^] F8 — in live test [live-tester: @asha]\n- [ ] F9 — later\n' })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal')
+  await openAll(ui)
+  expect(await heads(ui)).toEqual(['TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
+  expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
+  expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe('suggestion')
+  expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
+  await ui.unmount()
+})

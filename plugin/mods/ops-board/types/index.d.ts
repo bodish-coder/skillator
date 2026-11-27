@@ -1,4 +1,4 @@
-export type Box = ' ' | '~' | '%' | 'v' | '!' | '?' | '>' | 'x' | '-'
+export type Box = ' ' | '~' | '%' | '^' | 'v' | '!' | '?' | '>' | 'x' | '-'   // F207: ^ live testing
 export type Priority = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 export type Ticket = {
   id: string; box: Box; title: string; line: string      // line = exact text after "- [b] "
@@ -6,13 +6,14 @@ export type Ticket = {
   priority?: Priority
   rule?: number                                          // A253: [priority-rule: N] beside the priority - rules apply set it
   apps: string[]; decide: string | null; owner: string | null; tester: string | null; by: string[]
+  liveTester?: string | null                             // F207: [live-tester: @h] - who rules a [^] ticket
   session: string | null                                 // "(@cc-4ae496)" or F109 "(@cc-k7q2:asha:run)" tag, without parens
   workingSession?: string | null
   workingState?: 'active' | 'ended' | 'stale' | 'unknown'
   assignedSession?: string | null                        // F178: [session: cc-1ir0] - the session the ticket is for
 }
 export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null }
-export type Member = { handle: string; emails: string[]; name?: string; lead?: true }   // name: the `  name:` line under it; lead: the `lead:` line names it
+export type Member = { handle: string; emails: string[]; name?: string; lead?: true; roles?: string[] }   // name: the `  name:` line under it; lead: the `lead:` line names it; F207 roles: the `  role: a, b` line
 export type Filter = { app: string | null; who: string | null; mine: boolean; showDone: boolean }
 export type FilterPicker = { key: 'app' | 'who'; page: number } | null   // B35: the paged app / who list up
 export type Lock = { path: string; ageMin: number; holder: string }
@@ -50,9 +51,10 @@ export type Diagnose = { id: string; verdict: 'finished' | 'still running' | 'st
                          byHand: string[]; close: { n: number; sha: string; why: string; runs: string }[]; confirm: number | null }
 // F77: id = the form's Ticket field as typed ('' when opened with no ticket selected),
 // resolved against the board case-insensitively (ticketById); ticket-meta gets the board's ID.
-export type StatusDraft = { generation: number; id: string; target: 'pending' | 'blocked' | 'deferred' | null; reason: string; expectedRow: string | null; result: string | null; busy: boolean; helpPath: string | null; mode: 'status' | 'help' | 'decide' }
+export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close for [%] / [v] / [^]
+export type StatusDraft = { generation: number; id: string; target: 'pending' | 'blocked' | 'deferred' | CloseChoice | null; reason: string; expectedRow: string | null; result: string | null; busy: boolean; helpPath: string | null; mode: 'status' | 'help' | 'decide' }
 // F178: kind 'session' picks one of `sessions` (the live ones, `@owner code`) into `session`, handle kept
-export type AssignDraft = { id: string; kind: 'owner' | 'decide' | 'tester' | 'session'; handle: string | null; result: string | null
+export type AssignDraft = { id: string; kind: 'owner' | 'decide' | 'tester' | 'live' | 'session'; handle: string | null; result: string | null
   sessions?: LiveSession[]; session?: string | null }
 export type PriorityDraft = {
   request: number; id: string; level: Priority | null; busy: boolean

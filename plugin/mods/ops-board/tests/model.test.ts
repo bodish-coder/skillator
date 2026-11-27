@@ -1,8 +1,10 @@
 import { test, expect } from 'claude-code/testing'
-import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII } from '../hooks/lib/ticketsmodel'
+import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, liveTesters, STATE_WORD } from '../hooks/lib/ticketsmodel'
 import type { View } from '../hooks/lib/ticketsmodel'
 import type { Box } from '../types'
-import { bandLines, countsOf, NARROW_COLUMNS } from '../hooks/lib/bandlines'
+import { bandLines, countsOf, statusText, NARROW_COLUMNS } from '../hooks/lib/bandlines'
+import { argvFor } from '../hooks/lib/calls'
+import { parseTeam } from '../hooks/lib/team'
 import { healthLines } from '../hooks/lib/healthlines'
 import { runLines, waves } from '../hooks/lib/runlines'
 import { isOpen, parseBoard } from '../hooks/lib/board'
@@ -151,7 +153,7 @@ test('F61: offsetFor keeps a header in view too', () => {
 })
 test('band, health, runs line builders live in lib', () => {
   expect(NARROW_COLUMNS).toBe(110)
-  expect(countsOf(board)).toEqual({ open: 7, progress: 1, testing: 0, verified: 0, blocked: 1, decision: 1 })
+  expect(countsOf(board)).toEqual({ open: 7, progress: 1, testing: 0, live: 0, verified: 0, blocked: 1, decision: 1 })
   const band = bandLines({ watch: { level: 'green', reasons: [] }, machine: null, usage: null, relay: null, counts: countsOf(board), narrow: true, cols: 80, now: 0 })
   expect(band).toHaveLength(2)
   expect(healthLines({ usage: null, machine: null, relay: null, now: 0 }).map(l => l.key)).toContain('h:machine')
@@ -232,4 +234,53 @@ test('F201 priority sort keeps a sub-ticket under its parent; the family ranks b
   const board = parseBoard(['- [ ] F10 — epic', '  - [ ] F11 — part [priority: P1]', '- [ ] F12 — other [priority: P2]', '- [ ] F13 — plain'].join('\n'), '/r/T', 1, 1)
   const m = buildModel(view({ board, open: [' '] }))
   expect(m.groups.find(g => g.box === ' ')!.tickets.map(t => t.id)).toEqual(['F10', 'F11', 'F12', 'F13'])
+})
+
+// F207
+test('F207 Mine to test: my [%] tester rows and my [^] live-tester rows; not drawn when empty', () => {
+  const b = parseBoard('- [%] F1 — a [tester: @asha]\n- [^] F2 — b [tester: @vidul] [live-tester: @asha]\n- [^] F3 — c [live-tester: @vidul]\n- [~] F4 — d [tester: @asha] [live-tester: @asha]\n', 'T', 0, 0)
+  const groups = personalGroups(b.tickets, '@asha')
+  expect(groups.map(g => g.id)).toEqual(['assigned', 'decide', 'test'])
+  expect(groups[2]!.title).toBe('Mine to test')
+  expect(groups[2]!.tickets.map(t => t.id)).toEqual(['F1', 'F2'])
+  expect(personalGroups(b.tickets, '@sher').map(g => g.id)).toEqual(['assigned', 'decide'])
+  const m = buildModel(view({ board: b, me: '@asha', open: ['unfold:test'] }))
+  expect(m.items.slice(0, 5)).toEqual(['head:assigned', 'head:decide', 'head:test', 'test:F1', 'test:F2'])
+  expect(buildModel(view({ board: b, me: '@asha', open: ['unfold:test'], selected: 'test:F2' })).ticket).toBe('F2')
+})
+test('F207 groups and counts: Live testing after Testing; an open state by priority; the band subtracts it from pending', () => {
+  const b = parseBoard('- [^] F2 — b [priority: P1]\n- [ ] F6 — p\n- [>] F5 — later\n', 'T', 0, 0)
+  expect(buildModel(view({ board: b })).groups.map(g => g.title)).toEqual(['LIVE TESTING', 'PENDING', 'DEFERRED'])
+  expect(buildModel(view({ board: b, byPriority: true })).groups.map(g => groupKey(g))).toEqual(['P1', 'unranked', '>'])
+  expect(buildModel(view({ board: b })).count.dots.map(d => d.box)).toEqual(['^', ' ', '>'])
+  expect(countsOf(b)).toMatchObject({ open: 2, live: 1 })
+  expect(statusText(countsOf(b), null, 0, null).startsWith('ops 1 pending | 0 in progress | 2 total')).toBe(true)
+  expect(STATE_WORD['^']).toBe('live')
+})
+test('F207 close choices: [%] and [v] close with a reason or fail; [^] passes or fails; nothing else closes here', () => {
+  const b = parseBoard('- [%] F1 — a\n- [^] F2 — b [live-tester: @asha]\n- [~] F3 — c\n- [v] F4 — d\n', 'T', 0, 0)
+  const [t1, t2, t3, t4] = b.tickets
+  expect(closeChoices(t1!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
+  expect(closeChoices(t4!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
+  expect(closeChoices(t2!)).toEqual(['close', 'fail'])
+  expect(closeChoices(t3!)).toEqual([])
+  expect(closeChoices(null)).toEqual([])
+  expect(closeLabel(t2!, 'close')).toBe('Close: live test passed')
+  expect(closeLabel(t1!, 'close-system-test')).toBe('Close: no live test - planned for system test')
+  expect(closeLabel(t1!, 'close-not-possible')).toBe('Close: no live test - not possible')
+  expect(closeLabel(t2!, 'fail')).toBe('Failed: back to in progress')
+  expect(closeArgs('F2', 'close')).toEqual(['F2', 'pass'])
+  expect(closeArgs('F1', 'close-system-test')).toEqual(['F1', 'pass', '--no-live', 'system-test'])
+  expect(closeArgs('F1', 'close-not-possible')).toEqual(['F1', 'pass', '--no-live', 'not-possible'])
+  expect(closeArgs('F2', 'fail')).toEqual(['F2', 'fail'])
+})
+test('F207 live testers: only team.md members with role: live-tester, in either line order', () => {
+  const team = parseTeam('- @asha: a@x.com\n  role: lead, live-tester\n  name: Asha\n- @vidul: v@x.com\n  name: Vidul\n  role: live-tester\n- @neo: n@x.com\n  name: Neo\n')
+  expect(team.map(m => [m.handle, m.name])).toEqual([['@asha', 'Asha'], ['@vidul', 'Vidul'], ['@neo', 'Neo']])
+  expect(liveTesters(team).map(m => m.handle)).toEqual(['@asha', '@vidul'])
+})
+test('F207 calls: meta-live and meta-tested pass their arguments through, both spellings', () => {
+  expect(argvFor('meta-live', false, '/s/skills', ['F2', '@asha'], '/bin/sh')).toEqual(['/bin/sh', '/s/skills/tickets-zordon/scripts/ticket-meta.sh', 'live', 'F2', '@asha'])
+  expect(argvFor('meta-tested', true, '/s/skills', ['F1', 'pass', '--no-live', 'system-test'], 'ps.exe'))
+    .toEqual(['ps.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '/s/skills/tickets-zordon/scripts/ticket-meta.ps1', 'tested', 'F1', 'pass', '--no-live', 'system-test'])
 })

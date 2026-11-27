@@ -389,3 +389,16 @@ test('rules match any comma-separated part of a ticket tag value on every field'
   assert.doesNotMatch(shown.stdout, /^F3 /m);
   assert.equal(run(cwd, 'list', 'release=1.1').stdout.includes('F1'), false);
 });
+
+test('F207: [^] is the open status live; [live-tester:] is metadata, not title', t => {
+  const { cwd, board } = fixture(t);
+  writeFileSync(board, '# TICKETS\n\n- [^] B9 — Live checked [app: installer] [live-tester: @asha]\n- [x] B8 — Done\n');
+  const live = run(cwd, 'list', 'status=live');
+  assert.equal(live.status, 0, live.stderr);
+  assert.match(live.stdout, /B9/);
+  assert.doesNotMatch(live.stdout, /live-tester/);
+  const all = run(cwd, 'list');
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /B9/);
+  assert.doesNotMatch(all.stdout, /B8/);
+});

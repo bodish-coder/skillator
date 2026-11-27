@@ -1,4 +1,4 @@
-import type { Board, Box as State, Filter, FilterPicker, Member, Proposal, Ticket } from '../../types'
+import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, Ticket } from '../../types'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
 import { GROUPS, isOpen, PRIORITIES, STATE_NAME, visible } from './board'
@@ -6,15 +6,20 @@ import { sameHandle } from './team'
 
 // F128: dedicated collapsible sections personalized to the active user;
 // F178: a third, 'This session (<code>)', when the board knows its own session code
-export type UserSection = 'assigned' | 'decide' | 'session'
-export const USER_SECTIONS: UserSection[] = ['assigned', 'decide', 'session']
-export type UserGroup = { id: UserSection; title: string; color: 'suggestion' | 'autoAccept' | 'warning'; tickets: Ticket[]; open: boolean }
+// F207: 'Mine to test' - my [%] tester rows and my [^] live-tester rows, drawn only when there are some
+export type UserSection = 'assigned' | 'decide' | 'test' | 'session'
+export const USER_SECTIONS: UserSection[] = ['assigned', 'decide', 'test', 'session']
+export type UserGroup = { id: UserSection; title: string; color: 'suggestion' | 'autoAccept' | 'warning' | 'success'; tickets: Ticket[]; open: boolean }
 
 export const assignedTickets = (tickets: readonly Ticket[], user: string | null): Ticket[] =>
   user ? tickets.filter(t => isOpen(t) && sameHandle(t.owner, user)) : []
 
 export const decideTickets = (tickets: readonly Ticket[], user: string | null): Ticket[] =>
   user ? tickets.filter(t => t.box === '?' && (sameHandle(t.decide, user) || !t.decide)) : []
+
+// F207: what waits on my test - a [%] ticket I am the tester of, a [^] ticket I am the live tester of
+export const testTickets = (tickets: readonly Ticket[], user: string | null): Ticket[] =>
+  user ? tickets.filter(t => (t.box === '%' && sameHandle(t.tester, user)) || (t.box === '^' && sameHandle(t.liveTester ?? null, user))) : []
 
 export const sessionTickets = (tickets: readonly Ticket[], code: string | null | undefined): Ticket[] =>
   code ? tickets.filter(t => isOpen(t) && sameHandle(t.workingSession ? (t.box === '~' ? t.workingSession : null) : t.assignedSession, code)) : []
@@ -30,7 +35,7 @@ export const isUserHead = (item: string | null): item is `head:${UserSection}` =
   !!item && USER_SECTIONS.some(sec => item === 'head:' + sec)
 
 export const rawTicketId = (item: string | null): string | null =>
-  item ? item.replace(/^(assigned|decide|session):/, '') : null
+  item ? item.replace(/^(assigned|decide|test|session):/, '') : null
 
 export function personalGroups(
   tickets: readonly Ticket[],
@@ -42,6 +47,8 @@ export function personalGroups(
   if (user) {
     out.push({ id: 'assigned', title: 'Assigned', color: 'suggestion', tickets: assignedTickets(tickets, user), open: isUserSectionOpen(open, 'assigned') })
     out.push({ id: 'decide', title: 'Mine to decide', color: 'autoAccept', tickets: decideTickets(tickets, user), open: isUserSectionOpen(open, 'decide') })
+    const mine = testTickets(tickets, user)   // F207: drawn only when something waits on my test
+    if (mine.length) out.push({ id: 'test', title: 'Mine to test', color: 'success', tickets: mine, open: isUserSectionOpen(open, 'test') })
   }
   if (opts?.session) {
     out.push({ id: 'session', title: `This session (${opts.session})`, color: 'warning', tickets: sessionTickets(tickets, opts.session), open: isUserSectionOpen(open, 'session') })
@@ -59,7 +66,7 @@ export function userHeadText(g: UserGroup, glyphs: Glyphs, _ascii = false): stri
 // boxes of the open groups (empty: every group collapsed). The cursor walks `items`:
 // each header ('head:<box>') and the rows of open groups (their ticket ids).
 
-const OPEN_STATES: State[] = ['~', '%', 'v', '!', '?', ' ', '>']
+const OPEN_STATES: State[] = ['~', '%', '^', 'v', '!', '?', ' ', '>']
 
 // F201: a priority group carries its own key (P1..P5, unranked) and colour; a state group neither
 export type Group = { box: State; title: string; tickets: Ticket[]; open: boolean; key?: string; color?: Color }
@@ -93,7 +100,7 @@ export type Glyphs = { open: string; closed: string; rail: string; railDim: stri
   more: string; down: string; up: string; move: string; sep: string; active: string; cut: string }
 export const UNI: Glyphs = { open: '▾', closed: '▸', rail: '▌ ', railDim: '▏ ', dot: '●', more: '…', down: '↓', up: '↑', move: '↑↓', sep: '·', active: '● ', cut: '…' }
 export const ASCII: Glyphs = { open: 'v', closed: '>', rail: '| ', railDim: ': ', dot: '*', more: '...', down: 'v', up: '^', move: '^v', sep: '-', active: '', cut: '...' }
-export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', '%': 'test', v: 'vrfd', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
+export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', '%': 'test', '^': 'live', v: 'vrfd', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
 export const PANE_TABS = [
   { id: 'dashboard', label: 'Dashboard' }, { id: 'tickets', label: 'Tickets' },
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
@@ -184,7 +191,7 @@ export const toggleGroup = <T>(open: readonly T[], b: T): T[] =>
   open.includes(b) ? open.filter(x => x !== b) : [...open, b]
 
 export const chipsOf = (t: Ticket) =>
-  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || t.by.length > 0 || !!t.session || !!t.assignedSession || isDecidable(t)
+  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.liveTester || t.by.length > 0 || !!t.session || !!t.assignedSession || isDecidable(t)
 export const isDecidable = (t: Ticket) => t.box === '?' && !!t.decide
 
 export function buildModel(v: View): Model {
@@ -207,7 +214,7 @@ export function buildModel(v: View): Model {
     ...(Object.keys(PRIORITIES) as (keyof typeof PRIORITIES)[]).map(p => ({ box: ' ' as State, key: p, color: PRIORITIES[p].color,
       title: `${p} ${PRIORITIES[p].label.split(' · ')[0]!.toUpperCase()}`, tickets: ranked.filter(t => isOpen(t) && t.priority === p), open: open.includes(p) })),
     { box: ' ' as State, key: 'unranked', title: 'UNRANKED', tickets: ranked.filter(t => isOpen(t) && !t.priority), open: open.includes('unranked') },
-    ...stateGroups.filter(g => !OPEN_STATES.slice(0, 6).includes(g.box)),   // deferred, done, cancelled keep their state groups
+    ...stateGroups.filter(g => g.box === '>' || g.box === 'x' || g.box === '-'),   // deferred, done, cancelled keep their state groups
   ]
   const groups = (v.byPriority ? priorityGroups : stateGroups).filter(g => g.tickets.length > 0)
   const rows = groups.flatMap(g => (g.open ? g.tickets : []))
@@ -217,7 +224,7 @@ export function buildModel(v: View): Model {
   // A ticket whose group is collapsed shows as its header selected; it is still the one
   // stored, so opening the group lands back on it.
   const want = v.selected
-  const userHome = want && /^(assigned|decide|session):/.test(want)
+  const userHome = want && /^(assigned|decide|test|session):/.test(want)
     ? userGroups.find(ug => ug.tickets.some(t => `${ug.id}:${t.id}` === want))
     : undefined
   const home = want && !isHead(want) ? groups.find(g => g.tickets.some(t => t.id === want)) : undefined
@@ -318,3 +325,19 @@ export function offsetFor(m: Model, item: string, top: number, bodyRows: number)
   if (end >= top + bodyRows) return end - bodyRows + 1
   return null
 }
+
+// F207: the status dialog's Close. A [%] or [v] ticket the dev team closes must say why there was
+// no live test (owner P2) - or it fails; a [^] ticket closes or fails on the live tester's word.
+// Each is one `ticket-meta tested` argv; nothing is typed.
+export const closeChoices = (t: Ticket | null): CloseChoice[] =>
+  !t ? [] : t.box === '%' || t.box === 'v' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
+export const closeLabel = (t: Ticket, c: CloseChoice): string =>
+  c === 'close' ? (t.box === '^' ? 'Close: live test passed' : 'Close: tested')
+    : c === 'close-system-test' ? 'Close: no live test - planned for system test'
+    : c === 'close-not-possible' ? 'Close: no live test - not possible'
+    : 'Failed: back to in progress'
+export const closeArgs = (id: string, c: CloseChoice): string[] =>
+  c === 'fail' ? [id, 'fail'] : c === 'close' ? [id, 'pass'] : [id, 'pass', '--no-live', c === 'close-system-test' ? 'system-test' : 'not-possible']
+export const CLOSE_KEYS: Record<CloseChoice, string> = { close: 'x', 'close-system-test': 'y', 'close-not-possible': 'n', fail: 'f' }
+// F207 (owner P4): who may be named a live tester - team.md members with `  role: live-tester`
+export const liveTesters = (team: readonly Member[]): Member[] => team.filter(m => (m.roles ?? []).includes('live-tester'))

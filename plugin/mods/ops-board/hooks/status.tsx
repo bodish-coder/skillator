@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
-import type { StatusDraft, Ticket } from '../types'
+import type { CloseChoice, StatusDraft, Ticket } from '../types'
 import { STATE_NAME } from './lib/board'
 import { decideQuestionsPrompt, holoTicketCmd } from './lib/calls'
+import { closeArgs, closeChoices, closeLabel, CLOSE_KEYS } from './lib/ticketsmodel'
 import { runCall } from './lib/host'
 import { openAssign } from './assign'
 import { say } from './logtab'
@@ -17,6 +18,8 @@ const reconcileA = atom({ plugin: 'ops-board', key: 'reconcile' } as const, null
 let generation = 0
 const snapshot = (t: Ticket | null) => t ? `[${t.box}] ${t.line}` : null
 const eligible = (t: Ticket | null) => !!t && [' ', '!', '>'].includes(t.box)
+// F207: a Close choice - the test result on a [%] / [v] / [^] ticket, one `ticket-meta tested` argv
+const isClose = (x: StatusDraft['target']): x is CloseChoice => x === 'close' || x === 'close-system-test' || x === 'close-not-possible' || x === 'fail'
 async function resolveTicket($: EngineInterface, id: string): Promise<Ticket | null> {
   const matches = (await read($, boardA))?.tickets.filter(t => t.id.toUpperCase() === id.trim().toUpperCase()) ?? []
   return matches.length === 1 ? matches[0]! : null
@@ -69,6 +72,21 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
   const d = await claim($)
   if (!d) return false
   const t = await resolveTicket($, d.id)
+  // F207: Close - a [%] / [v] / [^] ticket's test result, one ticket-meta tested argv, the same snapshot guard
+  if (isClose(d.target)) {
+    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket in testing, verified or live testing and a result.'); return false }
+    if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
+    try {
+      const r = await runCall($, 'meta-tested', closeArgs(t.id, d.target))
+      if (r.code !== 0) {
+        await finish($, d, (r.err.trim() || r.out.trim() || `exit ${r.code}`) + '\nCheck the board before retrying; reopen to capture a new snapshot.'); return false
+      }
+      await update($, flightA, () => null)
+      say($, r.out.trim() || `${t.id}: ${closeLabel(t, d.target)}`, { timeoutMs: 8000 })
+      await update($, statusA, x => x?.generation === d.generation ? null : x)
+      return true
+    } catch (err) { await finish($, d, `${String(err)}\nCheck the board before retrying.`); return false }
+  }
   if (!t || !eligible(t) || !d.target || !d.expectedRow) {
     await finish($, d, 'Choose a Pending, Blocked or Deferred ticket and a target.'); return false
   }
@@ -133,7 +151,7 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
   const els = $.ui.resolve(e), { Box, Text, Button } = els
   const Input = e.surface !== 'mobile' && 'Input' in els ? els.Input : null
   const t = await resolveTicket($, d.id), focus = await read($, actionFocusA)
-  const armed = !d.busy && !!focus && ['status:pending', 'status:blocked', 'status:deferred', 'status:apply', 'status:help', 'status:cancel', 'decide:assign', 'decide:questions'].includes(focus)
+  const armed = !d.busy && !!focus && ['status:pending', 'status:blocked', 'status:deferred', 'status:close', 'status:close-system-test', 'status:close-not-possible', 'status:fail', 'status:apply', 'status:help', 'status:cancel', 'decide:assign', 'decide:questions'].includes(focus)
   const setId = async (id: string) => {
     const tk = await resolveTicket($, id)
     await update($, statusA, x => x && !x.busy && x.generation === d.generation ? { ...fresh(id, tk, x.mode), generation: x.generation } : x)
@@ -167,15 +185,19 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {d.mode === 'status' && eligible(t) && !d.busy && <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {(['pending', 'blocked', 'deferred'] as const).map((target, i) => <Button key={'status:' + target} plain hotkey={armed ? ['p', 'b', 'd'][i] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{`${d.target === target ? '(*)' : '( )'} ${target}`}</Button>)}
     </Box>}
-    {d.mode === 'status' && t && !eligible(t) && <Text wrap="wrap">Use the existing worker, verification, decision or reopen workflow for this state.</Text>}
-    {d.target && d.target !== 'pending' && (Input && !d.busy ? <Input key="status:reason" label="Reason " value={d.reason} onInput={v => set(x => ({ ...x, reason: v, result: null }))} onSubmit={v => set(x => ({ ...x, reason: v, result: null }))} /> : <Text wrap="wrap">{d.busy ? d.reason : 'A new wait reason needs a keyboard surface.'}</Text>)}
-    {d.target && <Text wrap="wrap">{`${t ? STATE_NAME[t.box] : '?'} -> ${d.target}. ${d.target === 'pending' ? 'Clear resolved managed wait notes.' : 'Record one wait reason; no parentheses.'} Ownership and existing session claims stay.`}</Text>}
+    {d.mode === 'status' && t && !d.busy && closeChoices(t).length > 0 && <Box flexDirection="column">
+      {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{`${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`}</Button>)}
+    </Box>}
+    {d.mode === 'status' && t && !eligible(t) && closeChoices(t).length === 0 && <Text wrap="wrap">Use the existing worker, verification, decision or reopen workflow for this state.</Text>}
+    {d.target && !isClose(d.target) && d.target !== 'pending' && (Input && !d.busy ? <Input key="status:reason" label="Reason " value={d.reason} onInput={v => set(x => ({ ...x, reason: v, result: null }))} onSubmit={v => set(x => ({ ...x, reason: v, result: null }))} /> : <Text wrap="wrap">{d.busy ? d.reason : 'A new wait reason needs a keyboard surface.'}</Text>)}
+    {t && isClose(d.target) && <Text wrap="wrap">{`${STATE_NAME[t.box]} -> ${d.target === 'fail' ? 'in progress' : 'done'}. Runs ticket-meta tested ${closeArgs(t.id, d.target).join(' ')}`}</Text>}
+    {d.target && !isClose(d.target) && <Text wrap="wrap">{`${t ? STATE_NAME[t.box] : '?'} -> ${d.target}. ${d.target === 'pending' ? 'Clear resolved managed wait notes.' : 'Record one wait reason; no parentheses.'} Ownership and existing session claims stay.`}</Text>}
     {d.result && <Box key="status:result"><Text wrap="wrap">{d.result}</Text></Box>}
     {d.helpPath && <Box key="status:path"><Text wrap="wrap">{d.helpPath}</Text></Box>}
     {d.mode === 'help' && <Text wrap="wrap">{`Read-only. Fallback: node <skills>/holo-r2d2/scripts/holo.mjs --ticket ${t?.id ?? '<ID>'} --html`}</Text>}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {d.mode === 'status' && eligible(t) && d.target && (d.target === 'pending' || Input) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
+      {d.mode === 'status' && d.target && (isClose(d.target) ? !!t && closeChoices(t).includes(d.target) : eligible(t) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
       {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>Help</Button>}
       <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>Cancel</Button>
       </Box>}

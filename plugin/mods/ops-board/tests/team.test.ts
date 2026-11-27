@@ -88,3 +88,9 @@ test('team: F162 meOf falls back to team lead when email is empty and parseGitCo
   expect(parseGitConfigEmail('[core]\n\trepositoryformatversion = 0\n[user]\n\tname = Sher\n\temail = Admin@Ikran.in # comment\n')).toBe('admin@ikran.in')
   expect(parseGitConfigEmail('[core]\n\tbare = false\n')).toBe(null)
 })
+
+// F207: an indented `role:` line beside `name:` keeps the member's block open, either order
+test('F207 parseTeam: role lines keep the name and record the roles', () => {
+  const team = parseTeam('- @asha: a@x.com\n  role: live-tester\n  name: Asha Rao\n- @neo: n@x\n  name: Neo\n  role: lead, live-tester\n- @bo: b@x\n')
+  expect(team.map(m => [m.handle, m.name ?? null, m.roles ?? null])).toEqual([['@asha', 'Asha Rao', ['live-tester']], ['@neo', 'Neo', ['lead', 'live-tester']], ['@bo', null, null]])
+})

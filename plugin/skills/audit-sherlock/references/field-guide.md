@@ -49,7 +49,7 @@ source file names. An active-file row may already be done or cancelled.
 4. Record expectation, references, historical and current evidence, and verdict
    in `ticketReviews`. Mark a promise supported, incomplete, regressed,
    superseded by a documented decision, or unverified, as the evidence allows.
-   Preserve the board status. `[%]` testing, `[v]` verified and `[x]` done all
+   Preserve the board status. `[%]` testing, `[^]` live testing, `[v]` verified and `[x]` done all
    describe the row's workflow state. None independently verifies current behavior.
 
 | What the trace establishes | Casefile and board outcome |

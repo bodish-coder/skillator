@@ -11,7 +11,7 @@ import { clean } from '../hooks/lib/bandlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
@@ -198,10 +198,11 @@ function countLine(s: State, m: Model): Seg[] {
   const pool = visible(s.board, { ...s.filter, showDone: true }, s.me)
   const n = (b: Box) => pool.filter(t => t.box === b).length
   const open = pool.filter(isOpen).length
-  // Name testing and verified only when present to conserve columns.
+  // Name testing, live and verified only when present to conserve columns.
   const showBlocked = !n('v') || n('!') > 0
   const showDecide = !n('v') || n('?') > 0
   const head = `${open} open (${n(' ')} pending · ${n('~')} in progress` + (n('%') ? ` · ${n('%')} testing` : '')
+    + (n('^') ? ` · ${n('^')} live` : '')
     + (n('v') ? ` · ${n('v')} verified` : '')
     + (showBlocked ? ` · ${n('!')} blocked` : '')
     + (showDecide ? ` · ${n('?')} decide` : '') + ')'
@@ -217,6 +218,7 @@ function countLine(s: State, m: Model): Seg[] {
     { text: `${n('~')} in progress`, color: n('~') ? 'warning' : undefined, dim: !n('~') },
   ]
   if (n('%')) segs.push(dim(' · '), { text: `${n('%')} testing`, color: paint('%') })
+  if (n('^')) segs.push(dim(' · '), { text: `${n('^')} live`, color: paint('^') })
   if (n('v')) segs.push(dim(' · '), { text: `${n('v')} verified`, color: paint('v') })
   if (showBlocked) segs.push(dim(' · '), { text: `${n('!')} blocked`, color: n('!') ? 'error' : undefined, dim: !n('!') })
   if (showDecide) segs.push(dim(' · '), { text: `${n('?')} decide`, color: n('?') ? 'autoAccept' : undefined, dim: !n('?') })
@@ -447,7 +449,7 @@ function bandSegs(s: State): Seg[][] {
 // --- the Tickets tab, as the mock ---
 
 const GROUP_WORD: Record<Box, string> = {
-  '~': 'In progress', '%': 'Testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
+  '~': 'In progress', '%': 'Testing', '^': 'Live testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
 }
 
 function filterLine(s: State): Seg[] {
@@ -476,6 +478,7 @@ function chipLine(t: Ticket): Seg[] {
   if (t.assignedSession) groups.push(chip('session', t.assignedSession))
   if (t.decide) groups.push(chip('decide', t.decide))
   if (t.tester) groups.push(chip('tester', t.tester))
+  if (t.liveTester) groups.push(chip('live-tester', t.liveTester))   // F207
   if (t.by.length) groups.push(chip('by', t.by.join(' ')))
   if (t.rule) groups.push(chip('rule', String(t.rule)))
   if (t.session) groups.push([dim(t.session)])
@@ -486,12 +489,13 @@ function chipLine(t: Ticket): Seg[] {
 }
 
 // The tag a row carries at its right: the session working it (only while [~] or [%] - A143
-// keeps the tag after the box moves on), else its owner or decider.
-const tagOf = (t: Ticket) => (t.box === '~' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+// keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
+const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'
   : tag.startsWith('test ') ? 'success'
+  : tag.startsWith('live ') ? 'success'
   : /^@(cc|cx|cu|ag|pi|oc|ge|mu)-/.test(tag) ? 'warning'
   : 'suggestion'
 
@@ -923,8 +927,8 @@ function dialogBody(s: State): Seg[][] {
   const ls = dialogLines(s)
   const rows: Boxed['rows'] = []
   ls.slice(1).forEach((l, i, all) => {
-    const people = s.dialog?.handle && !s.team.some(m => m.handle === s.dialog!.handle) ? [...s.team, { handle: s.dialog.handle }] : s.team
-    const start = 2 + (s.team.length ? 0 : 1)
+    const people = peopleOf(s)
+    const start = 2 + (s.team.length ? 0 : 1) + (noLiveTester(s) ? 1 : 0)
     const action: PointerAction | undefined = i === 0 ? { kind: 'ticket-field' }
       : i >= start && i < start + people.length ? { kind: 'person', index: i - start }
       : i === start + people.length ? { kind: 'person', index: -1 } : undefined
@@ -935,7 +939,8 @@ function dialogBody(s: State): Seg[][] {
         : i === 1 ? [
             { text: part.slice(0, 23), action: { kind: 'dialog-kind', value: 'owner' } },
             { text: part.slice(23, 38), action: { kind: 'dialog-kind', value: 'decide' } },
-            { text: part.slice(38), action: { kind: 'dialog-kind', value: 'tester' } },
+            { text: part.slice(38, 51), action: { kind: 'dialog-kind', value: 'tester' } },
+            { text: part.slice(51), action: { kind: 'dialog-kind', value: 'live' } },
           ] : undefined })
     if (i === 1) rows.push({ text: '' })   // F77: after the Ticket line and the kind
   })
@@ -1261,7 +1266,7 @@ export function helpBody(s: State, room: number): Seg[][] {
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const
 const TICKET_BAR: ReadonlyArray<readonly [Box, string]> = [
-  ['%', '='], [' ', '.'], ['~', '+'], ['v', '#'], ['!', '!'], ['?', '?'],
+  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['v', '#'], ['!', '!'], ['?', '?'],
 ]
 
 function ticketStatusBar(s: State): Mono[] {

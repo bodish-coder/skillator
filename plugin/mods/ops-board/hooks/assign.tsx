@@ -6,6 +6,7 @@ export { isOpen } from './lib/board'
 import { runCall } from './lib/host'
 import { norm } from './lib/calls'
 import { sameHandle } from './lib/team'
+import { liveTesters } from './lib/ticketsmodel'
 import type { Call } from './lib/host'
 import { clearStatus } from './status'
 import { paint } from './paint'
@@ -59,7 +60,7 @@ const notes = (out: string) => out.split(/\r?\n/).map(l => l.trimEnd()).filter(l
 
 // F77: the heading names the ticket the Ticket field resolves to, else "a ticket".
 const titleOf = (d: AssignDraft, t: Ticket | null) =>
-  `Assign ${t ? t.id : 'a ticket'}${d.kind === 'decide' ? ' for a decision' : d.kind === 'tester' ? ' for testing' : d.kind === 'session' ? ' to a session' : ''}`
+  `Assign ${t ? t.id : 'a ticket'}${d.kind === 'decide' ? ' for a decision' : d.kind === 'tester' ? ' for testing' : d.kind === 'live' ? ' for live testing' : d.kind === 'session' ? ' to a session' : ''}`
 
 // A239: an owner identifies the participant; a recent matching heartbeat proves activity.
 let sessionLoad = 0
@@ -112,9 +113,11 @@ async function refreshBoardTicket($: EngineInterface, id: string, patch: (t: Tic
 // on the team, else me, else the first member - always as team.md writes it, since
 // ticket-meta matches the handle exactly (the board's tags are read lower-cased).
 // No ticket yet (F77: the ID still to be typed): me, else the first member.
+// F207: a live tester is picked from the designated live testers only (owner P4).
 function startHandle(t: Ticket | null, kind: AssignDraft['kind'], team: Member[], me: string | null): string | null {
-  const on = (h: string | null) => team.find(m => sameHandle(m.handle, h))?.handle ?? null
-  return on(t ? (kind === 'owner' ? t.owner : kind === 'decide' ? t.decide : t.tester) : null) ?? on(me) ?? team[0]?.handle ?? null
+  const pool = kind === 'live' ? liveTesters(team) : team
+  const on = (h: string | null) => pool.find(m => sameHandle(m.handle, h))?.handle ?? null
+  return on(t ? (kind === 'owner' ? t.owner : kind === 'decide' ? t.decide : kind === 'live' ? t.liveTester ?? null : t.tester) : null) ?? on(me) ?? pool[0]?.handle ?? null
 }
 
 // `a` / `d`: the dialog on the ticket the pane shows selected (its model resolves a
@@ -341,7 +344,7 @@ async function confirm($: EngineInterface) {
   if (!t) return
   if (d.kind === 'session') { await confirmSession($, t, d); return }
   if (!d.handle) return
-  const call: Call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : 'meta-assign'
+  const call: Call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
   const r = await runCall($, call, [t.id, d.handle])
   if (r.code !== 0) {
     const why = (r.err.trim() || r.out.trim() || `ticket-meta exited ${r.code}`)
@@ -351,13 +354,17 @@ async function confirm($: EngineInterface) {
   const h = d.handle.toLowerCase()
   await refreshBoardTicket($, t.id, tk => d.kind === 'tester'
     ? { ...tk, tester: h }
+    : d.kind === 'live'
+      ? { ...tk, box: '^', liveTester: h }
     : d.kind === 'decide'
       ? { ...tk, box: '?', decide: h }
       : { ...tk, box: ' ', owner: h })
   const closed = t.box === 'x' || t.box === '-'
   const state = d.kind === 'decide' ? 'decide' : 'pending'
-  const role = d.kind === 'decide' ? `for ${d.handle} to decide` : d.kind === 'tester' ? `tester ${d.handle}` : `owned by ${d.handle}`
-  const head = d.kind === 'tester'
+  const role = d.kind === 'decide' ? `for ${d.handle} to decide` : d.kind === 'tester' ? `tester ${d.handle}` : d.kind === 'live' ? `live tester ${d.handle}` : `owned by ${d.handle}`
+  const head = d.kind === 'live'
+    ? `✓ ${t.id} now live testing, ${role}: ${t.title}`
+    : d.kind === 'tester'
     ? `✓ ${t.id} tester assigned ${role}: ${t.title}`
     : `✓ ${t.id} ${closed ? 'reopened as' : 'now'} ${state}, ${role}: ${t.title}`
   say($, [head, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
@@ -537,22 +544,24 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
 
   if (!d) return null
   const tk = await findTicket($, d.id)
-  const people = [...team]
-  if (d.handle && !people.some(m => m.handle === d.handle)) people.push({ handle: d.handle, emails: [] })
+  // F207: the live tester kind lists only the designated live testers (owner P4); no one else is added
+  const isLive = d.kind === 'live'
+  const people = isLive ? liveTesters(team) : [...team]
+  if (!isLive && d.handle && !people.some(m => m.handle === d.handle)) people.push({ handle: d.handle, emails: [] })
   const isSession = d.kind === 'session'
   // F178: the ticket's own [session:] code is listed even when not live; '-' (clear) drops it.
   const current = tk?.assignedSession ?? null
   const sessions = [...(d.sessions ?? [])]
   if (current && !sessions.some(x => x.code === current)) sessions.push({ code: current, owner: null })
   if (current) sessions.push({ code: '-', owner: null })
-  const canGo = !!tk && (isSession ? !!d.session && d.session !== (current ?? '-') : !!d.handle)
-  const armed = !!focus && (['kind:implementation', 'kind:decision', 'kind:tester', 'kind:session', 'who:+add', 'cancel', ...(canGo ? ['go'] : [])].includes(focus)
+  const canGo = !!tk && (isSession ? !!d.session && d.session !== (current ?? '-') : !!d.handle && (!isLive || people.some(m => m.handle === d.handle)))
+  const armed = !!focus && (['kind:implementation', 'kind:decision', 'kind:tester', 'kind:live', 'kind:session', 'who:+add', 'cancel', ...(canGo ? ['go'] : [])].includes(focus)
     || people.some(m => focus === 'who:' + m.handle) || sessions.some(x => focus === 'ses:' + x.code))
   const from: State = tk?.box ?? ' '
-  const to: State = d.kind === 'decide' ? '?' : ' '
+  const to: State = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : ' '
   const set = (fn: (x: AssignDraft) => AssignDraft) => { void update($, assignA, x => (x ? fn({ ...x, result: null }) : x)) }
-  const radioKey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'kind:implementation' : kind === 'decide' ? 'kind:decision' : kind === 'session' ? 'kind:session' : 'kind:tester')
-  const radioHotkey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'a' : kind === 'decide' ? 'd' : kind === 'session' ? 'e' : 't')
+  const radioKey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'kind:implementation' : kind === 'decide' ? 'kind:decision' : kind === 'session' ? 'kind:session' : kind === 'live' ? 'kind:live' : 'kind:tester')
+  const radioHotkey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'a' : kind === 'decide' ? 'd' : kind === 'session' ? 'e' : kind === 'live' ? 'l' : 't')
   const radio = (kind: AssignDraft['kind'], text: string) => (
     <Button key={radioKey(kind)} hotkey={armed ? radioHotkey(kind) : undefined} plain onPress={async () => {
       const load = ++sessionLoad
@@ -560,6 +569,10 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         const sessions = await liveSessions($)
         if (load !== sessionLoad) return
         await update($, assignA, x => x ? { ...x, kind, sessions, session: x.session ?? sessions[0]?.code ?? null, result: null } : x)
+      } else if (kind === 'live') {
+        // F207: keep the handle only when it is a live tester; else the ticket's own, else the first one
+        const pool = liveTesters(team)
+        set(x => ({ ...x, kind, handle: pool.some(m => m.handle === x.handle) ? x.handle : pool.find(m => sameHandle(m.handle, tk?.liveTester))?.handle ?? pool[0]?.handle ?? null }))
       } else set(x => ({ ...x, kind }))
       // the old ring (a person or session row) may not be drawn under the new kind: keep it on a drawn control
       void (async () => { await $.ui.focus({ requestId: PANE, key: radioKey(kind) }).catch(() => {}); await update($, actionFocusA, () => radioKey(kind)) })()
@@ -586,7 +599,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
       </Button>
     )
   })
-  const verb = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'session' ? 'assign-session' : 'assign'
+  const verb = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'live' ? 'live' : d.kind === 'session' ? 'assign-session' : 'assign'
   // F77: the Ticket field - typed in any case; its line under it says what it resolves to.
   const typed = d.id.trim()
   const ticketField = Input
@@ -599,7 +612,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text dimColor wrap="truncate-end">{'  ' + cut(tk.title, Math.max(4, cols - STATE_NAME[tk.box].length - 4))}</Text>
       </Box>
     : <Box key="title">{typed ? <Text color="error">no such ticket</Text> : <Text dimColor>type a ticket ID, e.g. F12</Text>}</Box>
-  const warn = tk?.box === '~' && d.kind !== 'tester' && !isSession
+  const warn = tk?.box === '~' && d.kind !== 'tester' && !isLive && !isSession
     ? (tk.session
         ? `! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
         : `! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
@@ -612,7 +625,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
       {ticketField}
       {said}
       <Text> </Text>
-      <Box key="for" flexDirection="row" flexWrap="wrap" gap={3}>{label('For')}{radio('owner', 'implementation')}{radio('decide', 'decision')}{radio('tester', 'tester')}{radio('session', 'session')}</Box>
+      <Box key="for" flexDirection="row" flexWrap="wrap" gap={3}>{label('For')}{radio('owner', 'implementation')}{radio('decide', 'decision')}{radio('tester', 'tester')}{radio('live', 'live tester')}{radio('session', 'session')}</Box>
       {isSession ? <Box key="who" flexDirection="row" flexWrap="wrap">
         {label('Who   ')}
         <Box flexDirection="column">
@@ -623,6 +636,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {label('Who   ')}
         <Box flexDirection="column">
           {team.length === 0 && <Box key="noteam"><Text color="warning">no .skillator/team.md yet - add a person first</Text></Box>}
+          {isLive && team.length > 0 && people.length === 0 && <Box key="nolive"><Text color="warning">no live tester yet - add "  role: live-tester" under a member in .skillator/team.md</Text></Box>}
           {who}
           <Button key="who:+add" hotkey={armed ? 'n' : undefined} plain dimColor onPress={() => { void openAddPerson($, 'assign') }}>{'  + add person'}</Button>
         </Box>
@@ -631,6 +645,14 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         ? <Box key="change" flexDirection="row" flexWrap="wrap">
             <Text dimColor>Change  </Text>
             <Text>{`session ${d.session ?? '(pick one)'} (keeps state, owner & the rest)`}</Text>
+          </Box>
+        : d.kind === 'live'
+        ? <Box key="change" flexDirection="row" flexWrap="wrap">
+            <Text dimColor>Change  </Text>
+            <Text color={paint(from)}>{'● ' + STATE_NAME[from]}</Text>
+            <Text>{' -> '}</Text>
+            <Text color={paint('^')}>{'● ' + STATE_NAME['^']}</Text>
+            <Text>{`, live tester ${d.handle ?? '(pick someone)'} (from testing or verified; keeps owner & tester)`}</Text>
           </Box>
         : d.kind === 'tester'
         ? <Box key="change" flexDirection="row" flexWrap="wrap">

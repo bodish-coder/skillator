@@ -164,3 +164,10 @@ test('HTML escapes evidence, reads back state, and provides offline filters and 
   assert.deepEqual(rows.map(row => row.hidden), [false, true]);
   assert.match(readFileSync(report(repo, { results: [], unavailable: ['F999'] }), 'utf8'), /0 selected · 0 PASS · 0 FAIL · 0 OWNER[\s\S]+Unavailable IDs: F999/);
 });
+
+test('F207: a [^] live-testing ticket is never eligible for verify or analyse', () => {
+  const live = `${board}- [^] F300 — Live. [live-tester: @asha]\n`;
+  assert.deepEqual(selectTickets(live, 'verify').eligible, ['F190', 'F191']);
+  assert.deepEqual(selectTickets(live, 'analyse', ['F300']).unavailable, ['F300']);
+  assert.deepEqual(selectTickets(live, 'verify', ['F300']).tickets, []);
+});

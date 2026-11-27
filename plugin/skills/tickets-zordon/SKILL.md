@@ -25,7 +25,7 @@ Create it if missing, with exactly this shape:
 ```markdown
 # TICKETS
 
-Legend: `[ ]` pending · `[~]` in-progress · `[%]` testing · `[v]` verified · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
+Legend: `[ ]` pending · `[~]` in-progress · `[%]` testing · `[^]` live · `[v]` verified · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
 IDs are permanent — never reuse or renumber. Append new tickets at the end of
 their section.
 
@@ -119,6 +119,9 @@ Every tag is optional and lines without them stay valid; never add an empty one.
   or recompute it from commits with `tag --force-app`.
 - `src` is one optional value for who or what raised the ticket, such as `owner`,
   `tester`, `agent`, or a tool name. It follows `[app:]` when both are present.
+- `[live-tester: @handle]` - who rules a ticket in live testing `[^]`; written by
+  `ticket-meta live`, a `.skillator/team.md` member designated a live tester (an
+  indented `  role: live-tester` line under the member). It follows `[tester:]`.
 - `priority` is P1 through P5, highest first. Use `queue-jarvis` to preview bulk
   changes. Its filters also read optional `severity`, `release`, and `depends-on`
   tags. Put comma-separated ticket IDs in `[depends-on:]`.
@@ -137,7 +140,9 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh decide F12 @asha   # must deci
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh decided F12        # decision made
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing F12 owner live check  # [%], waits on that test
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh verify F12 pass unit tests green  # [%] -> [v]
-sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass    # [%] -> [x]; fail -> [~]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass --no-live system-test   # [%] or [v] -> [x], says why no live test (or: not-possible); fail -> [~]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh live F12 @asha     # [%] or [v] -> [^] live testing, [live-tester: @asha]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass    # the live tester's word: [^] -> [x]; fail -> [~]
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh done F12 RED/GREEN 3/3, abc1234  # [x] + tag, ` **Done <date>: ..**`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh block F12 S3 creds from ops     # [!] ` (blocked: ..)`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh defer F12 after the parser rewrite  # [>] ` (deferred: ..)`
@@ -158,7 +163,10 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh start F12       # F81: [ ] -> 
 
 The team file is kept with `ticket-meta team add @h "Name" email[,email]`,
 `team remove @h` and `team list`. A member line is `- @handle: a@x, b@y`, with an
-optional indented `  name: Full Name` line directly under it. `team remove` warns,
+optional indented `  name: Full Name` line directly under it, and (F207) an optional
+indented `  role: live-tester` line beside it, either order (several roles
+comma-separated; only `live-tester` has meaning: who `ticket-meta live` may name).
+`team remove` warns,
 and still removes, when open tickets still name the handle.
 
 **Roles, me, claims (F80).** The format, in full:
@@ -170,6 +178,7 @@ lead: @vidul
 - @vidul: vidul@ikran.in
   name: Vidul
 - @asha: asha@x.com
+  role: live-tester
 ```
 
 - **One lead**: the one `lead: @handle` line under `# Team` (a team file without
@@ -192,7 +201,7 @@ lead: @vidul
   the lead; anyone else is refused, the refusal naming both. Not on the team →
   claims are refused (`add <email> to team.md`).
 - **Picking**: `ticket-meta pick [IDs]` prints `you: <me>` then `pick <ID>`
-  (unassigned, or mine), `skip <ID> <owner>`, or `skip <ID> verified` per ticket (no IDs: every `[ ]`
+  (unassigned, or mine), `skip <ID> <owner>`, `skip <ID> verified` or `skip <ID> live` per ticket (no IDs: every `[ ]`
   `[~]` `[!]` ticket). Runs take only the picked; a skipped one is listed as
   skipped with its owner, never run. Not on the team → only unassigned tickets.
   No team file → every ticket is picked and nothing is claimed, as before.
@@ -369,6 +378,17 @@ write the ticket.**
   leaves only on the result: `ticket-meta tested <ID> pass` → `[x]`,
   `tested <ID> fail` → back to `[~]` to fix; the `(testing: ..)` note stays as
   the record. Not for a test you can run yourself this turn — run it.
+- **Two exits from testing (F207).** The dev-team tester either closes - and
+  must say why there was no live test: `tested <ID> pass --no-live system-test`
+  writes ` (no live test: planned for system test)`, `--no-live not-possible`
+  writes ` (no live test: not possible)`; a plain `tested <ID> pass` on `[%]` or
+  `[v]` is refused - or hands the ticket to a live tester:
+  `ticket-meta live <ID> @handle` → `[^]` live testing with
+  `[live-tester: @handle]` (from `[%]` or `[v]`; a team member with
+  `  role: live-tester`; again on a `[^]` line changes the tester). The live
+  tester rules with `tested <ID> pass|fail` (`[x]` / `[~]`), no reason. `[^]` is
+  open; `verify` and `/verify-shifu` never rule on it, `/sync-zordon` never
+  moves it, `pick` skips it.
 - Can't proceed — waiting on someone, a credential, an upstream fix, or another
   ticket → `[!]`, with ` (blocked: <what on>)` on the line, via
   `ticket-meta block <ID> <what on>`. Blocked is still
@@ -402,7 +422,7 @@ write the ticket.**
   cp1252 (a bare Python `open()` on Windows) matches nothing and changes
   nothing while exiting 0. Read, write and compare it as UTF-8.
 - Cycle end / session end: re-read the file and correct any status that drifted,
-  then report the open set — every open box: `[ ]`, `[~]`, `[%]`, `[v]`, `[!]` and
+  then report the open set — every open box: `[ ]`, `[~]`, `[%]`, `[^]`, `[v]`, `[!]` and
   `[?]` — to the user.
 - When the user explicitly requests HTML or an artifact, read back the turn's
   edits before generating it. See **The artifact board**.
@@ -534,7 +554,8 @@ or only the IDs given as arguments — and propose the status it really has.
 
 `[%]` says built, a check owed. On `/verify-shifu` (or "verify the testing
 tickets"), re-check **every** `[%]` row or the explicit IDs given. Explicit IDs
-can be in Testing `[%]` or Verified `[v]`. Check against evidence obtained **now**,
+can be in Testing `[%]` or Verified `[v]`. A ticket in live testing `[^]` is a
+person's check, not an agent's - it is never eligible. Check against evidence obtained **now**,
 never against the line's own claim.
 
 1. **One fresh agent per ticket**, no session history, its own prompt: the ID,
@@ -774,10 +795,10 @@ return results.filter(Boolean)
 Whole board: read `TICKETS.md`. Just the open ones:
 
 ```
-grep -nE '^\s*- \[[ ~%v!?]\]' TICKETS.md
+grep -nE '^\s*- \[[ ~%v^!?]\]' TICKETS.md
 ```
 
-`[x]` and `[-]` are the closed states, so neither shows up there; `[%]`, `[v]`, `[!]`
+`[x]` and `[-]` are the closed states, so neither shows up there; `[%]`, `[^]`, `[v]`, `[!]`
 and `[?]` do.
 
 When the user says a bare ID ("do B3", "what's F12"), grep for it and act on
@@ -888,7 +909,7 @@ Agent-found
   [ ] A1 — Unhandled promise rejection in the upload worker
   [>] A2 — `parseDate` returns Invalid Date on empty string (deferred: after the parser rewrite)
 
-7 open (4 pending · 1 in-progress · 0 testing · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+7 open (4 pending · 1 in-progress · 0 testing · 0 live · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
 ```
 
 ### By status (`list tickets status`)
@@ -917,7 +938,7 @@ Pending
   [ ] F2 — Bulk delete in the table view
   [ ] A1 — Unhandled promise rejection in the upload worker
 
-7 open (4 pending · 1 in-progress · 0 testing · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+7 open (4 pending · 1 in-progress · 0 testing · 0 live · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
 ```
 
 A sub-part shown away from its parent carries the parent ID in trailing
@@ -934,17 +955,17 @@ parentheses — `(B2)` — since the indentation that explained it is gone. Incl
   always**, no matter how many there are. A long title truncates at ~80 chars
   with `…`; it never disappears. If the board is too long to print, **page it —
   never abbreviate it** (below).
-- **Open and deferred, by default** (`[ ]`, `[~]`, `[%]`, `[v]`, `[!]`, `[?]`, `[>]`) — every
+- **Open and deferred, by default** (`[ ]`, `[~]`, `[%]`, `[^]`, `[v]`, `[!]`, `[?]`, `[>]`) — every
   deferred ticket is listed, just counted apart. Closed tickets on request
   ("show everything", "what did we finish") — then `[x]` and `[-]` too.
 - **Drop empty sections.** No "Features: none", no empty `Blocked`.
 - **Blocked and deferred show their reason**; that is the whole point of
   `[!]` and `[>]`. Decide shows who decides — its `[decide: ..]` tag;
   testing shows what test — its `(testing: ..)` note.
-- **The counts must add up, and the line must show its work.** Nine mutually
+- **The counts must add up, and the line must show its work.** Ten mutually
   exclusive states, two buckets and a loner:
-  `open = pending + in-progress + testing + verified + blocked + decide`
-  (testing, verified, blocked and decide are open, just waiting) ·
+  `open = pending + in-progress + testing + live + verified + blocked + decide`
+  (testing, live, verified, blocked and decide are open, just waiting) ·
   `closed = done + cancelled` · deferred is **neither** — it stands alone
   between them, so it never inflates the open count someone is judging the
   week by · `total = open + deferred + closed`. Each bucket prints its own
@@ -957,13 +978,13 @@ parentheses — `(B2)` — since the indentation that explained it is gone. Incl
   prints the full line:
 
   ```
-  0 open (0 pending · 0 in-progress · 0 testing · 0 verified · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total
+  0 open (0 pending · 0 in-progress · 0 testing · 0 live · 0 verified · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total
   ```
 - **One count line after the list**, and nothing else. No commentary on the
   board's health, no suggested next ticket unless asked:
 
   ```
-  7 open (4 pending · 1 in-progress · 0 testing · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+  7 open (4 pending · 1 in-progress · 0 testing · 0 live · 0 verified · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
   ```
 - Legend only if the user seems new to the board, and then one line.
 
@@ -972,7 +993,7 @@ parentheses — `(B2)` — since the indentation that explained it is gone. Incl
 Long boards are where the list is *most* needed and most often ruined. Do not
 compress by dropping titles. Compress by **showing less of the board, in full**:
 
-1. **In-progress, testing, verified, blocked and decide print in full, always.** However big the board,
+1. **In-progress, testing, live, verified, blocked and decide print in full, always.** However big the board,
    that is what the person asking is actually working on and stuck behind.
 2. **Pending prints in full up to 20 lines per section**, oldest first. Over
    that, print 20 and add one line naming the rest and how to see it:
@@ -984,7 +1005,7 @@ compress by dropping titles. Compress by **showing less of the board, in full**:
    files drift: a `B68` logged during a burst of agent findings ends up under
    `## Agent-found` and stays there forever. The ID is the classification; the
    heading is just where the line happened to land. Sort within a group by status
-   (in-progress, testing, verified, blocked, decide, deferred, pending) then by number.
+   (in-progress, testing, live, verified, blocked, decide, deferred, pending) then by number.
 4. **`list tickets <prefix>`** (`list tickets A`, `list tickets B`) scopes to one
    type and prints it whole, no cap. That is the escape hatch the truncation line
    points at, so it must actually work.

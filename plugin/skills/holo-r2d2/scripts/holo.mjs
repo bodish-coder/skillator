@@ -1077,12 +1077,12 @@ function relayHolds(md, runPath, root) {
 // F116: source facts become ordinary renderer components, never HTML or commands.
 export function ticketModel(md, id) {
   const rows = md.split(/\r?\n/).flatMap((line, i) => {
-    const m = /^[ \t]*- \[([ ~%v!? >x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)[ \t]*[\u2014\u2013-][ \t]*(.*)$/.exec(line);
+    const m = /^[ \t]*- \[([ ~%v^!? >x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)[ \t]*[\u2014\u2013-][ \t]*(.*)$/.exec(line);
     return m ? [{ id: m[2], mark: m[1], title: m[3], line, n: i + 1 }] : [];
   });
   const hits = rows.filter(t => t.id === id);
   if (hits.length !== 1) throw new Error(`${id}: ${hits.length} matching rows; need exactly one`);
-  const t = hits[0], names = { ' ': 'Pending', '!': 'Blocked', '>': 'Deferred', '~': 'In progress', '%': 'Testing', v: 'Verified', '?': 'Decision', x: 'Done', '-': 'Cancelled' };
+  const t = hits[0], names = { ' ': 'Pending', '!': 'Blocked', '>': 'Deferred', '~': 'In progress', '%': 'Testing', '^': 'Live testing', v: 'Verified', '?': 'Decision', x: 'Done', '-': 'Cancelled' };
   const notes = [...t.title.matchAll(/\((blocked|deferred|testing): ([^()]*)\)/g)].map(m => m[0]);
   const linked = [...new Set(notes.flatMap(ids))].filter(x => x !== id).map(x => {
     const hits = rows.filter(r => r.id === x);
@@ -1247,6 +1247,9 @@ function selftest() {
   ok(ticketHtml.includes('Deferred') && ticketHtml.includes('F9: Done') && ticketHtml.includes('Owner: @asha') && ticketHtml.includes('TICKETS.md:1'), 'ticket facts and exact linked ID');
   for (let i = 1; i <= ticket.parts.length; i++) ok(ticketHtml.includes(`data-component="${i}"`), `ticket component ${i} rendered`);
   let duplicate = false; try { ticketModel('- [ ] F91 - one\n- [ ] F91 - two', 'F91'); } catch { duplicate = true; } ok(duplicate, 'duplicate ticket refused');
+  let liveModel = null; try { liveModel = ticketModel('- [^] F92 - in live test [live-tester: @asha]\n- [!] F93 - waits (blocked: F92)\n', 'F93'); } catch { liveModel = null; }
+  ok(liveModel && JSON.stringify(liveModel).includes('F92: Live testing'), 'a [^] row is read and named Live testing', liveModel);
+  let liveSelf = true; try { ticketModel('- [^] F92 - in live test [live-tester: @asha]\n', 'F92'); } catch { liveSelf = false; } ok(liveSelf, 'a [^] ticket has a model');
 
   // 1. every state, every Q state, a chain with after:, files, a replan
   const md = fx("fixture-all-states.md");

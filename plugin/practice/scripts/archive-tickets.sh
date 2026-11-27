@@ -269,6 +269,7 @@ selftest() {
 - [>] F4 - deferred, old
 - [?] F5 - decide, old [decide: @asha]
 - [%] F6 - testing, old (testing: a live check)
+- [^] F7 - live testing, old [live-tester: @asha]
 EOF
   GIT_COMMITTER_DATE="@$old" GIT_AUTHOR_DATE="@$old" g add TICKETS.md
   GIT_COMMITTER_DATE="@$old" GIT_AUTHOR_DATE="@$old" g commit -q -m old
@@ -287,7 +288,7 @@ EOF
   [ "$(cat TICKETS.md)" = "$before" ] || fail "--dry-run wrote the board"
   [ ! -f TICKETS-archive.md ] || fail "--dry-run wrote the archive"
   for id in B1 F1 F1a F1b F3; do echo "$out" | grep -q "  $id " || fail "dry run omits $id: $out"; done
-  for id in B2 B3 B9 F2 F2a F4 F5 F6; do echo "$out" | grep -q "  $id " && fail "dry run would move $id: $out"; done
+  for id in B2 B3 B9 F2 F2a F4 F5 F6 F7; do echo "$out" | grep -q "  $id " && fail "dry run would move $id: $out"; done
 
   b0=$(wc -l < TICKETS.md | tr -d ' ')
   sh "$me" > "$t/out" || fail "real run errored: $(cat "$t/out")"
@@ -298,9 +299,9 @@ EOF
   grep -q '^   continuation of F3$' TICKETS-archive.md || fail "continuation line lost"
   # F45: [?] (decide) is open - an old one is never archived.
   # F62: [%] (testing) is open too - an old one is never archived.
-  for id in B2 B3 B9 F2 F2a F2b F4 F5 F6; do grep -q "\] $id " TICKETS.md || fail "$id left the board"; done
+  for id in B2 B3 B9 F2 F2a F2b F4 F5 F6 F7; do grep -q "\] $id " TICKETS.md || fail "$id left the board"; done
   ka=$(grep -c '^ *- \[' TICKETS.md); kb=$(grep -c '^ *- \[' TICKETS-archive.md)
-  [ "$ka" = 9 ] && [ "$kb" = 5 ] || fail "ticket lines: want 9 + 5, got $ka + $kb"
+  [ "$ka" = 10 ] && [ "$kb" = 5 ] || fail "ticket lines: want 10 + 5, got $ka + $kb"
   b1=$(wc -l < TICKETS.md | tr -d ' ')
   sq=$(sed -n 's/.*+ \([0-9]*\) blank squeezed.*/\1/p' "$t/out")
   [ $((b1 + 6 + sq)) = "$b0" ] || fail "line count: $b0 != $b1 + 6 moved + $sq squeezed ($(cat "$t/out"))"

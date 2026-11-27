@@ -227,3 +227,17 @@ test("A204 / A180: historical aliases before dash and at end of title parse, gro
   assert.ok(plainStatus.includes("  [ ] F107a — (was F97a) sub-part with historical alias (F107)"));
   assert.ok(plainStatus.includes("  [%] F107 — (was F97) clone-odo: a clean-room app-cloning skill [owner: @sher] (testing: unit tests pass)"));
 });
+
+test("F207: [^] live testing parses, counts as open, sits after testing", () => {
+  const { parse, tally, tallyLine } = loadBoardRuntime();
+  const { tickets, errs } = parse("## Features\n- [v] F43 — Checked\n- [^] F44 — In live test [live-tester: @asha]\n- [%] F40 — Built\n- [x] F42 — Done\n");
+  assert.equal(errs.length, 0);
+  assert.deepEqual(Array.from(tickets, t => t.st), ["v", "^", "%", "x"]);   // a host array: the runtime lives in a vm context
+  const live = tickets.find(t => t.id === "F44");
+  assert.equal(live.title, "In live test");
+  assert.equal(live.tags.map(([k, v]) => `${k}=${v}`).join(","), "live-tester=@asha");
+  const c = tally(tickets);
+  assert.equal(c.live, 1);
+  assert.equal(c.open, 3);
+  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+});

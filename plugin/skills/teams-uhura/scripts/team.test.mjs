@@ -623,6 +623,26 @@ test('statusText: the ticket edit as one line, with the repo and the title', () 
   assert.equal(statusText('tested', ['F12', 'pass'], null, 'shop'), 'shop: F12 tested: pass')
 })
 
+// F207: live testing - the promotion names the live tester (F205 mentions them), a close says why no live test
+test('F207 statusText: live promotion, the no-live reason, the live tester on a result', () => {
+  const line = '- [^] F12 — Dark mode [live-tester: @sher] (testing: unit run)'
+  assert.equal(statusText('live', ['F12', '@sher'], line, 'shop'), 'shop: F12 sent to live testing: @sher - Dark mode')
+  assert.equal(statusText('tested', ['F12', 'pass', '--no-live', 'system-test'], '- [x] F12 — Dark mode (no live test: planned for system test)', 'shop'),
+    'shop: F12 tested: pass (no live test: planned for system test) - Dark mode')
+  assert.equal(statusText('tested', ['F12', 'pass', '--no-live', 'not-possible'], null, 'shop'), 'shop: F12 tested: pass (no live test: not possible)')
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop'), 'shop: F12 tested: fail - Dark mode (live tester @sher)')
+  assert.equal(statusText('tested', ['F12', 'pass'], '- [x] F12 — Dark mode', 'shop'), 'shop: F12 tested: pass - Dark mode')
+  assert.equal(statusText('tested', ['F12', 'pass'], null, 'shop'), 'shop: F12 tested: pass')
+  assert.deepEqual(mentions(statusText('live', ['F12', '@sher'], line, 'shop'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
+  assert.deepEqual(mentions(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
+})
+
+// F207: an indented `role:` line sits beside `name:` in either order; it keeps the member's block
+test('F207 parseTeam: a role: line keeps the name in either order and records the roles', () => {
+  const t = parseTeam('# Team\n\n- @a: a@x.com\n  role: live-tester, lead\n  name: Ann A\n- @b: b@x.com\n  name: Bo B\n  role: live-tester\n- @c: c@x.com\n  name: Cy\n')
+  assert.deepEqual(t.map(m => [m.handle, m.name, m.roles]), [['@a', 'Ann A', ['live-tester', 'lead']], ['@b', 'Bo B', ['live-tester']], ['@c', 'Cy', undefined]])
+})
+
 test('loadConfig: ~/.skillator/teams.json, then env of the same name wins', () => {
   const d = mkdtempSync(join(tmpdir(), 'uhura-cfg-'))
   const f = join(d, 'teams.json')

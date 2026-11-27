@@ -184,7 +184,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     )
     if (chipsOf(t)) {
       const parts: (RenderElement | string)[] = ['    ']
-      const groupCount = [t.apps.length, t.owner, t.workingSession, t.assignedSession, t.decide, t.tester, t.by.length, t.rule, t.session].filter(Boolean).length
+      const groupCount = [t.apps.length, t.owner, t.workingSession, t.assignedSession, t.decide, t.tester, t.liveTester, t.by.length, t.rule, t.session].filter(Boolean).length
       let room = v.cols - 4 - (isDecidable(t) ? (isSel ? 13 : 10) : 0) - Math.max(0, groupCount - 1) * 2
       const take = (s: string) => { const text = cutTo(s, Math.max(0, room), glyphs.cut); room -= text.length; return text }
       const chip = (k: string, val: string) => [<Text color={k === 'decide' ? 'autoAccept' : CHIP_KEY}>{take(k + ':')}</Text>, <Text color={CHIP_VALUE}>{take(val)}</Text>]
@@ -195,6 +195,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       if (t.assignedSession) groupsOf.push(chip('session', t.assignedSession))
       if (t.decide) groupsOf.push(chip('decide', t.decide))
       if (t.tester) groupsOf.push(chip('tester', t.tester))
+      if (t.liveTester) groupsOf.push(chip('live-tester', t.liveTester))   // F207
       if (t.by.length) groupsOf.push(chip('by', t.by.join(' ')))
       if (t.rule) groupsOf.push(chip('rule', String(t.rule)))
       if (t.session) groupsOf.push([<Text dimColor>{take(t.session)}</Text>])

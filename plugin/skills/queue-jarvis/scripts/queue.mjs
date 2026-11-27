@@ -4,12 +4,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const statuses = { ' ': 'pending', '~': 'in-progress', '!': 'blocked', '?': 'decide', '%': 'testing', v: 'verified', '>': 'deferred', x: 'done', '-': 'cancelled' };
-const open = new Set(['pending', 'in-progress', 'blocked', 'decide', 'testing', 'verified']);
+const statuses = { ' ': 'pending', '~': 'in-progress', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'verified', '>': 'deferred', x: 'done', '-': 'cancelled' };
+const open = new Set(['pending', 'in-progress', 'blocked', 'decide', 'testing', 'live', 'verified']);
 const types = { B: 'bug', F: 'feature', A: 'agent-found' };
 const fields = ['id', 'app', 'src', 'owner', 'type', 'status', 'severity', 'release', 'depends-on'];
-const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session|tester|working|work-history):[ \t]*([^\]\r\n]*)\]/gi;
-const row = /^(\uFEFF?[ \t]*- \[([ ~!?%vx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
+const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session|tester|live-tester|working|work-history):[ \t]*([^\]\r\n]*)\]/gi;
+const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^x>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const tokenPattern = /^[a-f0-9]{64}$/;
 const usage = `Queue Jarvis

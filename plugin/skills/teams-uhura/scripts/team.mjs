@@ -191,7 +191,7 @@ export function verifyHmac(raw, header, tokenB64) {
 // --- who sent it ---
 
 // team.md as ticket-meta reads it: `- @handle: a@x, b@y`, then an optional indented
-// `  name: Full Name`; emails lower-cased.
+// `  name: Full Name` and (F207) `  role: live-tester, ..` lines, either order; emails lower-cased.
 export function parseTeam(text) {
   const out = []
   let last = null   // as ops-board lib/team.ts: only lines directly under the member; the last name: wins
@@ -200,6 +200,8 @@ export function parseTeam(text) {
     if (m) { last = { handle: m[1], emails: m[2].split(',').map(s => s.trim().toLowerCase()).filter(Boolean) }; out.push(last); continue }
     const n = /^[ \t]+name:[ \t]*(.*?)[ \t]*$/.exec(raw)
     if (n && last) { if (n[1]) last.name = n[1]; else delete last.name; continue }
+    const r = /^[ \t]+role:(.*)$/.exec(raw)   // F207: a role line keeps the block open
+    if (r && last) { const roles = r[1].split(',').map(s => s.trim()).filter(Boolean); if (roles.length) last.roles = roles; else delete last.roles; continue }
     last = null
   }
   return out
@@ -422,12 +424,19 @@ export function statusText(sub, args, line, repo) {
   const title = titleOf(line)
   const verdict = rest[0]?.toLowerCase()
   const verification = { pass: 'verified', fail: 'verify failed', owner: 'owner check needed' }[verdict]
-  const verbs = { done: 'done', testing: 'in testing', tested: `tested: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
+  // F207: `tested <ID> pass --no-live <reason>` reads as the note it wrote; a result on a line that
+  // names a live tester says who (their @handle is then a Teams mention, F205)
+  const noLive = { 'system-test': 'planned for system test', 'not-possible': 'not possible' }
+  const reason = sub === 'tested' && rest[1] === '--no-live' ? noLive[rest[2]] : undefined
+  const tested = reason ? `${rest[0]} (no live test: ${reason})` : detail
+  const liveTester = sub === 'tested' && !reason ? /\[live-tester:\s*(@[^\]\s]+)\s*\]/.exec(line ?? '')?.[1] : undefined
+  const verbs = { done: 'done', testing: 'in testing', tested: `tested: ${tested}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
   const verb = verbs[sub] ?? sub
-  const withDetail = !['tested', 'assign', 'verify'].includes(sub) && detail
+  const withDetail = !['tested', 'live', 'assign', 'verify'].includes(sub) && detail
   const head = `${repo}: ${id} ${verb}`
-  if (title) return head + ` - ${title}` + (withDetail ? ` (${detail})` : '')
-  return head + (withDetail ? ` - ${detail}` : '')
+  const tail = liveTester ? ` (live tester ${liveTester})` : ''
+  if (title) return head + ` - ${title}` + (withDetail ? ` (${detail})` : '') + tail
+  return head + (withDetail ? ` - ${detail}` : '') + tail
 }
 
 // --- the command line ---
