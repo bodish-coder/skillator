@@ -97,6 +97,13 @@ CHOSEN: A - the new `[^]` box with `[live-tester:]`, `ticket-meta live`, and `te
 - P3 Does the standalone TUI need its own Close? Default: not in F207 - pane only; log a follow-up ticket if wanted. Blocks nothing.
 - P4 Is the live-testing team a separate list from team.md? Default: no - any team.md member can be a live tester (the ticket says "no new team.md syntax"). Blocks nothing.
 
+## Owner answers (2026-11-27) - these OVERRIDE the Parked defaults, R15, the Rulings and the TASKS where they conflict
+
+- P1 ANSWERED: yes - `live` takes `[%]` **or `[v]`** (NEED_MARK accepts both, sh and ps1; refuse every other box with the existing message shape). Tests: `[v]` -> `[^]` works in both ports.
+- P2 ANSWERED: **required** - a dev-team close from `[%]` (and from `[v]`) must give `--no-live system-test|not-possible`; plain `tested <ID> pass` on `[%]`/`[v]` is refused with a usage message naming the two reasons. `tested <ID> fail` needs no reason. From `[^]` the live tester's `tested <ID> pass|fail` takes no reason (`--no-live` on `[^]` is refused). Update every caller and test that runs a plain `tested pass` on a `[%]` ticket (grep the repo: selftests, baselines harness inputs outside plugin/practice/baselines, ops board calls, docs) - the ops board Close must make the reason a required pick.
+- P3 ANSWERED: default kept - no TUI Close in F207.
+- P4 ANSWERED: **any team.md member who is designated a live tester.** New team.md syntax (supersedes R15's "team.md syntax untouched" and the CONSTRAINTS "Do not edit .skillator/team.md syntax" for this one line): an indented `  role: live-tester` line under a member (beside `  name:`; order of the indented lines free; several roles comma-separated, e.g. `  role: live-tester, lead` - only `live-tester` has meaning now). `ticket-meta live <ID> @h` refuses a member without that role: `note: @h is not a live tester - add "  role: live-tester" under @h in .skillator/team.md`. Every team.md parser must accept the role line without losing the member's `name:` or ending its block: ticket-meta.sh team_rows (and its ps1 twin), ops board hooks/lib/team.ts, teams-uhura team.mjs parseTeam (`role` lines keep `last`; record `roles` there too) - grep for other `name:` parsers and do the same. `ticket-meta team` listing / `team add` keep working; the ops board assign dialog's live tester kind lists only designated live testers. Tests: a member with name+role in either order keeps both; `live` to a non-live-tester member is refused; the repo's own team.md is not edited by the build (the owner designates people).
+
 ## CONSTRAINTS
 
 - The mark is the single character `^`. Mark order in every ordered list: `~ % ^ v ! ?` then `(space) > x -` as that list already has them.
