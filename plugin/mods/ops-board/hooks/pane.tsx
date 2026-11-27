@@ -355,15 +355,18 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     <Box key="tabs" flexDirection="row" flexWrap="wrap" gap={1}>
       {paneTabs(cols).map(x => (
         <Button key={'tab:' + x.id} variant={x.id === tab ? 'primary' : undefined} dimColor={x.id !== tab}
-          onPress={() => {
+          onPress={async () => {
+            // B44: the tab at press time, never the one this drawing captured (the host keeps a
+            // drawing's handlers; a stale `tab` skipped F202's collapse). Collapse lands before the switch.
+            const was = await read($, tabA).catch(() => tab)   // a failed read falls back, never blocks the switch
             if (x.id !== 'tickets') void clearForm($).catch(() => {})
-            if (x.id === 'tickets' && tab !== 'tickets') void collapseTickets($).catch(() => {})   // F202
-            void update($, tabA, () => x.id)
-            if (x.id === 'runs' || (x.id === 'dashboard' && tab !== 'dashboard')) {
+            if (x.id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
+            await update($, tabA, () => x.id)
+            if (x.id === 'runs' || (x.id === 'dashboard' && was !== 'dashboard')) {
               void pollRuns($).catch(() => {})
               void pollAgents($).catch(() => {})
             }
-            if (x.id === 'messages' && tab !== 'messages') void enterMessages($).catch(() => {})
+            if (x.id === 'messages' && was !== 'messages') void enterMessages($).catch(() => {})
             if (x.id === 'priorities') void loadRules($).catch(() => {})            // F203: the rules list
             if (x.id === 'explorer') void enterExplorer($).catch(() => {})        // F75: read on entering the tab
             if (x.id === 'run') void enterRun($).catch(() => {})            // F79: first open scans
