@@ -16,9 +16,10 @@
 #                                     <branch>|-|-|-, upstream gone: <branch>|<up>|-|-,
 #                                     detached or no commit: -|-|-|-
 #   UNPUSHED=<n> | UNPUSHED=-         commits ahead of the upstream (none: -)
-#   OPEN= PENDING= PROGRESS= BLOCKED= DECISION= TESTING= VERIFIED= DEFERRED=   counts on the main checkout's TICKETS.md
+#   OPEN= PENDING= PROGRESS= BLOCKED= DECISION= TESTING= LIVE= VERIFIED= DEFERRED=   counts on the main checkout's TICKETS.md
 #   TICKET=<box>|<ID>|<tag>|<title>   per open or deferred ticket line, board order. tag:
 #                                     [owner: @x] -> @x, a [?] row's [decide: @y] -> decide @y,
+#                                     a [^] row's [live-tester: @z] -> live @z (F207),
 #                                     the session tag (@cc-...) -> @cc-..., space-joined.
 #                                     title: tags and (testing: ...) dropped, cut at the
 #                                     first " (" or ". ", plain ASCII
@@ -143,7 +144,7 @@ board() {
       i = index($0, "- ["); m = substr($0, i + 3, 1)
       r = substr($0, i + 5); sub(/^[ \t]+/, "", r); match(r, /^[A-Z]+[0-9]+[a-z]?/); id = substr(r, 1, RLENGTH)
       c[m]++
-      if (m != " " && m != "~" && m != "!" && m != "?" && m != "%" && m != "v" && m != ">") next
+      if (m != " " && m != "~" && m != "!" && m != "?" && m != "%" && m != "^" && m != "v" && m != ">") next
       if (m != ">" && tolower($0) ~ /(^|[^a-z0-9_])owed([^a-z0-9_]|$)/) ow = ow "OWED=" id "\n"
       r = substr(r, RLENGTH + 1)
       al = ""
@@ -156,12 +157,13 @@ board() {
       tag = ""
       if (match(r, /\[owner:[^]]*\]/)) tag = trim(substr(r, RSTART + 7, RLENGTH - 8))
       if (m == "?" && match(r, /\[decide:[^]]*\]/)) { v = trim(substr(r, RSTART + 8, RLENGTH - 9)); if (v != "") tag = tag (tag == "" ? "" : " ") "decide " v }
+      if (m == "^" && match(r, /\[live-tester:[^]]*\]/)) { v = trim(substr(r, RSTART + 13, RLENGTH - 14)); if (v != "") tag = tag (tag == "" ? "" : " ") "live " v }
       s = r; v = ""
       while (match(s, /\(@[^() ]+\)/)) { v = substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
       if (v != "") tag = tag (tag == "" ? "" : " ") v
       note = ""
       if (match(r, /\(testing:[^)]*\)/)) note = trim(substr(r, RSTART + 9, RLENGTH - 10))
-      gsub(/\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session):[^]]*\]/, "", r); gsub(/\(@[^() ]+\)/, "", r); gsub(/\(testing:[^)]*\)/, "", r)
+      gsub(/\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session|live-tester):[^]]*\]/, "", r); gsub(/\(@[^() ]+\)/, "", r); gsub(/\(testing:[^)]*\)/, "", r)
       a = index(r, " ("); b = index(r, ". "); if (b && (!a || b < a)) a = b
       if (a) r = substr(r, 1, a - 1)
       gsub(/  +/, " ", r); r = trim(r)
@@ -170,8 +172,8 @@ board() {
       if (m == "%") te = te "TEST=" id "|" (note == "" ? "-" : note) "\n"
     }
     END {
-      p = c[" "] + 0; g = c["~"] + 0; b = c["!"] + 0; q = c["?"] + 0; t = c["%"] + 0; v = c["v"] + 0; d = c[">"] + 0
-      printf "OPEN=%d\nPENDING=%d\nPROGRESS=%d\nBLOCKED=%d\nDECISION=%d\nTESTING=%d\nVERIFIED=%d\nDEFERRED=%d\n", p + g + b + q + t + v, p, g, b, q, t, v, d
+      p = c[" "] + 0; g = c["~"] + 0; b = c["!"] + 0; q = c["?"] + 0; t = c["%"] + 0; lv = c["^"] + 0; v = c["v"] + 0; d = c[">"] + 0
+      printf "OPEN=%d\nPENDING=%d\nPROGRESS=%d\nBLOCKED=%d\nDECISION=%d\nTESTING=%d\nLIVE=%d\nVERIFIED=%d\nDEFERRED=%d\n", p + g + b + q + t + lv + v, p, g, b, q, t, lv, v, d
       printf "%s%s%s", tk, te, ow
     }' "$f"
 }
@@ -485,8 +487,8 @@ human() {
       if (length(h) <= 80) out(h); else wrap("REPO      ", repo " " bt " " civil(now), "          ")
 
       out("TICKETS   " (no + 0) " open, " (nd + 0) " deferred")
-      LB["~"] = "in progress"; LB["%"] = "testing"; LB["v"] = "verified"; LB["!"] = "blocked"; LB["?"] = "decide"; LB[" "] = "pending"
-      G = "~%v!? "
+      LB["~"] = "in progress"; LB["%"] = "testing"; LB["^"] = "live testing"; LB["v"] = "verified"; LB["!"] = "blocked"; LB["?"] = "decide"; LB[" "] = "pending"
+      G = "~%^v!? "
       for (gi = 1; gi <= length(G); gi++) {
         m = substr(G, gi, 1); if (!N[m]) continue
         out("  " LB[m] " (" N[m] ")")
@@ -583,7 +585,8 @@ selftest() {
     "not a ticket, owed" \
     "- [~] F5 $D a very long title that goes on and on well past the eighty column limit of any terminal (@cc-bbbbbb)" \
     "- [>] F6 $D deferred too" \
-    "- [%] F7 $ND en dash title ${LQ}quoted${RQ} $AR arrow (testing: owner looks at it)"
+    "- [%] F7 $ND en dash title ${LQ}quoted${RQ} $AR arrow (testing: owner looks at it)" \
+    "- [^] F8 $D live checked thing [owner: @vidul] [live-tester: @asha] (testing: unit run)"
   }
   board > TICKETS.md
   printf '%s\n' "# RUN-12 - demo run" "plan: none" "started: 2026-01-01T11:00Z   updated: 2026-01-01T12:00Z" "owner: @vidul" "" "## Stages" \
@@ -641,18 +644,20 @@ EOF
   export PENDING_RELAY PENDING_DF_CMD PENDING_MEM_CMD PENDING_SESSIONS_DIR PENDING_NOW PENDING_T
   unset RELAY_DIR 2>/dev/null || :
 
-  eq "kv" "$(run --kv)" "REPO=repo${NL}BRANCH=main|base|2|0${NL}UNPUSHED=2${NL}OPEN=8${NL}PENDING=2${NL}PROGRESS=2${NL}BLOCKED=1${NL}DECISION=1${NL}TESTING=2${NL}VERIFIED=0${NL}DEFERRED=2${NL}TICKET=~|B1|@cc-aaaaaa|cart drawer keeps items${NL}TICKET=!|B2|@vidul|orders 500 past page 3${NL}TICKET=?|F1|decide @asha|pick the chart library${NL}TICKET=>|F2||later thing${NL}TICKET=%|F4||built, under test${NL}TICKET= |F3||pending one${NL}TICKET= |F3a||a towed car, slowed down${NL}TICKET=~|F5|@cc-bbbbbb|a very long title that goes on and on well past the eighty column limit of any terminal${NL}TICKET=>|F6||deferred too${NL}TICKET=%|F7||en dash title \"quoted\" -> arrow${NL}TEST=F4|live check${NL}TEST=F7|owner looks at it${NL}OWED=B2${NL}RUN=RUN-0012|2/4|@vidul|stage three title|14${NL}ACTIVE=RUN-0012|stage three title${NL}ACTIVE=RUN-0012|stage four${NL}RUN=RUN-0014|1/2|-|later stage|44794${NL}ACTIVE=RUN-0014|later stage${NL}SESSION=repo-c0|busy|$M|4${NL}SESSION=other-1|busy|C:\\elsewhere|94${NL}DRIVE=X:${NL}DISK_FREE=858993459${NL}DISK_TOTAL=1000000000000${NL}MEM_FREE=3435973836${NL}LOCK=.skillator/run.md.lock|34|1234 sh MINGW${NL}HOLD=-${NL}WATCHDOG=red"
+  eq "kv" "$(run --kv)" "REPO=repo${NL}BRANCH=main|base|2|0${NL}UNPUSHED=2${NL}OPEN=9${NL}PENDING=2${NL}PROGRESS=2${NL}BLOCKED=1${NL}DECISION=1${NL}TESTING=2${NL}LIVE=1${NL}VERIFIED=0${NL}DEFERRED=2${NL}TICKET=~|B1|@cc-aaaaaa|cart drawer keeps items${NL}TICKET=!|B2|@vidul|orders 500 past page 3${NL}TICKET=?|F1|decide @asha|pick the chart library${NL}TICKET=>|F2||later thing${NL}TICKET=%|F4||built, under test${NL}TICKET= |F3||pending one${NL}TICKET= |F3a||a towed car, slowed down${NL}TICKET=~|F5|@cc-bbbbbb|a very long title that goes on and on well past the eighty column limit of any terminal${NL}TICKET=>|F6||deferred too${NL}TICKET=%|F7||en dash title \"quoted\" -> arrow${NL}TICKET=^|F8|@vidul live @asha|live checked thing${NL}TEST=F4|live check${NL}TEST=F7|owner looks at it${NL}OWED=B2${NL}RUN=RUN-0012|2/4|@vidul|stage three title|14${NL}ACTIVE=RUN-0012|stage three title${NL}ACTIVE=RUN-0012|stage four${NL}RUN=RUN-0014|1/2|-|later stage|44794${NL}ACTIVE=RUN-0014|later stage${NL}SESSION=repo-c0|busy|$M|4${NL}SESSION=other-1|busy|C:\\elsewhere|94${NL}DRIVE=X:${NL}DISK_FREE=858993459${NL}DISK_TOTAL=1000000000000${NL}MEM_FREE=3435973836${NL}LOCK=.skillator/run.md.lock|34|1234 sh MINGW${NL}HOLD=-${NL}WATCHDOG=red"
   # No queue.md: queue-run list is never called (it would create the file).
   [ ! -e .skillator/queue.md ] || { echo "FAIL: pending created .skillator/queue.md"; fail=1; }
   echo '# Run queue' > .skillator/queue.md
   HUMAN="REPO      repo  main: 2 ahead of base  2026-01-01 12:34Z
-TICKETS   8 open, 2 deferred
+TICKETS   9 open, 2 deferred
   in progress (2)
     B1    cart drawer keeps items                                     @cc-aaaaaa
     F5    a very long title that goes on and on well past the...      @cc-bbbbbb
   testing (2)
     F4    built, under test
     F7    en dash title \"quoted\" -> arrow
+  live testing (1)
+    F8    live checked thing                                   @vidul live @asha
   blocked (1)
     B2    orders 500 past page 3                                          @vidul
   decide (1)

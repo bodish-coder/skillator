@@ -129,7 +129,7 @@ function Get-Board {
       $alias = ''
       if ($m.Groups[3].Success) { $alias = $m.Groups[3].Value }
       if ($c.ContainsKey($k)) { $c[$k] = $c[$k] + 1 } else { $c[$k] = 1 }
-      if (@(' ', '~', '!', '?', '%', 'v', '>') -cnotcontains $k) { continue }
+      if (@(' ', '~', '!', '?', '%', '^', 'v', '>') -cnotcontains $k) { continue }
       if ($k -cne '>' -and $l.ToLowerInvariant() -cmatch '(^|[^a-z0-9_])owed([^a-z0-9_]|$)') { [void]$owed.Add('OWED=' + $id) }
       $dash = $m.Groups[4]
       $r = ConvertTo-Ascii $l.Substring($dash.Index + $dash.Length)
@@ -144,6 +144,13 @@ function Get-Board {
           if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "decide $v" }
         }
       }
+      if ($k -ceq '^') {
+        $x = [regex]::Match($r, '\[live-tester:[^\]]*\]')
+        if ($x.Success) {
+          $v = $x.Value.Substring(13, $x.Length - 14).Trim(' ')
+          if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "live $v" }
+        }
+      }
       $xs = [regex]::Matches($r, '\(@[^() ]+\)')
       if ($xs.Count -gt 0) {
         $v = $xs[$xs.Count - 1].Value
@@ -153,7 +160,7 @@ function Get-Board {
       $note = ''
       $x = [regex]::Match($r, '\(testing:[^)]*\)')
       if ($x.Success) { $note = $x.Value.Substring(9, $x.Length - 10).Trim(' ') }
-      $r = [regex]::Replace($r, '\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session):[^\]]*\]', '')
+      $r = [regex]::Replace($r, '\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|by|session|live-tester):[^\]]*\]', '')
       $r = [regex]::Replace($r, '\(@[^() ]+\)', '')
       $r = [regex]::Replace($r, '\(testing:[^)]*\)', '')
       $a = $r.IndexOf(' (', [StringComparison]::Ordinal)
@@ -170,12 +177,12 @@ function Get-Board {
     }
   }
   $n = @{}
-  foreach ($k in @(' ', '~', '!', '?', '%', 'v', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
+  foreach ($k in @(' ', '~', '!', '?', '%', '^', 'v', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
   $out = New-Object System.Collections.ArrayList
   foreach ($l in @(
-    ('OPEN=' + ($n[' '] + $n['~'] + $n['!'] + $n['?'] + $n['%'] + $n['v'])),
+    ('OPEN=' + ($n[' '] + $n['~'] + $n['!'] + $n['?'] + $n['%'] + $n['^'] + $n['v'])),
     ('PENDING=' + $n[' ']), ('PROGRESS=' + $n['~']), ('BLOCKED=' + $n['!']),
-    ('DECISION=' + $n['?']), ('TESTING=' + $n['%']), ('VERIFIED=' + $n['v']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
+    ('DECISION=' + $n['?']), ('TESTING=' + $n['%']), ('LIVE=' + $n['^']), ('VERIFIED=' + $n['v']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
   foreach ($set in @($tk, $te, $owed)) { foreach ($l in $set) { [void]$out.Add($l) } }
   return @($out)
 }
@@ -567,7 +574,7 @@ function Format-Human($facts) {
 
   $j = Get-Judge $facts
   $repo = ''; $br = ''; $up = ''; $ah = ''; $be = ''; $hasbr = $false; $no = 0; $nd = 0
-  $tix = @{}; foreach ($k in @('~', '%', 'v', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
+  $tix = @{}; foreach ($k in @('~', '%', '^', 'v', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
   $tests = New-Object System.Collections.ArrayList
   $runs = New-Object System.Collections.ArrayList
   $q = New-Object System.Collections.ArrayList
@@ -628,8 +635,8 @@ function Format-Human($facts) {
   if ($h.Length -le 80) { & $add $h } else { & $wrap 'REPO      ' "$repo $bt $when" '          ' }
 
   & $add "TICKETS   $no open, $nd deferred"
-  $labels = @{ '~' = 'in progress'; '%' = 'testing'; 'v' = 'verified'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
-  foreach ($m in @('~', '%', 'v', '!', '?', ' ')) {
+  $labels = @{ '~' = 'in progress'; '%' = 'testing'; '^' = 'live testing'; 'v' = 'verified'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
+  foreach ($m in @('~', '%', '^', 'v', '!', '?', ' ')) {
     $rows = $tix[$m]
     if ($rows.Count -eq 0) { continue }
     & $add "  $($labels[$m]) ($($rows.Count))"
@@ -792,7 +799,8 @@ function Invoke-Selftest {
       'not a ticket, owed',
       "- [~] F5 $dash a very long title that goes on and on well past the eighty column limit of any terminal (@cc-bbbbbb)",
       "- [>] F6 $dash deferred too",
-      ("- [%] F7 " + [char]0x2013 + " en dash title " + [char]0x201C + "quoted" + [char]0x201D + " " + [char]0x2192 + " arrow (testing: owner looks at it)"))
+      ("- [%] F7 " + [char]0x2013 + " en dash title " + [char]0x201C + "quoted" + [char]0x201D + " " + [char]0x2192 + " arrow (testing: owner looks at it)"),
+      "- [^] F8 $dash live checked thing [owner: @vidul] [live-tester: @asha] (testing: unit run)")
     W "$R/TICKETS.md" ([string]::Join("`n", $boardLines) + "`n")
     W "$R/.skillator/run-12-demo-run.md" ([string]::Join("`n", @(
       '# RUN-12 - demo run', 'plan: none', 'started: 2026-01-01T11:00Z   updated: 2026-01-01T12:00Z', 'owner: @vidul', '', '## Stages',
@@ -849,12 +857,12 @@ function Invoke-Selftest {
     $env:RELAY_DIR = $null
 
     Eq 'kv' (Run --kv) ([string]::Join("`n", @('REPO=repo', 'BRANCH=main|base|2|0', 'UNPUSHED=2',
-      'OPEN=8', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'TESTING=2', 'VERIFIED=0', 'DEFERRED=2',
+      'OPEN=9', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'TESTING=2', 'LIVE=1', 'VERIFIED=0', 'DEFERRED=2',
       'TICKET=~|B1|@cc-aaaaaa|cart drawer keeps items', 'TICKET=!|B2|@vidul|orders 500 past page 3',
       'TICKET=?|F1|decide @asha|pick the chart library', 'TICKET=>|F2||later thing', 'TICKET=%|F4||built, under test',
       'TICKET= |F3||pending one', 'TICKET= |F3a||a towed car, slowed down',
       'TICKET=~|F5|@cc-bbbbbb|a very long title that goes on and on well past the eighty column limit of any terminal',
-      'TICKET=>|F6||deferred too', 'TICKET=%|F7||en dash title "quoted" -> arrow',
+      'TICKET=>|F6||deferred too', 'TICKET=%|F7||en dash title "quoted" -> arrow', 'TICKET=^|F8|@vidul live @asha|live checked thing',
       'TEST=F4|live check', 'TEST=F7|owner looks at it', 'OWED=B2',
       'RUN=RUN-0012|2/4|@vidul|stage three title|14', 'ACTIVE=RUN-0012|stage three title', 'ACTIVE=RUN-0012|stage four',
       'RUN=RUN-0014|1/2|-|later stage|44794', 'ACTIVE=RUN-0014|later stage',
@@ -866,13 +874,15 @@ function Invoke-Selftest {
     W "$R/.skillator/queue.md" "# Run queue`n"
     $human = [string]::Join("`n", @(
       'REPO      repo  main: 2 ahead of base  2026-01-01 12:34Z',
-      'TICKETS   8 open, 2 deferred',
+      'TICKETS   9 open, 2 deferred',
       '  in progress (2)',
       '    B1    cart drawer keeps items                                     @cc-aaaaaa',
       '    F5    a very long title that goes on and on well past the...      @cc-bbbbbb',
       '  testing (2)',
       '    F4    built, under test',
       '    F7    en dash title "quoted" -> arrow',
+      '  live testing (1)',
+      '    F8    live checked thing                                   @vidul live @asha',
       '  blocked (1)',
       '    B2    orders 500 past page 3                                          @vidul',
       '  decide (1)',
