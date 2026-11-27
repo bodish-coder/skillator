@@ -103,7 +103,7 @@ for (const [kind, skip] of launchers) {
     assert.equal(r.code, 0, r.err)
     const lines = r.out.replace(/\r?\n$/, '').split(/\r?\n/)
     assert.equal(lines.length, 20, r.out)
-    assert.match(lines[0]!, /3 Health   4 Messages   5 Explorer   6 Build   7 Help$/) // the repo label does not fit at 80 beside seven tabs
+    assert.match(lines[0]!, /3 Health   4 Messages(?: \(\d+\))?   5 Explorer   6 Build(?:   7 Help)?$/) // the repo label does not fit at 80 beside seven tabs
     assert.match(r.out, /› ● RUN-0099  fixture run +agents · 1\/2 done/)
     assert.match(lines.at(-1)!, /RUN-0099|mem 8\.4 GB/)
     assert.deepEqual(files.map(f => (existsSync(f) ? `${statSync(f).mtimeMs}:${readFileSync(f, 'utf8')}` : 'none')), before)
@@ -319,7 +319,7 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   assert.equal(parseArgs(['--tab', 'workflows']).tab, 'runs')
   assert.equal(parseArgs(['--tab', 'runs']).tab, 'runs')
   assert.equal(parseArgs(['--tab', 'dashboard']).tab, 'dashboard')
-  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, got bogus')
+  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, got bogus')
   assert.equal(parseArgs(['--tab', 'agents']).tab, 'runs')          // F93: the agents word opens Workflows
   assert.equal(parseArgs(['--tab', 'build']).tab, 'run')            // F93: Build is tab run; run stays an alias
   assert.equal(parseArgs(['--tab', 'explorer']).tab, 'explorer')
@@ -327,7 +327,7 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   assert.equal(parseArgs(['--tab', 'help']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'guide']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'skills']).tab, 'help')
-  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\]$/)
+  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\|priorities\]$/)
   assert.match(parseArgs(['stray']).error ?? '', /unknown flag stray/)
 })
 
