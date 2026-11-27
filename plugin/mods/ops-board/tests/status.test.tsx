@@ -372,3 +372,45 @@ for (const surface of SURFACES) {
   })
 }
 
+
+// F207: Close in the status dialog - a [%] or [v] ticket closes only with the reason there was no live
+// test (owner P2: required), or fails; a [^] ticket closes or fails on the live tester's word. One argv each.
+const LIVE_BOARD = '# Tickets\n\n- [%] F91 - Built [tester: @vidul] (testing: unit run)\n- [^] F92 - In live test [live-tester: @vidul]\n- [~] F93 - Working\n'
+test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned for system test" runs tested --no-live system-test', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
+  w.answer = argv => {
+    if (argv[2] !== 'tested') return null
+    w.files['/r/TICKETS.md'] = LIVE_BOARD.replace('- [%] F91 - Built [tester: @vidul] (testing: unit run)', '- [x] F91 - Built [tester: @vidul] (testing: unit run) (no live test: planned for system test)')
+    return ran('- [x] F91 - Built [tester: @vidul] (testing: unit run) (no live test: planned for system test)')
+  }
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:status' })
+  await typeId(pane, 'f91')
+  expect(await pane.find({ key: 'status:pending' })).toBeUndefined()
+  for (const k of ['status:close-system-test', 'status:close-not-possible', 'status:fail']) expect(await pane.find({ key: k })).toBeDefined()
+  expect(await pane.find({ key: 'status:close' })).toBeUndefined()
+  expect(await pane.find({ key: 'status:apply' })).toBeUndefined()
+  await pane.press({ key: 'status:close-system-test' })
+  expect(await form($)).toMatchObject({ target: 'close-system-test' })
+  await pane.press({ key: 'status:apply' })
+  expect(w.runs).toEqual([sh('tested', 'F91', 'pass', '--no-live', 'system-test')])
+  expect(await form($)).toBeNull()
+  expect(w.writes).toEqual([])
+  await pane.unmount()
+})
+test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress ticket offers none', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
+  w.answer = argv => (argv[2] === 'tested' ? ran('- [~] F92 - In live test [live-tester: @vidul]') : null)
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:status' })
+  await typeId(pane, 'F93')
+  for (const k of ['status:close', 'status:fail', 'status:apply']) expect(await pane.find({ key: k })).toBeUndefined()
+  await typeId(pane, 'F92')
+  expect(await pane.find({ key: 'status:close' })).toBeDefined()
+  expect(await pane.find({ key: 'status:close-system-test' })).toBeUndefined()
+  expect(await pane.find({ key: 'status:close-not-possible' })).toBeUndefined()
+  await pane.press({ key: 'status:fail' })
+  await pane.press({ key: 'status:apply' })
+  expect(w.runs).toEqual([sh('tested', 'F92', 'fail')])
+  await pane.unmount()
+})

@@ -928,3 +928,35 @@ for (const surface of SURFACES) {
     await pane.unmount()
   })
 }
+
+// F207: the live tester radio - lists only team.md members with `  role: live-tester` (owner P4),
+// runs ticket-meta live, and moves the ticket to live testing [^].
+const LIVE_BOARD = BOARD.replace('- [~] F3 — cart drawer keeps items on reload [app: web] [owner: @vidul] (@cc-4ae496)', '- [%] F3 — cart drawer [owner: @vidul] (testing: unit run)')
+const LIVE_TEAM = '# Team\n\n- @vidul: Vidul@ikran.in\n  name: Vidul\n- @asha: asha@example.com\n  role: live-tester\n  name: Asha\n'
+for (const surface of SURFACES) {
+  test(`${surface}: F207 assign: the live tester radio runs ticket-meta live and moves the ticket to live testing`, WITH, async ($, on) => {
+    const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD, '/r/.skillator/team.md': LIVE_TEAM })
+    w.answer = argv => argv.includes('live') ? ran('- [^] F3 — cart drawer [owner: @vidul] [live-tester: @asha] (testing: unit run)\n') : null
+    await start($, clock)
+    const pane = await mountPane($, surface)
+    await select($, 'F3')
+    await pane.press({ key: 'key:assign' })
+    expect((await pane.find({ key: 'kind:live' }))?.text).toBe('( ) live tester')
+    await $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element: 'kind:live', origin: { kind: 'person' } })
+    expect((await pane.find({ key: 'kind:live' }))?.props.hotkey).toBe('l')
+    await pane.press({ key: 'kind:live' })
+    expect((await pane.find({ key: 'kind:live' }))?.text).toBe('(•) live tester')
+    expect(await title(pane)).toBe('Assign F3 for live testing  Esc cancels')
+    expect(await pane.find({ key: 'who:@vidul' })).toBeUndefined()
+    await pane.press({ key: 'who:@asha' })
+    expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta live F3 @asha')
+    await pane.press({ key: 'go' })
+    expect(w.runs.map(r => r.argv)).toEqual([['/bin/sh', META + '.sh', 'live', 'F3', '@asha']])
+    expect(w.toasts[0]).toContain('✓ F3 now live testing, live tester @asha: cart drawer')
+    formClosed(w)
+    const b = await state($, 'board') as { tickets: { id: string; box: string; owner: string | null; liveTester?: string | null }[] }
+    const f3 = b.tickets.find(t => t.id === 'F3')
+    expect([f3?.box, f3?.owner, f3?.liveTester]).toEqual(['^', '@vidul', '@asha'])
+    await pane.unmount()
+  })
+}
