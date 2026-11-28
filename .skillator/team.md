@@ -11,3 +11,6 @@ lead: @sabre
   name: Pragya Singh
 - @megha: megha.umale@ikran.in
   name: Megha Umale
+- @flight_team: test@ikran.in
+  name: flight_team
+  role: live-tester
