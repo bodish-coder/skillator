@@ -4,7 +4,7 @@
 #   ticket-meta.ps1 apps | app-of <path>... | by <ID> | apps-of <ID>
 #   ticket-meta.ps1 assign <ID> @handle | assign-app <ID> <app,...> | assign-tester <ID> @handle | assign-session <ID> <code>|- | decide <ID> @handle | decided <ID>
 #   ticket-meta.ps1 testing <ID> <what test> | tested <ID> pass|fail [--no-live system-test|not-possible] | live <ID> @handle | verify <ID> pass|fail|owner <evidence>
-#   ticket-meta.ps1 done <ID> [evidence] | block <ID> <on what> | defer <ID> <until what>
+#   ticket-meta.ps1 done <ID> [--no-live system-test|not-possible] [evidence] | block <ID> <on what> | defer <ID> <until what>
 #   ticket-meta.ps1 tag [--force-app] <ID> | src <ID> <value> | selftest
 #   ticket-meta.ps1 team add @handle "Name" email[,email...] | team remove @handle | team list
 #   ticket-meta.ps1 team lead @handle|- | whoami | claim <ID>... | pick [ID...]   (F80)
@@ -449,6 +449,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($line.EndsWith("`r")) { $cr = "`r"; $line = $line.Substring(0, $line.Length - 1) }
     $b = $line.IndexOf('- [') + 3
     $mk = $line.Substring($b, 1)
+    $script:WasMark = $mk   # A255: the box before this edit, for the Teams post
     if ($o.guarded) {
       $body = [regex]::Replace($line, '^[ \t]*- \[.\][ \t]+', '')
       if (-not [string]::Equals("[$mk] $body", [string]$o.expected, [StringComparison]::Ordinal)) { Fail "${id}: board changed since displayed; reopen status and reselect the change" }
@@ -464,7 +465,8 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # F207: needany lists the boxes this change may start from (live, tested).
     if ($o.needany -and -not ([string]$o.needany).Contains($mk)) { Fail "$id is [$mk] - $($o.needwhy)" }
     if ($o.nolive -and $mk -ceq '^') { Fail "$id is [$mk] - --no-live explains a close from testing [%] or verified [v]; a live test's own result is: tested $id pass|fail" }
-    if ($o.noliveneeded -and $mk -cne '^') { Fail "$id is [$mk] - a close without a live test says why: tested $id pass --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
+    # noliveneeded is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
+    if ($o.noliveneeded -and @('%', 'v') -ccontains $mk) { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
     # F64: refuse lists the boxes this change may not start from.
     if ($o.refuse -and $o.refuse.Contains($mk)) { Fail "$id is [$mk] (closed) - reopen it first (assign), then $($o.cmd)" }
     # F62/F64: the same note on a line already in that box is a no-op, like a
@@ -581,6 +583,8 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.done) { $line = Set-Note $line (' **Done ' + $o.done + '**') '[ \t]*\*\*Done [^*]*\*\*' }
     # F207: one (no live test: ..) note; live drops it
     if ($o.dropnolive) { $line = ([regex]'[ \t]*\(no live test:[^()]*\)').Replace($line, '', 1) }
+    # A255: a failed test drops a (verified PASS ..) note - no longer true
+    if ($o.dropvpass) { $line = ([regex]'[ \t]*\(verified PASS [0-9]{4}-[0-9]{2}-[0-9]{2}: [^()]*\)').Replace($line, '', 1) }
     if ($o.nolive) { $line = Set-Note $line (' (no live test: ' + $o.nolive + ')') '[ \t]*\(no live test:[^()]*\)' }
     # F72/F167: one verify note - it drops every earlier dated one, new
     # (verified PASS|FAIL|OWNER ..) or old (verify failed ..); the date keeps title words safe
@@ -927,10 +931,18 @@ function Get-NoteText([string]$cmd, [string]$what, [bool]$blank, [string[]]$a) {
 # F64: finished and verified: the box [x], the tag a close owes (app + by from
 # the commits), and with evidence ` **Done <YYYY-MM-DD>: <evidence>**` - the
 # form the board's closed lines use; it replaces an earlier Done note. Refuses
-# a cancelled [-] (reopen it with assign first).
+# a cancelled [-] (reopen it with assign first). A255: from [%] or [v] it says why
+# there was no live test - `--no-live system-test|not-possible`, as tested pass.
 function Do-Done([string[]]$a) {
-  if ($a.Count -lt 1) { Fail 'usage: done <ID> [evidence]' }
+  $tu = 'usage: done <ID> [--no-live system-test|not-possible] [evidence]'
+  if ($a.Count -lt 1) { Fail $tu }
   $id = Get-NormId $a[0]
+  $nl = ''
+  if ($a.Count -ge 2 -and $a[1] -ceq '--no-live') {
+    if ($a.Count -lt 3) { Fail $tu }
+    $nl = Get-NoLiveReason $a[2] $tu
+    if ($a.Count -gt 3) { $a = @($a[0]) + $a[3..($a.Count - 1)] } else { $a = @($a[0]) }
+  }
   $t = Get-NoteText 'done' 'evidence' $true $a
   if ($t.Contains('*')) { Fail 'the evidence cannot hold * - it sits in **Done ..**' }
   $dn = ''
@@ -938,7 +950,8 @@ function Do-Done([string[]]$a) {
   $info = Get-Info $id
   $apps = [string]::Join(', ', @(Get-AppsFrom $info))
   $by = [string]::Join(', ', @(Get-ByFrom $info))
-  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; refuse = '-'; cmd = 'done' })
+  $need = ''; $any = ''; if ($nl -eq '') { $need = "done $id" } else { $any = '%v' }
+  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; refuse = '-'; needany = $any; needwhy = 'done --no-live closes a ticket in testing [%] or verified [v]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done' })
 }
 
 # F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`.
@@ -970,12 +983,17 @@ function Do-Tested([string[]]$a) {
   if ($a.Count -eq 4) {
     if ($a[2] -cne '--no-live') { Fail "$tu - not '$($a[2])'" }
     if ($mk -cne 'x') { Fail '--no-live goes with pass - a failed test has no close to explain' }
-    if ($a[3] -ceq 'system-test') { $nl = 'planned for system test' }
-    elseif ($a[3] -ceq 'not-possible') { $nl = 'not possible' }
-    else { Fail "$tu - not '$($a[3])'" }
+    $nl = Get-NoLiveReason $a[3] $tu
   }
-  $need = ($mk -ceq 'x' -and $nl -eq '')
-  return (Edit-Line $id @{ mark = $mk; needany = '%v^'; needwhy = 'tested needs a ticket in testing [%], verified [v] or live testing [^]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'tested' })
+  $need = ''; if ($mk -ceq 'x' -and $nl -eq '') { $need = "tested $id pass" }
+  return (Edit-Line $id @{ mark = $mk; needany = '%v^'; needwhy = 'tested needs a ticket in testing [%], verified [v] or live testing [^]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~'); cmd = 'tested' })
+}
+
+# F207: --no-live <reason> -> the (no live test: ..) note; $tu is the caller's usage.
+function Get-NoLiveReason([string]$r, [string]$tu) {
+  if ($r -ceq 'system-test') { return 'planned for system test' }
+  if ($r -ceq 'not-possible') { return 'not possible' }
+  Fail "$tu - not '$r'"
 }
 
 # F207: is @handle a team member with the role live-tester (an indented `role: a, b` line)?
@@ -1572,10 +1590,13 @@ function Invoke-TeamsPost([string]$c, [string[]]$a) {
     if (-not $node) { return }
     $prev = $env:TEAMS_STATUS_POSTS
     $env:TEAMS_STATUS_POSTS = 'on'
+    $prevWas = $env:TICKET_WAS
+    $env:TICKET_WAS = $script:WasMark
     $ErrorActionPreference = 'Continue'
     $e = & $node $js post-status $c @a 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }
     $code = $LASTEXITCODE
     $env:TEAMS_STATUS_POSTS = $prev
+    $env:TICKET_WAS = $prevWas
     if ($code -ne 0) {
       $why = (($e -join ' ') -replace '[\r\n]+', ' ') -replace '^team: ', ''
       [Console]::Error.WriteLine("ticket-meta: teams status post failed (the edit stands): $why")
@@ -1885,12 +1906,14 @@ function Invoke-Selftest {
     # ruled by tested; a dev-team close from [%] / [v] must say why there was no live test
     $L = "$T/f207"
     Init-Repo $L
-    W "$L/.skillator/team.md" "- @vidul: vidul@ikran.in`n  name: Vidul`n  role: live-tester`n- @asha: asha@x.com`n  role: lead, live-tester`n  name: Asha Rao`n- @neo: neo@x.com`n  name: Neo`n"
+    W "$L/.skillator/team.md" "- @vidul: vidul@ikran.in`n  name: Vidul`n  role: live-tester`n- @asha: asha@x.com`n  role: lead, live-tester`n  name: Asha Rao`n- @neo: neo@x.com`n  name: Neo`n- @ldev: ldev@x.com`n  role: live-tester`n  role: dev`n- @dlive: dlive@x.com`n  role: dev`n  role: live-tester`n"
     W "$L/TICKETS.md" ("# TICKETS`n`n- [%] F200 $dash Promote (testing: unit run) (@cc-hhhhhh)`n- [%] F201 $dash Sys (testing: unit run) (@cc-iiiiii)`n" +
       "- [%] F202 $dash Nope [tester: @vidul] [live-tester: @asha] (testing: unit run)`n- [^] F203 $dash Live fails [live-tester: @asha] (testing: unit run)`n" +
       "- [ ] F204 $dash Not built`n- [^] F205 $dash In live [live-tester: @asha]`n- [%] F206 $dash Reopened (testing: unit run) (no live test: not possible)`n" +
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
-      "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n")
+      "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [v] F210 $dash Verified fails (verified PASS 2026-01-01: ok)`n" +
+      "- [%] F211 $dash Done sys (testing: unit run)`n- [v] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
+      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
     $board = "$L/TICKETS.md"
@@ -1912,6 +1935,20 @@ function Invoke-Selftest {
     if (-not (Refused tested F201 pass '--nolive' 'system-test')) { Write-Output 'FAIL: F207: tested took an unknown flag'; $script:fail = 1 }
     if (-not (Refused tested F201 pass '--no-live')) { Write-Output 'FAIL: F207: --no-live took no reason'; $script:fail = 1 }
     if (-not (Refused verify F205 pass 'looks fine')) { Write-Output 'FAIL: F207: verify ruled on a [^] ticket'; $script:fail = 1 }
+    # A255: done closes a [%] / [v] ticket only with the no-live reason, like tested pass
+    $e255 = ErrOf done F211
+    if ($e255 -eq '') { Write-Output 'FAIL: A255: done closed a [%] ticket with no reason'; $script:fail = 1 }
+    if (-not $e255.Contains('done F211 --no-live system-test|not-possible')) { Write-Output "FAIL: A255: the done refusal does not name the reasons: [$e255]"; $script:fail = 1 }
+    if (-not (Refused done F212 shipped)) { Write-Output 'FAIL: A255: done closed a [v] ticket with no reason'; $script:fail = 1 }
+    if (-not (Refused done F213 '--no-live' 'system-test')) { Write-Output 'FAIL: A255: done --no-live accepted on a [^] ticket'; $script:fail = 1 }
+    if (-not (Refused done F211 '--no-live' 'later')) { Write-Output 'FAIL: A255: done --no-live took an unknown reason'; $script:fail = 1 }
+    if (-not (Refused done F211 '--no-live')) { Write-Output 'FAIL: A255: done --no-live took no reason'; $script:fail = 1 }
+    if (-not (Refused done F204 '--no-live' 'system-test')) { Write-Output 'FAIL: A255: done --no-live accepted on a [ ] ticket'; $script:fail = 1 }
+    if (-not (Refused done F215 '--no-live' 'not-possible')) { Write-Output 'FAIL: A255: done --no-live accepted on a [x] ticket'; $script:fail = 1 }
+    # A255: two role: lines - the last wins
+    $e255 = ErrOf live F214 '@ldev'
+    if ($e255 -eq '') { Write-Output 'FAIL: A255: live took a member whose last role: line is dev'; $script:fail = 1 }
+    if (-not $e255.Contains('note: @ldev is not a live tester')) { Write-Output "FAIL: A255: live refusal, last role: dev: [$e255]"; $script:fail = 1 }
     if ($Utf8.GetString([System.IO.File]::ReadAllBytes($board)) -cne $f207a) { Write-Output 'FAIL: F207: a refused live/tested/verify changed the board'; $script:fail = 1 }
     Eq 'F207: live from [%]' (Run live F200 '@asha') "- [^] F200 $dash Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
     Eq 'F207: live, same tester' (Run live F200 '@asha') "- [^] F200 $dash Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
@@ -1923,6 +1960,12 @@ function Invoke-Selftest {
     Eq 'F207: live drops a no-live note' (Run live F206 '@asha') "- [^] F206 $dash Reopened [live-tester: @asha] (testing: unit run)"
     Eq 'F207: live from [v]' (Run live F207 '@vidul') "- [^] F207 $dash Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
     Eq 'F207: close from [v], planned for system test' (Run tested F209 pass '--no-live' 'system-test') "- [x] F209 $dash Verified close (verified PASS 2026-01-01: ok) (no live test: planned for system test)"
+    Eq 'A255: fail from [v] drops the verified note' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
+    Eq 'A255: done from [%], planned for system test' (Run done F211 '--no-live' 'system-test') "- [x] F211 $dash Done sys (testing: unit run) (no live test: planned for system test)"
+    Eq 'A255: done from [v], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope (verified PASS 2026-01-01: ok) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: done from [^] takes no reason' (Run done F213) "- [x] F213 $dash Done live [live-tester: @vidul]"
+    Eq 'A255: done from [ ] unchanged' (Run done F204) "- [x] F204 $dash Not built"
+    Eq 'A255: last role: live-tester wins' (Run live F214 '@dlive') "- [^] F214 $dash Two roles [live-tester: @dlive] (testing: unit run)"
     $p207 = [string]::Join(' ', @(Run pick F205))
     if (-not $p207.EndsWith('skip F205 live')) { Write-Output "FAIL: F207: pick did not skip a [^] ticket: [$p207]"; $script:fail = 1 }
     Eq 'F207: reconcile leaves [^] alone' (Run reconcile F205 F206) 'no change: nothing to reconcile'
@@ -1947,7 +1990,7 @@ function Invoke-Selftest {
     $o = @(Run done F50 'RED/GREEN' '3/3,' 'abc1234')
     Eq 'done from [~], tagged, evidence' $o[0] "- [x] F50 $dash Built [app: web] **Done ${today}: RED/GREEN 3/3, abc1234** (@cc-eeeeee)"
     if (([string]::Join(' ', $o)) -notmatch 'F50 was in progress under @cc-eeeeee') { Write-Output "FAIL: done from [~] did not warn: [$o]"; $script:fail = 1 }
-    Eq 'done from [%], no evidence' (Run done F51) "- [x] F51 $dash Tested (testing: unit run)"
+    Eq 'done from [%], no evidence' (Run done F51 '--no-live' 'system-test') "- [x] F51 $dash Tested (testing: unit run) (no live test: planned for system test)"
     Eq 'block from [ ]' (Run block F52 needs S3 creds from ops) "- [!] F52 $dash Plain (blocked: needs S3 creds from ops)"
     Eq 'block replaces the note' (Run block F53 '  new dep ') "- [!] F53 $dash Stuck (blocked: new dep)"
     $o = [string]::Join(' ', @(Run block F53 new dep))
@@ -1975,7 +2018,7 @@ function Invoke-Selftest {
     if (-not (Refused done "F52`nF53")) { Write-Output 'FAIL: done took a multi-line id'; $script:fail = 1 }
     if (-not (& $same $f64a)) { Write-Output 'FAIL: a refused done/block/defer changed the board'; $script:fail = 1 }
     $want64 = "# TICKETS`n`n- [x] F50 $dash Built [app: web] **Done ${today}: RED/GREEN 3/3, abc1234** (@cc-eeeeee)`n" +
-      "- [x] F51 $dash Tested (testing: unit run)`n- [!] F52 $dash Plain (blocked: needs S3 creds from ops)`n" +
+      "- [x] F51 $dash Tested (testing: unit run) (no live test: planned for system test)`n- [!] F52 $dash Plain (blocked: needs S3 creds from ops)`n" +
       "- [!] F53 $dash Stuck (blocked: new dep)`n- [>] F54 $dash Busy (deferred: after the parser rewrite) (@cc-ffffff)`n" +
       "- [>] F55 $dash Choice [decide: @asha] (deferred: q1)`n- [-] F56 $dash Dropped`n- [x] F57 $dash Shipped`n" +
       "- [!] F58 $dash Later (blocked: the vendor fix)`n"

@@ -630,11 +630,18 @@ test('F207 statusText: live promotion, the no-live reason, the live tester on a 
   assert.equal(statusText('tested', ['F12', 'pass', '--no-live', 'system-test'], '- [x] F12 — Dark mode (no live test: planned for system test)', 'shop'),
     'shop: F12 tested: pass (no live test: planned for system test) - Dark mode')
   assert.equal(statusText('tested', ['F12', 'pass', '--no-live', 'not-possible'], null, 'shop'), 'shop: F12 tested: pass (no live test: not possible)')
-  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop'), 'shop: F12 tested: fail - Dark mode (live tester @sher)')
+  // A255: done takes the same reason (`done <ID> --no-live <reason> [evidence]`)
+  assert.equal(statusText('done', ['F12', '--no-live', 'system-test'], null, 'shop'), 'shop: F12 done (no live test: planned for system test)')
+  assert.equal(statusText('done', ['F12', '--no-live', 'not-possible', 'shipped'], '- [x] F12 — Dark mode', 'shop'), 'shop: F12 done (no live test: not possible) - Dark mode (shipped)')
+  // A255: the live tester is named only on their own result - the box was [^] before the command
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop', '^'), 'shop: F12 tested: fail - Dark mode (live tester @sher)')
+  assert.equal(statusText('tested', ['F12', 'pass'], '- [x] F12 — Dark mode [live-tester: @sher]', 'shop', '^'), 'shop: F12 tested: pass - Dark mode (live tester @sher)')
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop', '%'), 'shop: F12 tested: fail - Dark mode')
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop'), 'shop: F12 tested: fail - Dark mode')
   assert.equal(statusText('tested', ['F12', 'pass'], '- [x] F12 — Dark mode', 'shop'), 'shop: F12 tested: pass - Dark mode')
   assert.equal(statusText('tested', ['F12', 'pass'], null, 'shop'), 'shop: F12 tested: pass')
   assert.deepEqual(mentions(statusText('live', ['F12', '@sher'], line, 'shop'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
-  assert.deepEqual(mentions(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
+  assert.deepEqual(mentions(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop', '^'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
 })
 
 // F207: an indented `role:` line sits beside `name:` in either order; it keeps the member's block

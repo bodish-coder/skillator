@@ -418,19 +418,22 @@ const titleOf = line => {
   return m ? m[1].split(/\s+(?:\[|\(|\*\*)/)[0].trim() : ''
 }
 
-export function statusText(sub, args, line, repo) {
+export function statusText(sub, args, line, repo, was) {
   const [id = '?', ...rest] = args
-  const detail = rest.join(' ').trim()
+  const noLive = { 'system-test': 'planned for system test', 'not-possible': 'not possible' }
+  // A255: `done <ID> --no-live <reason> [evidence]` - the reason reads as its note, the evidence as the detail
+  const doneReason = sub === 'done' && rest[0] === '--no-live' ? noLive[rest[1]] : undefined
+  const detail = (doneReason ? rest.slice(2) : rest).join(' ').trim()
   const title = titleOf(line)
   const verdict = rest[0]?.toLowerCase()
   const verification = { pass: 'verified', fail: 'verify failed', owner: 'owner check needed' }[verdict]
   // F207: `tested <ID> pass --no-live <reason>` reads as the note it wrote; a result on a line that
-  // names a live tester says who (their @handle is then a Teams mention, F205)
-  const noLive = { 'system-test': 'planned for system test', 'not-possible': 'not possible' }
+  // names a live tester says who (their @handle is then a Teams mention, F205) - A255: only on
+  // their own result, the box [^] before the edit (`was`), not a dev-team fail under a stale tag
   const reason = sub === 'tested' && rest[1] === '--no-live' ? noLive[rest[2]] : undefined
   const tested = reason ? `${rest[0]} (no live test: ${reason})` : detail
-  const liveTester = sub === 'tested' && !reason ? /\[live-tester:\s*(@[^\]\s]+)\s*\]/.exec(line ?? '')?.[1] : undefined
-  const verbs = { done: 'done', testing: 'in testing', tested: `tested: ${tested}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
+  const liveTester = sub === 'tested' && !reason && was === '^' ? /\[live-tester:\s*(@[^\]\s]+)\s*\]/.exec(line ?? '')?.[1] : undefined
+  const verbs = { done: doneReason ? `done (no live test: ${doneReason})` : 'done', testing: 'in testing', tested: `tested: ${tested}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
   const verb = verbs[sub] ?? sub
   const withDetail = !['tested', 'live', 'assign', 'verify'].includes(sub) && detail
   const head = `${repo}: ${id} ${verb}`
@@ -801,7 +804,7 @@ async function cmdPostStatus(argv, cfg) {
     const id = args[0].replace(/[^A-Za-z0-9_.-]/g, '')
     line = readFileSync(join(root, 'TICKETS.md'), 'utf8').split(/\r?\n/).find(l => new RegExp(`^\\s*[-*]\\s*\\[.\\]\\s*${id}(\\s|$)`).test(l)) ?? null
   } catch { /* no board: no title */ }
-  const r = await say(statusText(sub, args, line, basename(root)), cfg, { timeoutMs: 5000, members: membersAt(root) })
+  const r = await say(statusText(sub, args, line, basename(root), process.env.TICKET_WAS), cfg, { timeoutMs: 5000, members: membersAt(root) })
   if (!r.ok) { err(r.error); return 1 }
   return 0
 }
