@@ -959,7 +959,7 @@ cmd_done() {
   b=$(printf '%s\n' "$info" | by_from | join_list)
   need=''
   [ -n "$nl" ] || need="done $ID"
-  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn REFUSE_MARKS='-' SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} edit_line
+  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn REFUSE_MARKS='-' SAME_KEY='' NEED_MARK='' NEED_MARKS=${nl:+%v} NEED_WHY='done --no-live closes a ticket in testing [%] or verified [v]' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} edit_line
 }
 
 # Record a verdict on a Testing or Verified ticket and replace its earlier verdict.
@@ -1680,6 +1680,7 @@ selftest() {
     printf -- '- [v] F212 %s Done nope (verified PASS 2026-01-01: ok)\n' "$D"
     printf -- '- [^] F213 %s Done live [live-tester: @vidul]\n' "$D"
     printf -- '- [%%] F214 %s Two roles (testing: unit run)\n' "$D"
+    printf -- '- [x] F215 %s Closed [live-tester: @vidul]\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   commit vidul@ikran.in "F208: work" src/a.txt
@@ -1706,6 +1707,8 @@ selftest() {
   sh "$self" done F213 --no-live system-test > /dev/null 2>&1 && { echo "FAIL: A255: done --no-live accepted on a [^] ticket"; fail=1; }
   sh "$self" done F211 --no-live later > /dev/null 2>&1 && { echo "FAIL: A255: done --no-live took an unknown reason"; fail=1; }
   sh "$self" done F211 --no-live > /dev/null 2>&1 && { echo "FAIL: A255: done --no-live took no reason"; fail=1; }
+  sh "$self" done F204 --no-live system-test > /dev/null 2>&1 && { echo "FAIL: A255: done --no-live accepted on a [ ] ticket"; fail=1; }
+  sh "$self" done F215 --no-live not-possible > /dev/null 2>&1 && { echo "FAIL: A255: done --no-live accepted on a [x] ticket"; fail=1; }
   # A255: two role: lines - the last wins
   sh "$self" live F214 @ldev > "$T/out" 2>&1 && { echo "FAIL: A255: live took a member whose last role: line is dev"; fail=1; }
   grep -qF 'note: @ldev is not a live tester' "$T/out" || { echo "FAIL: A255: live refusal, last role: dev: $(cat "$T/out")"; fail=1; }

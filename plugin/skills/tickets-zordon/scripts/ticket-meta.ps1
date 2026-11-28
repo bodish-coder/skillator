@@ -950,8 +950,8 @@ function Do-Done([string[]]$a) {
   $info = Get-Info $id
   $apps = [string]::Join(', ', @(Get-AppsFrom $info))
   $by = [string]::Join(', ', @(Get-ByFrom $info))
-  $need = ''; if ($nl -eq '') { $need = "done $id" }
-  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; refuse = '-'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done' })
+  $need = ''; $any = ''; if ($nl -eq '') { $need = "done $id" } else { $any = '%v' }
+  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; refuse = '-'; needany = $any; needwhy = 'done --no-live closes a ticket in testing [%] or verified [v]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done' })
 }
 
 # F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`.
@@ -1590,11 +1590,13 @@ function Invoke-TeamsPost([string]$c, [string[]]$a) {
     if (-not $node) { return }
     $prev = $env:TEAMS_STATUS_POSTS
     $env:TEAMS_STATUS_POSTS = 'on'
+    $prevWas = $env:TICKET_WAS
     $env:TICKET_WAS = $script:WasMark
     $ErrorActionPreference = 'Continue'
     $e = & $node $js post-status $c @a 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }
     $code = $LASTEXITCODE
     $env:TEAMS_STATUS_POSTS = $prev
+    $env:TICKET_WAS = $prevWas
     if ($code -ne 0) {
       $why = (($e -join ' ') -replace '[\r\n]+', ' ') -replace '^team: ', ''
       [Console]::Error.WriteLine("ticket-meta: teams status post failed (the edit stands): $why")
@@ -1911,7 +1913,7 @@ function Invoke-Selftest {
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
       "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [v] F210 $dash Verified fails (verified PASS 2026-01-01: ok)`n" +
       "- [%] F211 $dash Done sys (testing: unit run)`n- [v] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
-      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n")
+      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
     $board = "$L/TICKETS.md"
@@ -1941,6 +1943,8 @@ function Invoke-Selftest {
     if (-not (Refused done F213 '--no-live' 'system-test')) { Write-Output 'FAIL: A255: done --no-live accepted on a [^] ticket'; $script:fail = 1 }
     if (-not (Refused done F211 '--no-live' 'later')) { Write-Output 'FAIL: A255: done --no-live took an unknown reason'; $script:fail = 1 }
     if (-not (Refused done F211 '--no-live')) { Write-Output 'FAIL: A255: done --no-live took no reason'; $script:fail = 1 }
+    if (-not (Refused done F204 '--no-live' 'system-test')) { Write-Output 'FAIL: A255: done --no-live accepted on a [ ] ticket'; $script:fail = 1 }
+    if (-not (Refused done F215 '--no-live' 'not-possible')) { Write-Output 'FAIL: A255: done --no-live accepted on a [x] ticket'; $script:fail = 1 }
     # A255: two role: lines - the last wins
     $e255 = ErrOf live F214 '@ldev'
     if ($e255 -eq '') { Write-Output 'FAIL: A255: live took a member whose last role: line is dev'; $script:fail = 1 }

@@ -297,13 +297,23 @@ export const viewOf = (s: State): View => ({
 
 export const activeUser = (s: State): string | null => s.me ?? s.teamSelected ?? null
 
-// The selection the model draws: a row no longer drawn (a vanished section's header) gives way
-// to the model's nearest drawn row, as a board reload does. A255: also when the person changes.
-const reselect = (s: State): State => ({ ...s, selected: buildModel(viewOf(s)).selected })
+// A255: after the person changes, a selection that is gone (a vanished section's header) takes
+// the model's resolved selection - its fallback is the first status header. One still drawn, or a
+// ticket in a collapsed group (drawn as its header, kept so opening the group lands on it), stays.
+const reselect = (s: State): State => {
+  const m = buildModel(viewOf(s))
+  const sel = s.selected
+  const there = !!sel && (m.items.includes(sel) || (!isHead(sel) && (
+    m.groups.some(g => g.tickets.some(t => t.id === sel)) || m.userGroups.some(g => g.tickets.some(t => `${g.id}:${t.id}` === sel)))))
+  return there ? s : { ...s, selected: m.selected }
+}
 
 export function onBoard(s: State, board: Board, team: Member[], me: string | null): State {
+  const next: State = { ...s, board, team, me }
+  const m = buildModel(viewOf(next))
+  const selected = m.selected
   const expanded = s.expanded && board.tickets.some(t => t.id === s.expanded) ? s.expanded : null
-  return { ...reselect({ ...s, board, team, me }), expanded }
+  return { ...next, selected, expanded }
 }
 
 // --- words, as the mod says them (assign.tsx, register.tsx, runstab.tsx) ---

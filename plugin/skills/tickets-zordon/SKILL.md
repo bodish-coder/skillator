@@ -373,7 +373,7 @@ write the ticket.**
   verified `[v]` it closes only with the no-live reason, exactly as `tested pass`
   (A255): `done <ID> --no-live system-test|not-possible [evidence]` writes the same
   ` (no live test: ..)` note; without it, refused. From `[^]` (the live test's
-  ruling) and every other box it asks no reason.
+  ruling) and every other box it asks no reason, and refuses `--no-live`.
   Not verified, not done.
 - Built, but the verifying test has not run yet and is not yours to run now —
   an owner's live check, a GREEN on another host, a CI run → `[%]` testing,
