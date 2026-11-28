@@ -743,9 +743,9 @@ test('F61: Enter on a header opens and closes it; the selection stays on the hea
   const row = press(o, 'down', 'return')
   assert.equal(row.selected, 'F3'); assert.equal(row.expanded, 'F3'); assert.deepEqual(row.open, ['?'])
   assert.deepEqual(press(o, 'return').open, [])
-  // the open set is kept across tabs and board reloads (session state)
-  const back = onBoard(press(o, '8', '2'), parseBoard(BOARD, 'T', 2, 2), team, '@vidul')
-  assert.deepEqual(back.open, ['?'])
+  // the open set is kept across board reloads (session state); B44: coming back from another tab collapses it
+  assert.deepEqual(onBoard(o, parseBoard(BOARD, 'T', 2, 2), team, '@vidul').open, ['?'])
+  assert.deepEqual(press(o, '8', '2').open, [])
 })
 
 test('F61: a / d / D on a header ask for a ticket; on a row they work as before', () => {
@@ -1754,4 +1754,18 @@ test('A255: a vanished Mine to test header gives way to the first status header'
   const kept = { ...on, selected: 'F2', open: [] }
   assert.equal(buildModel(viewOf(kept)).selected, 'head: ')
   assert.equal(press({ ...kept, showTeam: true, teamSelected: '@asha' }, 'space').selected, 'F2')
+})
+
+// B44: back on Tickets from another tab every group is collapsed and the selection is at the top (F202, as the pane)
+test('B44 returning to Tickets collapses every group', () => {
+  const opened: State = { ...s0, expanded: 'F3' }
+  assert.ok(opened.open.length > 0)
+  const away = point(opened, { kind: 'tab', tab: 'dashboard' }).state
+  assert.deepEqual(away.open, opened.open)   // leaving does not touch Tickets
+  const back = point(away, { kind: 'tab', tab: 'tickets' }).state
+  assert.deepEqual(back.open, [])
+  assert.equal(back.selected, null)
+  assert.equal(back.expanded, null)
+  const stay = point(opened, { kind: 'tab', tab: 'tickets' }).state
+  assert.deepEqual(stay.open, opened.open)   // already on Tickets: nothing collapses
 })

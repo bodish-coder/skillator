@@ -1947,6 +1947,8 @@ function toTab(s: State, tab: Tab): Step {
   if (tab === 'explorer' && s.tab !== 'explorer') effects.push(...enterExplorer(s).effects)
   if (tab === 'run' && s.tab !== 'run') effects.push(enterRunEffect())
   if (tab === 'priorities' && s.tab !== 'priorities') return { state: { ...loadingRules(s), tab, help: null }, effects: [...effects, loadRulesEffect()] }
+  // B44: coming back to Tickets from another tab collapses every group, the selection at the top (F202, as the pane)
+  if (tab === 'tickets' && s.tab !== 'tickets') return { state: { ...s, tab, help: null, open: [], selected: null, expanded: null }, effects }
   return { state: { ...s, tab, help: null }, effects }
 }
 
