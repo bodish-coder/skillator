@@ -122,7 +122,8 @@ owned=.skillator-owned
 # F204: the version each dest records (.skillator-version), read by /skillator-update before it pulls
 plugin_version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" 2>/dev/null | head -1)
 # LC_ALL=C: an ordinal sort, so the manifest is the same bytes under any locale
-shipped=$(for _s in "$src"/*/; do basename "$_s"; done | LC_ALL=C sort)
+# (basename by expansion - A238: a process per skill costs a lot under Git Bash)
+shipped=$(for _s in "$src"/*/; do _s=${_s%/}; printf '%s\n' "${_s##*/}"; done | LC_ALL=C sort)
 # Every name this repo shipped and has since dropped: the From column of the rename
 # table in docs/plans/PLAN-rename.md (From != To), plus the pre-F20 names from git
 # history (relay, dev-alfred, ticket-checker, skillator-*).
@@ -182,16 +183,24 @@ fm_name() {
 ownership_manifest() (
   [ ! -L "$1" ] && [ -d "$1" ] || exit 1
   cd "$1" || exit 1
-  _bad=$(find . -exec sh -c '
+  # A238: one find pass both rejects what the marker cannot hold and lists the regular files
+  # but the marker (a process costs a lot under Git Bash); an "invalid" line is never a ./ path
+  _list=$(find . -exec sh -c '
+    own=$1; shift
     cr=$(printf "\r")
     for f do
       case "$f" in *"
-"*|*"$cr"*|*\\*|*:*) echo invalid ;; esac
-      if [ -L "$f" ] || { [ ! -f "$f" ] && [ ! -d "$f" ]; }; then echo invalid; fi
+"*|*"$cr"*|*\\*|*:*) echo invalid; continue ;; esac
+      if [ -L "$f" ] || { [ ! -f "$f" ] && [ ! -d "$f" ]; }; then echo invalid; continue; fi
+      if [ -f "$f" ] && [ "$f" != "./$own" ]; then printf "%s\n" "$f"; fi
     done
-  ' sh {} +) || exit 1
-  [ -z "$_bad" ] || exit 1
-  _files=$(find . -type f ! -path "./$owned" | LC_ALL=C sort) || exit 1
+  ' sh "$owned" {} +) || exit 1
+  case "
+$_list
+" in *"
+invalid
+"*) exit 1 ;; esac
+  _files=$(printf '%s\n' "$_list" | LC_ALL=C sort) || exit 1
   printf 'skillator-owned 2\n'
   [ -n "$_files" ] || exit 0
   # Filenames cannot contain CR, LF or backslashes. Hash them in sorted order
@@ -205,7 +214,13 @@ ownership_manifest() (
   else
     _hashes=$(shasum -a 256 -b -- "$@") || exit 1
   fi
-  printf '%s\n' "$_hashes" | sed 's/^\([0-9a-f]*\) [ *]\.\//file \1 /'
+  # sed 's/^\([0-9a-f]*\) [ *]\.\//file \1 /', in the shell
+  while IFS= read -r _hl; do
+    _hh=${_hl%%[!0-9a-f]*}; _hr=${_hl#"$_hh"}
+    case $_hr in ' '[' *']./*) printf 'file %s %s\n' "$_hh" "${_hr#????}" ;; *) printf '%s\n' "$_hl" ;; esac
+  done <<EOF
+$_hashes
+EOF
 )
 
 write_owned() {
@@ -214,6 +229,82 @@ write_owned() {
   else
     echo "        left $1 unowned (unverifiable contents)"
   fi
+}
+
+# A238: each process start costs a lot under Git Bash, and a marker hashes the source, so it is
+# the same bytes in every dest. The markers of all shipped skills are made once per run - one
+# find, sort and hash pass - and kept in shell variables (_owned_<name>, - as _).
+# _owned_var <skill>: that variable's name in _ov; fails for a name it cannot hold
+_owned_var() {
+  case $1 in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+  _ok=$1; _ov=_owned_
+  while :; do case $_ok in *-*) _ov="$_ov${_ok%%-*}_"; _ok=${_ok#*-} ;; *) _ov="$_ov$_ok"; break ;; esac; done
+}
+# owned_cache_fill: every shipped skill's ownership_manifest output, the same bytes, by one pass.
+# Anything that pass cannot vouch for (a link, a special file, a name the marker cannot hold, a
+# failed hash) leaves the cache empty and each skill is hashed alone by ownership_manifest.
+owned_cache_fill() {
+  _ocf_done=1
+  _ocf_list=
+  for _ocn in $shipped; do
+    _owned_var "$_ocn" || return 0
+    { [ -d "$src/$_ocn" ] && [ ! -L "$src/$_ocn" ]; } || return 0
+    _ocf_list="$_ocf_list $_ocn"
+  done
+  [ -n "$_ocf_list" ] || return 0
+  _ocf_out=$(
+    cd "$src" || exit 1
+    set -f
+    # shellcheck disable=SC2086
+    _bad=$(find $_ocf_list -exec sh -c '
+      cr=$(printf "\r")
+      for f do
+        case "$f" in *"
+"*|*"$cr"*|*\\*|*:*) echo invalid ;; esac
+        if [ -L "$f" ] || { [ ! -f "$f" ] && [ ! -d "$f" ]; }; then echo invalid; fi
+      done
+    ' sh {} +) || exit 1
+    [ -z "$_bad" ] || exit 1
+    if command -v sha256sum >/dev/null 2>&1; then _sum='sha256sum -b --'; else _sum='shasum -a 256 -b --'; fi
+    # shellcheck disable=SC2086
+    _files=$(find $_ocf_list -type f | LC_ALL=C sort) || exit 1
+    [ -n "$_files" ] || exit 0
+    # shellcheck disable=SC2086
+    _hashes=$(printf '%s\n' "$_files" | tr '\n' '\0' | xargs -0 $_sum) || exit 1
+    printf '%s\n' "$_hashes" | awk -v own="$owned" '
+      { if (!match($0, /^[0-9a-f]+ [ *]/)) exit 1
+        h = substr($0, 1, RLENGTH - 2); p = substr($0, RLENGTH + 1); i = index(p, "/")
+        if (i < 2) exit 1
+        r = substr(p, i + 1); if (r == own) next
+        print substr(p, 1, i - 1) " file " h " " r }'
+  ) || return 0
+  for _ocn in $_ocf_list; do _owned_var "$_ocn"; eval "$_ov='skillator-owned 2'"; done
+  while IFS= read -r _l; do
+    [ -n "$_l" ] || continue
+    _owned_var "${_l%% *}" || return 0
+    eval "$_ov=\"\${$_ov}
+\${_l#* }\""
+  done <<EOF
+$_ocf_out
+EOF
+}
+# src_cached <skill>: the cached marker of $src/<skill> in _sm, empty when the cache lacks it
+src_cached() {
+  [ -n "${_ocf_done-}" ] || owned_cache_fill
+  _sm=
+  if _owned_var "$1"; then eval "_sm=\${$_ov-}"; fi
+}
+# write_owned_src <copy> <skill>: write_owned for a fresh copy of $src/<skill>
+write_owned_src() {
+  src_cached "$2"
+  if [ -n "$_sm" ]; then printf '%s\n' "$_sm" > "$1/$owned"; else write_owned "$1" "$src/$2"; fi
+}
+# same_as_src <dir> <skill>: same_contents <dir> "$src/<skill>", the source side from the cache
+same_as_src() {
+  src_cached "$2"
+  [ -n "$_sm" ] || { same_contents "$1" "$src/$2"; return; }
+  _left=$(ownership_manifest "$1") || return 1
+  [ "$_left" = "$_sm" ]
 }
 
 # Comparing to a regenerated manifest rejects missing/extra files and malformed,
@@ -296,13 +387,21 @@ pi_ignore() {
 # install_into <cli> <dest>: sync the skills, then always refresh the shared docs.
 install_into() {
   _cli=$1; _dest=$2
-  _n=0
+  _n=0; _copy=
   # F204: 1 while every shipped skill here is written, refreshed, the same as this source or a
   # live link to it - only then does .skillator-version claim this source's version
   _current=1
   # A254: a dest already recorded at this version skips the hashing below (an unmarked copy is still compared)
   _fresh=
   if [ -n "$plugin_version" ] && [ -f "$_dest/.skillator-version" ] && [ "$(tr -d '\r' < "$_dest/.skillator-version")" = "$plugin_version" ]; then _fresh=1; fi
+  # A238: one grep for the whole dest instead of one per skill - only a SKILL.md it lists can be a
+  # command wrapper (is_cmd_wrapper's pattern is narrower), so only those get the exact check
+  # (a failed grep - not just no match - leaves every skill to the exact check)
+  _wrappers=
+  if [ -z "$force" ] && [ -d "$_dest" ]; then
+    _wl_rc=0; _wrappers=$(grep -lE '^Load the `[^`]*` skill \(' "$_dest"/*/SKILL.md 2>/dev/null) || _wl_rc=$?
+    [ "$_wl_rc" -le 1 ] || _wrappers=ALL
+  fi
   # $shipped order (ordinal), not the glob's locale order - same as install.ps1
   for _name in $shipped; do
     _s="$src/$_name/"
@@ -313,12 +412,12 @@ install_into() {
       continue
     fi
     # F204: an older run's command wrapper in a shipped skill's place is reinstalled, --force or not
-    if [ -f "$_dest/$_name/SKILL.md" ] && [ -z "$force" ] && ! is_cmd_wrapper "$_dest/$_name/SKILL.md" "$_name"; then
+    if [ -f "$_dest/$_name/SKILL.md" ] && [ -z "$force" ] && ! listed_wrapper "$_dest/$_name/SKILL.md" "$_name"; then
       # compared while the record still holds, and always for an unmarked copy (adoption)
       if { [ "$_current" = 1 ] && [ -z "$_fresh" ]; } || [ ! -f "$_dest/$_name/$owned" ]; then
-        if same_contents "$_dest/$_name" "${_s%/}"; then
+        if same_as_src "$_dest/$_name" "$_name"; then
           # adopt an unmarked copy that is exactly this repo's current skill
-          if [ -z "$dry" ] && [ ! -f "$_dest/$_name/$owned" ]; then write_owned "$_dest/$_name" "${_s%/}"; fi
+          if [ -z "$dry" ] && [ ! -f "$_dest/$_name/$owned" ]; then write_owned_src "$_dest/$_name" "$_name"; fi
         else
           _current=0
         fi
@@ -328,17 +427,26 @@ install_into() {
     if [ "$_n" = 0 ]; then echo "$_cli -> $_dest"; fi
     _n=$((_n + 1))
     if [ -n "$dry" ]; then echo "        would install $_name"; continue; fi
-    mkdir -p "$_dest"
-    rm -rf "$_dest/$_name"
+    # A238: each process start costs a lot under Git Bash - spawn only what this step needs
+    [ -d "$_dest" ] || mkdir -p "$_dest"
+    if [ -e "$_dest/$_name" ] || [ -L "$_dest/$_name" ]; then rm -rf "$_dest/$_name"; fi
     if [ -n "$link" ]; then
       ln -s "${_s%/}" "$_dest/$_name"
       echo "        > $_name (link)"
     else
-      cp -R "$_s" "$_dest/$_name"
-      write_owned "$_dest/$_name" "${_s%/}"
-      echo "        + $_name"
+      _copy="$_copy $_name"
     fi
   done
+  # A238: one cp for every skill this dest needs, not one process per skill
+  if [ -n "$_copy" ]; then
+    set --
+    for _name in $_copy; do set -- "$@" "$src/$_name"; done
+    cp -R "$@" "$_dest/"
+    for _name in $_copy; do
+      write_owned_src "$_dest/$_name" "$_name"
+      echo "        + $_name"
+    done
+  fi
   if [ "$_n" = 0 ]; then
     echo "ok    $_cli (all skills already installed) -> $_dest"
   fi
@@ -353,23 +461,28 @@ install_into() {
     echo "        would refresh PLATFORMS.md PRACTICE.md WORKFLOW.md practice/ references/ ops-board/ .skillator-source in $_dest"
     if [ "$_cli" = pi ]; then echo "        would list the three docs in $_dest/.ignore (pi skips them as skills)"; fi
   else
-    mkdir -p "$_dest"
+    # A238: grouped - each cp, rm or mkdir is a process, and they cost a lot under Git Bash
+    [ -d "$_dest" ] || mkdir -p "$_dest"
     cp "$root/PLATFORMS.md" "$root/PRACTICE.md" "$root/WORKFLOW.md" "$_dest/"
-    rm -rf "$_dest/practice" && cp -R "$root/practice" "$_dest/"
-    rm -rf "$_dest/references" && cp -R "$root/references" "$_dest/"
+    rm -rf "$_dest/practice" "$_dest/references" && cp -R "$root/practice" "$root/references" "$_dest/"
     rm -rf "$_dest/ops-board" && mkdir -p "$_dest/ops-board/hooks" "$_dest/ops-board/commands" &&
       cp -R "$root/mods/ops-board/hooks/lib" "$_dest/ops-board/hooks/" &&
-      cp -R "$root/mods/ops-board/types" "$root/mods/ops-board/ops" "$root/mods/ops-board/pi" "$root/mods/ops-board/antigravity" "$_dest/ops-board/" &&
+      cp -R "$root/mods/ops-board/types" "$root/mods/ops-board/ops" "$root/mods/ops-board/pi" "$root/mods/ops-board/antigravity" "$_dest/ops-board/" && {
+      set --
       for _f in "$root"/commands/*.md "$root"/commands/*.txt; do
-        if [ -f "$_f" ]; then cp "$_f" "$_dest/ops-board/commands/"; fi
+        if [ -f "$_f" ]; then set -- "$@" "$_f"; fi
       done
+      if [ $# -gt 0 ]; then cp "$@" "$_dest/ops-board/commands/"; fi
+    }
     printf '%s\n' "$shipped" > "$_dest/$manifest"
     # F65: the source pointer - one line, the repo root this ran from (native form), so
     # /skillator-update can find a source on a host with no plugin cache. F204: never a scoped
     # update's private checkout (<profile>/.skillator-update-source) - the old pointer stays
-    case $(native "$root" | tr '\\' '/')/ in
-      */.skillator-update-source/*) ;;
-      *) native "$root" > "$_dest/.skillator-source" ;;
+    # A238: once per run, not per dest
+    [ -n "${_native_root-}" ] || _native_root=$(native "$root")
+    case $_native_root/ in
+      *[/\\].skillator-update-source[/\\]*) ;;
+      *) printf '%s\n' "$_native_root" > "$_dest/.skillator-source" ;;
     esac
     # F204: only a dest this run fully refreshed records the version; otherwise a stale record goes
     if [ -n "$plugin_version" ] && [ "$_current" = 1 ]; then printf '%s\n' "$plugin_version" > "$_dest/.skillator-version"
@@ -382,9 +495,29 @@ install_into() {
 
 # subst <template> <skills-dir> <target>: the template with {{SKILLS}} replaced by the
 # skills dir as the host sees it (native, forward slashes). No other templating.
+# A238: in the shell, not a sed per file (each process costs a lot under Git Bash); the dest's
+# native form is made once per dest. Byte for byte what sed "s#{{SKILLS}}#<dest>#g" wrote: a
+# last line with no newline kept so, CRLF read as LF under Git Bash (its sed's text mode) only.
 subst() {
-  _sk=$(native "$2" | sed 's/[#&\\]/\\&/g')
-  sed "s#{{SKILLS}}#$_sk#g" "$1" > "$3"
+  if [ "${_subst_for-}" != "$2" ]; then _subst_to=$(native "$2"); _subst_for=$2; fi
+  if [ -z "${_subst_cr+set}" ]; then
+    _subst_cr=; if command -v cygpath >/dev/null 2>&1; then _subst_cr=$(printf '\r'); fi
+  fi
+  while :; do
+    if IFS= read -r _sl; then
+      _se='
+'; [ -z "$_subst_cr" ] || _sl=${_sl%"$_subst_cr"}
+    else [ -n "$_sl" ] || break; _se=; fi
+    _so=
+    while :; do
+      case $_sl in
+        *'{{SKILLS}}'*) _so="$_so${_sl%%"{{SKILLS}}"*}$_subst_to"; _sl=${_sl#*"{{SKILLS}}"} ;;
+        *) break ;;
+      esac
+    done
+    printf '%s%s' "$_so$_sl" "$_se"
+    [ -n "$_se" ] || break
+  done < "$1" > "$3"
 }
 
 # subst_gemini_pending <template> <skills-dir> <target>: Gemini CLI's skillator-pending.toml. On
@@ -404,7 +537,9 @@ subst_gemini_pending() {
 put_cmd() {
   if under_link "$3"; then echo "        kept $3: a link or under one"; return 0; fi
   if [ -n "$dry" ]; then echo "        would write $3"; return 0; fi
-  mkdir -p "$(dirname -- "$3")"
+  # dirname by expansion (A238): no process per command file
+  case $3 in */*) _pc_dir=${3%/*}; [ -n "$_pc_dir" ] || _pc_dir=/ ;; *) _pc_dir=. ;; esac
+  [ -d "$_pc_dir" ] || mkdir -p "$_pc_dir"
   case "$1" in
     */gemini/skillator-pending.toml) subst_gemini_pending "$1" "$2" "$3" || exit 1 ;;
     *) subst "$1" "$2" "$3" ;;
@@ -586,7 +721,9 @@ under_link() {
   _q=$1
   while [ "$_q" != "${HOME%/}" ]; do
     [ -L "$_q" ] && return 0
-    _up=$(dirname -- "$_q"); [ "$_up" = "$_q" ] && return 1; _q=$_up
+    # dirname by expansion (A238): no process per level
+    case $_q in */*) _up=${_q%/*}; [ -n "$_up" ] || _up=/ ;; *) _up=. ;; esac
+    [ "$_up" = "$_q" ] && return 1; _q=$_up
   done
   return 1
 }
@@ -615,6 +752,15 @@ retire_file() {
   fi
   echo "        retired $_f -> $_f.skillator-retired (delete it if unused)"
 }
+# only_cmd_files <dir>: nothing in <dir> but SKILL.md and its marker - by glob, not an ls | grep
+# pipe (A238: each process costs a lot under Git Bash)
+only_cmd_files() {
+  for _e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$_e" ] || [ -L "$_e" ] || continue
+    case ${_e##*/} in SKILL.md|"$owned") ;; *) return 1 ;; esac
+  done
+  return 0
+}
 # retire_dir <dir>: a skill-command dir holding only SKILL.md (and its marker). Decided
 # before anything is touched: an intact .skillator-owned marker (owned_intact) removes the
 # dir; without one - what pre-F171 runs left, they stripped the marker - SKILL.md is
@@ -626,7 +772,7 @@ retire_dir() {
   if [ ! -f "$_d/SKILL.md" ] || ! grep -qE "$retired_body" "$_d/SKILL.md"; then
     echo "        kept $_d: not written by skillator"; return 0
   fi
-  if [ -n "$(ls -A "$_d" | grep -vxF -e SKILL.md -e "$owned")" ]; then
+  if ! only_cmd_files "$_d"; then
     echo "        kept $_d: holds files skillator did not write"; return 0
   fi
   if [ -f "$_d/$owned" ] && owned_intact "$_d"; then
@@ -651,7 +797,7 @@ refresh_cmd_dir() {
   if [ ! -f "$_rd/SKILL.md" ] || ! grep -qE "$retired_body" "$_rd/SKILL.md"; then
     echo "        kept $_rd: not written by skillator"; return 0
   fi
-  if [ -n "$(ls -A "$_rd" | grep -vxF -e SKILL.md -e "$owned")" ]; then
+  if ! only_cmd_files "$_rd"; then
     echo "        kept $_rd: holds files skillator did not write"; return 0
   fi
   put_cmd "$1" "$2" "$_rd/SKILL.md"
@@ -660,11 +806,26 @@ refresh_cmd_dir() {
 }
 # is_shipped <name>: a skill this source ships - its command wrapper (code-vader, skillator-sync)
 # never overwrites it. Same as install.ps1 Write-Commands.
-is_shipped() { printf '%s\n' "$shipped" | grep -qxF -- "$1"; }
+is_shipped() { case "
+$shipped
+" in *"
+$1
+"*) return 0 ;; esac; return 1; }
+# listed_wrapper <SKILL.md> <name>: is_cmd_wrapper, run only for a file install_into's one grep
+# listed ($_wrappers; ALL when that grep failed)
+listed_wrapper() {
+  case $_wrappers in ALL) is_cmd_wrapper "$1" "$2"; return ;; esac
+  case "
+$_wrappers
+" in *"
+$1
+"*) is_cmd_wrapper "$1" "$2" ;; *) return 1 ;; esac
+}
 # is_cmd_wrapper <SKILL.md> <name>: the file is the command wrapper an older run wrote over the
 # shipped skill <name> - it loads that skill rather than being it (host-commands/antigravity/<name>)
 is_cmd_wrapper() {
-  tr -d '\r' < "$1" | grep -qE "^Load the \`$2\` skill \(.*/$2/SKILL\.md\)"
+  # no end anchor, so a CRLF line matches as is - one process, not a tr pipe (A238)
+  grep -qE "^Load the \`$2\` skill \(.*/$2/SKILL\.md\)" "$1"
 }
 # same_dir <a> <b>: both exist and are one directory, links resolved (case-blind under MSYS)
 same_dir() {
@@ -674,6 +835,26 @@ same_dir() {
 # fold_case <path>: lower case under MSYS (a case-blind filesystem), else unchanged
 fold_case() {
   if command -v cygpath >/dev/null 2>&1; then printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; else printf '%s' "$1"; fi
+}
+# prep_cmd_dirs <dest> <name>...: the <dest>/<name>/ dirs put_cmd will write a SKILL.md into, made
+# by one mkdir, not one per command (A238: each process costs a lot under Git Bash) - by
+# put_cmd's own rules: not in a dry run, never through a link, no shipped skill's name
+prep_cmd_dirs() {
+  [ -z "$dry" ] || return 0
+  _pcd=$1; shift
+  _pcd_list=
+  for _pn do
+    is_shipped "$_pn" && continue
+    under_link "$_pcd/$_pn/SKILL.md" && continue
+    [ -d "$_pcd/$_pn" ] || _pcd_list="$_pcd_list
+$_pcd/$_pn"
+  done
+  [ -n "$_pcd_list" ] || return 0
+  _pcd_ifs=$IFS; IFS='
+'
+  set -f; set -- $_pcd_list; set +f
+  IFS=$_pcd_ifs
+  mkdir -p -- "$@"
 }
 write_commands() {
   _c="$root/host-commands"
@@ -685,6 +866,7 @@ write_commands() {
       # F90: skills (Codex runs them now), from Antigravity's skill-commands; the custom
       # prompts pre-F90 runs wrote are retired (A218), nothing else in prompts/. F105: $skillator-ops -
       # skill hosts only; pi and Claude Code have their own /ops
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds
       for _n in $_cmds $_ops_cmds; do
         is_shipped "$_n" || put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
       done
@@ -711,11 +893,12 @@ write_commands() {
         for _n in $_cmds $_ops_cmds; do refresh_cmd_dir "$_c/antigravity/$_n/SKILL.md" "$2" "$_n"; done
       fi ;;
     antigravity|agy)
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds
       for _n in $_cmds $_ops_cmds; do
         is_shipped "$_n" && continue
         put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
         # an older run may have marked it owned - it is not a manifest skill
-        if under_link "$2/$_n/$owned"; then echo "        kept $2/$_n/$owned: a link or under one"; elif [ -z "$dry" ]; then rm -f "$2/$_n/$owned"; fi
+        if under_link "$2/$_n/$owned"; then echo "        kept $2/$_n/$owned: a link or under one"; elif [ -z "$dry" ] && [ -e "$2/$_n/$owned" ]; then rm -f "$2/$_n/$owned"; fi
       done
       for _n in $retired_cmds upstream-sync ops; do retire_dir "$2/$_n"; done
       # F57: the Antigravity IDE's extension, from Antigravity's own dest - or the IDE's
@@ -792,18 +975,35 @@ fi
 if [ -n "$selftest" ]; then
   # A232: a signal (the time limit's TERM) exits through the EXIT trap, so the fixture goes too
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 1' HUP INT TERM
+  # has <file> <text>: grep -qF <text> <file> read by the shell - 2 for no such file, 1 for no
+  # match - A238: hundreds of checks below, and a grep process each costs a lot under Git Bash
+  has() {
+    [ -f "$1" ] || return 2
+    _hc=
+    while IFS= read -r _hl || [ -n "$_hl" ]; do _hc="$_hc$_hl
+"; done < "$1"
+    case $_hc in *"$2"*) return 0 ;; esac
+    return 1
+  }
   # A166: exercise cleanup only below this fixture, never a live profile.
   (
     fixture="$T/ownership"; src="$fixture/source"; dest="$fixture/dest"
     mkdir -p "$src/two-file" "$dest"
     printf 'skill\r\n' > "$src/two-file/SKILL.md"
     printf 'helper\n' > "$src/two-file/helper file"
+    _two=$(ownership_manifest "$src/two-file")
     for name in edited extra missing old malformed nul-marker duplicate traversal untouched; do
       target="$dest/$name"
       case "$target" in "$T/ownership/"*) ;; *) exit 1 ;; esac
       cp -R "$src/two-file" "$target"
-      write_owned "$target" "$src/two-file"
-      same_contents "$target" "$src/two-file" || exit 1
+      if [ "$name" = edited ]; then
+        write_owned "$target" "$src/two-file"
+        same_contents "$target" "$src/two-file" || exit 1
+      else
+        # A238: what write_owned and same_contents do, the source's marker made once above
+        printf '%s\n' "$_two" > "$target/$owned"
+        [ "$(ownership_manifest "$target")" = "$_two" ] || exit 1
+      fi
       case "$name" in
         edited) printf 'edited\n' > "$target/helper file" ;;
         extra) touch "$target/user file" ;;
@@ -818,7 +1018,7 @@ if [ -n "$selftest" ]; then
       printf '%s\n' "$name" >> "$dest/$manifest"
     done
     same_contents "$dest/edited" "$src/two-file" && exit 1
-    same_contents "$dest/extra" "$src/two-file" && exit 1
+    [ "$(ownership_manifest "$dest/extra")" = "$_two" ] && exit 1
     shipped=''
     dry=1; output=$(prune_dest "$dest")
     printf '%s\n' "$output" | grep -q 'would remove untouched ' || exit 1
@@ -868,12 +1068,31 @@ if [ -n "$selftest" ]; then
   [ "$_c" = 2 ] || { echo "FAIL: unknown flag exited $_c"; exit 1; }
   printf '%s\n' "$_o" | grep -q '^usage: install.sh' || { echo "FAIL: unknown flag usage line"; exit 1; }
   [ -z "$(find "$T" -type f ! -name fake-ide)" ] || { echo "FAIL: unknown flag wrote files"; exit 1; }
+  # A238: the installs below run a copy of this source ($I) whose practice/baselines/ holds only
+  # its README: the eval baselines and transcripts (~1100 files, ~89 MB) no check reads. Every
+  # install copies practice/ into each host dest - ~30 copies in this selftest, most of a run
+  # that could not finish in 30 min under Git Bash. Same installer bytes, every other file.
+  I="$T/source"
+  mkdir "$I" && tar -C "$root" --exclude='./practice/baselines/*' -cf - . | tar -C "$I" -xf - &&
+    cp "$root/practice/baselines/README.md" "$I/practice/baselines/" || { echo 'FAIL: selftest could not stage its source copy'; exit 1; }
+  { cmp -s "$0" "$I/install.sh" && [ -f "$I/practice/baselines/README.md" ] && [ -f "$I/skills/tickets-zordon/SKILL.md" ]; } || { echo 'FAIL: selftest source copy differs'; exit 1; }
+  # A238: the one-pass markers are ownership_manifest's bytes, skill by skill
+  owned_cache_fill
+  for _n in ${shipped%%[!A-Za-z0-9-]*} ${shipped##*[!A-Za-z0-9-]} relay-morpheus tickets-zordon; do
+    src_cached "$_n"
+    { [ -n "$_sm" ] && [ "$_sm" = "$(ownership_manifest "$src/$_n")" ]; } || { echo "FAIL: one-pass ownership marker of $_n differs (A238)"; exit 1; }
+  done
+  # A238: the shell {{SKILLS}} substitution writes what sed "s#{{SKILLS}}#<dest>#g" did
+  printf 'a {{SKILLS}} b {{SKILLS}}\r\n\\n $x `y` %%s\nlast {{SKILLS}}' > "$T/subst-in"
+  _subst_for=; subst "$T/subst-in" "$T/a&b#c d" "$T/subst-out"
+  sed "s#{{SKILLS}}#$(native "$T/a&b#c d" | sed 's/[#&\\]/\\&/g')#g" "$T/subst-in" | cmp -s - "$T/subst-out" || { echo 'FAIL: shell {{SKILLS}} substitution differs from sed (A238)'; exit 1; }
+  rm -f "$T/subst-in" "$T/subst-out"; _subst_for=
   _scoped_profile="$T/isolated gemini profile"
   mkdir "$_scoped_profile"
   # F204: a full install's old command skill dir in Gemini's skills - skillator's, so refreshed
   mkdir -p "$_scoped_profile/skills/skillator-update"
   printf -- '---\nname: skillator-update\n---\nold {{SKILLS}}/.skillator-source\n' > "$_scoped_profile/skills/skillator-update/SKILL.md"
-  HOME=$T CODEX_HOME=$T/.codex sh "$0" --force --target-host gemini --target-profile "$_scoped_profile" >/dev/null || { echo 'FAIL: scoped update'; exit 1; }
+  HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" --force --target-host gemini --target-profile "$_scoped_profile" >/dev/null || { echo 'FAIL: scoped update'; exit 1; }
   for _cmd in skillator-update skillator-update-all; do
     [ -f "$_scoped_profile/commands/$_cmd.toml" ] || { echo "FAIL: scoped update missing $_cmd"; exit 1; }
   done
@@ -882,7 +1101,7 @@ if [ -n "$selftest" ]; then
   # F204: a profile given with a trailing / is the same profile - pi's prompts and extension follow it
   _scoped_pi="$T/isolated pi profile"
   mkdir "$_scoped_pi"
-  HOME=$T CODEX_HOME=$T/.codex sh "$0" --force --target-host pi --target-profile "$_scoped_pi/" >/dev/null || { echo 'FAIL: scoped pi update'; exit 1; }
+  HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" --force --target-host pi --target-profile "$_scoped_pi/" >/dev/null || { echo 'FAIL: scoped pi update'; exit 1; }
   for _f in prompts/skillator-update.md extensions/skillator-ops.ts; do
     [ -f "$_scoped_pi/$_f" ] || { echo "FAIL: scoped pi update with a trailing separator missing $_f"; exit 1; }
   done
@@ -890,14 +1109,15 @@ if [ -n "$selftest" ]; then
   for _untouched in .codex/skills .gemini/skills .local/bin/ops ide-calls lad; do
     [ ! -e "$T/$_untouched" ] || { echo "FAIL: scoped update wrote $_untouched outside the selected profile"; exit 1; }
   done
-  HOME=$T CODEX_HOME=$T/.codex sh "$0" >/dev/null ||{ echo "FAIL: install exited $?"; exit 1; }
+  HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" >/dev/null ||{ echo "FAIL: install exited $?"; exit 1; }
+  { [ -f "$T/.codex/skills/practice/baselines/README.md" ] && [ -f "$T/.codex/skills/practice/task-loop.md" ]; } || { echo 'FAIL: practice/ not installed beside the skills'; exit 1; }
   # B6: every frontmatter in commands/ and host-commands/ must be valid YAML or pi never registers
   # the command. No YAML parser in the installer, so a narrow check: an unquoted plain value
   # holding ": " (the one slip that bit /archive-zordon). Quote such a value.
-  _bad=$(find "$root/commands" "$root/host-commands" -type f -name '*.md' | while read -r f; do
-    awk -v f="$f" 'NR==1 { if ($0 != "---") exit } NR>1 && /^---[ \t\r]*$/ { exit }
-      NR>1 && /^[A-Za-z_-]+:[ \t]+[^"\x27\[{|>&*!#% \t]/ { v=$0; sub(/^[A-Za-z_-]+:[ \t]+/, "", v); if (v ~ /: /) print f ": " $0 }' "$f"
-  done)
+  # (A238: one awk over every file, not one per file - each process costs a lot under Git Bash)
+  _bad=$(find "$root/commands" "$root/host-commands" -type f -name '*.md' -exec awk '
+    FNR == 1 { skip = ($0 != "---"); next } skip { next } /^---[ \t\r]*$/ { skip = 1; next }
+    /^[A-Za-z_-]+:[ \t]+[^"\x27\[{|>&*!#% \t]/ { v=$0; sub(/^[A-Za-z_-]+:[ \t]+/, "", v); if (v ~ /: /) print FILENAME ": " $0 }' {} +)
   # F67: the scan reaches opencode's command files too
   find "$root/host-commands" -type f -name '*.md' | grep -q '/host-commands/opencode/team-messages\.md$' || { echo "FAIL: B6 scan misses host-commands/opencode"; exit 1; }
   # F71: /pending-sentinel ships on Claude Code (commands/) and every host, and the scan reaches it
@@ -917,18 +1137,18 @@ if [ -n "$selftest" ]; then
     done
     find "$root/commands" "$root/host-commands" -type f -name '*.md' | grep -c "$_n" | grep -qx 5 || { echo "FAIL: B6 scan misses a $_n file"; exit 1; }
     grep -q '^description: "' "$root/commands/$_n.md" || { echo "FAIL: commands/$_n.md description not quoted"; exit 1; }
-    grep -qF 'Workflow' "$root/commands/$_n.md" || { echo "FAIL: commands/$_n.md does not name the Workflow tool"; exit 1; }
-    grep -qF 'skillator:relay-morpheus' "$root/commands/$_n.md" || { echo "FAIL: commands/$_n.md does not load relay-morpheus"; exit 1; }
+    has "$root/commands/$_n.md" 'Workflow' || { echo "FAIL: commands/$_n.md does not name the Workflow tool"; exit 1; }
+    has "$root/commands/$_n.md" 'skillator:relay-morpheus' || { echo "FAIL: commands/$_n.md does not load relay-morpheus"; exit 1; }
   done
-  grep -qF 'workflow-authoring' "$root/commands/gauntlet-plan.md" || { echo "FAIL: commands/gauntlet-plan.md does not load workflow-authoring"; exit 1; }
+  has "$root/commands/gauntlet-plan.md" 'workflow-authoring' || { echo "FAIL: commands/gauntlet-plan.md does not load workflow-authoring"; exit 1; }
   # A155: with grayskull-power on, every implementer prompt opens with the code-yoda line - the
   # line carried verbatim, in the commands only beside the grayskull.md gate
   _yoda='Load skillator:code-yoda first (restraint, full): the smallest diff that meets the ticket - no speculative abstraction, no new dependency, no refactor outside the ticket, no ceremony; run its review lens on your diff before /code-review and cut what it flags.'
   for f in skills/relay-morpheus/references/chain.md skills/relay-morpheus/references/marathon.md \
            skills/tasks-sentinels/SKILL.md skills/relay-morpheus/templates/marathon-workflow.js; do
-    grep -qF -- "$_yoda" "$root/$f" || { echo "FAIL: $f does not carry the code-yoda line (A155)"; exit 1; }
+    has "$root/$f" "$_yoda" || { echo "FAIL: $f does not carry the code-yoda line (A155)"; exit 1; }
   done
-  grep -qF 'skillator:code-yoda first' "$root/skills/grayskull-power/references/arming.md" || { echo "FAIL: arming.md does not say code-yoda carries to implementers (A155)"; exit 1; }
+  has "$root/skills/grayskull-power/references/arming.md" 'skillator:code-yoda first' || { echo "FAIL: arming.md does not say code-yoda carries to implementers (A155)"; exit 1; }
   for _n in pending-sentinel gauntlet-plan gauntlet-run; do
     for f in commands/$_n.md host-commands/cursor/$_n.md host-commands/pi/$_n.md \
              host-commands/opencode/$_n.md host-commands/antigravity/$_n/SKILL.md host-commands/gemini/$_n.toml; do
@@ -940,14 +1160,14 @@ if [ -n "$selftest" ]; then
            host-commands/pi/pending-sentinel.md host-commands/opencode/pending-sentinel.md \
            host-commands/antigravity/pending-sentinel/SKILL.md host-commands/gemini/pending-sentinel.toml; do
     for _r in '| nothing, `sequential`, `1` | sequential | unset' '| `parallel`, `max`, `parallel max` | parallel | the number of ticket stages' '| `parallel 2`, `2` | parallel, capped | 2 |'; do
-      grep -qF -- "$_r" "$root/$f" || { echo "FAIL: $f has no mode row '$_r' (F88)"; exit 1; }
+      has "$root/$f" "$_r" || { echo "FAIL: $f has no mode row '$_r' (F88)"; exit 1; }
     done
   done
   # F112: one marathon command - the mode is a plan shape: the template carries PLAN.mode and refuses a
   # phase wider than the mode allows; marathon.md carries the mode table
   _mw="$root/skills/relay-morpheus/templates/marathon-workflow.js"
-  grep -qF "mode: 'sequential'," "$_mw" || { echo "FAIL: marathon-workflow.js PLAN has no mode line (F112)"; exit 1; }
-  grep -qF "PLAN.mode must be 'sequential', 'parallel' or 'parallel <N>'" "$_mw" || { echo "FAIL: marathon-workflow.js does not check PLAN.mode (F112)"; exit 1; }
+  has "$_mw" "mode: 'sequential'," || { echo "FAIL: marathon-workflow.js PLAN has no mode line (F112)"; exit 1; }
+  has "$_mw" "PLAN.mode must be 'sequential', 'parallel' or 'parallel <N>'" || { echo "FAIL: marathon-workflow.js does not check PLAN.mode (F112)"; exit 1; }
   if command -v node >/dev/null 2>&1; then
     # the Workflow tool runs the script as an async function body (nested returns are legal) - wrap it the same way
     awk 'BEGIN {print "await (async () => {"} {sub(/^export /, ""); print} /code: .XXXX., ticket: .F0./ {print "      { stage: 1, code: \047YYYY\047, ticket: \047F1\047, files: [\047b\047], done: \047d\047, prompt: \047p\047 },"} END {print "})()"}' "$_mw" > "$T/mw.mjs"
@@ -955,29 +1175,29 @@ if [ -n "$selftest" ]; then
     printf '%s' "$_o" | grep -qF 'PLAN.mode sequential needs one ticket per phase - phase 1 holds 2' || { echo "FAIL: marathon-workflow.js runs a two-ticket phase under mode sequential (F112): $_o"; exit 1; }
   fi
   for _r in '| nothing, `sequential`, `1` | sequential | one ticket | unset |' '| `parallel`, `max`, `parallel max` | parallel | every file-disjoint ticket that fits | the number of stages in the phase |' '| `parallel 2`, `2` | parallel, capped | at most 2 file-disjoint tickets | 2 |'; do
-    grep -qF -- "$_r" "$root/skills/relay-morpheus/references/marathon.md" || { echo "FAIL: marathon.md has no mode row '$_r' (F112)"; exit 1; }
+    has "$root/skills/relay-morpheus/references/marathon.md" "$_r" || { echo "FAIL: marathon.md has no mode row '$_r' (F112)"; exit 1; }
   done
-  grep -qF '### Mode - sequential or parallel (F112)' "$root/skills/relay-morpheus/references/marathon.md" || { echo "FAIL: marathon.md has no Mode section (F112)"; exit 1; }
+  has "$root/skills/relay-morpheus/references/marathon.md" '### Mode - sequential or parallel (F112)' || { echo "FAIL: marathon.md has no Mode section (F112)"; exit 1; }
   for _r in '| Explicit own legacy; pending and landed only | regenerate in place |' '| Modern PLAN.mode present | skip; keep saved plan |' '| Any active worker or in-flight stage | refuse; wait for completion |' '| Implicit, ambiguous or mixed target | refuse; print explicit target command |' '| Failed stage needing retry | refuse; existing retry flow first |' '| Parked or unresolved replacement stage | refuse; resolve existing hold first |'; do
-    grep -qF -- "$_r" "$root/skills/relay-morpheus/references/marathon.md" || { echo "FAIL: marathon.md has no recovery decision '$_r' (A162)"; exit 1; }
+    has "$root/skills/relay-morpheus/references/marathon.md" "$_r" || { echo "FAIL: marathon.md has no recovery decision '$_r' (A162)"; exit 1; }
   done
   for _n in gauntlet-plan gauntlet-run; do
     for f in commands/$_n.md host-commands/cursor/$_n.md host-commands/pi/$_n.md host-commands/opencode/$_n.md host-commands/antigravity/$_n/SKILL.md host-commands/gemini/$_n.toml; do
       for _r in '| nothing, `sequential`, `1` | sequential | one ticket | unset |' '| `parallel`, `max`, `parallel max` | parallel | every file-disjoint ticket that fits | the number of stages in the phase |' '| `parallel 2`, `2` | parallel, capped | at most 2 file-disjoint tickets | 2 |'; do
-        grep -qF -- "$_r" "$root/$f" || { echo "FAIL: $f has no mode row '$_r' (F112)"; exit 1; }
+        has "$root/$f" "$_r" || { echo "FAIL: $f has no mode row '$_r' (F112)"; exit 1; }
       done
       # A162: every host routes a legacy refusal to the guarded in-place recovery.
       for _r in 'Legacy recovery (A162)' '/gauntlet-plan <mode> <IDs>' 'PLAN.mode' 'planned in RUN-<id>'; do
-        grep -qF -- "$_r" "$root/$f" || { echo "FAIL: $f has no legacy recovery pin '$_r' (A162)"; exit 1; }
+        has "$root/$f" "$_r" || { echo "FAIL: $f has no legacy recovery pin '$_r' (A162)"; exit 1; }
       done
-      grep -qF 'say it is not an option and stop' "$root/$f" || { echo "FAIL: $f has no bad-first-word refusal (F112)"; exit 1; }
+      has "$root/$f" 'say it is not an option and stop' || { echo "FAIL: $f has no bad-first-word refusal (F112)"; exit 1; }
       case "$f" in commands/*|host-commands/pi/*)
       grep -q '^argument-hint: "\[sequential|parallel\] \[N|max\]' "$root/$f" || { echo "FAIL: $f argument-hint has no mode (F112)"; exit 1; }
         ;; esac
     done
   done
-  grep -qF 'plans the marathon' "$root/commands/gauntlet-run.md" || { echo "FAIL: commands/gauntlet-run.md does not plan and run in one go (F112)"; exit 1; }
-  grep -qF 'the saved plan fixes its shape' "$root/commands/gauntlet-run.md" || { echo "FAIL: commands/gauntlet-run.md has no RUN-id mode refusal (F112)"; exit 1; }
+  has "$root/commands/gauntlet-run.md" 'plans the marathon' || { echo "FAIL: commands/gauntlet-run.md does not plan and run in one go (F112)"; exit 1; }
+  has "$root/commands/gauntlet-run.md" 'the saved plan fixes its shape' || { echo "FAIL: commands/gauntlet-run.md has no RUN-id mode refusal (F112)"; exit 1; }
   [ -z "$_bad" ] || { echo "FAIL: frontmatter has an unquoted \": \" (invalid YAML, pi will not register the command): $_bad"; exit 1; }
   # F68: the Muse manifest lists every skill and carries the release version
   sh "$root/practice/scripts/check-muse-manifest.sh" "$root" > /dev/null || { echo "FAIL: .muse-plugin out of step (sh practice/scripts/check-muse-manifest.sh)"; exit 1; }
@@ -1028,16 +1248,16 @@ if [ -n "$selftest" ]; then
     [ -f "$_f" ] || { echo "FAIL: missing $_oc/commands/$_n.md"; exit 1; }
     head -1 "$_f" | grep -qx -- '---' || { echo "FAIL: opencode $_n has no frontmatter"; exit 1; }
     grep -q '^description: ' "$_f" || { echo "FAIL: opencode $_n description"; exit 1; }
-    grep -qF '{{SKILLS}}' "$_f" && { echo "FAIL: placeholder left in $_oc/commands/$_n.md"; exit 1; }
-    case $_n in engage-picard|skillator-update) ;; *) grep -qF "$N/$_oc/skills/" "$_f" || { echo "FAIL: opencode $_n not substituted with its own dest"; exit 1; } ;; esac
-    case $_n in skillator-pending) ;; *) grep -qF '$ARGUMENTS' "$_f" || { echo "FAIL: opencode $_n args"; exit 1; } ;; esac
+    has "$_f" '{{SKILLS}}' && { echo "FAIL: placeholder left in $_oc/commands/$_n.md"; exit 1; }
+    case $_n in engage-picard|skillator-update) ;; *) has "$_f" "$N/$_oc/skills/" || { echo "FAIL: opencode $_n not substituted with its own dest"; exit 1; } ;; esac
+    case $_n in skillator-pending) ;; *) has "$_f" '$ARGUMENTS' || { echo "FAIL: opencode $_n args"; exit 1; } ;; esac
   done
-  grep -qF "sh $N/$_oc/skills/tickets-zordon/scripts/pending.sh" "$T/$_oc/commands/skillator-pending.md" || { echo "FAIL: opencode pending not substituted"; exit 1; }
-  grep -qF "$N/$_oc/skills/.skillator-source" "$T/$_oc/commands/skillator-update-all.md" || { echo 'FAIL: opencode skillator-update-all not substituted'; exit 1; }
-  grep -qF "$N/$_oc/skills/teams-uhura/scripts/team.mjs inbox --unread --mark-read" "$T/$_oc/commands/team-messages.md" || { echo "FAIL: opencode team-messages not substituted"; exit 1; }
-  grep -qF "$N/$_oc/skills/teams-uhura/scripts/team.mjs say --file <that path>" "$T/$_oc/commands/team-messages.md" || { echo "FAIL: opencode team-messages reply not by say --file"; exit 1; }
+  has "$T/$_oc/commands/skillator-pending.md" "sh $N/$_oc/skills/tickets-zordon/scripts/pending.sh" || { echo "FAIL: opencode pending not substituted"; exit 1; }
+  has "$T/$_oc/commands/skillator-update-all.md" "$N/$_oc/skills/.skillator-source" || { echo 'FAIL: opencode skillator-update-all not substituted'; exit 1; }
+  has "$T/$_oc/commands/team-messages.md" "$N/$_oc/skills/teams-uhura/scripts/team.mjs inbox --unread --mark-read" || { echo "FAIL: opencode team-messages not substituted"; exit 1; }
+  has "$T/$_oc/commands/team-messages.md" "$N/$_oc/skills/teams-uhura/scripts/team.mjs say --file <that path>" || { echo "FAIL: opencode team-messages reply not by say --file"; exit 1; }
   grep -qF -e "<<'EOF'" -e "@'" -e 'say "' "$T/$_oc/commands/team-messages.md" && { echo "FAIL: opencode team-messages puts reply text in shell source"; exit 1; }
-  [ "$(cat "$T/$_oc/skills/.skillator-source" 2>/dev/null)" = "$(native "$root")" ] || { echo "FAIL: source pointer in $_oc/skills"; exit 1; }
+  [ "$(cat "$T/$_oc/skills/.skillator-source" 2>/dev/null)" = "$(native "$I")" ] || { echo "FAIL: source pointer in $_oc/skills"; exit 1; }
   [ -f "$T/$_oc/skills/tickets-zordon/.skillator-owned" ] || { echo "FAIL: opencode skill has no ownership marker"; exit 1; }
   grep -qxE 'skillator-pending|list-ticket-zordon|engage-picard|archive-zordon|sync-zordon|skillator-update|team-messages|pending-sentinel|verify-shifu|analyse-shifu|gauntlet-plan|gauntlet-run|skillator-ops' "$T/$_oc/skills/.skillator-installed" && { echo "FAIL: command in opencode manifest"; exit 1; }
   # /skillator-update-all names opencode among the hosts it refreshes, on every host.
@@ -1048,14 +1268,14 @@ if [ -n "$selftest" ]; then
     f=$(printf '%s' "$f" | sed 's/skillator-update/skillator-update-all/')
     grep -q 'opencode' "$T/$f" || { echo "FAIL: skillator-update-all does not name opencode in $f"; exit 1; }
     for _guard in 'rev-parse --show-toplevel' 'git -C <checkout-root> pull --ff-only' 'Re-check both installers' 'never merge, reset, stash or force' 'nongit cache'; do
-      grep -qF "$_guard" "$T/$f" || { echo "FAIL: skillator-update-all missing $_guard in $f"; exit 1; }
+      has "$T/$f" "$_guard" || { echo "FAIL: skillator-update-all missing $_guard in $f"; exit 1; }
     done
   done
-  grep -qF "sh $N/.codex/skills/tickets-zordon/scripts/pending.sh" "$T/.codex/skills/skillator-pending/SKILL.md" || { echo "FAIL: codex skill not substituted"; exit 1; }
-  grep -qF "$N/.gemini/config/skills/tickets-zordon/SKILL.md" "$T/.gemini/config/skills/skillator-pending/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
-  grep -qF "$N/.gemini/skills/tickets-zordon/SKILL.md" "$T/.gemini/skills/list-ticket-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
+  has "$T/.codex/skills/skillator-pending/SKILL.md" "sh $N/.codex/skills/tickets-zordon/scripts/pending.sh" || { echo "FAIL: codex skill not substituted"; exit 1; }
+  has "$T/.gemini/config/skills/skillator-pending/SKILL.md" "$N/.gemini/config/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
+  has "$T/.gemini/skills/list-ticket-zordon/SKILL.md" "$N/.gemini/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
   # B8: agy 1.4.5 reads ~/.gemini/antigravity-cli/skills - its commands point at that dest
-  grep -qF "$N/.gemini/antigravity-cli/skills/tickets-zordon/SKILL.md" "$T/.gemini/antigravity-cli/skills/skillator-pending/SKILL.md" || { echo "FAIL: agy-cli skill not substituted with its own dest"; exit 1; }
+  has "$T/.gemini/antigravity-cli/skills/skillator-pending/SKILL.md" "$N/.gemini/antigravity-cli/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy-cli skill not substituted with its own dest"; exit 1; }
   # the path is quoted (a HOME with a space); under Git Bash (cygpath) it is install.ps1's
   # powershell form with the Windows path - Gemini CLI on Windows runs !{} without sh
   if command -v cygpath >/dev/null 2>&1; then
@@ -1068,7 +1288,7 @@ if [ -n "$selftest" ]; then
   grep -qxF -- "$_want" "$T/.gemini/commands/skillator-pending.toml" || { echo "FAIL: gemini pending path"; exit 1; }
   # F65: /skillator-update reads each dest's source pointer (.skillator-source, one line:
   # the repo root this installer ran from, native form) - the command finds its source by it
-  _src=$(native "$root")
+  _src=$(native "$I")
   for d in .codex/skills .cursor/skills .pi/agent/skills .gemini/config/skills .gemini/skills .gemini/antigravity-cli/skills; do
     [ "$(cat "$T/$d/.skillator-source" 2>/dev/null)" = "$_src" ] || { echo "FAIL: source pointer in $d"; exit 1; }
   done
@@ -1077,8 +1297,8 @@ if [ -n "$selftest" ]; then
            .gemini/config/skills/skillator-update/SKILL.md:.gemini/config/skills .gemini/skills/skillator-update/SKILL.md:.gemini/skills \
            .gemini/antigravity-cli/skills/skillator-update/SKILL.md:.gemini/antigravity-cli/skills; do
     _update_file=$(printf '%s' "${f%%:*}" | sed 's/skillator-update/skillator-update-all/')
-    grep -qF "$N/${f#*:}/.skillator-source" "$T/$_update_file" || { echo "FAIL: all-host updater not substituted in $_update_file"; exit 1; }
-    grep -qF '{{SKILLS}}' "$T/$_update_file" && { echo "FAIL: placeholder left in $_update_file"; exit 1; }
+    has "$T/$_update_file" "$N/${f#*:}/.skillator-source" || { echo "FAIL: all-host updater not substituted in $_update_file"; exit 1; }
+    has "$T/$_update_file" '{{SKILLS}}' && { echo "FAIL: placeholder left in $_update_file"; exit 1; }
   done
   grep -q '^name: skillator-update$' "$T/.gemini/antigravity-cli/skills/skillator-update/SKILL.md" || { echo "FAIL: agy skill name skillator-update"; exit 1; }
   # F66: /team-messages points at the installed teams-uhura script, substituted per dest
@@ -1086,11 +1306,11 @@ if [ -n "$selftest" ]; then
            .pi/agent/prompts/team-messages.md:.pi/agent/skills .gemini/commands/team-messages.toml:.gemini/skills \
            .gemini/config/skills/team-messages/SKILL.md:.gemini/config/skills .gemini/skills/team-messages/SKILL.md:.gemini/skills \
            .gemini/antigravity-cli/skills/team-messages/SKILL.md:.gemini/antigravity-cli/skills; do
-    grep -qF "$N/${f#*:}/teams-uhura/scripts/team.mjs inbox --unread --mark-read" "$T/${f%%:*}" || { echo "FAIL: team-messages not substituted in ${f%%:*}"; exit 1; }
+    has "$T/${f%%:*}" "$N/${f#*:}/teams-uhura/scripts/team.mjs inbox --unread --mark-read" || { echo "FAIL: team-messages not substituted in ${f%%:*}"; exit 1; }
     # the reply goes in a file the agent writes with its own tool - never into shell source
-    grep -qF "$N/${f#*:}/teams-uhura/scripts/team.mjs say --file <that path>" "$T/${f%%:*}" || { echo "FAIL: team-messages reply not by say --file in ${f%%:*}"; exit 1; }
+    has "$T/${f%%:*}" "$N/${f#*:}/teams-uhura/scripts/team.mjs say --file <that path>" || { echo "FAIL: team-messages reply not by say --file in ${f%%:*}"; exit 1; }
     grep -qF -e "<<'EOF'" -e "@'" -e 'say "' "$T/${f%%:*}" && { echo "FAIL: team-messages puts reply text in shell source in ${f%%:*}"; exit 1; }
-    grep -qF '{{SKILLS}}' "$T/${f%%:*}" && { echo "FAIL: placeholder left in ${f%%:*}"; exit 1; }
+    has "$T/${f%%:*}" '{{SKILLS}}' && { echo "FAIL: placeholder left in ${f%%:*}"; exit 1; }
   done
   grep -q '^name: team-messages$' "$T/.gemini/antigravity-cli/skills/team-messages/SKILL.md" || { echo "FAIL: agy skill name team-messages"; exit 1; }
   # F71: /pending-sentinel loads relay-morpheus from the host's own dest and takes the agent count
@@ -1099,10 +1319,10 @@ if [ -n "$selftest" ]; then
            .gemini/config/skills/pending-sentinel/SKILL.md:.gemini/config/skills .gemini/skills/pending-sentinel/SKILL.md:.gemini/skills \
            .gemini/antigravity-cli/skills/pending-sentinel/SKILL.md:.gemini/antigravity-cli/skills \
            .config/opencode/commands/pending-sentinel.md:.config/opencode/skills; do
-    grep -qF "$N/${f#*:}/relay-morpheus/SKILL.md" "$T/${f%%:*}" || { echo "FAIL: pending-sentinel not substituted in ${f%%:*}"; exit 1; }
-    { grep -qF 'chain merge' "$T/${f%%:*}" && grep -qF 'max' "$T/${f%%:*}"; } || { echo "FAIL: pending-sentinel has no agent count in ${f%%:*}"; exit 1; }
+    has "$T/${f%%:*}" "$N/${f#*:}/relay-morpheus/SKILL.md" || { echo "FAIL: pending-sentinel not substituted in ${f%%:*}"; exit 1; }
+    { has "$T/${f%%:*}" 'chain merge' && grep -qF 'max' "$T/${f%%:*}"; } || { echo "FAIL: pending-sentinel has no agent count in ${f%%:*}"; exit 1; }
     grep -F -- "$_yoda" "$T/${f%%:*}" | grep -qF '.skillator/grayskull.md' || { echo "FAIL: pending-sentinel has no grayskull-gated code-yoda line in ${f%%:*}"; exit 1; }
-    grep -qF '{{SKILLS}}' "$T/${f%%:*}" && { echo "FAIL: placeholder left in ${f%%:*}"; exit 1; }
+    has "$T/${f%%:*}" '{{SKILLS}}' && { echo "FAIL: placeholder left in ${f%%:*}"; exit 1; }
   done
   grep -q '^name: pending-sentinel$' "$T/.gemini/antigravity-cli/skills/pending-sentinel/SKILL.md" || { echo "FAIL: agy skill name pending-sentinel"; exit 1; }
   grep -q '^argument-hint: .*max' "$root/commands/pending-sentinel.md" || { echo "FAIL: commands/pending-sentinel.md argument-hint has no count"; exit 1; }
@@ -1114,19 +1334,19 @@ if [ -n "$selftest" ]; then
              .gemini/config/skills/$_n/SKILL.md:.gemini/config/skills .gemini/skills/$_n/SKILL.md:.gemini/skills \
              .gemini/antigravity-cli/skills/$_n/SKILL.md:.gemini/antigravity-cli/skills \
              .config/opencode/commands/$_n.md:.config/opencode/skills; do
-      grep -qF -- '| `parallel 2`, `2` | parallel, capped | at most 2 file-disjoint tickets | 2 |' "$T/${f%%:*}" || { echo "FAIL: $_n has no mode table in ${f%%:*} (F112)"; exit 1; }
-      grep -qF "$N/${f#*:}/relay-morpheus/SKILL.md" "$T/${f%%:*}" || { echo "FAIL: $_n not substituted in ${f%%:*}"; exit 1; }
-      { grep -qF 'chain dispatch' "$T/${f%%:*}" && grep -qF '.workflow.js' "$T/${f%%:*}" && grep -qF 'Run without the Workflow tool' "$T/${f%%:*}"; } || { echo "FAIL: $_n does not run the plan with this host's delegate in ${f%%:*}"; exit 1; }
-      grep -qF 'pending-sentinel' "$T/${f%%:*}" && { echo "FAIL: $_n still points at /pending-sentinel in ${f%%:*}"; exit 1; }
+      has "$T/${f%%:*}" '| `parallel 2`, `2` | parallel, capped | at most 2 file-disjoint tickets | 2 |' || { echo "FAIL: $_n has no mode table in ${f%%:*} (F112)"; exit 1; }
+      has "$T/${f%%:*}" "$N/${f#*:}/relay-morpheus/SKILL.md" || { echo "FAIL: $_n not substituted in ${f%%:*}"; exit 1; }
+      { has "$T/${f%%:*}" 'chain dispatch' && has "$T/${f%%:*}" '.workflow.js' && grep -qF 'Run without the Workflow tool' "$T/${f%%:*}"; } || { echo "FAIL: $_n does not run the plan with this host's delegate in ${f%%:*}"; exit 1; }
+      has "$T/${f%%:*}" 'pending-sentinel' && { echo "FAIL: $_n still points at /pending-sentinel in ${f%%:*}"; exit 1; }
       case "${f%%:*}" in .cursor/*) _o='task' ;; .pi/*|.gemini/skills/*) _o='subagent session' ;; .gemini/commands/*|.config/*) _o='session' ;; *) _o='subagent' ;; esac
-      [ "$_n" = gauntlet-run ] && for _w in $_o; do grep -qF -- "--owner $_w" "$T/${f%%:*}" || { echo "FAIL: $_n has no --owner $_w in ${f%%:*}"; exit 1; }; done
-      [ "$_n" = gauntlet-run ] && { grep -qF 'RELAY_CHAIN_PARALLEL=' "$T/${f%%:*}" || { echo "FAIL: $_n has no RELAY_CHAIN_PARALLEL= in ${f%%:*}"; exit 1; }; }
+      [ "$_n" = gauntlet-run ] && for _w in $_o; do has "$T/${f%%:*}" "--owner $_w" || { echo "FAIL: $_n has no --owner $_w in ${f%%:*}"; exit 1; }; done
+      [ "$_n" = gauntlet-run ] && { has "$T/${f%%:*}" 'RELAY_CHAIN_PARALLEL=' || { echo "FAIL: $_n has no RELAY_CHAIN_PARALLEL= in ${f%%:*}"; exit 1; }; }
       grep -F -- "$_yoda" "$T/${f%%:*}" | grep -qF '.skillator/grayskull.md' || { echo "FAIL: $_n has no grayskull-gated code-yoda line in ${f%%:*}"; exit 1; }
     done
     grep -q "^name: $_n\$" "$T/.gemini/antigravity-cli/skills/$_n/SKILL.md" || { echo "FAIL: agy skill name $_n"; exit 1; }
   done
-  grep -qF '{{args}}' "$T/.gemini/commands/list-ticket-zordon.toml" || { echo "FAIL: gemini args"; exit 1; }
-  grep -qF '$ARGUMENTS' "$T/.pi/agent/prompts/list-ticket-zordon.md" || { echo "FAIL: pi args"; exit 1; }
+  has "$T/.gemini/commands/list-ticket-zordon.toml" '{{args}}' || { echo "FAIL: gemini args"; exit 1; }
+  has "$T/.pi/agent/prompts/list-ticket-zordon.md" '$ARGUMENTS' || { echo "FAIL: pi args"; exit 1; }
   grep -q '^argument-hint: ' "$T/.pi/agent/prompts/list-ticket-zordon.md" || { echo "FAIL: pi argument-hint"; exit 1; }
   grep -q '^description: ' "$T/.cursor/commands/skillator-pending.md" || { echo "FAIL: cursor description"; exit 1; }
   # F56: pi's extension re-exports the board from the pi dest's ops-board/pi (native path)
@@ -1158,7 +1378,7 @@ if [ -n "$selftest" ]; then
   for _n in skillator-pending list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run; do
     _f=$T/.codex/skills/$_n/SKILL.md
     { head -1 "$_f" | grep -qx -- '---' && grep -qx "name: $_n" "$_f" && grep -q '^description: ' "$_f"; } || { echo "FAIL: codex skill $_n frontmatter"; exit 1; }
-    grep -qF '{{SKILLS}}' "$_f" && { echo "FAIL: placeholder left in .codex/skills/$_n"; exit 1; }
+    has "$_f" '{{SKILLS}}' && { echo "FAIL: placeholder left in .codex/skills/$_n"; exit 1; }
     [ -e "$T/.codex/prompts/$_n.md" ] && { echo "FAIL: codex prompt $_n.md written"; exit 1; }
   done
   # F105/F171: $skillator-ops - a skill on the skill-command hosts only (codex, agy), the board by its own
@@ -1167,8 +1387,8 @@ if [ -n "$selftest" ]; then
     _f=$T/$d/skillator-ops/SKILL.md
     [ -f "$_f" ] || { echo "FAIL: missing $d/skillator-ops/SKILL.md"; exit 1; }
     { grep -qx 'name: skillator-ops' "$_f" && grep -q '^description: ' "$_f"; } || { echo "FAIL: skillator-ops skill frontmatter in $d"; exit 1; }
-    { grep -qF "\"$N/$d/ops-board/ops/ops.ps1\" -Repo <repo root> -Open" "$_f" && grep -qF "\"$N/$d/ops-board/ops/ops.sh\" <repo root> --open" "$_f" && grep -qF 'ops --open' "$_f"; } || { echo "FAIL: skillator-ops skill not substituted or not --open in $d"; exit 1; }
-    grep -qF '{{SKILLS}}' "$_f" && { echo "FAIL: placeholder left in $d/skillator-ops"; exit 1; }
+    { has "$_f" "\"$N/$d/ops-board/ops/ops.ps1\" -Repo <repo root> -Open" && has "$_f" "\"$N/$d/ops-board/ops/ops.sh\" <repo root> --open" && grep -qF 'ops --open' "$_f"; } || { echo "FAIL: skillator-ops skill not substituted or not --open in $d"; exit 1; }
+    has "$_f" '{{SKILLS}}' && { echo "FAIL: placeholder left in $d/skillator-ops"; exit 1; }
   done
   for f in .cursor/commands/ops.md .gemini/commands/ops.toml .pi/agent/prompts/ops.md .cursor/commands/skillator-ops.md .gemini/commands/skillator-ops.toml .pi/agent/prompts/skillator-ops.md; do
     [ -e "$T/$f" ] && { echo "FAIL: ops command written to $f"; exit 1; }
@@ -1183,9 +1403,9 @@ if [ -n "$selftest" ]; then
   # F159/F171: opencode /skillator-ops command written with --once and --open
   _oc_ops="$T/.config/opencode/commands/skillator-ops.md"
   [ -f "$_oc_ops" ] || { echo "FAIL: missing opencode skillator-ops.md"; exit 1; }
-  grep -qF "$N/.config/opencode/skills/ops-board/ops/ops.sh" "$_oc_ops" || { echo "FAIL: opencode ops not substituted"; exit 1; }
-  grep -qF -- '--once' "$_oc_ops" || { echo "FAIL: opencode ops has no --once"; exit 1; }
-  grep -qF -- '--open' "$_oc_ops" || { echo "FAIL: opencode ops has no --open"; exit 1; }
+  has "$_oc_ops" "$N/.config/opencode/skills/ops-board/ops/ops.sh" || { echo "FAIL: opencode ops not substituted"; exit 1; }
+  has "$_oc_ops" '--once' || { echo "FAIL: opencode ops has no --once"; exit 1; }
+  has "$_oc_ops" '--open' || { echo "FAIL: opencode ops has no --open"; exit 1; }
   grep -q '^name: skillator-pending$' "$T/.gemini/config/skills/skillator-pending/SKILL.md" || { echo "FAIL: agy skill name"; exit 1; }
   grep -q '^name: list-ticket-zordon$' "$T/.gemini/skills/list-ticket-zordon/SKILL.md" || { echo "FAIL: agy skill name"; exit 1; }
   for f in .gemini/commands .cursor/commands .pi/agent/prompts \
@@ -1203,7 +1423,7 @@ if [ -n "$selftest" ]; then
   _frag="$T/lad/Microsoft/Windows Terminal/Fragments/skillator/ops.json"
   if command -v cygpath >/dev/null 2>&1; then
     cmp -s "$root/mods/ops-board/ops/wt-fragment.json" "$_frag" || { echo "FAIL: Windows Terminal fragment"; exit 1; }
-    grep -qF '"name": "skillator ops"' "$_frag" || { echo "FAIL: fragment profile name"; exit 1; }
+    has "$_frag" '"name": "skillator ops"' || { echo "FAIL: fragment profile name"; exit 1; }
     # F102: the font size the user picks, written and kept across runs; 11 = the shipped bytes
     # (no IDE for these runs, so the ide-calls count below still sees two installs)
     check_font_json() {
@@ -1218,7 +1438,7 @@ if [ -n "$selftest" ]; then
     for _font in 000 05 073 9999999999999999999999999999; do
       _rc=0; sh "$root/mods/ops-board/ops/ops.sh" --font-size "$_font" >/dev/null 2>&1 || _rc=$?
       [ "$_rc" = 2 ] || { echo "FAIL: ops accepted font $_font"; exit 1; }
-      _rc=0; HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$0" --ops-font-size "$_font" >/dev/null 2>&1 || _rc=$?
+      _rc=0; HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$I/install.sh" --ops-font-size "$_font" >/dev/null 2>&1 || _rc=$?
       [ "$_rc" = 2 ] || { echo "FAIL: installer accepted font $_font"; exit 1; }
       check_font_json 9
     done
@@ -1228,10 +1448,10 @@ if [ -n "$selftest" ]; then
       case $_font in 073) check_font_json 11 ;; *) check_font_json "$_font" ;; esac
     done
     write_font_fragment "$_frag" 9
-    grep -qF '"size": 9' "$_frag" || { echo "FAIL: font size 9 not written"; exit 1; }
+    has "$_frag" '"size": 9' || { echo "FAIL: font size 9 not written"; exit 1; }
     write_font_fragment "$_frag" ''
-    grep -qF '"size": 9' "$_frag" || { echo "FAIL: font size reset by a plain run"; exit 1; }
-    _rc=0; HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$0" --ops-font-size 3 >/dev/null 2>&1 || _rc=$?
+    has "$_frag" '"size": 9' || { echo "FAIL: font size reset by a plain run"; exit 1; }
+    _rc=0; HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$I/install.sh" --ops-font-size 3 >/dev/null 2>&1 || _rc=$?
     { [ "$_rc" = 2 ] && grep -qF '"size": 9' "$_frag"; } || { echo "FAIL: font size 3 accepted"; exit 1; }
     write_font_fragment "$_frag" 11
     cmp -s "$root/mods/ops-board/ops/wt-fragment.json" "$_frag" || { echo "FAIL: font size 11 is not the shipped fragment"; exit 1; }
@@ -1261,7 +1481,7 @@ if [ -n "$selftest" ]; then
       *) echo 'Load /x/tickets-zordon/SKILL.md' ;;
     esac
   }
-  _seed() { mkdir -p "$T/${1%/*}"; _body "$2" > "$T/$1"; }
+  _seed() { [ -d "$T/${1%/*}" ] || mkdir -p "$T/${1%/*}"; _body "$2" > "$T/$1"; }
   _wants=
   _want() { _wants="$_wants$1
 "; }
@@ -1307,14 +1527,19 @@ if [ -n "$selftest" ]; then
     grep -E '^        (would retire|retired|would remove dir|removed dir|kept /)' |
       sed -e 's/^        would retire /        retired /' -e 's/^        would remove dir /        removed dir /' -e 's/ (delete it if unused)$//'
   }
-  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$0" --dry-run) || { echo "FAIL: retired dry run exited $?"; exit 1; }
+  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" --dry-run) || { echo "FAIL: retired dry run exited $?"; exit 1; }
   _dry=$(printf '%s\n' "$out" | _acts)
   { [ -f "$T/.cursor/commands/engage.md" ] && [ ! -e "$T/.cursor/commands/engage.md.skillator-retired" ] && [ -d "$T/.gemini/config/skills/sync-tickets" ]; } || { echo "FAIL: dry run touched a retired command"; exit 1; }
-  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$0") || { echo "FAIL: second install exited $?"; exit 1; }
+  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh") || { echo "FAIL: second install exited $?"; exit 1; }
   [ -n "$_dry" ] && [ "$(printf '%s\n' "$out" | _acts)" = "$_dry" ] || { echo "FAIL: dry run actions differ from the real run"; exit 1; }
   printf '%s\n' "$_wants" | while IFS= read -r _w; do
     [ -n "$_w" ] || continue
-    printf '%s\n' "$out" | grep -qxF -- "$_w" || { echo "FAIL: not done: $_w"; exit 1; }
+    # a whole line of $out, as grep -qxF - by case (A238: ~80 wants, a process each otherwise)
+    case "
+$out
+" in *"
+$_w
+"*) ;; *) echo "FAIL: not done: $_w"; exit 1 ;; esac
     case $_w in "        retired "*)
       _a=${_w#        retired }; _a=${_a%% -> *}
       { [ ! -e "$_a" ] && [ -f "$_a.skillator-retired" ]; } || { echo "FAIL: $_a not retired"; exit 1; } ;;
@@ -1377,14 +1602,22 @@ if [ -n "$selftest" ]; then
     ln -s "$T/link-outside/skill" "$T/.gemini/skills/skillator-update"
   fi
   [ -L "$T/.gemini/skills/skillator-update" ] || { echo "FAIL: selftest could not link a skill dir"; exit 1; }
-  out=$(HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$0") || { echo "FAIL: linked install exited $?"; exit 1; }
+  # B13 (rides this run - A238: one full install fewer): the ops shim path cannot be written (a
+  # directory where the file goes): one warning, the rest still runs, exit 0
+  rm -f "$T/.local/bin/ops"; mkdir -p "$T/.local/bin/ops"; rm -rf "$T/lad"
+  out=$(HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$I/install.sh" 2>&1) || { echo "FAIL: linked install with an unwritable shim exited $?"; exit 1; }
+  printf '%s\n' "$out" | grep -qF "warn  ops shim not written: cannot write $T/.local/bin/ops" || { echo "FAIL: unwritable shim warning line"; exit 1; }
+  if command -v cygpath >/dev/null 2>&1; then
+    [ -f "$_frag" ] || { echo "FAIL: Windows Terminal fragment not written after an unwritable shim"; exit 1; }
+  fi
+  rmdir "$T/.local/bin/ops"
   grep -qx 'user command bytes' "$T/link-outside/cmd.md" || { echo "FAIL: a linked command file was overwritten"; exit 1; }
   grep -qx 'user skill bytes' "$T/link-outside/skill/SKILL.md" || { echo "FAIL: a linked skill was overwritten"; exit 1; }
   [ -f "$T/link-outside/skill/.skillator-owned" ] || { echo "FAIL: a marker was deleted through a linked skill dir"; exit 1; }
   for _k in ".cursor/commands/skillator-update.md" ".gemini/skills/skillator-update/SKILL.md" ".gemini/skills/skillator-update/.skillator-owned"; do
     printf '%s\n' "$out" | grep -qxF "        kept $T/$_k: a link or under one" || { echo "FAIL: no kept line for $_k"; exit 1; }
   done
-  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$0" --dry-run) || { echo "FAIL: dry run exited $?"; exit 1; }
+  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" --dry-run) || { echo "FAIL: dry run exited $?"; exit 1; }
   printf '%s\n' "$out" | grep -q "would write $T/.local/bin/ops" || { echo "FAIL: dry-run shim line"; exit 1; }
   if command -v cygpath >/dev/null 2>&1; then
     printf '%s\n' "$out" | grep -qF "would write $(cygpath -u "$T/lad")/Microsoft/Windows Terminal/Fragments/skillator/ops.json" || { echo "FAIL: dry-run fragment line"; exit 1; }
@@ -1393,32 +1626,23 @@ if [ -n "$selftest" ]; then
   printf '%s\n' "$out" | grep -qF "would write $T/.pi/agent/extensions/skillator-ops.ts" || { echo "FAIL: dry-run pi extension line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would install the ops board extension $T/.gemini/config/skills/ops-board/antigravity/skillator-ops.vsix with $T/fake-ide" || { echo "FAIL: dry-run antigravity extension line"; exit 1; }
   [ "$(wc -l < "$T/ide-calls" | tr -d ' ')" = 2 ] || { echo "FAIL: dry run called the Antigravity IDE"; exit 1; }
-  out=$(HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$0" --dry-run) || { echo "FAIL: no-IDE dry run exited $?"; exit 1; }
-  printf '%s\n' "$out" | grep -qF "skip  the Antigravity IDE ops board (no antigravity-ide CLI found)" || { echo "FAIL: no-IDE skip line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.gemini/config/skills/skillator-pending/SKILL.md" || { echo "FAIL: dry-run skill-command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.gemini/antigravity-cli/skills/skillator-pending/SKILL.md" || { echo "FAIL: dry-run agy-cli skill-command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.config/opencode/commands/team-messages.md" || { echo "FAIL: dry-run opencode command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "ops   sh $T/.config/opencode/skills/ops-board/ops/ops.sh <repo>" || { echo "FAIL: opencode ops launch line"; exit 1; }
-  # F67: XDG_CONFIG_HOME moves opencode's dir, as it does for opencode itself
+  # F67: XDG_CONFIG_HOME moves opencode's dir, as it does for opencode itself - and (A238: one dry
+  # run, not two) with no Antigravity IDE CLI the board's IDE step is skipped, said so
   mkdir -p "$T/xdg/opencode"
-  out=$(HOME=$T CODEX_HOME=$T/.codex XDG_CONFIG_HOME=$T/xdg sh "$0" --dry-run) || { echo "FAIL: XDG dry run exited $?"; exit 1; }
+  out=$(HOME=$T CODEX_HOME=$T/.codex XDG_CONFIG_HOME=$T/xdg SKILLATOR_AGY_IDE=$T/none sh "$I/install.sh" --dry-run) || { echo "FAIL: XDG no-IDE dry run exited $?"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/xdg/opencode/commands/skillator-pending.md" || { echo "FAIL: opencode under XDG_CONFIG_HOME"; exit 1; }
-  # B13: the ops shim path cannot be written (a directory where the file goes): one
-  # warning, the rest still runs, exit 0
-  rm -f "$T/.local/bin/ops"; mkdir -p "$T/.local/bin/ops"; rm -rf "$T/lad"
-  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$0" 2>&1) || { echo "FAIL: unwritable shim install exited $?"; exit 1; }
-  printf '%s\n' "$out" | grep -qF "warn  ops shim not written: cannot write $T/.local/bin/ops" || { echo "FAIL: unwritable shim warning line"; exit 1; }
-  if command -v cygpath >/dev/null 2>&1; then
-    [ -f "$_frag" ] || { echo "FAIL: Windows Terminal fragment not written after an unwritable shim"; exit 1; }
-  fi
-  rmdir "$T/.local/bin/ops"
+  printf '%s\n' "$out" | grep -qF "skip  the Antigravity IDE ops board (no antigravity-ide CLI found)" || { echo "FAIL: no-IDE skip line"; exit 1; }
   # the plugin installed: the shim still runs the first dest written (refreshed every
   # run), never the versioned plugin cache a plugin update can remove
   P=$T/p
   mkdir -p "$P/.cursor" "$P/.claude/plugins/cache/skillator" "$P/pc/mods/ops-board/ops"
   : > "$P/pc/mods/ops-board/ops/ops.sh"
   printf '{\n  "plugins": {\n    "skillator@skillator": [\n      {\n        "installPath": "%s"\n      }\n    ]\n  }\n}\n' "$P/pc" > "$P/.claude/plugins/installed_plugins.json"
-  HOME=$P CODEX_HOME=$P/.codex sh "$0" --ops-font-size 09 >/dev/null || { echo "FAIL: plugin install exited $?"; exit 1; }
+  HOME=$P CODEX_HOME=$P/.codex sh "$I/install.sh" --ops-font-size 09 >/dev/null || { echo "FAIL: plugin install exited $?"; exit 1; }
   grep -q "exec sh \"$P/.cursor/skills/ops-board/ops/ops.sh\"" "$P/.local/bin/ops" || { echo "FAIL: shim target with the plugin installed (first dest written, not the plugin cache)"; exit 1; }
   if command -v cygpath >/dev/null 2>&1; then check_font_json 9; fi
   echo ok; exit 0
