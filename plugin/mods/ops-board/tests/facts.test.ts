@@ -292,3 +292,11 @@ test('usageFromLevel: codex line, dashes, none', () => {
   expect(usageFromLevel('garbage\r\n', 0).seven).toBeNull()
   expect(levelLine(usageFromLevel('src=codex 5h=41 7d=55 ctx=- max=-', 0), 0)).toBe('src=watch-cortana 5h=41 7d=55 ctx=- max=-')
 })
+
+test('B46: watchdog off is HOLD=- plus WATCHDOG_OFF=1 on their own lines - off, never held', () => {
+  const m = parseMachine('DISK_FREE=95563022336\nDISK_TOTAL=1023275577344\nMEM_FREE=4509715660\nHOLD=-\r\nWATCHDOG_OFF=1\r\n', 0)
+  expect(m.hold).toBeNull()
+  expect(m.watchdogOff).toBe(true)
+  expect(classify(m).reasons).not.toContain('held - /ops resume to release')
+  expect(classify(m).reasons[0]).toBe('watchdog off')
+})
