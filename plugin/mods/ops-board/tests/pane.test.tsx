@@ -1192,3 +1192,21 @@ test('F215: an insight row opens Tickets showing exactly its tickets; the only b
   expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2'])
   await ui.unmount()
 })
+
+// F195: each Dashboard panel title is a press target that opens its tab, as the TUI's titles do
+test('F195: pressing each Dashboard panel title switches to its tab', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  await start($, clock)
+  for (const bodyColumns of [60, 100]) {
+    for (const [title, tab] of [['Tickets', 'tickets'], ['Health', 'health'], ['Workflows', 'runs'], ['Messages', 'messages']] as const) {
+      await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+      await clock.settle()
+      const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
+      const button = await ui.find({ key: 'panel:' + tab })
+      expect([tab, button?.type, button?.text]).toEqual([tab, 'Button', title])
+      await ui.press({ key: 'panel:' + tab })
+      expect([bodyColumns, title, await state($, 'tab')]).toEqual([bodyColumns, title, tab])
+      await ui.unmount()
+    }
+  }
+})
