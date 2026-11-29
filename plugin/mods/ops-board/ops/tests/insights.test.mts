@@ -4,6 +4,9 @@ import { parseBoard, visible } from '../../hooks/lib/board'
 import { buildModel } from '../../hooks/lib/ticketsmodel'
 import { insightCols, insightFilter, insightLabel, insightLinks, insightPriority, insightText, insightWidth, ticketInsights } from '../../hooks/lib/insights'
 import { INSIGHT_BOARD } from '../../tests/fixtures'
+import { cells, screen } from '../draw'
+import { initial, onBoard, point, reduce, viewOf } from '../state'
+import type { State } from '../state'
 
 const board = parseBoard(INSIGHT_BOARD, 'T', 1, 1)
 const rowsOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => s.id === id)!.rows.map(r => [r.label, r.count])
@@ -89,4 +92,102 @@ test('F215 model: priority is the tag, else a Pn; Pn, or Pn. word in the body; n
   assert.deepEqual(visible(prose, insightFilter('priority:P3'), null).map(t => t.id), ['F1'])
   assert.deepEqual(visible(prose, insightFilter('priority:P2'), null).map(t => t.id), ['F2'])
   assert.deepEqual(visible(prose, insightFilter('priority:'), null).map(t => t.id), ['F5'])
+})
+
+const P = { color: false, ascii: false, plain: true }
+const key = (name: string) => ({ name })
+const dash = (cols: number, rows: number, extra: Partial<State> = {}): State =>
+  ({ ...onBoard(initial(cols, rows, 0), board, [], null), tab: 'dashboard', ...extra })
+const insightHits = (sc: ReturnType<typeof screen>) => sc.hits.flatMap(h => (h.action.kind === 'insight' ? [h.action.key] : []))
+const LINKS = insightLinks(ticketInsights(board)!).map(r => r.key)
+const DRAWN = [/Open 9 · Closed 3 · Total 13/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
+  /In progress +2/, /Testing +1/, /Live testing +1/, /Verified +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
+  /P1 +2/, /P2 +2/, /P3 +1/, /P4 +0/, /P5 +1/, /Unranked +3/, /@asha +3/, /@vidul +2/, /Unowned +4/, /api +4/, /ui +2/, /web +2/, /No app +2/]
+
+test('F215 TUI: i opens the insights view; the four breakdowns draw and link at 40, 60, 80, 100 and 120 columns', () => {
+  for (const cols of [40, 60, 80, 100, 120]) {
+    const opened = reduce(dash(cols, 40), key('i'))
+    assert.deepEqual(opened.effects, [])
+    assert.equal(opened.state.dashInsights, true)
+    const sc = screen(opened.state, P)
+    assert.equal(sc.lines.length, 40)
+    const text = sc.lines.join('\n')
+    for (const re of DRAWN) assert.match(text, re, `${re} at ${cols} columns`)
+    sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols}: "${l}"`))
+    assert.deepEqual([...new Set(insightHits(sc))].sort(), [...LINKS].sort(), `links at ${cols} columns`)
+    assert.ok(!insightHits(sc).includes('priority:P4'), 'a zero row is not a link')
+    for (const l of screen(opened.state, { ...P, ascii: true }).lines) {
+      assert.doesNotMatch(l, /[^\x20-\x7e]/, `ascii at ${cols} columns`)
+      assert.ok(cells(l) <= cols, `ascii overflow at ${cols}: "${l}"`)
+    }
+    assert.equal(reduce(opened.state, key('i')).state.dashInsights, false)
+    assert.equal(reduce(opened.state, key('escape')).state.dashInsights, false)
+    assert.deepEqual(reduce(opened.state, key('n')).effects.map(e => (e.kind === 'copy' ? e.text : e.kind)), ['next'])
+  }
+})
+
+test('F215 TUI: in a short terminal the cursor walks every link and its row stays in view', () => {
+  for (const cols of [40, 60, 80]) {
+    let s = reduce(dash(cols, 18), key('i')).state
+    for (let i = 1; i < LINKS.length; i++) {
+      s = reduce(s, key('down')).state
+      assert.equal(s.insightSel, LINKS[i])
+      const sc = screen(s, P)
+      assert.equal(sc.lines.length, 18)
+      assert.ok(insightHits(sc).includes(LINKS[i]!), `${LINKS[i]} is drawn at ${cols}x18`)
+      sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols}x18: "${l}"`))
+    }
+    assert.equal(reduce(s, key('down')).state.insightSel, 'app:')   // the last row: down stays
+    assert.equal(reduce(reduce(s, key('up')).state, key('k')).state.insightSel, 'app:ui')
+  }
+})
+
+test('F215 TUI: enter or a click on a row opens Tickets filtered to it; e clears the filter', () => {
+  const step = reduce(dash(80, 30, { dashInsights: true, insightSel: 'owner:@asha' }), key('return'))
+  assert.deepEqual(step.effects, [])
+  assert.equal(step.state.tab, 'tickets')
+  assert.deepEqual(step.state.filter, { app: null, who: null, mine: false, showDone: false, only: 'owner:@asha' })
+  assert.deepEqual(buildModel(viewOf(step.state)).rows.map(t => t.id), ['F1', 'F2', 'B1'])
+  const sc = screen(step.state, P)
+  assert.match(sc.lines.join('\n'), /only: @asha/)
+  assert.ok(sc.hits.some(h => h.action.kind === 'key' && h.action.key.name === 'e'), 'clear is clickable')
+  const cleared = reduce(step.state, key('e')).state
+  assert.equal(cleared.filter.only, null)
+  assert.equal(cleared.tab, 'tickets')
+  assert.doesNotMatch(screen(cleared, P).lines.join('\n'), /only: /)
+
+  const closed = point(dash(80, 30), { kind: 'insight', key: 'closed' }).state
+  assert.equal(closed.tab, 'tickets')
+  assert.equal(closed.filter.showDone, true)
+  assert.deepEqual(buildModel(viewOf(closed)).rows.map(t => t.id), ['B4', 'F7', 'B5'])
+  const total = point(dash(80, 30), { kind: 'insight', key: 'total' }).state
+  assert.equal(total.filter.only, null)
+  assert.equal(buildModel(viewOf(total)).rows.length, 13)
+  // a pointer target from another tab's frame does nothing
+  const onTickets: State = { ...dash(80, 30), tab: 'tickets' }
+  assert.equal(point(onTickets, { kind: 'insight', key: 'closed' }).state, onTickets)
+})
+
+test('F215 TUI: with rows to spare the overview shows the insights under the panels; without, i is on the keys row', () => {
+  const roomy = screen(dash(120, 40), P)
+  const text = roomy.lines.join('\n')
+  assert.match(text, /9 open \/ 1 blocked \/ 1 to decide/)
+  for (const re of DRAWN) assert.match(text, re, `${re} under the panels`)
+  assert.deepEqual([...new Set(insightHits(roomy))].sort(), [...LINKS].sort())
+  roomy.lines.forEach(l => assert.ok(cells(l) <= 120, `overflow: "${l}"`))
+  const tight = screen(dash(40, 18), P)
+  assert.match(tight.lines.join('\n'), /9 open/)
+  assert.doesNotMatch(tight.lines.join('\n'), /Priority \(open\)/)
+  for (const sc of [roomy, tight]) assert.ok(sc.hits.some(h => h.action.kind === 'key' && h.action.key.name === 'i'), 'i is clickable')
+})
+
+test('F215 TUI: an empty board and an unread board say so and offer no link', () => {
+  const empty = screen({ ...dash(60, 30, { dashInsights: true }), board: parseBoard('# Tickets\n', 'T', 1, 1) }, P)
+  assert.match(empty.lines.join('\n'), /Open 0 · Closed 0 · Total 0/)
+  assert.match(empty.lines.join('\n'), /No tickets on the board/)
+  assert.deepEqual(insightHits(empty), [])
+  const unread = screen({ ...initial(60, 30, 0), tab: 'dashboard', dashInsights: true }, P)
+  assert.deepEqual(insightHits(unread), [])
+  const down = reduce({ ...initial(60, 30, 0), tab: 'dashboard', dashInsights: true }, key('down'))
+  assert.equal(down.state.insightSel ?? null, null)
 })
