@@ -39,7 +39,7 @@
 #   ticket-meta.sh stamp <ID>           F109: the trailing (@sid:owner:mode) tag only
 #   ticket-meta.sh session              F109: `<sid> <mode>` (`- <mode>` with no session)
 #   ticket-meta.sh claim <ID>...        F80: [owner: <me>], the box kept (plan / dispatch)
-#   ticket-meta.sh pick [ID...]         F80: `you: ..`, then `pick <ID>` / `skip <ID> <owner>`
+#   ticket-meta.sh pick [--priority P1[,P2|-P3]]... [--owner @handle]... [ID...]   F80/F212: `you: ..`, then `pick <ID>` / `pick <ID> owner <owner>` / `skip <ID> <why>`
 #   ticket-meta.sh reconcile [ID...]    F81: read-only, `ID [now] -> [proposed]  reason` per open row
 #   ticket-meta.sh unblock <ID>         F81: [!] -> [ ], the (blocked: ..) note dropped
 #   ticket-meta.sh start <ID>           F81: [ ] -> [~]
@@ -818,14 +818,59 @@ cmd_claim() {
   return $crc
 }
 
+# F212: one --priority value (p1 | P1,P2 | p1-p3, any case; a range takes each) added to PRI as "P1 P2".
+pick_priority() {
+  case $1 in ''|*[!A-Za-z0-9,-]*) die "not a priority (P1..P5): $1" ;; esac
+  pp0=$PRI
+  for pw in $(printf '%s' "$1" | tr ',a-z' ' A-Z'); do
+    case $pw in
+      P[1-5]) PRI="$PRI $pw" ;;
+      P[1-5]-P[1-5]) pa=${pw#P}; pa=${pa%-*}; pb=${pw##*P}
+        [ "$pa" -le "$pb" ] || { pt=$pa; pa=$pb; pb=$pt; }
+        while [ "$pa" -le "$pb" ]; do PRI="$PRI P$pa"; pa=$((pa + 1)); done ;;
+      *) die "not a priority (P1..P5): $1" ;;
+    esac
+  done
+  [ "$PRI" != "$pp0" ] || die "not a priority (P1..P5): $1"
+}
+
+# F212: TH <- the team handle an owner word names (the @ may be left off, any case), in the team's spelling.
+pick_owner() {
+  TH=$1
+  case $TH in @*) ;; *) TH="@$TH" ;; esac
+  one_line "$TH" && printf '%s' "$TH" | grep -Eqx '@[A-Za-z0-9_.-]+' || die "not a handle (@name): $1"
+  team_file > /dev/null || die "no .skillator/team.md - an owner word needs a team"
+  ph=$(team_rows | H=$(lc "$TH") awk 'tolower($1) == ENVIRON["H"] { print $1; exit }')
+  [ -n "$ph" ] || die "$TH is not in .skillator/team.md"
+  TH=$ph
+}
+
+PICK_USAGE='usage: pick [--priority P1[,P2|-P3]]... [--owner @handle]... [ID...]'
+
 # F80: which tickets a run may take. `you: <me>` (or `you: - (<why>)`), then per
 # ticket `pick <ID>` (unassigned, or mine) or `skip <ID> <owner>`. No ids: every
 # open ticket on the board ([ ] [~] [!]). No team file: every ticket is picked;
 # not on the team: only unassigned ones. An id not on the board is unassigned.
+# F212: --priority keeps the tickets of those priorities ([priority: Pn], else the
+# first `. Pn;` `. Pn,` `. Pn.` of the line; none matches no priority); --owner keeps
+# that owner's tickets and is the permission to take them: `pick <ID> owner <owner>`.
+# A ticket a filter drops prints nothing in a board sweep; an id given prints
+# `skip <ID> <Pn|unranked>` or `skip <ID> <owner|unowned>`.
+# SKILLATOR_PICK_OWNERS (handles, comma or space) is the permission alone, no filter -
+# how relay-morpheus's chain keeps a named owner's stage startable.
 cmd_pick() {
   bf="$MAIN/TICKETS.md"
-  ids=''
-  for pi in "$@"; do norm_id "$pi"; ids="$ids $ID"; done
+  ids='' PRI='' OWN=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --priority) [ $# -ge 2 ] || die "$PICK_USAGE"; pick_priority "$2"; shift 2 ;;
+      --owner) [ $# -ge 2 ] || die "$PICK_USAGE"; pick_owner "$2"; OWN="$OWN $TH"; shift 2 ;;
+      *) norm_id "$1"; ids="$ids $ID"; shift ;;
+    esac
+  done
+  PERMIT=$OWN
+  case ${SKILLATOR_PICK_OWNERS:-} in *[!A-Za-z0-9_.@,\ -]*) die "SKILLATOR_PICK_OWNERS is handles, comma or space separated" ;; esac
+  for pw in $(printf '%s' "${SKILLATOR_PICK_OWNERS:-}" | tr ',' ' '); do pick_owner "$pw"; PERMIT="$PERMIT $TH"; done
   [ -n "$ids" ] || [ -f "$bf" ] || die "no TICKETS.md at $bf"
   team=''
   if team_file > /dev/null; then
@@ -838,20 +883,29 @@ cmd_pick() {
   [ ! -f "$bf" ] || rows=$(tr -d '\r' < "$bf" | awk '
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
-      mk = substr($0, index($0, "- [") + 3, 1); o = ""
+      mk = substr($0, index($0, "- [") + 3, 1); o = ""; p = ""
       if (match($0, /\[owner:[ \t]*[^]]*\]/)) { o = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", o) }
-      print id "\t" mk "\t" o }')
+      if (match($0, /\[priority:[ \t]*[Pp][1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
+      else if (match($0, /\. P[1-5][;,.]/)) p = substr($0, RSTART + 2, 2)
+      print id "\t" mk "\t" o "\t" p }')
   echo "you: $you"
-  ROWS=$rows IDS=$ids ME=$ME TEAM=$team awk 'BEGIN {
+  ROWS=$rows IDS=$ids ME=$ME TEAM=$team PRI=$PRI OWN=$OWN PERMIT=$PERMIT awk 'BEGIN {
     n = split(ENVIRON["ROWS"], R, "\n")
-    for (i = 1; i <= n; i++) { split(R[i], c, "\t"); if (c[1] != "" && !(c[1] in mk)) { mk[c[1]] = c[2]; ow[c[1]] = c[3]; ord[++no] = c[1] } }
-    me = tolower(ENVIRON["ME"]); m = split(ENVIRON["IDS"], L, " ")
+    for (i = 1; i <= n; i++) { split(R[i], c, "\t"); if (c[1] != "" && !(c[1] in mk)) { mk[c[1]] = c[2]; ow[c[1]] = c[3]; pr[c[1]] = c[4]; ord[++no] = c[1] } }
+    me = tolower(ENVIRON["ME"]); m = split(ENVIRON["IDS"], L, " "); given = m
+    np = split(ENVIRON["PRI"], w, " "); for (i = 1; i <= np; i++) wantp[w[i]] = 1
+    nw = split(tolower(ENVIRON["OWN"]), w, " "); for (i = 1; i <= nw; i++) wanto[w[i]] = 1
+    k = split(tolower(ENVIRON["PERMIT"]), w, " "); for (i = 1; i <= k; i++) permit[w[i]] = 1
     if (m == 0) for (i = 1; i <= no; i++) if (mk[ord[i]] ~ /^[ ~!]$/) L[++m] = ord[i]
     for (i = 1; i <= m; i++) { b = L[i]; sub(/[a-z]$/, "", b)
-      if (!(L[i] in mk) && b != L[i]) o = ow[b]; else o = ow[L[i]]   # a sub-part with no row takes its parent owner (tested before mk[L[i]] is read: reading creates it)
+      if (!(L[i] in mk) && b != L[i]) { o = ow[b]; p = pr[b] } else { o = ow[L[i]]; p = pr[L[i]] }   # a sub-part with no row takes its parent owner and priority (tested before mk[L[i]] is read: reading creates it)
       if (mk[L[i]] == "v") { print "skip " L[i] " verified"; continue }
       if (mk[L[i]] == "^") { print "skip " L[i] " live"; continue }
-      if (ENVIRON["TEAM"] == "" || o == "" || tolower(o) == me) print "pick " L[i]; else print "skip " L[i] " " o } }'
+      if (np && !(p in wantp)) { if (given) print "skip " L[i] " " (p == "" ? "unranked" : p); continue }
+      if (nw && !(tolower(o) in wanto)) { if (given) print "skip " L[i] " " (o == "" ? "unowned" : o); continue }
+      if (ENVIRON["TEAM"] == "" || o == "" || tolower(o) == me) print "pick " L[i]
+      else if (tolower(o) in permit) print "pick " L[i] " owner " o
+      else print "skip " L[i] " " o } }'
 }
 
 cmd_decide() {
@@ -1911,6 +1965,47 @@ selftest() {
     cmp -s "$tf" "$T/want-team-$nl.md" || { echo "FAIL: $nl team remove line endings or bytes"; od -c "$tf" | head -n 6; fail=1; }
   done
   rm -f TICKETS.md.lock
+
+  # --- F212: pick by priority and owner; a named owner is the permission
+  R="$T/f212"
+  mkdir -p "$R/.skillator" && cd "$R" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
+  printf -- '# Team\n\n- @sher: sher@x.com\n- @asha: asha@x.com\n- @neo: neo@x.com\n' > .skillator/team.md
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [ ] F1 %s Free one. P1; nobody has it\n' "$D"
+    printf -- '- [ ] F2 %s Sher tagged [priority: P1] [owner: @sher]\n' "$D"
+    printf -- '- [~] F3 %s Sher in body. P1; started [owner: @sher]\n' "$D"
+    printf -- '- [ ] F4 %s Sher second. P2. later [owner: @sher]\n' "$D"
+    printf -- '- [ ] F5 %s Asha one. P1, soon [owner: @asha]\n' "$D"
+    printf -- '- [ ] F6 %s Neo unranked [owner: @neo]\n' "$D"
+    printf -- '- [%%] F7 %s Sher built. P1; waits on a test [owner: @sher]\n' "$D"
+    printf -- '- [x] F8 %s Sher shipped. P1; done [owner: @sher]\n' "$D"
+    printf -- '- [ ] F9 %s Tag beats body. P3; old words [priority: P2] [owner: @sher]\n' "$D"
+    printf -- '- [ ] F10 %s Prose only, exactly P2, several words [owner: @sher]\n' "$D"
+  } > TICKETS.md
+  git config user.email asha@x.com
+  eq "F212 no words: as F80" "$(run pick)" "you: @asha pick F1 skip F2 @sher skip F3 @sher skip F4 @sher pick F5 skip F6 @neo skip F9 @sher skip F10 @sher"
+  eq "F212 p1 sher" "$(run pick --priority P1 --owner @sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher"
+  eq "F212 p1: F80 holds for owners not named" "$(run pick --priority p1)" "you: @asha pick F1 skip F2 @sher skip F3 @sher pick F5"
+  eq "F212 owner alone, no @" "$(run pick --owner sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher pick F10 owner @sher"
+  eq "F212 range, handle any case, tag beats body, prose is no priority" "$(run pick --priority p1-p2 --owner Sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher"
+  eq "F212 two priority flags" "$(run pick --priority p2 --priority p3)" "you: @asha skip F4 @sher skip F9 @sher"
+  eq "F212 comma list" "$(run pick --priority P3,p2)" "you: @asha skip F4 @sher skip F9 @sher"
+  eq "F212 ids with filters: never silent, a sub-part is its parent's" "$(run pick --priority P1 --owner sher F2 F4 F5 F6 F2a F77 F1)" "you: @asha pick F2 owner @sher skip F4 P2 skip F5 @asha skip F6 unranked pick F2a owner @sher skip F77 unranked skip F1 unowned"
+  eq "F212 a priority nothing has" "$(run pick --priority P5)" "you: @asha"
+  eq "F212 env: the permission, no filter" "$(SKILLATOR_PICK_OWNERS=@sher run pick F2 F5 F6)" "you: @asha pick F2 owner @sher pick F5 skip F6 @neo"
+  eq "F212 naming myself needs no permission" "$(SKILLATOR_ME=@sher run pick --priority P1 --owner @sher)" "you: @sher pick F2 pick F3"
+  sh "$self" pick --owner ghost > /dev/null 2> "$T/err" && { echo "FAIL: F212 pick took an owner not on the team"; fail=1; }
+  grep -q '@ghost is not in .skillator/team.md' "$T/err" || { echo "FAIL: F212 unknown owner message: $(cat "$T/err")"; fail=1; }
+  sh "$self" pick --priority p9 > /dev/null 2> "$T/err" && { echo "FAIL: F212 pick took p9"; fail=1; }
+  grep -q 'not a priority (P1..P5): p9' "$T/err" || { echo "FAIL: F212 bad priority message: $(cat "$T/err")"; fail=1; }
+  sh "$self" pick --priority > /dev/null 2> "$T/err" && { echo "FAIL: F212 pick took --priority with no value"; fail=1; }
+  grep -q 'usage: pick \[--priority' "$T/err" || { echo "FAIL: F212 usage message: $(cat "$T/err")"; fail=1; }
+  mv .skillator/team.md "$T/f212-team.md"
+  eq "F212 priority needs no team" "$(run pick --priority p2)" "you: - (no .skillator/team.md: every ticket) pick F4 pick F9"
+  sh "$self" pick --owner sher > /dev/null 2> "$T/err" && { echo "FAIL: F212 an owner word worked with no team.md"; fail=1; }
+  grep -q 'an owner word needs a team' "$T/err" || { echo "FAIL: F212 no-team owner message: $(cat "$T/err")"; fail=1; }
+  mv "$T/f212-team.md" .skillator/team.md
 
   # --- F80: whoami, picking, claims, one lead
   R="$T/f80"
