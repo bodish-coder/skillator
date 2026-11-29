@@ -66,7 +66,7 @@ Pending
 
 ${COUNT}`
 
-// F215: one ticket in every box, with apps, owners and priorities. 13 tickets: 9 open, 1 deferred, 3 closed.
+// F215: one ticket in every box, with apps, owners and priorities. 14 tickets: 10 open, 1 deferred, 3 closed.
 export const INSIGHT_BOARD = `# Tickets
 
 - [~] F1 — cart drawer [app: web] [priority: P1] [owner: @asha]

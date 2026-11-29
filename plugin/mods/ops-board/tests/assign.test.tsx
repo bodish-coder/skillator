@@ -315,7 +315,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: d on an in-progress ticket warns first; the ps1 form on Windows; its warning reaches the toast`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM }, { OS: 'Windows_NT' })
-    w.answer = () => ran('- [ ] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n' +
+    w.answer = () => ran('- [~] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n' +
       'warning: F3 was in progress under @cc-4ae496 - its box left [~], the session tag stays; tell that session\n')
     await start($, clock)
     const pane = await mountPane($, surface)
@@ -333,7 +333,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - this moves it to pending; the tag stays - tell that session')
     await pane.press({ key: 'go' })
     expect(w.runs[0]!.argv).toEqual(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', META + '.ps1', 'assign', 'F3', '@asha'])
-    expect(w.toasts[0]).toContain('✓ F3 now pending, owned by @asha: cart drawer keeps items on reload')
+    expect(w.toasts[0]).toContain('✓ F3 assigned to @asha, still in progress: cart drawer keeps items on reload')
     expect(w.toasts[0]).toContain('warning: F3 was in progress under @cc-4ae496 - its box left [~], the session tag stays; tell that session')
     expect(w.toasts[0]).toContain('ran: C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File ' + META + '.ps1 assign F3 @asha')
     onlyBoard(w)
@@ -532,7 +532,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: F77 a changed ID moves the form to that ticket; Assign runs on the new one`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
-    w.answer = () => ran('- [ ] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n')
+    w.answer = () => ran('- [~] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n')
     await start($, clock)
     const pane = await mountPane($, surface)
     await select($, 'B1')
@@ -545,7 +545,7 @@ for (const surface of SURFACES) {
     await pane.press({ key: 'who:@asha' })
     await pane.press({ key: 'go' })
     expect(w.runs.map(r => r.argv)).toEqual([['/bin/sh', META + '.sh', 'assign', 'F3', '@asha']])
-    expect(w.toasts[0]).toContain('✓ F3 now pending, owned by @asha: cart drawer keeps items on reload')
+    expect(w.toasts[0]).toContain('✓ F3 assigned to @asha, still in progress: cart drawer keeps items on reload')
     onlyBoard(w)
     expect(w.writes).toEqual([])
     await pane.unmount()

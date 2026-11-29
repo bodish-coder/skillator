@@ -75,6 +75,8 @@ export function ticketById(tickets: readonly Ticket[] | undefined, text: string)
 export const STATE_NAME: Record<Box, string> = {
   '~': 'in progress', c: 'coded', '%': 'testing', '^': 'live testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
 }
+// The box on the first line ticket-meta prints back (the edited ticket line); null when there is none.
+export const printedBox = (out: string): Box | null => (/^\s*- \[([ ~c%v^!?>x-])\]/.exec(out.split(/\r?\n/)[0] ?? '')?.[1] as Box | undefined) ?? null
 export const GROUPS: { box: Box; title: string }[] = [
   { box: '~', title: 'IN PROGRESS' }, { box: 'c', title: 'CODED' }, { box: '%', title: 'TESTING' }, { box: '^', title: 'LIVE TESTING' }, { box: 'v', title: 'VERIFIED' }, { box: '!', title: 'BLOCKED' }, { box: '?', title: 'DECIDE' },
   { box: ' ', title: 'PENDING' }, { box: '>', title: 'DEFERRED' }, { box: 'x', title: 'DONE' }, { box: '-', title: 'CANCELLED' },

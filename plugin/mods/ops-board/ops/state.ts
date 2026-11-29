@@ -15,7 +15,7 @@ import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, ticketIns
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { PRIORITIES, STATE_NAME, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
+import { PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
@@ -447,9 +447,12 @@ function confirmAssign(s: State): Step {
     }
     const t = ticketOf(x, id)
     const closed = !t || t.box === 'x' || t.box === '-'
-    const state = d.kind === 'decide' ? 'decide' : 'pending'
+    // I5: the box ticket-meta printed back - assign keeps it unless the ticket was closed (Q2)
+    const box = printedBox(r.out) ?? (d.kind === 'decide' ? '?' : closed || !t ? ' ' : t.box)
+    const state = STATE_NAME[box]
     const role = d.kind === 'decide' ? `for ${handle} to decide` : d.kind === 'tester' ? `tester ${handle}` : d.kind === 'live' ? `live tester ${handle}` : `owned by ${handle}`
-    const head = `✓ ${id} ${d.kind === 'tester' ? 'tester assigned ' : d.kind === 'live' ? 'now live testing, ' : closed ? 'reopened as ' + state + ', ' : 'now ' + state + ', '}${role}${t ? ': ' + t.title : ''}`
+    const kept = d.kind === 'owner' && !!t && !closed && box === t.box
+    const head = `✓ ${id} ${d.kind === 'tester' ? 'tester assigned ' + role : d.kind === 'live' ? 'now live testing, ' + role : kept ? `assigned to ${handle}, still ${state}` : closed ? 'reopened as ' + state + ', ' + role : 'now ' + state + ', ' + role}${t ? ': ' + t.title : ''}`
     return { ...x, dialog: null, toast: [head, ...notesOf(r.out), ran(r.argv)].join('\n') }
   }
   const call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
@@ -762,7 +765,7 @@ function teamKey(s: State, k: Key): Step {
   }
 }
 
-// D: ticket-meta decided <ID> ([?] -> [ ], the [decide:] tag cleared).
+// D: ticket-meta decided <ID> ([?] -> back where it came from, [ ] or [~]; the [decide:] tag cleared).
 function decided(s: State): Step {
   const raw = rawTicketId(s.selected)
   const id = raw && !isHead(raw) ? raw : buildModel(viewOf(s)).ticket
@@ -772,7 +775,7 @@ function decided(s: State): Step {
   }
   const then: Then = r => x => r.code !== 0
     ? toast(x, [`✗ ticket-meta decided ${t.id} refused: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`, ran(r.argv)].join('\n'))
-    : toast(x, [`✓ ${t.id} decided, now pending: ${t.title}`, ...notesOf(r.out), ran(r.argv)].join('\n'))
+    : toast(x, [`✓ ${t.id} decided, now ${STATE_NAME[printedBox(r.out) ?? ' ']}: ${t.title}`, ...notesOf(r.out), ran(r.argv)].join('\n'))
   return { state: s, effects: [run('meta-decided', [t.id], then)] }
 }
 
@@ -2930,9 +2933,9 @@ export const COMMANDS: HelpItem[] = [
     kind: "command",
     category: "Workflow & Runners",
     aliases: [],
-    summary: "Verify testing [%] tickets with fresh agents; PASS moves to [v] and FAIL or OWNER stays [%] with a reason",
-    triggers: ["verify-shifu", "verify tickets", "verify testing"],
-    usage: "One fresh agent per ticket checks its Done line against evidence. Without IDs, checks all Testing [%] tickets. PASS moves the row to Verified [v]. FAIL and OWNER leave it in Testing [%] with a reason. --deep also runs a code-vader review of the ticket's commits.",
+    summary: "Verify coded [c] tickets with fresh agents; PASS moves to [v], FAIL back to [~], OWNER to [%] with a reason",
+    triggers: ["verify-shifu", "verify tickets", "verify coded"],
+    usage: "One fresh agent per ticket checks its Done line against evidence. Without IDs, checks all Coded [c] tickets. PASS moves the row to Verified [v], FAIL back to In progress [~], OWNER to Testing [%] (only a human check is left), each with a reason. --deep also runs a code-vader review of the ticket's commits.",
     examples: ["/verify-shifu", "/verify-shifu F165", "/verify-shifu --deep F165"],
     hint: "[--deep] [IDs]"
   }

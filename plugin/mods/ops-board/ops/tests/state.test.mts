@@ -5,7 +5,7 @@ import type { State } from '../state'
 import type { Box } from '../../types'
 import { parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
 import { decideQuestionsPrompt, holoTicketCmd } from '../../hooks/lib/calls'
-import { buildModel, isUserSectionOpen, sessionTickets } from '../../hooks/lib/ticketsmodel'
+import { buildModel, isUserSectionOpen, sessionTickets, statusTargets } from '../../hooks/lib/ticketsmodel'
 import { continuePrompt } from '../../hooks/lib/runlines'
 
 // The board's groups run IN PROGRESS, BLOCKED, DECIDE, PENDING (buildModel):
@@ -80,7 +80,10 @@ test('a opens the assign dialog on the selected row, starts on the owner, Enter 
   assert.deepEqual([r.effects[0]!.call, r.effects[0]!.args], ['meta-assign', ['F1', '@vidul']])
   const after = settle(r.effects[0]!.then(ok('- [ ] F1 — Dark mode [owner: @vidul]\nwarning: x\n', ['sh', 'a b']))(r.state)).state
   assert.equal(after.dialog, null)
-  assert.equal(after.toast, '✓ F1 now pending, owned by @vidul: Dark mode\nwarning: x\nran: sh "a b"')
+  // I5: the toast names the box ticket-meta printed back - assign keeps it (owner ruling Q2)
+  assert.equal(after.toast, '✓ F1 assigned to @vidul, still pending: Dark mode\nwarning: x\nran: sh "a b"')
+  const moved2 = settle(r.effects[0]!.then(ok('- [~] F1 — Dark mode [owner: @vidul]\n'))(r.state)).state
+  assert.match(moved2.toast ?? '', /^✓ F1 now in progress, owned by @vidul: Dark mode/)
   const refused = settle(r.effects[0]!.then({ code: 1, out: '', err: 'not on the team\n', argv: [] })(r.state)).state
   assert.equal(refused.dialog?.result, 'not on the team')
   const slow = settle(r.effects[0]!.then({ code: -1, out: '', err: 'timed out after 30 s', argv: ['sh'] })(r.state)).state
@@ -123,6 +126,8 @@ test('d on a row opens the Decide chooser; a opens the decision dialog; a / d in
   const dr = reduce(dd, key('D'))
   assert.deepEqual([dr.effects[0]!.call, dr.effects[0]!.args], ['meta-decided', ['F3']])
   assert.equal(settle(dr.effects[0]!.then(ok(''))(dr.state)).state.toast, '✓ F3 decided, now pending: Pick chart\nran: sh x')
+  // I5: decided goes back where it came from - the toast names the box ticket-meta printed back
+  assert.equal(settle(dr.effects[0]!.then(ok('- [~] F3 — Pick chart\n'))(dr.state)).state.toast, '✓ F3 decided, now in progress: Pick chart\nran: sh x')
   assert.match(settle(dr.effects[0]!.then({ code: 2, out: '', err: 'no', argv: ['sh'] })(dr.state)).state.toast ?? '', /^✗ ticket-meta decided F3 refused: no/)
   const notDecidable = reduce(press(s0, 'down', 'down'), key('D'))   // F1 is [ ]
   assert.equal(notDecidable.effects.length, 0); assert.ok(notDecidable.state.toast)
@@ -816,7 +821,7 @@ test('F77: no ticket selected - the dialog opens on an empty Ticket field; f1 re
   assert.ok(dialogLines(d).includes('  Runs    ticket-meta assign F1 @vidul'))
   const r = reduce(d, key('return'))
   assert.deepEqual([r.effects[0]!.call, r.effects[0]!.args], ['meta-assign', ['F1', '@vidul']])
-  assert.match(settle(r.effects[0]!.then(ok(''))(r.state)).state.toast ?? '', /^✓ F1 now pending, owned by @vidul: Dark mode/)
+  assert.match(settle(r.effects[0]!.then(ok(''))(r.state)).state.toast ?? '', /^✓ F1 assigned to @vidul, still pending: Dark mode/)
 })
 test('F77: an unknown ID says no such ticket and Enter runs nothing', () => {
   const c = typing(reduce({ ...s0, selected: 'head:?' }, key('d')).state, 'F99')
@@ -1768,4 +1773,13 @@ test('B44 returning to Tickets collapses every group', () => {
   assert.equal(back.expanded, null)
   const stay = point(opened, { kind: 'tab', tab: 'tickets' }).state
   assert.deepEqual(stay.open, opened.open)   // already on Tickets: nothing collapses
+})
+
+test('M7: the status dialog offers only the targets the flow draws from the box', () => {
+  const at = (box: Box) => statusTargets(parseBoard(`- [${box}] F1 — x\n`, 'T', 1, 1).tickets[0]!)
+  assert.deepEqual(at(' '), ['blocked', 'deferred'])
+  assert.deepEqual(at('~'), ['deferred'])          // O2: [~] -> [>]
+  assert.deepEqual(at('!'), ['pending', 'blocked'])
+  assert.deepEqual(at('>'), ['pending', 'deferred'])
+  for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
 })

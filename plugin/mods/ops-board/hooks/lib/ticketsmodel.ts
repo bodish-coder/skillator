@@ -266,7 +266,7 @@ export function buildModel(v: View): Model {
   const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine || v.filter.only)
   const all = v.board?.tickets ?? []
   const pool = v.board ? visible(v.board, { ...v.filter, showDone: true }, v.me) : []
-  // Open = [ ] [~] [%] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
+  // Open = [ ] [~] [c] [%] [^] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
   // its own dot after the open ones. "hidden by filter" is the open ones the filter
   // leaves out, deferred not among them, so match + hidden = the unfiltered "n open".
   const openT = pool.filter(isOpen)
@@ -329,6 +329,11 @@ export function offsetFor(m: Model, item: string, top: number, bodyRows: number)
   if (end >= top + bodyRows) return end - bodyRows + 1
   return null
 }
+
+// F216: the status dialog's targets the flow draws from this box (ticket-meta's `status ..` rows).
+const STATUS_FROM = { pending: '!>', blocked: ' !', deferred: ' ~>' } as const
+export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
+  !t ? [] : (['pending', 'blocked', 'deferred'] as const).filter(x => STATUS_FROM[x].includes(t.box))
 
 // F207: the status dialog's Close. A [%] ticket the dev team closes must say why there was
 // no live test (owner P2) - or it fails; a [^] ticket closes or fails on the live tester's word.

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, FsEntry, RenderElement, RenderInput } from 'claude-code'
 import type { AssignDraft, AutoPriorityDraft, Box as State, LiveSession, Member, PersonDraft, Priority, PriorityDraft, Ticket } from '../types'
-import { parseBoard, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
+import { parseBoard, printedBox, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
 export { isOpen } from './lib/board'
 import { runCall } from './lib/host'
 import { norm } from './lib/calls'
@@ -352,20 +352,24 @@ async function confirm($: EngineInterface) {
     return
   }
   const h = d.handle.toLowerCase()
+  const closed = t.box === 'x' || t.box === '-'
+  // I5: the box ticket-meta printed back - assign keeps it unless the ticket was closed (Q2)
+  const box = printedBox(r.out) ?? (d.kind === 'decide' ? '?' : closed ? ' ' : t.box)
   await refreshBoardTicket($, t.id, tk => d.kind === 'tester'
     ? { ...tk, tester: h }
     : d.kind === 'live'
       ? { ...tk, box: '^', liveTester: h }
     : d.kind === 'decide'
-      ? { ...tk, box: '?', decide: h }
-      : { ...tk, box: ' ', owner: h })
-  const closed = t.box === 'x' || t.box === '-'
-  const state = d.kind === 'decide' ? 'decide' : 'pending'
+      ? { ...tk, box, decide: h }
+      : { ...tk, box, owner: h })
+  const state = STATE_NAME[box]
   const role = d.kind === 'decide' ? `for ${d.handle} to decide` : d.kind === 'tester' ? `tester ${d.handle}` : d.kind === 'live' ? `live tester ${d.handle}` : `owned by ${d.handle}`
   const head = d.kind === 'live'
     ? `✓ ${t.id} now live testing, ${role}: ${t.title}`
     : d.kind === 'tester'
     ? `✓ ${t.id} tester assigned ${role}: ${t.title}`
+    : d.kind === 'owner' && !closed && box === t.box
+    ? `✓ ${t.id} assigned to ${d.handle}, still ${state}: ${t.title}`
     : `✓ ${t.id} ${closed ? 'reopened as' : 'now'} ${state}, ${role}: ${t.title}`
   say($, [head, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
   await closeForm($)
@@ -385,7 +389,7 @@ async function confirmSession($: EngineInterface, t: Ticket, d: AssignDraft) {
   await closeForm($)
 }
 
-// The Decided button: ticket-meta decided <ID> ([?] -> [ ], the [decide:] tag cleared).
+// The Decided button: ticket-meta decided <ID> ([?] -> back where it came from, [ ] or [~]; the [decide:] tag cleared).
 export async function runDecided($: EngineInterface, id: string) {
   const t = await findTicket($, id)
   const r = await runCall($, 'meta-decided', [id])
@@ -393,8 +397,9 @@ export async function runDecided($: EngineInterface, id: string) {
     say($, [`✗ ticket-meta decided ${id} refused: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`, ran(r.argv)].join('\n'), { timeoutMs: 8000 })
     return
   }
-  await refreshBoardTicket($, id, tk => ({ ...tk, box: ' ' }))
-  say($, [`✓ ${id} decided, now pending${t ? ': ' + t.title : ''}`, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
+  const box = printedBox(r.out) ?? ' '
+  await refreshBoardTicket($, id, tk => ({ ...tk, box }))
+  say($, [`✓ ${id} decided, now ${STATE_NAME[box]}${t ? ': ' + t.title : ''}`, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
 }
 
 // --- team: Add person (a form in the pane) and remove (from the Team view) ---

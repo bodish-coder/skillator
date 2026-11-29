@@ -52,7 +52,7 @@ export type Diagnose = { id: string; verdict: 'finished' | 'still running' | 'st
                          byHand: string[]; close: { n: number; sha: string; why: string; runs: string }[]; confirm: number | null }
 // F77: id = the form's Ticket field as typed ('' when opened with no ticket selected),
 // resolved against the board case-insensitively (ticketById); ticket-meta gets the board's ID.
-export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close for [%] / [v] / [^]
+export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close; F216: for [%] / [^] only (a [c] or [v] row does not close)
 export type StatusDraft = { generation: number; id: string; target: 'pending' | 'blocked' | 'deferred' | CloseChoice | null; reason: string; expectedRow: string | null; result: string | null; busy: boolean; helpPath: string | null; mode: 'status' | 'help' | 'decide' }
 // F178: kind 'session' picks one of `sessions` (the live ones, `@owner code`) into `session`, handle kept
 export type AssignDraft = { id: string; kind: 'owner' | 'decide' | 'tester' | 'live' | 'session'; handle: string | null; result: string | null
