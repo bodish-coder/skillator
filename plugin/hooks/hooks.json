@@ -8,7 +8,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-owner.sh\"",
-            "timeout": 30
+            "timeout": 60
           }
         ]
       },
@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/self-update.sh\" due-run",
-            "timeout": 15
+            "timeout": 60
           }
         ]
       }
@@ -28,12 +28,12 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/team-hook.sh\"",
-            "timeout": 20
+            "timeout": 60
           },
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/self-update.sh\" due-run",
-            "timeout": 15
+            "timeout": 60
           }
         ]
       }
