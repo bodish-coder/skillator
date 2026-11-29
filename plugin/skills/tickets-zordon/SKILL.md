@@ -241,7 +241,7 @@ lead: @vidul
   leaves a hand-set `app` alone.
 - **`done`, `block`, `defer`** (F64) set `[x]`, `[!]`, `[>]` only on the moves
   `ticket-meta flow` draws (F216): `done` from `[%]` with `--no-live` (A255) or
-  from `[^]`, `block` from `[ ]` or `[~]`, `defer` from `[ ]`; `unblock` takes
+  from `[^]`, `block` from `[ ]` or `[~]`, `defer` from `[ ]` or `[~]` (owner ruling O2); `unblock` takes
   `[!]` back to `[ ]`. Any other box is refused (reopen a done `[x]` with
   `assign`). `block`/`defer` replace an earlier `(blocked: ..)` or
   `(deferred: ..)` note — the line says only the current wait — and the same
@@ -390,7 +390,7 @@ write the ticket.**
   **no parentheses and no `*`** — ticket-meta refuses them — so write a commit,
   a test result or a quote without them: `RUN-0017 stage 110, bd408c6`, not
   `(RUN-0017, bd408c6)`; `sweep PASS 8/8`, not `**PASS** (8/8)`. It refuses a
-  cancelled `[-]` ticket - reopen it with `assign` first. From testing `[%]`
+  cancelled `[-]` ticket: `assign` reopens it to `[ ]`, and it walks the flow again from there. From testing `[%]`
   it closes only with the no-live reason, exactly as `tested pass`
   (A255): `done <ID> --no-live system-test|not-possible [evidence]` writes the same
   ` (no live test: ..)` note; without it, refused. From `[^]` (the live test's
@@ -402,7 +402,8 @@ write the ticket.**
   via `ticket-meta testing <ID> <what test>` from `[v]`, which writes
   ` (testing: <what test>)` on the line (one line, no parentheses). Testing is
   **open**: report it at session end, and never build on it as if done. It
-  leaves only on the result: `ticket-meta tested <ID> pass` → `[x]`,
+  leaves only on the result: `ticket-meta tested <ID> pass --no-live system-test|not-possible` → `[x]`,
+  `live <ID> @tester` → `[^]` (the live tester's `tested <ID> pass` closes it there),
   `tested <ID> fail` → back to `[~]` to fix; the `(testing: ..)` note stays as
   the record (a fail drops a `(verified PASS ..)` note - no longer true, A255). Not for a test you can run yourself this turn — run it.
 - **Two exits from testing (F207).** The dev-team tester either closes - and
@@ -424,14 +425,14 @@ write the ticket.**
   ticket — flip it and move to the next one.
 - Waiting on a person's decision (which option, whether to do it at all) →
   `[?]` decide, via `ticket-meta decide <ID> @who` so the line names
-  who decides - from `[ ]` or `[~]`. Decide is **open**, like blocked: report it at session
+  who decides - from `[ ]` or `[~]` (on a `[?]` row it changes the decider). Decide is **open**, like blocked: report it at session
   end, never build it before the decision, and flip it back with
   `ticket-meta decided <ID>` once the answer is in - to `[~]` when it was
   decided from there (`[decide-from: ~]`), else `[ ]`.
 - Postponed by choice — not now, waiting on a condition that isn't a hard
   dependency (a later milestone, a build that hasn't run, hardware not on the
   bench) → `[>]`, with ` (deferred: <until what>)` on the line, via
-  `ticket-meta defer <ID> <until what>`. Deferred is
+  `ticket-meta defer <ID> <until what>` - from `[ ]` or `[~]`. Deferred is
   **not open and not closed** — it is off the board until the condition
   arrives: not pending (nobody is picking it up next), not blocked (nobody owes
   you anything), not cancelled (it will be done). Report it at session end as
@@ -533,8 +534,8 @@ or only the IDs given as arguments — and propose the status it really has.
    `x`, or with no stage a commit; a `[!]` still blocked on an open ticket is
    never owed. A row it keeps says "evidence unclear". It never proposes
    `[x]` or `[%]`, and skips a `[~]` row with a session tag. Its rows go in the table as
-   they are; steps 1-2 add what it cannot see (`[x]`, `[>]`, `[?]`, a `[~]`
-   the line shows done).
+   they are; steps 1-2 add what it cannot see (`[>]`, `[?]`, a `[~]`
+   the line shows done - that one is `[c]`, never `[x]`).
 1. For each `[~]` row read its line and its notes (`Done = ..`, `Progress ..`,
    `Owed ..`, `blocked`, `waiting on`), then `git log --oneline -F --grep=<ID>`
    (keep only subjects naming the ID as a word — `F1` is not `F12`) and any
@@ -543,10 +544,9 @@ or only the IDs given as arguments — and propose the status it really has.
 
    | Proposal | Only when |
    |---|---|
-   | `[x]` done | the line's Done criterion is shown met by named evidence — a commit, a test result, an owner confirmation quoted on the line. Cite it, and write it without parentheses or `*` (see step 4). |
-   | `[c]` coded | built and landed; verify-shifu rules on it (a check still owed is its OWNER verdict - never propose `[%]`) |
+   | `[c]` coded | built and landed, or the line's Done criterion is shown met by named evidence — a commit, a test result, an owner confirmation quoted on the line; cite it. verify-shifu rules on it next (a check still owed is its OWNER verdict). Never `[x]` or `[%]` from `[~]` - the flow draws neither. |
    | `[!]` blocked | it cannot proceed until something outside it lands — ` (blocked: <on what>)` |
-   | `[>]` deferred | postponed by choice until a condition — ` (deferred: <until what>)` |
+   | `[>]` deferred | postponed by choice until a condition — ` (deferred: <until what>)`; `[~]` → `[>]` is drawn (owner ruling O2) |
    | `[?]` decision | it waits on a person's choice — name who decides |
    | stays `[~]` | still being worked: a session tag on the line (`(@cc-a4f1c9)` or `(@cc-k7q2:asha:run)`, any agent prefix, any shape — reason "worked by @cc-a4f1c9"), a commit naming it in the last 24 hours, or a run stage on it dispatched and not done |
    | stays `[~]`, "evidence unclear" | anything else. Unsure is not done. |
@@ -568,18 +568,14 @@ or only the IDs given as arguments — and propose the status it really has.
      say in the report who decides and that `decide` needs a team file. Only if
      the user then asks for it: `ticket-meta team add @who "Name" <email>`
      (it creates the team file), then `decide`.
-   - `[x]` → `ticket-meta done <ID> <the evidence>` (it tags the ticket too),
-     the evidence written without parentheses or `*`. A `[%]` ticket
-     closes only with `done <ID> --no-live system-test|not-possible <evidence>` -
-     ask the user which reason (headless: propose only), never pick one.
    - `[!]` → `ticket-meta block <ID> <on what>`.
    - `[!]` → `[ ]` → `ticket-meta unblock <ID>`; `[ ]` → `[~]` → `ticket-meta start <ID>`.
-   - `[>]` → `ticket-meta defer <ID> <until what>`.
+   - `[>]` → `ticket-meta defer <ID> <until what>` (from `[ ]` or `[~]`).
    - Never hand-edit a box ticket-meta has a subcommand for.
    - Stamp your session tag on every flipped row (**Who touched it**) - ticket-meta does it when it knows your session.
 5. Read the board back — `grep -n '<ID>' TICKETS.md` for every applied ID —
-   run `sh "$PRACTICE/scripts/check-tickets.sh"`, and report from that output: `in progress 14 -> 6
-   (3 done, 2 coded, 1 blocked, 1 deferred, 1 decision)`.
+   run `sh "$PRACTICE/scripts/check-tickets.sh"`, and report from that output: `in progress 14 -> 9
+   (2 coded, 1 blocked, 1 deferred, 1 decision)`.
 
 ### Verify what is coded (`/verify-shifu`)
 
@@ -624,8 +620,9 @@ never against the line's own claim.
 2. **Record each verdict** in the main session, with ticket-meta only - the
    owner's standing ruling, so no question first, headless included. PASS puts
    the ticket in Verified `[v]`, FAIL back in In progress `[~]`, OWNER in Testing `[%]`. The current
-   verdict replaces the earlier note. The owner's `done <ID> --no-live <reason>`
-   (or `tested <ID> pass --no-live <reason>`, or a live test) closes the ticket:
+   verdict replaces the earlier note. A verified `[v]` ticket leaves only by
+   `testing` or `live`; it closes from testing `[%]` with `done|tested pass --no-live <reason>`,
+   or from live testing `[^]` on the live tester's `tested pass`. The verdict calls:
    - PASS → `ticket-meta verify <ID> pass <evidence>`:
      ` (verified PASS <date>: <evidence>)` on the line.
    - FAIL → `ticket-meta verify <ID> fail <what failed> - <why>` (` - <why>`

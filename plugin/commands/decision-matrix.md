@@ -9,6 +9,6 @@ Ask every open owner decision on this repo one at a time as multiple choice, rec
 3. **Ask one at a time.** Use the host's question tool (`AskUserQuestion` on Claude Code, a numbered list where none). Give 2-4 options derived from the ticket or run evidence with brief trade-offs, with the labelled `(Recommended)` option first and never pre-selected, plus a custom answer option and a defer option.
 4. **Record.** Write answers only through the existing writers — never edit `TICKETS.md` or run files by hand, never flip silently, and leave unanswered questions open:
    - `[?]` decide ticket answered → `ticket-meta decided <ID>` (or `ticket-meta decide <ID> @handle` / `ticket-meta assign <ID> @handle` when the answer names another decider)
-   - `[?]` decide ticket deferred → `ticket-meta defer <ID> "<reason>"`
+   - `[?]` decide ticket deferred → `ticket-meta decided <ID>` then `ticket-meta defer <ID> "<reason>"` (the flow has no `[?]` → `[>]` arrow: decided returns it to `[ ]` or `[~]`, and both defer)
    - Parked run question answered → `relay-morpheus <RUN-ID> answer <Q-ID> "<answer>"`
 5. **Read back.** Re-read `TICKETS.md` and `relay-morpheus queue --all` and report what was recorded and what remains open.

@@ -1,5 +1,5 @@
 ---
-description: "Verify testing tickets and write an HTML report. Examples: /verify-shifu, /verify-shifu F191, /verify-shifu F190 F191, /verify-shifu --deep F190 F191, /verify-shifu --deep"
+description: "Verify coded tickets and write an HTML report. Examples: /verify-shifu, /verify-shifu F191, /verify-shifu F190 F191, /verify-shifu --deep F190 F191, /verify-shifu --deep"
 argument-hint: "[--deep] [IDs…] | --help | --ids"
 ---
 

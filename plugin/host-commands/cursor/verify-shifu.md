@@ -1,5 +1,5 @@
 ---
-description: "Verify testing tickets and write an HTML report. Examples: /verify-shifu, /verify-shifu F191, /verify-shifu F190 F191, /verify-shifu --deep F190 F191, /verify-shifu --deep"
+description: "Verify coded tickets and write an HTML report. Examples: /verify-shifu, /verify-shifu F191, /verify-shifu F190 F191, /verify-shifu --deep F190 F191, /verify-shifu --deep"
 ---
 Load `tickets-zordon` ({{SKILLS}}/tickets-zordon/SKILL.md). Use `node {{SKILLS}}/tickets-zordon/scripts/shifu.mjs` below, located under the loaded skill. Read the words typed after the command as arguments, without evaluating them as shell text.
 

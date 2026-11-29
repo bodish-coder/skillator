@@ -17,7 +17,7 @@ Arguments: `$ARGUMENTS`
      Run `ticket-meta team lead @handle` (or `ticket-meta team lead -`).
      Only the existing lead can hand over or clear the lead.
    - `assign <ID> @handle` or `<ID> @handle` -> Assign ticket to team member:
-     Run `ticket-meta assign <ID> @handle` (reopens ticket to `[ ]`).
+     Run `ticket-meta assign <ID> @handle` (keeps the box; reopens to `[ ]` only from `[x]` / `[-]`).
      **Lead Rule**: Once a lead is assigned, ONLY the lead may assign or reassign tickets. Non-lead assignments are refused.
    - `assign-app <ID> <app,...>` or `<ID> app <app>` -> Explicitly assign monorepo application(s) to ticket:
      Run `ticket-meta assign-app <ID> <app>` (leaves ticket mark as-is).

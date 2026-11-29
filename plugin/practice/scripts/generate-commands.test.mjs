@@ -462,8 +462,9 @@ test('F175: decision-matrix resolves across Claude Code and host copies; fixture
   // 1. Reconciled collection yields ONLY the two [?] tickets and the one open parked question, in order.
   assert.deepEqual(collectQuestions(), ['F12', 'A7', 'RUN-0001:Q1']);
 
-  // 2. Record answers through the existing writers (F12 answered -> decided, A7 deferred -> defer, Q1 answered -> relay answer).
+  // 2. Record answers through the existing writers (F12 answered -> decided, A7 deferred -> decided then defer, Q1 answered -> relay answer).
   ok(runScript('skills/tickets-zordon/scripts/ticket-meta', ['decided', 'F12']));
+  ok(runScript('skills/tickets-zordon/scripts/ticket-meta', ['decided', 'A7']));   // F216: no [?] -> [>] arrow
   ok(runScript('skills/tickets-zordon/scripts/ticket-meta', ['defer', 'A7', 'after v1 launch']));
   ok(runScript('skills/relay-morpheus/hooks/relay-morpheus', win
     ? ['-Mode', 'answer', '-Id', 'RUN-0001', '-Q', 'Q1', '-Text', 'Sliding 7d (Recommended)']
