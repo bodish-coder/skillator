@@ -11,7 +11,7 @@ import type { View } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { QUICK_WORDS } from '../hooks/lib/dashboard'
-import { INSIGHT_OPEN, insightFilter, insightLinks, ticketInsights } from '../hooks/lib/insights'
+import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, ticketInsights } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
@@ -1645,7 +1645,10 @@ function ticketsKey(s: State, k: Key): Step {
     case 'd': return { state: openDecide(s), effects: [] }
     case 'D': return decided(s)
     case 'f': return { state: { ...s, filterField: 'app' }, effects: [] }
-    case 'x': return { state: { ...s, filter: { ...s.filter, showDone: !s.filter.showDone } }, effects: [] }
+    case 'x': {   // F215: hiding done drops an insight filter only closed tickets match (it would empty the list)
+      const showDone = !s.filter.showDone
+      return { state: { ...s, filter: { ...s.filter, showDone, ...(!showDone && insightClosedOnly(s.filter.only) ? { only: null } : {}) } }, effects: [] }
+    }
     case 'e': return s.filter.only ? { state: { ...s, filter: { ...s.filter, only: null } }, effects: [] } : same   // F215: clear the insight filter
     case 't': return { state: { ...s, showTeam: true }, effects: [] }
     case 'c': return openReconcile(s)
@@ -1971,7 +1974,7 @@ function insightKey(s: State, k: Key): Step | null {
     case 'up': case 'k': return to(at - 1)
     case 'down': case 'j': return to(at + 1)
     case 'return': case 'enter': return cur ? openInsight(s, cur) : { state: s, effects: [] }
-    case 'escape': return { state: { ...s, dashInsights: false }, effects: [] }
+    case 'escape': return { state: { ...s, dashInsights: false, toast: null }, effects: [] }
     default: return null
   }
 }

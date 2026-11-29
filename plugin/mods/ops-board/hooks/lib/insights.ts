@@ -1,6 +1,7 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority } from '../../types'
 import { GROUPS, insightMatch, paint, PRIORITIES, STATE_NAME } from './board'
+import { cells, prefix } from './cells'
 
 // F215: the Dashboard's ticket insights - totals and counts by status, priority, owner and app.
 // Pure; pane.tsx and the ops app draw it. Every count is insightMatch (board.ts), the predicate
@@ -24,7 +25,7 @@ export function insightLabel(key: string): string {
   if (kind === 'priority') return value || 'Unranked'
   if (kind === 'owner') return value || 'Unowned'
   if (kind === 'app') return value || 'No app'
-  return capital(kind)   // open, closed, total
+  return capital(kind)   // open, deferred, closed, total
 }
 
 export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights | null {
@@ -40,7 +41,7 @@ export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights
     return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap) }
   }
   return {
-    totals: [row('open'), row('closed'), row('total')],
+    totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
       { id: 'status', title: 'Status', rows: GROUPS.map(g => row('box:' + g.box, paint(g.box))).filter(r => r.count > 0), more: 0 },
       { id: 'priority', title: 'Priority (open)', more: 0,
@@ -55,10 +56,15 @@ export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights
 export const insightLinks = (m: Insights): InsightRow[] =>
   [...m.totals, ...m.sections.flatMap(s => s.rows)].filter(r => r.count > 0)
 
+// The rows only closed tickets match: hiding done empties their list, so hiding done drops them.
+export const insightClosedOnly = (key: string | null | undefined): boolean => key === 'closed' || key === 'box:x' || key === 'box:-'
+// The rows no open ticket matches: their count line counts the tickets shown, not the open ones.
+export const insightNotOpen = (key: string | null | undefined): boolean => insightClosedOnly(key) || key === 'deferred' || key === 'box:>'
+
 // The Tickets filter a row opens: nothing but the row, closed tickets shown when the row counts them.
 export const insightFilter = (key: string): Filter => ({
   app: null, who: null, mine: false,
-  showDone: key === 'total' || key === 'closed' || key === 'box:x' || key === 'box:-',
+  showDone: key === 'total' || insightClosedOnly(key),
   only: key === 'total' ? null : key,
 })
 
@@ -70,9 +76,9 @@ export const insightWidth = (cols: number): number => {
 }
 
 // One row as `width` cells: the label left, the count against the right edge. The count is placed
-// first and never cut; a label too long for what is left ends in `cut`.
+// first and never cut; a label too long for what is left ends in `cut`. Measured in terminal cells.
 export function insightText(r: InsightRow, width: number, cut = '…'): string {
   const n = String(r.count), room = Math.max(0, width - n.length - 1)
-  const label = r.label.length <= room ? r.label : r.label.slice(0, Math.max(0, room - cut.length)) + cut.slice(0, room)
-  return label.padEnd(room) + ' ' + n
+  const label = cells(r.label) <= room ? r.label : prefix(r.label, Math.max(0, room - cells(cut))) + prefix(cut, room)
+  return label + ' '.repeat(Math.max(0, room - cells(label))) + ' ' + n
 }

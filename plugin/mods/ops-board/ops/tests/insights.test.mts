@@ -13,7 +13,8 @@ const rowsOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => 
 
 test('F215 model: totals and the four breakdowns of the fixture board', () => {
   const m = ticketInsights(board)!
-  assert.deepEqual(m.totals.map(r => [r.key, r.label, r.count]), [['open', 'Open', 9], ['closed', 'Closed', 3], ['total', 'Total', 13]])
+  assert.deepEqual(m.totals.map(r => [r.key, r.label, r.count]), [['open', 'Open', 9], ['deferred', 'Deferred', 1], ['closed', 'Closed', 3], ['total', 'Total', 13]])
+  assert.equal(m.totals[0]!.count + m.totals[1]!.count + m.totals[2]!.count, m.totals[3]!.count, 'open + deferred + closed = total')
   assert.deepEqual(m.sections.map(s => [s.id, s.title, s.more]),
     [['status', 'Status', 0], ['priority', 'Priority (open)', 0], ['owner', 'Owner (open)', 0], ['app', 'App (open)', 0]])
   assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Testing', 1], ['Live testing', 1], ['Verified', 1], ['Blocked', 1],
@@ -25,7 +26,7 @@ test('F215 model: totals and the four breakdowns of the fixture board', () => {
 
 test('F215 model: every link row counts exactly the tickets its Tickets filter shows', () => {
   const links = insightLinks(ticketInsights(board)!)
-  assert.deepEqual(links.map(r => r.key), ['open', 'closed', 'total',
+  assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',
     'box:~', 'box:%', 'box:^', 'box:v', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
     'priority:P1', 'priority:P2', 'priority:P3', 'priority:P5', 'priority:',
     'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:'])
@@ -44,7 +45,7 @@ test('F215 model: no board and a board error give null; an empty board gives zer
   assert.equal(ticketInsights(null), null)
   assert.equal(ticketInsights({ ...board, error: 'EACCES' }), null)
   const empty = ticketInsights(parseBoard('# Tickets\n', 'T', 1, 1))!
-  assert.deepEqual(empty.totals.map(r => r.count), [0, 0, 0])
+  assert.deepEqual(empty.totals.map(r => r.count), [0, 0, 0, 0])
   assert.deepEqual(empty.sections.map(s => s.rows.length), [0, 6, 0, 0])
   assert.deepEqual(insightLinks(empty), [])
 })
@@ -63,12 +64,15 @@ test('F215 model: owners and apps past the cap are counted as more, most tickets
 })
 
 test('F215 model: labels, the column rule and the row text', () => {
-  assert.deepEqual(['open', 'closed', 'total', 'box: ', 'box:^', 'priority:P2', 'priority:', 'owner:@sher', 'owner:', 'app:ops-board', 'app:'].map(insightLabel),
-    ['Open', 'Closed', 'Total', 'Pending', 'Live testing', 'P2', 'Unranked', '@sher', 'Unowned', 'ops-board', 'No app'])
+  assert.deepEqual(['open', 'deferred', 'closed', 'total', 'box: ', 'box:^', 'priority:P2', 'priority:', 'owner:@sher', 'owner:', 'app:ops-board', 'app:'].map(insightLabel),
+    ['Open', 'Deferred', 'Closed', 'Total', 'Pending', 'Live testing', 'P2', 'Unranked', '@sher', 'Unowned', 'ops-board', 'No app'])
   assert.deepEqual([30, 36, 40, 60, 79, 80, 100, 120].map(insightCols), [1, 2, 2, 2, 2, 4, 4, 4])
   assert.deepEqual([30, 40, 60, 80, 100, 120].map(insightWidth), [30, 19, 29, 18, 23, 28])
   assert.equal(insightText({ key: 'box:~', label: 'In progress', count: 2 }, 18), 'In progress      2')
   assert.equal(insightText({ key: 'owner:@averylonghandle', label: '@averylonghandle', count: 12 }, 12, '..'), '@averyl.. 12')
+  // review: measured in cells, so a double-width label still puts the count at the right edge
+  assert.equal(insightText({ key: 'app:日本', label: '日本', count: 3 }, 10), '日本     3')
+  assert.equal(insightText({ key: 'app:日本語アプリ', label: '日本語アプリ', count: 3 }, 10, '..'), '日本語.. 3')
 })
 
 // Orchestrator ruling: the real board writes priority as body prose ("P1; user report"), so the insight
@@ -80,7 +84,7 @@ test('F215 model: priority is the tag, else a Pn; Pn, or Pn. word in the body; n
 - [ ] F2 — P2; later adaptation
 - [ ] F3 — P4, a follow-up
 - [ ] F4 — P5. small polish
-- [ ] F5 — no level at all, nor P2 alone, nor xP1; glued
+- [ ] F5 — no level at all, nor P2 alone, nor xP1; glued [depends-on: P1, F3]
 - [x] F6 — P1; closed one
 `, 'T', 1, 1)
   assert.deepEqual(prose.tickets.map(t => insightPriority(t)), ['P3', 'P2', 'P4', 'P5', null, 'P1'])
@@ -100,7 +104,7 @@ const dash = (cols: number, rows: number, extra: Partial<State> = {}): State =>
   ({ ...onBoard(initial(cols, rows, 0), board, [], null), tab: 'dashboard', ...extra })
 const insightHits = (sc: ReturnType<typeof screen>) => sc.hits.flatMap(h => (h.action.kind === 'insight' ? [h.action.key] : []))
 const LINKS = insightLinks(ticketInsights(board)!).map(r => r.key)
-const DRAWN = [/Open 9 · Closed 3 · Total 13/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
+const DRAWN = [/Open 9 · Deferred 1/, /Closed 3/, /Total 13/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
   /In progress +2/, /Testing +1/, /Live testing +1/, /Verified +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
   /P1 +2/, /P2 +2/, /P3 +1/, /P4 +0/, /P5 +1/, /Unranked +3/, /@asha +3/, /@vidul +2/, /Unowned +4/, /api +4/, /ui +2/, /web +2/, /No app +2/]
 
@@ -183,11 +187,50 @@ test('F215 TUI: with rows to spare the overview shows the insights under the pan
 
 test('F215 TUI: an empty board and an unread board say so and offer no link', () => {
   const empty = screen({ ...dash(60, 30, { dashInsights: true }), board: parseBoard('# Tickets\n', 'T', 1, 1) }, P)
-  assert.match(empty.lines.join('\n'), /Open 0 · Closed 0 · Total 0/)
+  assert.match(empty.lines.join('\n'), /Open 0 · Deferred 0 · Closed 0 · Total 0/)
   assert.match(empty.lines.join('\n'), /No tickets on the board/)
   assert.deepEqual(insightHits(empty), [])
   const unread = screen({ ...initial(60, 30, 0), tab: 'dashboard', dashInsights: true }, P)
   assert.deepEqual(insightHits(unread), [])
   const down = reduce({ ...initial(60, 30, 0), tab: 'dashboard', dashInsights: true }, key('down'))
   assert.equal(down.state.insightSel ?? null, null)
+})
+
+// --- review fixes ---
+
+test('F215 TUI: under a Closed or Deferred insight the count line counts the tickets shown', () => {
+  const closed = point(dash(80, 30), { kind: 'insight', key: 'closed' }).state
+  assert.match(screen(closed, P).lines.join('\n'), /^3 match$/m)
+  const deferred = point(dash(80, 30), { kind: 'insight', key: 'deferred' }).state
+  assert.deepEqual(buildModel(viewOf(deferred)).rows.map(t => t.id), ['A1'])
+  assert.match(screen(deferred, P).lines.join('\n'), /^1 match$/m)
+  const asha = point(dash(80, 30), { kind: 'insight', key: 'owner:@asha' }).state
+  assert.match(screen(asha, P).lines.join('\n'), /3 open match · 6 hidden by filter/)
+})
+
+test('F215 TUI: x hiding done drops an insight filter that only closed tickets match; others stay', () => {
+  for (const k of ['closed', 'box:x', 'box:-']) {
+    const s = point(dash(80, 30), { kind: 'insight', key: k }).state
+    const hid = reduce(s, key('x')).state
+    assert.equal(hid.filter.showDone, false)
+    assert.equal(hid.filter.only, null, k)
+  }
+  const asha = reduce(point(dash(80, 30), { kind: 'insight', key: 'owner:@asha' }).state, key('x')).state
+  assert.equal(asha.filter.showDone, true)
+  assert.equal(asha.filter.only, 'owner:@asha')
+})
+
+test('F215 TUI: esc out of the insights view clears a toast too', () => {
+  const s = reduce(dash(80, 30, { dashInsights: true, toast: 'hello' } as Partial<State>), key('escape')).state
+  assert.equal(s.dashInsights, false)
+  assert.equal(s.toast, null)
+})
+
+test('F215 TUI: a long only label is cut so the filter hints stay on the row', () => {
+  const s: State = { ...dash(80, 30), tab: 'tickets', filter: { app: null, who: null, mine: false, showDone: false, only: 'app:' + 'a-very-long-application-name-'.repeat(3) } }
+  const line = screen(s, P).lines.find(l => l.includes('only: '))!
+  assert.ok(line, 'the filter row shows only:')
+  assert.match(line, /\[x show done\]/)
+  assert.match(line, /\[e all\]/)
+  assert.ok(cells(line) <= 80)
 })

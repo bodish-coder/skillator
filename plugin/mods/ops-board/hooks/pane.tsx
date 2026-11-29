@@ -27,7 +27,7 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from './lib/dashboard'
-import { INSIGHT_OPEN, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
+import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order
@@ -153,14 +153,18 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       </Box>,
     )
   } else {
-    // F215: the insight row the list is cut to, as a button that clears it; its width comes off the text
-    const only = f.only ? 'only ' + cutTo(insightLabel(f.only), 16, glyphs.cut) : ''
+    // F215: the insight row the list is cut to, as a button that clears it; its width comes off the
+    // text. It is cut to what the g button, the two hotkey prefixes and the gaps leave, so the row
+    // stays the one row chromeRows budgets.
+    const onlyRoom = Math.max(4, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - 3 - 2)
+    const only = f.only ? cutTo('only ' + cutTo(insightLabel(f.only), 16, glyphs.cut), onlyRoom, glyphs.cut) : ''
+    const textRoom = v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
     out.push(
       <Box key="filters" flexDirection="row" gap={2}>{byPriority}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
-        <Text wrap="truncate-end">
-          {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, Math.max(0, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)), glyphs.cut)}
-        </Text></Box>,
+        {textRoom > 0 ? <Text wrap="truncate-end">
+          {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, textRoom, glyphs.cut)}
+        </Text> : null}</Box>,
     )
   }
   out.push(<Text key="gap"> </Text>)
@@ -288,7 +292,8 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       {m.ticket && <Button key="key:priority" plain dimColor hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>priority</Button>}
       <Button key="key:decide" plain dimColor hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>decide</Button>
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
-      <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone }))}>done</Button>
+      <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
+        ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
       <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>team</Button>
       <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>reconcile</Button>
       <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>intake</Button>
@@ -425,6 +430,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const openInsight = async (key: string) => {
       await collapseTickets($).catch(() => {})
       await update($, filterOpenA, () => false)
+      await update($, teamViewA, () => null)   // a Team view left open on Tickets would hide the list
       await update($, byPriorityA, () => false)
       await update($, filterA, () => insightFilter(key))
       await update($, openA, () => INSIGHT_OPEN)
@@ -433,7 +439,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const insightRow = (r: InsightRow, text: string) => r.count
       ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
       : <Box key={'insight:' + r.key}><Text dimColor>{text}</Text></Box>   // the host keeps a Box's key, not a Text's
-    const bands = insights && insights.totals[2]!.count
+    const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
       : []
     const insightBlock = insights && (
@@ -441,7 +447,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
           {insights.totals.map(r => insightRow(r, `${r.label} ${r.count}`))}
         </Box>
-        {!insights.totals[2]!.count && <Box key="insight:empty"><Text dimColor>No tickets on the board</Text></Box>}
+        {!insights.totals[3]!.count && <Box key="insight:empty"><Text dimColor>No tickets on the board</Text></Box>}
         {bands.map((band, i) => (
           <Box key={'insight:band:' + i} flexDirection="row" gap={2}>
             {band.map(sec => (

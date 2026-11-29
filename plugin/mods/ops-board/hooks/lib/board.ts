@@ -167,15 +167,17 @@ export async function withWorkingStates(
 }
 
 // F215 (orchestrator ruling): the priority an insight row counts - the [priority: Pn] tag, else the
-// first Pn; / Pn, / Pn. word in the line, the rule F212 uses, since the board writes priority as prose
-// ("P1; user report"). Ticket.priority (the Priorities tab) stays the tag only. Cost: a line naming
-// another ticket's level that way is counted at that level.
+// first Pn; / Pn, / Pn. word in the description, the rule F212 uses, since the board writes priority as
+// prose ("P1; user report"). Bracketed tags are left out first ([depends-on: P1, F3] is no level).
+// Ticket.priority (the Priorities tab) stays the tag only. Cost: prose naming another ticket's
+// level that way ("see P2.") is counted at that level.
 export function insightPriority(t: Ticket): Priority | null {
-  return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(t.line)?.[1] as Priority | undefined) ?? null
+  const prose = t.line.replace(/\[[^\]]*\]/g, ' ')
+  return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(prose)?.[1] as Priority | undefined) ?? null
 }
 
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
-// filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, closed, total,
+// filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>; an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
 export function insightMatch(t: Ticket, key: string): boolean {
@@ -184,6 +186,7 @@ export function insightMatch(t: Ticket, key: string): boolean {
   switch (kind) {
     case 'total': return true
     case 'open': return isOpen(t)
+    case 'deferred': return t.box === '>'   // the totals row's Deferred (the Status row is box:>)
     case 'closed': return t.box === 'x' || t.box === '-'
     case 'box': return t.box === value
     case 'priority': return isOpen(t) && (value ? insightPriority(t) === value : !insightPriority(t))

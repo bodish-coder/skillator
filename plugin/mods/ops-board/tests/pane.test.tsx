@@ -1135,7 +1135,7 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
 
 // F215: the Dashboard's ticket insights - the model's numbers, each row a link into Tickets
 const INSIGHT_ROWS: [string, RegExp][] = [
-  ['insight:open', /^Open 9$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 13$/],
+  ['insight:open', /^Open 9$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 13$/],
   ['insight:box:~', /^In progress +2$/], ['insight:box:%', /^Testing +1$/], ['insight:box:^', /^Live testing +1$/],
   ['insight:box:v', /^Verified +1$/], ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
   ['insight:box: ', /^Pending +2$/], ['insight:box:>', /^Deferred +1$/], ['insight:box:x', /^Done +2$/], ['insight:box:-', /^Cancelled +1$/],
@@ -1209,4 +1209,55 @@ test('F195: pressing each Dashboard panel title switches to its tab', WITH, asyn
       await ui.unmount()
     }
   }
+})
+
+// F215 review: an insight press after the Team view lands on the filtered list, not the team
+test('F215: an insight press from the Dashboard closes a Team view left open on Tickets', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD, '/r/.skillator/team.md': TEAM })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'key:team' })
+  expect(await ui.find({ key: 'member:@asha' })).toBeDefined()   // the Team view is up
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:owner:@asha' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await ui.find({ key: 'member:@asha' })).toBeUndefined()
+  expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2', 'row:B1'])
+  await ui.unmount()
+})
+
+// F215 review: a closed or deferred insight counts what the list shows, not the open tickets
+test('F215: the count line under a Closed or Deferred insight counts the tickets shown', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:closed' })
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 match')
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:box:>' })
+  expect(await rowKeys(ui)).toEqual(['row:A1'])
+  expect((await ui.find({ key: 'count' }))?.text).toBe('1 match')
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:owner:@asha' })
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 open match · 6 hidden by filter')
+  await ui.unmount()
+})
+
+// F215 review: in a narrow pane the only button is cut so the filter row stays one row
+test('F215: at 34 columns the only button fits the filter row', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 34 })
+  await ui.press({ key: 'insight:box:^' })
+  expect(await state($, 'tab')).toBe('tickets')
+  const only = (await ui.find({ key: 'key:only' }))?.text ?? ''
+  const by = (await ui.find({ key: 'key:by-priority' }))?.text ?? ''
+  expect(only.startsWith('only')).toBe(true)
+  // g: <by> + gap + e: <only> + gap: the hotkey prefixes and gaps the row budgets, one row in all
+  expect(3 + by.length + 2 + 3 + only.length + 2).toBeLessThanOrEqual(34)
+  await ui.unmount()
 })
