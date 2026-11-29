@@ -46,15 +46,17 @@ test('F216: status-flow.json carries the drawn edges', () => {
   assert.equal(flow.nodes.length, 13);
 });
 
-// 35 status rows (DESIGN section 1) + 11 assign rows (owner ruling Q2: the box is kept, [x] / [-] reopen to [ ]).
-test('F216: ticket-meta.sh flow prints 46 rows, key TAB [from] TAB [to]', () => {
+// 35 status rows (DESIGN section 1) + 11 assign rows (owner ruling Q2: the box is kept, [x] / [-] reopen to [ ])
+// + defer and status deferred from [~] (owner ruling O2).
+test('F216: ticket-meta.sh flow prints 48 rows, key TAB [from] TAB [to]', () => {
   const rows = sh();
-  assert.equal(rows.length, 46);
+  assert.equal(rows.length, 48);
   for (const l of rows) assert.match(l, /^[a-z]+( [a-z]+)?( --no-live)?\t\[.\]\t\[.\]$/);
   assert.equal(rows[0], 'start\t[ ]\t[~]');
   assert.equal(rows[1], 'coded\t[~]\t[c]');
   assert.ok(rows.includes('assign\t[x]\t[ ]') && rows.includes('assign\t[-]\t[ ]') && rows.includes('assign\t[~]\t[~]'), 'assign rows (Q2)');
-  assert.equal(rows[45], 'hand cancel\t[ ]\t[-]');
+  assert.ok(rows.includes('defer\t[~]\t[>]') && rows.includes('status deferred\t[~]\t[>]'), 'defer from [~] (O2)');
+  assert.equal(rows[47], 'hand cancel\t[ ]\t[-]');
 });
 
 test('F216: every move ticket-meta allows is drawn, and every drawn move is allowed', () => {
@@ -63,4 +65,15 @@ test('F216: every move ticket-meta allows is drawn, and every drawn move is allo
 
 test('F216: ticket-meta.ps1 flow prints the same table', { skip: process.platform !== 'win32' }, () => {
   assert.deepEqual(ps(), sh());
+});
+
+// O5: the flow editor the owner looks at draws exactly the flow file's arrows and nodes (its built-in DEFAULT).
+test('F216: docs/status-flow-editor.html draws the same flow as status-flow.json', () => {
+  const html = readFileSync(join(repo, 'docs', 'status-flow-editor.html'), 'utf8');
+  const m = html.match(/^const DEFAULT = (\{[\s\S]*?\n\});$/m);
+  assert.ok(m, 'no DEFAULT in the editor');
+  const def = new Function(`return (${m[1]});`)();
+  const key = e => JSON.stringify([e.from, e.to, e.label, e.who, e.by, e.exists]);
+  assert.deepEqual(def.edges.map(key), flow.edges.map(key));
+  assert.deepEqual(def.nodes, flow.nodes);
 });

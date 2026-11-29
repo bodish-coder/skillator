@@ -171,7 +171,11 @@ const DEFAULT = {
     { from: 'pending',  to: 'blocked',  label: 'block',                       who: 'dev',   by: 'ticket-meta block', exists: true },
     { from: 'progress', to: 'blocked',  label: 'block',                       who: 'dev',   by: 'ticket-meta block', exists: true },
     { from: 'pending',  to: 'deferred', label: 'defer',                       who: 'owner', by: 'ticket-meta defer / tickets-zordon', exists: true },
+    { from: 'progress', to: 'deferred', label: 'defer',                       who: 'owner', by: 'ticket-meta defer / tickets-zordon', exists: true },
     { from: 'pending',  to: 'cancelled',label: 'cancel',                      who: 'owner', by: 'tickets-zordon cancel', exists: true },
+    // reopen (owner ruling Q2)
+    { from: 'done',     to: 'pending',  label: 'assign @who (reopen)',        who: 'owner', by: 'ticket-meta assign', exists: true },
+    { from: 'cancelled',to: 'pending',  label: 'assign @who (reopen)',        who: 'owner', by: 'ticket-meta assign', exists: true },
   ],
 };
 
@@ -190,8 +194,8 @@ const SCENARIOS = [
     note: 'Every fail goes back to in progress with its evidence and keeps its priority; the next run or developer picks it up again. No cap (owner ruling).' },
   { name: 'Prioritisation', path: ['logged>prio', 'prio>pending', 'pending>prio', 'blocked>prio', 'deferred>prio'],
     note: 'Rules run when a ticket is logged, before every run picks, and when it comes back (unblock, un-defer). A hand-set priority a rule would change is asked (keep or take the rule). Critical = P1. A blocker is raised to what it blocks. Unranked are asked at the end of a run.' },
-  { name: 'Blocked / parked / dropped', path: ['pending>blocked', 'progress>blocked', 'blocked>prio', 'pending>decide', 'progress>decide', 'decide>pending', 'decide>progress', 'pending>deferred', 'deferred>prio', 'pending>cancelled'],
-    note: 'Side boxes: blocked waits for its blocker; decide waits for your answer and returns where it was; deferred waits for you; cancelled is final.' },
+  { name: 'Blocked / parked / dropped', path: ['pending>blocked', 'progress>blocked', 'blocked>prio', 'pending>decide', 'progress>decide', 'decide>pending', 'decide>progress', 'pending>deferred', 'progress>deferred', 'deferred>prio', 'pending>cancelled', 'done>pending', 'cancelled>pending'],
+    note: 'Side boxes: blocked waits for its blocker; decide waits for your answer and returns where it was; deferred waits for you (in progress can be deferred too); done and cancelled reopen to pending only by assign.' },
 ];
 
 let flow = load();

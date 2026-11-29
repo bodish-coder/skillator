@@ -436,9 +436,9 @@ $script:FlowTable = @(
   'tested pass --no-live|%|x', 'tested pass|^|x', 'tested fail|%|~', 'tested fail|^|~',
   'done --no-live|%|x', 'done|^|x', 'done|x|x',
   'decide| |?', 'decide|~|?', 'decide|?|?', 'decided|?| ', 'decided|?|~',
-  'block| |!', 'block|~|!', 'block|!|!', 'defer| |>', 'defer|>|>', 'unblock|!| ',
+  'block| |!', 'block|~|!', 'block|!|!', 'defer| |>', 'defer|~|>', 'defer|>|>', 'unblock|!| ',
   'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|!|!',
-  'status deferred| |>', 'status deferred|>|>',
+  'status deferred| |>', 'status deferred|~|>', 'status deferred|>|>',
   'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|v|v', 'assign|%|%', 'assign|^|^',
   'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|x| ', 'assign|-| ',
   'hand cancel| |-')
@@ -452,8 +452,10 @@ function Do-Flow { foreach ($r in $script:FlowTable) { $p = $r.Split('|'); "$($p
 # by (an empty or missing value leaves that tag as it is), mark (sets the box),
 # need (refuses a line whose box is not that), samekey + sameval (a line
 # already carrying [samekey: sameval] is left exactly as it is, box included,
-# and that is said). The line is `[indent]- [<mark>] <ID> <dash> ...`, loose
-# spacing allowed, the dash an em dash, an en dash or a hyphen.
+# and that is said), flow (a FlowTable key: the move must be one of its rows),
+# decidefrom / dropdecidefrom (write / drop [decide-from: ~]). The line is
+# `[indent]- [<mark>] <ID> <dash> ...`, loose spacing allowed, the dash an em
+# dash, an en dash or a hyphen.
 function Edit-Line([string]$id, [hashtable]$o) {
   $f = (Get-MainRoot) + '/TICKETS.md'
   if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Fail "no TICKETS.md at $f" }
@@ -499,11 +501,13 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($o.flow -ceq 'decide') { if ($mk -ceq '~') { $o.decidefrom = '~' } elseif ($mk -ceq ' ') { $o.dropdecidefrom = $true } }
       # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
       if ($o.flow -ceq 'decided') {
-        if ($line -cmatch '\[decide-from:\s*~\s*\]') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
+        if ($line -cmatch '\[decide-from:[ \t]*~[ \t]*\]') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
         $o.dropdecidefrom = $true
       }
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
       if ($o.flow -ceq 'assign' -and $mk -ceq '~') { $o.keepsession = $true }
+      # O3: a failed verify hands the row back to its worker - the worker's session tag stays
+      if ($o.flow -ceq 'verify fail') { $o.keepsession = $true }
     }
     # F64: refuse lists the boxes this change may not start from.
     if ($o.refuse -and $o.refuse.Contains($mk)) { Fail "$id is [$mk] (closed) - reopen it first (assign), then $($o.cmd)" }
@@ -1069,7 +1073,7 @@ function Do-Block([string[]]$a) {
   return (Edit-Line $id @{ mark = '!'; notekey = 'blocked'; noteval = $t; cmd = 'block'; flow = 'block' })
 }
 
-# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`. F216: from [ ].
+# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`. F216: from [ ] or [~] (O2).
 function Do-Defer([string[]]$a) {
   if ($a.Count -lt 2) { Fail 'usage: defer <ID> <until what>' }
   $id = Get-NormId $a[0]
@@ -2128,7 +2132,8 @@ function Invoke-Selftest {
       "- [v] F319 $dash Verified stays (verified PASS 2026-01-01: ok)`n- [~] F320 $dash Block from progress (@cc-cccccc)`n" +
       "- [ ] F321 $dash Block and defer from pending`n- [c] F322 $dash Coded stays`n- [~] F323 $dash Assign keeps (@cc-dddddd)`n" +
       "- [x] F324 $dash Assign reopens`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
-      "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n")
+      "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n- [~] F327 $dash Defer from progress (@cc-eeeeee)`n" +
+      "- [c] F328 $dash Verify fail keeps worker (@cc-aaaa)`n- [~] F329 $dash Status defer from progress (@cc-ffffff)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$R216/TICKETS.md"
     $f216a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
@@ -2153,7 +2158,7 @@ function Invoke-Selftest {
     No216 'F322 is [c] coded - coded is allowed from: [~] in progress' coded F322
     No216 'F317 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F317 waits on F300
     No216 'F322 is [c] coded - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F322 waits on F300
-    No216 'F301 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' defer F301 q4
+    No216 'F322 is [c] coded - defer is allowed from: [ ] pending, [~] in progress, [>] deferred' defer F322 q4
     No216 'F322 is [c] coded - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F322 '@asha'
     No216 'F316 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F316 '@asha'
     No216 'F317 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F317 '@asha'
@@ -2161,7 +2166,7 @@ function Invoke-Selftest {
     No216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
     No216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
     No216 'F322 is [c] coded - live is allowed from: [v] verified, [%] testing, [^] live testing' live F322 '@asha'
-    No216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [>] deferred' status F315 deferred "[!] F315 $dash Blocked (blocked: F300)" later
+    No216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [~] in progress, [>] deferred' status F315 deferred "[!] F315 $dash Blocked (blocked: F300)" later
     No216 'tested F308 pass --no-live system-test|not-possible' tested F308 pass
     No216 'done F308 --no-live system-test|not-possible' done F308
     if (-not (& $same $f216a)) { Write-Output 'FAIL: F216: a refused move changed the board'; $script:fail = 1 }
@@ -2200,14 +2205,21 @@ function Invoke-Selftest {
     Eq 'F216: assign on [x] reopens to [ ]' (Run assign F324 '@vidul') "- [ ] F324 $dash Assign reopens [owner: @vidul]"
     Eq 'F216: assign on [-] reopens to [ ]' (Run assign F318 '@vidul') "- [ ] F318 $dash Dropped [owner: @vidul]"
     # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
+    $prevSession = $env:SKILLATOR_SESSION
     $env:SKILLATOR_SESSION = '@cx-zzzz'
     try {
       $o = [string]::Join(' ', @(Run assign F325 '@vidul'))
       if (-not $o.EndsWith('[working: cc-aaaa] (@cc-aaaa)')) { Write-Output "FAIL: F216: assign on [~] replaced the worker's session tag: [$o]"; $script:fail = 1 }
       $o = [string]::Join(' ', @(Run decided F326))
       if ($o -cnotlike "- [[] ] F326 *(@cx-zzzz:*") { Write-Output "FAIL: F216: decided to [ ] did not stamp the deciding session: [$o]"; $script:fail = 1 }
-    } finally { Remove-Item Env:\SKILLATOR_SESSION -ErrorAction SilentlyContinue }
-    Eq 'F216: flow rows' (@(Run flow).Count) '46'
+      # O3 (owner ruling): verify FAIL back to [~] keeps the worker's session tag, not the verifier's
+      $o = [string]::Join(' ', @(Run verify F328 fail export test red))
+      if ($o -cnotlike "- [[]~] F328 *(@cc-aaaa)") { Write-Output "FAIL: F216: verify fail replaced the worker's session tag: [$o]"; $script:fail = 1 }
+    } finally { $env:SKILLATOR_SESSION = $prevSession }
+    # O2 (owner ruling): [~] -> [>] by defer, and by status deferred, which mirrors defer's from boxes
+    Eq 'F216: defer from [~]' @(Run defer F327 q4)[0] "- [>] F327 $dash Defer from progress (deferred: q4) (@cc-eeeeee)"
+    Eq 'F216: status deferred from [~]' @(Run status F329 deferred "[~] F329 $dash Status defer from progress (@cc-ffffff)" q4)[0] "- [>] F329 $dash Status defer from progress (deferred: q4) (@cc-ffffff)"
+    Eq 'F216: flow rows' (@(Run flow).Count) '48'
     Eq 'F216: flow first rows' (@(Run flow)[0..1] -join '|') "start`t[ ]`t[~]|coded`t[~]`t[c]"
     # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
     # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2232,14 +2244,13 @@ function Invoke-Selftest {
     Eq 'defer from [ ] keeps tags' (Run defer F55 q1) "- [>] F55 $dash Choice [decide: @asha] (deferred: q1)"
     $o = [string]::Join(' ', @(Run defer F58 q4))
     if ($o -notmatch 'no change') { Write-Output "FAIL: same defer did not say no change: [$o]"; $script:fail = 1 }
-    $f64a =$Utf8.GetString([System.IO.File]::ReadAllBytes($board))
+    $f64a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
     if (-not (Refused done F56)) { Write-Output 'FAIL: done closed a cancelled ticket'; $script:fail = 1 }
     if (-not (Refused block F57 dep)) { Write-Output 'FAIL: block took a closed [x] ticket'; $script:fail = 1 }
     if (-not (Refused defer F56 later)) { Write-Output 'FAIL: defer took a cancelled ticket'; $script:fail = 1 }
     # F216: the moves the flow does not draw, each naming the boxes it is allowed from
     No216 'F59 is [~] in progress - done is allowed from: [^] live testing, [x] done' done F59 looks fine
-    No216 'F59 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' defer F59 later
-    No216 'F48 is [?] decide - defer is allowed from: [ ] pending, [>] deferred' defer F48 later
+    No216 'F48 is [?] decide - defer is allowed from: [ ] pending, [~] in progress, [>] deferred' defer F48 later
     No216 'F58 is [>] deferred - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F58 the vendor fix
     No216 'F57 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F57 dep
     No216 'F56 is [-] cancelled - done is allowed from: [^] live testing, [x] done' done F56

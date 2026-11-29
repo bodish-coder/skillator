@@ -27,7 +27,7 @@
 #                                       [^] -> [x], or [%] -> [x] with --no-live (as tested pass), tagged,
 #                                       ` **Done <date>: <evidence>**`; on [x] it adds or replaces the Done note
 #   ticket-meta.sh block <ID> <on what> [ ] or [~] -> [!], the line says ` (blocked: <on what>)`; on [!] replaces it
-#   ticket-meta.sh defer <ID> <until>   [ ] -> [>], the line says ` (deferred: <until>)`; on [>] replaces it
+#   ticket-meta.sh defer <ID> <until>   [ ] or [~] -> [>] (O2), the line says ` (deferred: <until>)`; on [>] replaces it
 #   ticket-meta.sh coded <ID>           F216: [~] -> [c] coded - the work has landed, verify-shifu next
 #   ticket-meta.sh flow                 F216: the allowed moves, key TAB [from] TAB [to] (no repo needed)
 #                                       - every status command above moves only along these rows
@@ -91,7 +91,7 @@ LOCK_ME=''
 # Guarded options never come from the inherited environment.
 GUARDED_STATUS='' EXPECT_ROW='' DROP_WAIT='' KEEP_SESSION='' SET_SESSION='' DROP_SESSION='' DROP_DECIDE=''
 FILL_APP='' SET_SRC=''
-SET_TESTER='' NEED_MARKS='' NEED_WHY='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE='' DROP_VPASS=''
+SET_TESTER='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE='' DROP_VPASS=''
 FLOW_KEY='' SET_DECIDE_FROM='' DROP_DECIDE_FROM=''
 
 die() { board_unlock; echo "ticket-meta: $*" >&2; exit 1; }
@@ -413,6 +413,7 @@ block| |!
 block|~|!
 block|!|!
 defer| |>
+defer|~|>
 defer|>|>
 unblock|!|
 status pending|!|
@@ -420,6 +421,7 @@ status pending|>|
 status blocked| |!
 status blocked|!|!
 status deferred| |>
+status deferred|~|>
 status deferred|>|>
 assign| |
 assign|~|~
@@ -442,13 +444,15 @@ box_name() {
   case $1 in ' ') echo pending ;; '~') echo 'in progress' ;; c) echo coded ;; v) echo verified ;; '%') echo testing ;;
     '^') echo 'live testing' ;; '!') echo blocked ;; '?') echo decide ;; '>') echo deferred ;; x) echo done ;; -) echo cancelled ;; *) echo unknown ;; esac
 }
-# "[b] name, [b] name" - the from boxes of key $1, table order, each once
+# "[b] name, [b] name" - the from boxes of key $1, table order, each once, named by box_name
 flow_allowed() {
-  printf '%s\n' "$FLOW_TABLE" | K=$1 awk -F'|' '
-    BEGIN { n = split(" pending;~in progress;ccoded;vverified;%testing;^live testing;!blocked;?decide;>deferred;xdone;-cancelled", P, ";")
-            for (i = 1; i <= n; i++) N[substr(P[i], 1, 1)] = substr(P[i], 2) }
-    $1 == ENVIRON["K"] && !seen[$2]++ { s = s (s == "" ? "" : ", ") "[" $2 "] " N[$2] }
-    END { print s }'
+  fa_rest=$(flow_from "$1") fa_out='' fa_seen=''
+  while [ -n "$fa_rest" ]; do
+    fa_b=${fa_rest%"${fa_rest#?}"}; fa_rest=${fa_rest#?}
+    case $fa_seen in *"$fa_b"*) continue ;; esac
+    fa_seen=$fa_seen$fa_b; fa_out="${fa_out:+$fa_out, }[$fa_b] $(box_name "$fa_b")"
+  done
+  printf '%s\n' "$fa_out"
 }
 
 # Rewrite the one line of $ID in the board, under the board lock. SET_APP /
@@ -492,10 +496,6 @@ edit_line() {
   if [ -n "${NEED_MARK:-}" ] && [ "$mk" != "$NEED_MARK" ]; then
     die "$ID is [$mk], not [$NEED_MARK] - nothing to change"
   fi
-  # F207: NEED_MARKS lists the boxes this change may start from (no status command sets it since F216).
-  if [ -n "${NEED_MARKS:-}" ]; then
-    case $NEED_MARKS in *"$mk"*) ;; *) die "$ID is [$mk] - $NEED_WHY" ;; esac
-  fi
   # NOLIVE_NEEDED is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
   if [ -n "${NOLIVE_NEEDED:-}" ] && [ "$mk" = '%' ]; then
     die "$ID is [$mk] - a close without a live test says why: $NOLIVE_NEEDED --no-live system-test|not-possible (or send it to live testing: live $ID @handle)"
@@ -517,6 +517,8 @@ edit_line() {
         DROP_DECIDE_FROM=1 ;;
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
       assign) [ "$mk" != '~' ] || KEEP_SESSION=1 ;;
+      # O3: a failed verify hands the row back to its worker - the worker's session tag stays
+      'verify fail') KEEP_SESSION=1 ;;
     esac
     export SET_MARK SET_DECIDE_FROM DROP_DECIDE_FROM
   fi
@@ -1141,7 +1143,7 @@ cmd_block() {
   SET_MARK='!' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_KEY=blocked NOTE_VAL=$NOTE SAME_KEY='' NEED_MARK='' FLOW_KEY=block edit_line
 }
 
-# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`. F216: from [ ].
+# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`. F216: from [ ] or [~] (O2).
 cmd_defer() {
   CMD=defer
   [ $# -ge 2 ] || die "usage: defer <ID> <until what>"
@@ -1959,6 +1961,9 @@ selftest() {
     printf -- '- [x] F324 %s Assign reopens\n' "$D"
     printf -- '- [~] F325 %s Assign keeps worker [working: cc-aaaa] (@cc-aaaa)\n' "$D"
     printf -- '- [?] F326 %s Decided stamps [decide: @asha] (@cc-aaaa)\n' "$D"
+    printf -- '- [~] F327 %s Defer from progress (@cc-eeeeee)\n' "$D"
+    printf -- '- [c] F328 %s Verify fail keeps worker (@cc-aaaa)\n' "$D"
+    printf -- '- [~] F329 %s Status defer from progress (@cc-ffffff)\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   cp TICKETS.md "$T/f216a.md"
@@ -1983,7 +1988,7 @@ selftest() {
   no216 'F322 is [c] coded - coded is allowed from: [~] in progress' coded F322
   no216 'F317 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F317 waits on F300
   no216 'F322 is [c] coded - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F322 waits on F300
-  no216 'F301 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' defer F301 q4
+  no216 'F322 is [c] coded - defer is allowed from: [ ] pending, [~] in progress, [>] deferred' defer F322 q4
   no216 'F322 is [c] coded - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F322 @asha
   no216 'F316 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F316 @asha
   no216 'F317 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F317 @asha
@@ -1991,7 +1996,7 @@ selftest() {
   no216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
   no216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
   no216 'F322 is [c] coded - live is allowed from: [v] verified, [%] testing, [^] live testing' live F322 @asha
-  no216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [>] deferred' status F315 deferred "[!] F315 $D Blocked (blocked: F300)" later
+  no216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [~] in progress, [>] deferred' status F315 deferred "[!] F315 $D Blocked (blocked: F300)" later
   no216 'tested F308 pass --no-live system-test|not-possible' tested F308 pass
   no216 'done F308 --no-live system-test|not-possible' done F308
   cmp -s TICKETS.md "$T/f216a.md" || { echo "FAIL: F216: a refused move changed the board"; diff "$T/f216a.md" TICKETS.md; fail=1; }
@@ -2032,7 +2037,13 @@ selftest() {
     *) echo "FAIL: F216: assign on [~] replaced the worker's session tag: $(grep F325 TICKETS.md)"; fail=1 ;; esac
   case "$(SKILLATOR_SESSION=@cx-zzzz run decided F326)" in "- [ ] F326 "*"(@cx-zzzz:"*) ;;
     *) echo "FAIL: F216: decided to [ ] did not stamp the deciding session: $(grep F326 TICKETS.md)"; fail=1 ;; esac
-  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "46"
+  # O2 (owner ruling): [~] -> [>] by defer, and by status deferred, which mirrors defer's from boxes
+  eq "F216: defer from [~]" "$(sh "$self" defer F327 q4 2>/dev/null | head -n 1 | tr -d '\r')" "- [>] F327 $D Defer from progress (deferred: q4) (@cc-eeeeee)"
+  eq "F216: status deferred from [~]" "$(sh "$self" status F329 deferred "[~] F329 $D Status defer from progress (@cc-ffffff)" q4 2>/dev/null | head -n 1 | tr -d '\r')" "- [>] F329 $D Status defer from progress (deferred: q4) (@cc-ffffff)"
+  # O3 (owner ruling): verify FAIL back to [~] keeps the worker's session tag, not the verifier's
+  case "$(SKILLATOR_SESSION=@cx-zzzz run verify F328 fail export test red)" in "- [~] F328 "*"(@cc-aaaa)") ;;
+    *) echo "FAIL: F216: verify fail replaced the worker's session tag: $(grep F328 TICKETS.md)"; fail=1 ;; esac
+  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "48"
   eq "F216: flow first rows" "$(sh "$self" flow | tr -d '\r' | sed -n '1,2p' | tr '\t\n' '| ' | sed 's/ $//')" "start|[ ]|[~] coded|[~]|[c]"
   # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
   # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2073,10 +2084,8 @@ selftest() {
   # F216: the moves the flow does not draw, each naming the boxes it is allowed from
   sh "$self" done F59 looks fine > "$T/out" 2>&1 && { echo "FAIL: F216: done closed a [~] ticket"; fail=1; }
   grep -qF 'F59 is [~] in progress - done is allowed from: [^] live testing, [x] done' "$T/out" || { echo "FAIL: F216: done from [~]: $(cat "$T/out")"; fail=1; }
-  sh "$self" defer F59 later > "$T/out" 2>&1 && { echo "FAIL: F216: defer took a [~] ticket"; fail=1; }
-  grep -qF 'F59 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' "$T/out" || { echo "FAIL: F216: defer from [~]: $(cat "$T/out")"; fail=1; }
   sh "$self" defer F48 later > "$T/out" 2>&1 && { echo "FAIL: F216: defer took a [?] ticket"; fail=1; }
-  grep -qF 'F48 is [?] decide - defer is allowed from: [ ] pending, [>] deferred' "$T/out" || { echo "FAIL: F216: defer from [?]: $(cat "$T/out")"; fail=1; }
+  grep -qF 'F48 is [?] decide - defer is allowed from: [ ] pending, [~] in progress, [>] deferred' "$T/out" || { echo "FAIL: F216: defer from [?]: $(cat "$T/out")"; fail=1; }
   sh "$self" block F58 the vendor fix > "$T/out" 2>&1 && { echo "FAIL: F216: block took a [>] ticket"; fail=1; }
   grep -qF 'F58 is [>] deferred - block is allowed from: [ ] pending, [~] in progress, [!] blocked' "$T/out" || { echo "FAIL: F216: block from [>]: $(cat "$T/out")"; fail=1; }
   sh "$self" block F57 dep > "$T/out" 2>&1 && { echo "FAIL: F216: block took a [x] ticket"; fail=1; }
