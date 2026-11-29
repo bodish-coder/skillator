@@ -265,6 +265,7 @@ owned_to() {   # <file> [n]: "ID<TAB>owner" per ticket (stage n's, else the chai
 }
 claim_ids() {   # <id...>: the ids to claim - a ticket a named owner holds (F212, SKILLATOR_PICK_OWNERS:
   # ticket-meta pick prints `pick <ID> owner <owner>`) keeps that owner and is left out of the claim
+  [ $# -gt 0 ] || return 0
   [ -n "${SKILLATOR_PICK_OWNERS:-}" ] || { printf '%s ' "$@"; return 0; }
   _cx=$(tmeta pick "$@" 2>/dev/null | awk '$1 == "pick" && $3 == "owner" { printf " %s ", $2 }') || _cx=
   for _ci in "$@"; do case "$_cx" in *" $_ci "*) ;; *) printf '%s ' "$_ci" ;; esac; done
@@ -2800,6 +2801,7 @@ f80_selftest() {
   # F212: a named owner (SKILLATOR_PICK_OWNERS) is the permission - the stage starts, its ticket keeps
   # its owner and is left out of the claim (no refused claim, no note); the stage's other ticket is claimed.
   # Run on copies of the run file and board, put back after, so the checks below see stage t3 unstarted.
+  h212=$(git -C "$d8" rev-parse -q --verify HEAD) || h212=; s212=$(git -C "$d8" status --porcelain)
   cp "$RUN" "$d8/run.keep"; cp "$d8/TICKETS.md" "$d8/tickets.keep"
   awk -v n="$t3" '$0 ~ ("^### [A-Z0-9]+ - stage " n " - ") { b = 1 } b && /^tickets: F3$/ { $0 = "tickets: F3, F7"; b = 0 } { print }' "$RUN" > "$RUN.t" && mv "$RUN.t" "$RUN"
   printf -- '%s\n' "- [ ] F7 $em spare" >> "$d8/TICKETS.md"
@@ -2809,7 +2811,11 @@ f80_selftest() {
   grep -q "^- \[.\] F3 $em theirs \[owner: @vidul\]" "$d8/TICKETS.md" || die "F212: the named owner's ticket lost its owner: $(grep F3 "$d8/TICKETS.md")"
   grep -q "^- \[.\] F7 $em spare \[owner: @asha\]" "$d8/TICKETS.md" || die "F212: the stage's other ticket was not claimed: $(grep F7 "$d8/TICKETS.md")"
   lease_locked lease_release_ "$(run_tag)" "$t3" || :
+  # the dispatch's claim/stamp commits go too (no commit before: the branch and index go back to empty)
+  if [ -n "$h212" ]; then git -C "$d8" reset -q --mixed "$h212"
+  elif git -C "$d8" rev-parse -q --verify HEAD >/dev/null; then git -C "$d8" update-ref -d HEAD; git -C "$d8" read-tree --empty; fi
   mv "$d8/run.keep" "$RUN"; mv "$d8/tickets.keep" "$d8/TICKETS.md"
+  [ "$(git -C "$d8" status --porcelain)" = "$s212" ] || die "F212: the selftest did not put the fixture repo back: $(git -C "$d8" status --porcelain)"
   chain_dispatch "$t2" --driver @cc-a >/dev/null 2>&1 || die "F80: dispatch of my own ticket refused"
   # review: each check below says FAIL and the block dies at its end, so every red line shows
   bad=

@@ -19,7 +19,7 @@
 // Agents: Workflow triages and verifies. The host keeps the implementer resumable across checks. Pure ASCII.
 // The agents never touch the board: each ticket is [~] and claimed before its phase runs - chain dispatch
 // claims it (F80), and RM board <ID> '~' claims an unowned one again on the flip, as ticket-meta start does (F106).
-// A landed ticket goes to Testing with ticket-meta testing <ID> 'gauntlet landed, verify-shifu next' - never done x (F213 owner ruling): the closing verify-shifu
+// A landed ticket goes to Testing with ticket-meta testing <ID> 'gauntlet landed, verify-shifu next' (SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off) - never done x (F213 owner ruling): the closing verify-shifu
 // pass selects it, a PASS moves it to Verified [v], and done stays a separate close (live test or --no-live, F207).
 // Hosts with no Workflow tool read meta and PLAN as data and never execute this file -
 // relay-morpheus references/marathon.md, "Run without the Workflow tool".
@@ -181,10 +181,10 @@ if (shifu) {
   const outside = args.tickets.filter(t => !inPlan(t)).map(t => ({
     stage: null, id: t.ticket, verdict: null, evidence: 'not verified (not in plan)', checks: [], seatUsage: [],
   }))
+  phase(title)
   if (outside.length) log(`${PLAN.run} ${title}: not verified (not in plan): ${outside.map(r => r.id).join(' ')}`)
   const items = args.tickets.filter(inPlan).map(t => ({ ...all.find(it => it.ticket === t.ticket), row: t.row }))
   if (!items.length) return outside
-  phase(title)
   log(`${PLAN.run} ${title}: ${items.map(it => it.ticket).join(' ')} - verify-shifu`)
   const results = await pipeline(items, it => measuredAgent(it, 'verify-shifu', shifuPrompt(it), {
     model: (args.models ?? { build: 'opus' }).build, label: `${it.code} verify-shifu:${it.ticket}`, phase: title, schema: SHIFU,

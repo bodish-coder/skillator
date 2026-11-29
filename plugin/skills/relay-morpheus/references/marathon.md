@@ -611,7 +611,7 @@ and stop; none plans every open ticket sequentially and runs.
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Dispatch leaves those tickets out of its claim: they keep their owner. For pending stages without
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next`, `chain plan` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Plan and dispatch leave those tickets out of their claim: they keep their owner. For pending stages without
    recorded triage, call `Workflow({scriptPath, args: {phase: <k>, triage: true, usageId,
    stages: [<pending n>, ...]}})` and record every result as described above.
    For a modern saved plan with a driver preceding F186, F187, F188, F189 or F213, execute a temporary copy
@@ -640,7 +640,7 @@ and stop; none plans every open ticket sequentially and runs.
    call when no stages qualify.
 3. Land each approved row as chain.md Step 3 (a `parked` verdict → Park first,
    a `stop` other than `none` → that stop, now): review, `RM chain merge <n>`
-   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` -
+   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) -
    `sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing <ID> '...'`, PowerShell
    `<skills>/tickets-zordon/scripts/ticket-meta.ps1 testing <ID> '...'` (quoted: the comma; it edits
    the main checkout's board from any worktree, as `RM board` does). The ticket goes to Testing `[%]`
@@ -682,7 +682,7 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Dispatch leaves those tickets out of its claim: they keep their owner. Triage each pending stage with
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next`, `chain plan` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Plan and dispatch leave those tickets out of their claim: they keep their owner. Triage each pending stage with
    no recorded triage through the host's delegate, or in-session when none is
    available. Ask the triager for a single `TRIAGE: <json>` line matching
    `TRIAGE` and record it using the shared triage instructions above. Then, for

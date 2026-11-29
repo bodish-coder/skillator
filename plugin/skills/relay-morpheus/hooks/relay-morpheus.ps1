@@ -4032,7 +4032,7 @@ function F80Selftest($d) {
     # F212: a named owner (SKILLATOR_PICK_OWNERS) is the permission - the stage starts, its ticket keeps
     # its owner and is left out of the claim (no refused claim, no note); the stage's other ticket is claimed.
     # Run on copies of the run file and board, put back after, so the checks below see stage t3 unstarted.
-    $runKeep = [IO.File]::ReadAllText($Run, $u8); $tbKeep = [IO.File]::ReadAllText($tb, $u8)
+    $runKeep = [IO.File]::ReadAllText($Run, $u8); $tbKeep = [IO.File]::ReadAllText($tb, $u8); $h212 = if (GitOk @('-C', $d8, 'rev-parse', '-q', '--verify', 'HEAD')) { @(GitOut @('-C', $d8, 'rev-parse', 'HEAD'))[0] } else { '' }; $s212 = @(GitOut @('-C', $d8, 'status', '--porcelain')) -join "`n"
     $rx = [regex]"(?ms)(^### [A-Z0-9]+ - stage $t3 - .*?^tickets: )F3$"
     [IO.File]::WriteAllText($Run, $rx.Replace($runKeep, '${1}F3, F7', 1), $u8)
     [IO.File]::AppendAllText($tb, "- [ ] F7 $em spare`n", $u8)
@@ -4045,7 +4045,10 @@ function F80Selftest($d) {
     if ($board -notmatch "(?m)^- \[.\] F3 $em theirs \[owner: @vidul\]") { Die "F212: the named owner's ticket lost its owner: $board" }
     if ($board -notmatch "(?m)^- \[.\] F7 $em spare \[owner: @asha\]") { Die "F212: the stage's other ticket was not claimed: $board" }
     try { LeaseRelease $t3 } catch {}
+    # the dispatch's claim/stamp commits go too (no commit before: the branch and index go back to empty)
+    if ($h212) { G -C $d8 reset -q --mixed $h212 } elseif (GitOk @('-C', $d8, 'rev-parse', '-q', '--verify', 'HEAD')) { G -C $d8 update-ref -d HEAD; G -C $d8 read-tree --empty }
     [IO.File]::WriteAllText($Run, $runKeep, $u8); [IO.File]::WriteAllText($tb, $tbKeep, $u8)
+    if ((@(GitOut @('-C', $d8, 'status', '--porcelain')) -join "`n") -ne $s212) { Die "F212: the selftest did not put the fixture repo back: $(@(GitOut @('-C', $d8, 'status', '--porcelain')) -join ' | ')" }
     DoChainDispatch $t2 | Out-Null
     # review: each check below says FAIL and the block dies at its end, so every red line shows
     $bad = $false
