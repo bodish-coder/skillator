@@ -27,6 +27,8 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from './lib/dashboard'
+import { INSIGHT_OPEN, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
+import type { InsightRow } from './lib/insights'
 import { loadRules, renderRuleForm, renderRules } from './rules'
 
 // The ops board pane (design §5): tab bar, the Tickets tab with its filter row,
@@ -149,10 +151,14 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       </Box>,
     )
   } else {
+    // F215: the insight row the list is cut to, as a button that clears it; its width comes off the text
+    const only = f.only ? 'only ' + cutTo(insightLabel(f.only), 16, glyphs.cut) : ''
     out.push(
-      <Box key="filters" flexDirection="row" gap={2}>{byPriority}<Text wrap="truncate-end">
-        {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, Math.max(0, v.cols - (v.byPriority ? 8 : 11) - 3 - 2), glyphs.cut)}
-      </Text></Box>,
+      <Box key="filters" flexDirection="row" gap={2}>{byPriority}
+        {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
+        <Text wrap="truncate-end">
+          {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, Math.max(0, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)), glyphs.cut)}
+        </Text></Box>,
     )
   }
   out.push(<Text key="gap"> </Text>)
@@ -404,6 +410,45 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         ))}
       </Box>
     )
+    // F215: ticket insights under the panels. A press takes only the row's own key from this
+    // drawing; every state value is written at press time (B44), the collapse before the switch (F202).
+    // The handler returns its promise, as the tab buttons do, so the press settles after the switch.
+    const insights = ticketInsights(board)
+    const columns = insightCols(cols), colWidth = insightWidth(cols)
+    const openInsight = async (key: string) => {
+      await collapseTickets($).catch(() => {})
+      await update($, filterOpenA, () => false)
+      await update($, byPriorityA, () => false)
+      await update($, filterA, () => insightFilter(key))
+      await update($, openA, () => INSIGHT_OPEN)
+      await update($, tabA, () => 'tickets')
+    }
+    const insightRow = (r: InsightRow, text: string) => r.count
+      ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
+      : <Box key={'insight:' + r.key}><Text dimColor>{text}</Text></Box>   // the host keeps a Box's key, not a Text's
+    const bands = insights && insights.totals[2]!.count
+      ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
+      : []
+    const insightBlock = insights && (
+      <Box key="insights" flexDirection="column" gap={1}>
+        <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
+          {insights.totals.map(r => insightRow(r, `${r.label} ${r.count}`))}
+        </Box>
+        {!insights.totals[2]!.count && <Box key="insight:empty"><Text dimColor>No tickets on the board</Text></Box>}
+        {bands.map((band, i) => (
+          <Box key={'insight:band:' + i} flexDirection="row" gap={2}>
+            {band.map(sec => (
+              <Box key={'insight:sec:' + sec.id} width={colWidth} flexDirection="column">
+                <Text bold color="suggestion">{sec.title}</Text>
+                {sec.rows.map(r => insightRow(r, insightText(r, colWidth - 2, glyphs.cut)))}
+                {sec.more > 0 && <Box key={'insight:more:' + sec.id}><Text dimColor>{`+${sec.more} more`}</Text></Box>}
+                {!sec.rows.length && <Box key={'insight:none:' + sec.id}><Text dimColor>none</Text></Box>}
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    )
     return (
       <Box flexDirection="column">
         {bar}
@@ -414,6 +459,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Box flexDirection="row" gap={4}>{panels.slice(0, 2)}</Box>
           <Box flexDirection="row" gap={4}>{panels.slice(2)}</Box>
         </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
+        {insightBlock && <Text> </Text>}
+        {insightBlock}
       </Box>
     )
   }
