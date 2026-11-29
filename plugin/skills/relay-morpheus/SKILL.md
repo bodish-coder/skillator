@@ -138,7 +138,8 @@ exit 2) and `chain next` shows the stage `IDLE ... leased`. Landing, failing
 or re-planning releases; a lease silent past 20 min is taken, with a ruling.
 Board edits from a run worktree go through `relay-morpheus.sh board <ID>
 <mark>` (`-Mode board -Ticket -Mark`), which writes the main checkout's
-`TICKETS.md` under its lock.
+`TICKETS.md` under its lock - only a move `ticket-meta flow` draws (F216);
+any other exits 1 naming the boxes the flow allows from the current one.
 **Only my tickets (F80).** A run takes only tickets that are unassigned or the
 session person's own (tickets-zordon `ticket-meta pick`; no `team.md` = every
 ticket, as before). A stage whose `tickets:` name one someone else owns is
