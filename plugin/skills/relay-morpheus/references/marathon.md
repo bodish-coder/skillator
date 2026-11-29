@@ -563,7 +563,10 @@ push question. `/pending-sentinel` has no such pass. It never gates: a FAIL or
 OWNER is reported and the push is still asked.
 
 1. From the main checkout: `node <skills>/tickets-zordon/scripts/shifu.mjs
-   select verify <every ticket ID of the run's landed stages>`. Verify only its
+   select verify <every ticket ID in `PLAN.phases` whose stage landed>` - the
+   run's PLAN tickets only. A landed stage's ticket that is not in PLAN (an
+   owner-directed replacement stage, step 4 of the Run) is not selected: list it
+   in the end report as not verified (not in plan). Verify only the selected
    `tickets` whose `state` is `Testing` - what this run built and moved to
    Testing. List the others (already Verified, and the `unavailable` IDs) in
    the end report as not verified, with their state. None in Testing: skip
@@ -573,8 +576,11 @@ OWNER is reported and the push is still asked.
    checkout>, tickets: [{ticket, row}], models, usageId}})`, `row` being the
    ticket's `line` from step 1. It returns `{stage, id, verdict, evidence,
    checks, seatUsage}` per ticket; a verifier that returned nothing usable is
-   `FAIL`. Record `seatUsage` as **Measure each model call** says. A saved plan
-   whose driver precedes F213 runs through the temporary copy of Run step 2.
+   `FAIL`. A ticket passed in that is not in PLAN gets no verifier: its row has
+   `verdict: null` and `not verified (not in plan)` - list it so, never record
+   it with `ticket-meta verify` nor put it in the report's `results`. Record
+   `seatUsage` as **Measure each model call** says. A saved plan whose driver
+   precedes F213 runs through the temporary copy of Run step 2.
    Without the Workflow tool: the template's `shifuPrompt(it)` text through the
    host's delegate, one per ticket, asking for a single `SHIFU: <json>` line
    matching `SHIFU`; no delegate - check each ticket yourself in turn under the
@@ -605,12 +611,15 @@ and stop; none plans every open ticket sequentially and runs.
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` runs with `SKILLATOR_PICK_OWNERS=<those handles>` in its environment, else those stages are `IDLE <n> owned`; say whose tickets run on that permission. For pending stages without
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Dispatch leaves those tickets out of its claim: they keep their owner. For pending stages without
    recorded triage, call `Workflow({scriptPath, args: {phase: <k>, triage: true, usageId,
    stages: [<pending n>, ...]}})` and record every result as described above.
    For a modern saved plan with a driver preceding F186, F187, F188, F189 or F213, execute a temporary copy
    combining its unchanged `meta` and `PLAN` with the current template's driver
    below the `nothing below is edited per run` marker. Keep the saved plan intact.
+   A plan saved before F213 has no `Verify` entry in `meta.phases`: the copy
+   appends `{ title: 'Verify' }` to its `meta.phases` (the copy only, never the
+   saved plan), so the closing verify-shifu pass has its phase.
    Then, for each eligible ACCEPT stage, `RM chain dispatch <n> --driver
    @<sid> --owner workflow` (`ticket-meta session`) - the row goes `~` and the prompt into the run
    file **before** the agent exists. Note the worktree each names (stderr
@@ -631,8 +640,11 @@ and stop; none plans every open ticket sequentially and runs.
    call when no stages qualify.
 3. Land each approved row as chain.md Step 3 (a `parked` verdict → Park first,
    a `stop` other than `none` → that stop, now): review, `RM chain merge <n>`
-   for a stage worktree, `RM stage <n> x workflow <sha>`, `RM board <ID> '%'` -
-   the ticket goes to Testing `[%]`, never done `[x]` (F213 owner ruling): the
+   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` -
+   `sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing <ID> '...'`, PowerShell
+   `<skills>/tickets-zordon/scripts/ticket-meta.ps1 testing <ID> '...'` (quoted: the comma; it edits
+   the main checkout's board from any worktree, as `RM board` does). The ticket goes to Testing `[%]`
+   with a `(testing: ..)` note, never done `[x]` (F213 owner ruling): the
    closing verify-shifu pass selects it, a PASS moves it to Verified `[v]`, and
    done stays a separate close (a live test or a `--no-live` reason, F207).
 4. An owner-directed replacement stage (`RM add`, `chain plan`) gets fresh
@@ -670,7 +682,7 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` runs with `SKILLATOR_PICK_OWNERS=<those handles>` in its environment, else those stages are `IDLE <n> owned`; say whose tickets run on that permission. Triage each pending stage with
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Dispatch leaves those tickets out of its claim: they keep their owner. Triage each pending stage with
    no recorded triage through the host's delegate, or in-session when none is
    available. Ask the triager for a single `TRIAGE: <json>` line matching
    `TRIAGE` and record it using the shared triage instructions above. Then, for

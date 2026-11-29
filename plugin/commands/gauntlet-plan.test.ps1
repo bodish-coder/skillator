@@ -94,6 +94,12 @@ foreach ($name in @('gauntlet-plan', 'pending-sentinel')) {
         Assert-Condition ($content.Contains('named in the arguments')) "$rel reports a named-owner pick"
         Assert-Condition ($content.Contains('SKILLATOR_PICK_OWNERS')) "$rel carries the permission to the chain"
         Assert-Condition ($content -match 'not an\s+option') "$rel keeps the not-an-option stop"
+        Assert-Condition ($content.Contains('Remove-Item Env:SKILLATOR_PICK_OWNERS') -and $content.Contains('per call')) "$rel passes the permission per call, removed in the same PowerShell line"
+        Assert-Condition (-not $content.Contains('$env:SKILLATOR_PICK_OWNERS = ')) "$rel never sets the permission for the session"
+        Assert-Condition ($content.Contains('cleared when the run ends')) "$rel says the permission is cleared when the run ends"
+        Assert-Condition ($content.Contains('the first `. Pn;`, `. Pn,` or `. Pn.` on its line') -and $content.Contains('(any case)')) "$rel reads priority as tickets-zordon does"
+        Assert-Condition (-not $content.Contains('leading its body')) "$rel drops the old leading-Pn wording"
+        Assert-Condition ($content.Contains('is written with its `@`')) "$rel says a priority- or ID-like handle needs its @"
     }
 }
 foreach ($f in (Get-HostCopies 'gauntlet-run')) {
@@ -101,6 +107,9 @@ foreach ($f in (Get-HostCopies 'gauntlet-run')) {
     $content = [IO.File]::ReadAllText($f)
     Assert-Condition ($content.Contains('PLAN.owners')) "$rel honors a saved plan's named owners"
     Assert-Condition (-not $content.Contains('--priority')) "$rel takes no priority words (ruling 3)"
+    Assert-Condition ($content.Contains('Remove-Item Env:SKILLATOR_PICK_OWNERS') -and $content.Contains('cleared when the run ends')) "$rel passes the saved owners per call"
+    Assert-Condition ($content.Contains("ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'")) "$rel lands with a ticket-meta testing note"
+    Assert-Condition (-not $content.Contains("RM board <ID> '%'")) "$rel no longer lands with a bare board flip"
 }
 Assert-Condition ($mContent.Contains('PLAN.owners') -and $mContent.Contains('SKILLATOR_PICK_OWNERS')) "marathon.md carries the saved owner permission"
 Write-Host "Testing F213 requirements (closing verify-shifu pass)..."
