@@ -384,6 +384,17 @@ pi_ignore() {
   done
 }
 
+# copy_failed <skill>: install_into's cp of <skill> into $_dest failed ($_cp_err holds why) - its
+# partial folder goes (left, it would carry no marker and be kept as a user's copy forever), a
+# warning on stderr, the dest does not claim this version, and the run goes on to the next skill
+copy_failed() {
+  rm -rf "$_dest/$1" 2>/dev/null || :
+  _cp_why=${_cp_err%%"
+"*}
+  echo "warn: $1 not copied to $_dest - ${_cp_why:-cp failed}" >&2
+  _current=0
+}
+
 # install_into <cli> <dest>: sync the skills, then always refresh the shared docs.
 install_into() {
   _cli=$1; _dest=$2
@@ -394,14 +405,7 @@ install_into() {
   # A254: a dest already recorded at this version skips the hashing below (an unmarked copy is still compared)
   _fresh=
   if [ -n "$plugin_version" ] && [ -f "$_dest/.skillator-version" ] && [ "$(tr -d '\r' < "$_dest/.skillator-version")" = "$plugin_version" ]; then _fresh=1; fi
-  # A238: one grep for the whole dest instead of one per skill - only a SKILL.md it lists can be a
-  # command wrapper (is_cmd_wrapper's pattern is narrower), so only those get the exact check
-  # (a failed grep - not just no match - leaves every skill to the exact check)
-  _wrappers=
-  if [ -z "$force" ] && [ -d "$_dest" ]; then
-    _wl_rc=0; _wrappers=$(grep -lE '^Load the `[^`]*` skill \(' "$_dest"/*/SKILL.md 2>/dev/null) || _wl_rc=$?
-    [ "$_wl_rc" -le 1 ] || _wrappers=ALL
-  fi
+  wrappers_scan "$_dest"
   # $shipped order (ordinal), not the glob's locale order - same as install.ps1
   for _name in $shipped; do
     _s="$src/$_name/"
@@ -429,23 +433,39 @@ install_into() {
     if [ -n "$dry" ]; then echo "        would install $_name"; continue; fi
     # A238: each process start costs a lot under Git Bash - spawn only what this step needs
     [ -d "$_dest" ] || mkdir -p "$_dest"
-    if [ -e "$_dest/$_name" ] || [ -L "$_dest/$_name" ]; then rm -rf "$_dest/$_name"; fi
     if [ -n "$link" ]; then
+      if [ -e "$_dest/$_name" ] || [ -L "$_dest/$_name" ]; then rm -rf "$_dest/$_name"; fi
       ln -s "${_s%/}" "$_dest/$_name"
       echo "        > $_name (link)"
+    elif [ -e "$_dest/$_name" ] || [ -L "$_dest/$_name" ] || [ -L "${_s%/}" ]; then
+      # rm+cp one at a time for a replaced skill, so a failed cp loses only that one (as before A238);
+      # and for a symlinked source skill, whose trailing / makes cp copy the directory, not the link
+      rm -rf "$_dest/$_name"
+      if _cp_err=$(cp -R "$_s" "$_dest/$_name" 2>&1); then
+        write_owned_src "$_dest/$_name" "$_name"
+        echo "        + $_name"
+      else
+        copy_failed "$_name"
+      fi
     else
       _copy="$_copy $_name"
     fi
   done
-  # A238: one cp for every skill this dest needs, not one process per skill
+  # A238: one cp for every new skill this dest needs, not one process per skill (nothing to lose:
+  # none was here before, so a failed cp takes every one of them out again, none half-copied)
   if [ -n "$_copy" ]; then
     set --
     for _name in $_copy; do set -- "$@" "$src/$_name"; done
-    cp -R "$@" "$_dest/"
-    for _name in $_copy; do
-      write_owned_src "$_dest/$_name" "$_name"
-      echo "        + $_name"
-    done
+    if _cp_err=$(cp -R "$@" "$_dest/" 2>&1); then
+      for _name in $_copy; do
+        write_owned_src "$_dest/$_name" "$_name"
+        echo "        + $_name"
+      done
+    else
+      for _name in $_copy; do
+        if [ ! -f "$_dest/$_name/$owned" ]; then copy_failed "$_name"; fi
+      done
+    fi
   fi
   if [ "$_n" = 0 ]; then
     echo "ok    $_cli (all skills already installed) -> $_dest"
@@ -497,11 +517,20 @@ install_into() {
 # skills dir as the host sees it (native, forward slashes). No other templating.
 # A238: in the shell, not a sed per file (each process costs a lot under Git Bash); the dest's
 # native form is made once per dest. Byte for byte what sed "s#{{SKILLS}}#<dest>#g" wrote: a
-# last line with no newline kept so, CRLF read as LF under Git Bash (its sed's text mode) only.
+# last line with no newline kept so, CRLF read as LF only where this sed reads it so (Git Bash's
+# text mode; not Cygwin's binary mounts) - probed once per run on sed reading a file, as the
+# templates are read (a pipe can be binary where a file is text), not guessed from cygpath.
 subst() {
   if [ "${_subst_for-}" != "$2" ]; then _subst_to=$(native "$2"); _subst_for=$2; fi
   if [ -z "${_subst_cr+set}" ]; then
-    _subst_cr=; if command -v cygpath >/dev/null 2>&1; then _subst_cr=$(printf '\r'); fi
+    # mktemp: a fresh private file, never a guessable /tmp name another user could pre-place as a link
+    _subst_cr=; _sp=$(mktemp "${TMPDIR:-/tmp}/skillator-crprobe.XXXXXX" 2>/dev/null) || _sp=
+    # (the trailing . keeps the CRLF off the end, where Git Bash's $() turns it into LF itself)
+    if [ -n "$_sp" ] && { printf 'a\r\n' > "$_sp"; } 2>/dev/null; then _sr=$(sed '' "$_sp"; echo .)
+    else _sr=$(printf 'a\r\n' | sed ''; echo .); fi
+    [ -z "$_sp" ] || rm -f "$_sp"
+    case $_sr in "a
+.") _subst_cr=$(printf '\r') ;; esac
   fi
   while :; do
     if IFS= read -r _sl; then
@@ -811,14 +840,41 @@ $shipped
 " in *"
 $1
 "*) return 0 ;; esac; return 1; }
-# listed_wrapper <SKILL.md> <name>: is_cmd_wrapper, run only for a file install_into's one grep
-# listed ($_wrappers; ALL when that grep failed)
+# wrappers_scan <dest>: A238 - one grep for the whole dest instead of one per skill - only a
+# SKILL.md it lists can be a command wrapper (is_cmd_wrapper's pattern is narrower), so only those
+# get the exact check (a failed grep - not just no match - leaves every skill to the exact check).
+# Sets _wrappers, and the list and dest lower-cased by one tr, for a case-blind filesystem on any
+# platform (APFS, NTFS under MSYS or WSL /mnt/c) - fold_case covers MSYS only.
+wrappers_scan() {
+  _wrappers=; _wrappers_fold=; _wrappers_dest=
+  if [ -z "$force" ] && [ -d "$1" ]; then
+    _wl_rc=0; _wrappers=$(grep -lE '^Load the `[^`]*` skill \(' "$1"/*/SKILL.md 2>/dev/null) || _wl_rc=$?
+    [ "$_wl_rc" -le 1 ] || _wrappers=ALL
+  fi
+  if [ -n "$_wrappers" ] && [ "$_wrappers" != ALL ]; then
+    _wl_f=$(printf '%s\n%s' "$1" "$_wrappers" | tr '[:upper:]' '[:lower:]')
+    _wrappers_dest=${_wl_f%%"
+"*}; _wrappers_fold=${_wl_f#*"
+"}
+  fi
+}
+# listed_wrapper <SKILL.md> <name>: is_cmd_wrapper, run only for a file wrappers_scan's one grep
+# listed ($_wrappers; ALL when that grep failed) - by its folded path when the dir's letter case
+# differs from <name> on a case-blind filesystem (on a case-sensitive one is_cmd_wrapper then finds
+# no such file and says no)
 listed_wrapper() {
   case $_wrappers in ALL) is_cmd_wrapper "$1" "$2"; return ;; esac
   case "
 $_wrappers
 " in *"
 $1
+"*) is_cmd_wrapper "$1" "$2"; return ;; esac
+  [ -n "$_wrappers_fold" ] || return 1
+  case $2 in *[!a-z0-9-]*) is_cmd_wrapper "$1" "$2"; return ;; esac
+  case "
+$_wrappers_fold
+" in *"
+$_wrappers_dest/$2/skill.md
 "*) is_cmd_wrapper "$1" "$2" ;; *) return 1 ;; esac
 }
 # is_cmd_wrapper <SKILL.md> <name>: the file is the command wrapper an older run wrote over the
@@ -1018,7 +1074,17 @@ if [ -n "$selftest" ]; then
       printf '%s\n' "$name" >> "$dest/$manifest"
     done
     same_contents "$dest/edited" "$src/two-file" && exit 1
-    [ "$(ownership_manifest "$dest/extra")" = "$_two" ] && exit 1
+    same_contents "$dest/extra" "$src/two-file" && exit 1
+    # A238: the cached-marker paths - write_owned_src writes the source's marker, same_as_src
+    # compares with it (both from owned_cache_fill over this fixture's source)
+    shipped=two-file; _ocf_done=
+    cp -R "$src/two-file" "$fixture/fresh"
+    write_owned_src "$fixture/fresh" two-file
+    [ -n "$_sm" ] || exit 1
+    [ "$(cat "$fixture/fresh/$owned")" = "$_two" ] || exit 1
+    same_as_src "$fixture/fresh" two-file || exit 1
+    same_as_src "$dest/extra" two-file && exit 1
+    same_as_src "$dest/edited" two-file && exit 1
     shipped=''
     dry=1; output=$(prune_dest "$dest")
     printf '%s\n' "$output" | grep -q 'would remove untouched ' || exit 1
@@ -1041,6 +1107,54 @@ if [ -n "$selftest" ]; then
     [ -d "$fixture/legacy/legacy" ] || exit 1
   ) || { echo 'FAIL: A166 ownership cleanup'; exit 1; }
   rm -rf "$T/ownership"
+  # A238: install_into's copy step on a small fixture source, under set -eu as a real run has it -
+  # a cp that fails half-way for one replaced skill loses only that skill: its partial folder goes,
+  # a warning says so, the run goes on (others replaced or new are kept); and a source skill that
+  # is a symlink installs as a real directory, as the per-skill cp of <skill>/ always did
+  # (in the background: a subshell under || would run with set -e off)
+  fx="$T/copystep"; _d="$fx/dest"
+  (
+    set -eu
+    src="$fx/skills"; root="$fx/root"; tmpdests="$fx/dests"
+    mkdir -p "$src/a-broken" "$src/b-kept" "$src/c-new" "$fx/real-linked" "$_d/a-broken" "$_d/b-kept" \
+      "$root/practice" "$root/references" "$root/commands" "$root/mods/ops-board/hooks/lib" \
+      "$root/mods/ops-board/types" "$root/mods/ops-board/ops" "$root/mods/ops-board/pi" "$root/mods/ops-board/antigravity"
+    : > "$root/PLATFORMS.md"; : > "$root/PRACTICE.md"; : > "$root/WORKFLOW.md"
+    for _n in a-broken b-kept c-new; do printf 'new %s\n' "$_n" > "$src/$_n/SKILL.md"; done
+    printf 'old\n' > "$_d/a-broken/SKILL.md"; printf 'old\n' > "$_d/b-kept/SKILL.md"
+    printf 'linked\n' > "$fx/real-linked/SKILL.md"
+    # Git Bash: native links, so cp -R copies a link as one, as it does on Linux and macOS
+    if command -v cygpath >/dev/null 2>&1; then MSYS=winsymlinks:nativestrict; export MSYS; fi
+    ln -s "$fx/real-linked" "$src/d-linked" 2>/dev/null || :
+    shipped=$(printf 'a-broken\nb-kept\nc-new\n'; [ -L "$src/d-linked" ] && echo d-linked)
+    _ocf_done=; _native_root=; force=1; dry=; link=
+    # a cp that fails half-way for a-broken only, as a full disk or a locked file would
+    cp() { case " $* " in *"/a-broken"*) command mkdir -p "$_d/a-broken"; echo half > "$_d/a-broken/SKILL.md"; echo 'cp: disk full' >&2; return 1 ;; esac; command cp "$@"; }
+    install_into fixture "$_d" > "$fx/out" 2> "$fx/err"
+  ) & _rc=0; wait $! || _rc=$?
+  (
+    [ "$_rc" = 0 ] || { echo "install_into exited $_rc under set -eu"; exit 1; }
+    [ "$(cat "$_d/b-kept/SKILL.md" 2>/dev/null)" = 'new b-kept' ] || { echo 'b-kept lost'; exit 1; }
+    [ "$(cat "$_d/c-new/SKILL.md" 2>/dev/null)" = 'new c-new' ] || { echo 'c-new lost'; exit 1; }
+    [ -f "$_d/b-kept/$owned" ] && [ -f "$_d/c-new/$owned" ] || { echo 'a copied skill has no marker'; exit 1; }
+    [ ! -e "$_d/a-broken" ] || { echo 'a-broken left behind half-copied'; exit 1; }
+    grep -qxF "warn: a-broken not copied to $_d - cp: disk full" "$fx/err" || { echo "no warn line: $(cat "$fx/err")"; exit 1; }
+    if [ -L "$fx/skills/d-linked" ]; then
+      { [ -d "$_d/d-linked" ] && [ ! -L "$_d/d-linked" ] && [ "$(cat "$_d/d-linked/SKILL.md")" = linked ]; } || { echo 'symlinked source skill not installed as a real directory'; exit 1; }
+    fi
+  ) || { echo 'FAIL: A238 install_into copy step'; exit 1; }
+  [ -L "$T/copystep/skills/d-linked" ] || echo 'skip  A238 symlinked source skill case (ln -s made no real link here: Git Bash without symlink rights)'
+  rm -rf "$T/copystep"
+  # A238: on a case-blind filesystem (any platform) a command wrapper whose dir differs in letter
+  # case from the shipped name is still found by install_into's one-grep prefilter
+  mkdir -p "$T/wrapcase/Wrap-Me"
+  printf 'Load the `wrap-me` skill (/x/wrap-me/SKILL.md)\n' > "$T/wrapcase/Wrap-Me/SKILL.md"
+  if [ -f "$T/wrapcase/wrap-me/SKILL.md" ]; then
+    ( force=; wrappers_scan "$T/wrapcase"; listed_wrapper "$T/wrapcase/wrap-me/SKILL.md" wrap-me ) || { echo 'FAIL: a command wrapper in another letter case missed (A238)'; exit 1; }
+  else
+    echo 'skip  A238 wrapper letter-case case (a case-sensitive filesystem)'
+  fi
+  rm -rf "$T/wrapcase"
   # A231: Muse may record the link-resolved spelling of the installer's source
   mkdir -p "$T/a231/real/src"
   ln -s "$T/a231/real" "$T/a231/lnk" 2>/dev/null
@@ -1076,17 +1190,37 @@ if [ -n "$selftest" ]; then
   mkdir "$I" && tar -C "$root" --exclude='./practice/baselines/*' -cf - . | tar -C "$I" -xf - &&
     cp "$root/practice/baselines/README.md" "$I/practice/baselines/" || { echo 'FAIL: selftest could not stage its source copy'; exit 1; }
   { cmp -s "$0" "$I/install.sh" && [ -f "$I/practice/baselines/README.md" ] && [ -f "$I/skills/tickets-zordon/SKILL.md" ]; } || { echo 'FAIL: selftest source copy differs'; exit 1; }
-  # A238: the one-pass markers are ownership_manifest's bytes, skill by skill
+  # A238: the one-pass markers are ownership_manifest's bytes, for every shipped skill
   owned_cache_fill
-  for _n in ${shipped%%[!A-Za-z0-9-]*} ${shipped##*[!A-Za-z0-9-]} relay-morpheus tickets-zordon; do
+  # (no cached marker is normal - the installer then hashes that skill alone - so skipped, said so)
+  for _n in $shipped; do
     src_cached "$_n"
-    { [ -n "$_sm" ] && [ "$_sm" = "$(ownership_manifest "$src/$_n")" ]; } || { echo "FAIL: one-pass ownership marker of $_n differs (A238)"; exit 1; }
+    if [ -z "$_sm" ]; then echo "skip  A238 one-pass ownership marker of $_n (not cached: the installer hashes it alone)"; continue; fi
+    [ "$_sm" = "$(ownership_manifest "$src/$_n")" ] || { echo "FAIL: one-pass ownership marker of $_n differs (A238)"; exit 1; }
   done
   # A238: the shell {{SKILLS}} substitution writes what sed "s#{{SKILLS}}#<dest>#g" did
   printf 'a {{SKILLS}} b {{SKILLS}}\r\n\\n $x `y` %%s\nlast {{SKILLS}}' > "$T/subst-in"
   _subst_for=; subst "$T/subst-in" "$T/a&b#c d" "$T/subst-out"
   sed "s#{{SKILLS}}#$(native "$T/a&b#c d" | sed 's/[#&\\]/\\&/g')#g" "$T/subst-in" | cmp -s - "$T/subst-out" || { echo 'FAIL: shell {{SKILLS}} substitution differs from sed (A238)'; exit 1; }
-  rm -f "$T/subst-in" "$T/subst-out"; _subst_for=
+  # and a sed that keeps CR (Cygwin's binary mounts, as sed -b here) is matched too, and one that
+  # reads files in text mode but pipes in binary - by the probe on a file, not by cygpath. Needs a
+  # sed with -b (GNU); BSD/macOS and BusyBox sed have none.
+  if sed -b '' </dev/null >/dev/null 2>&1; then
+    (
+      sed() { command sed -b "$@"; }
+      unset _subst_cr; _subst_for=; subst "$T/subst-in" "$T/a&b#c d" "$T/subst-out"
+      sed "s#{{SKILLS}}#$(native "$T/a&b#c d" | sed 's/[#&\\]/\\&/g')#g" "$T/subst-in" | cmp -s - "$T/subst-out"
+    ) || { echo 'FAIL: shell {{SKILLS}} substitution differs from a CR-keeping sed (A238)'; exit 1; }
+    (
+      # the last argument a file: read as plain sed does here (CR dropped under Git Bash); stdin: -b
+      sed() { for _a do :; done; if [ -f "${_a-}" ]; then command sed "$@"; else command sed -b "$@"; fi; }
+      unset _subst_cr; _subst_for=; subst "$T/subst-in" "$T/a&b#c d" "$T/subst-out"
+      sed "s#{{SKILLS}}#$(native "$T/a&b#c d" | sed 's/[#&\\]/\\&/g')#g" "$T/subst-in" | cmp -s - "$T/subst-out"
+    ) || { echo 'FAIL: shell {{SKILLS}} substitution differs from sed reading the file (A238)'; exit 1; }
+  else
+    echo 'skip  A238 CR-keeping sed cases (this sed has no -b)'
+  fi
+  rm -f "$T/subst-in" "$T/subst-out"; _subst_for=; unset _subst_cr
   _scoped_profile="$T/isolated gemini profile"
   mkdir "$_scoped_profile"
   # F204: a full install's old command skill dir in Gemini's skills - skillator's, so refreshed
@@ -1583,7 +1717,7 @@ $_w
   [ -f "$T/.pi/agent/skills/tickets-zordon/.selftest-sentinel" ] || { echo "FAIL: installed skill was rewritten"; exit 1; }
   # A224: a current command file behind a link, and an antigravity skill dir behind a
   # link holding its marker: the run writes neither file and deletes no marker through
-  # the link, and says kept for each (no IDE call - the count above stays two)
+  # the link, and says kept for each (the run's one IDE call is B13's, below)
   mkdir -p "$T/link-outside/skill"
   printf 'user command bytes\n' > "$T/link-outside/cmd.md"
   rm -f "$T/.cursor/commands/skillator-update.md"
@@ -1603,10 +1737,13 @@ $_w
   fi
   [ -L "$T/.gemini/skills/skillator-update" ] || { echo "FAIL: selftest could not link a skill dir"; exit 1; }
   # B13 (rides this run - A238: one full install fewer): the ops shim path cannot be written (a
-  # directory where the file goes): one warning, the rest still runs, exit 0
+  # directory where the file goes): one warning, the rest still runs - the Antigravity IDE
+  # extension (a third fake IDE call) and the Windows Terminal fragment - exit 0
   rm -f "$T/.local/bin/ops"; mkdir -p "$T/.local/bin/ops"; rm -rf "$T/lad"
-  out=$(HOME=$T CODEX_HOME=$T/.codex SKILLATOR_AGY_IDE=$T/none sh "$I/install.sh" 2>&1) || { echo "FAIL: linked install with an unwritable shim exited $?"; exit 1; }
+  out=$(HOME=$T CODEX_HOME=$T/.codex sh "$I/install.sh" 2>"$T/b13-err") || { echo "FAIL: linked install with an unwritable shim exited $?: $(cat "$T/b13-err")"; exit 1; }
   printf '%s\n' "$out" | grep -qF "warn  ops shim not written: cannot write $T/.local/bin/ops" || { echo "FAIL: unwritable shim warning line"; exit 1; }
+  printf '%s\n' "$out" | grep -qF "        * Antigravity IDE extension skillator.skillator-ops ($T/.gemini/config/skills/ops-board/antigravity/skillator-ops.vsix)" || { echo "FAIL: Antigravity IDE extension not installed in the unwritable-shim run"; exit 1; }
+  [ "$(wc -l < "$T/ide-calls" | tr -d ' ')" = 3 ] || { echo "FAIL: unwritable-shim run did not call the Antigravity IDE once"; exit 1; }
   if command -v cygpath >/dev/null 2>&1; then
     [ -f "$_frag" ] || { echo "FAIL: Windows Terminal fragment not written after an unwritable shim"; exit 1; }
   fi
@@ -1625,7 +1762,7 @@ $_w
   printf '%s\n' "$out" | grep -qF "kept $T/.pi/agent/prompts/list-ticket-zordon.md: a link or under one" || { echo "FAIL: dry-run command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.pi/agent/extensions/skillator-ops.ts" || { echo "FAIL: dry-run pi extension line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would install the ops board extension $T/.gemini/config/skills/ops-board/antigravity/skillator-ops.vsix with $T/fake-ide" || { echo "FAIL: dry-run antigravity extension line"; exit 1; }
-  [ "$(wc -l < "$T/ide-calls" | tr -d ' ')" = 2 ] || { echo "FAIL: dry run called the Antigravity IDE"; exit 1; }
+  [ "$(wc -l < "$T/ide-calls" | tr -d ' ')" = 3 ] || { echo "FAIL: dry run called the Antigravity IDE"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.gemini/config/skills/skillator-pending/SKILL.md" || { echo "FAIL: dry-run skill-command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.gemini/antigravity-cli/skills/skillator-pending/SKILL.md" || { echo "FAIL: dry-run agy-cli skill-command line"; exit 1; }
   printf '%s\n' "$out" | grep -qF "would write $T/.config/opencode/commands/team-messages.md" || { echo "FAIL: dry-run opencode command line"; exit 1; }
