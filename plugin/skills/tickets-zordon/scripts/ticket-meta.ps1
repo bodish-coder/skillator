@@ -896,8 +896,13 @@ function Do-Pick([string[]]$a) {
     } else { $ids += (Get-NormId $w) }
   }
   $po = [string]$env:SKILLATOR_PICK_OWNERS
-  if ($po -cmatch '[^A-Za-z0-9_.@, -]') { Fail 'SKILLATOR_PICK_OWNERS is handles, comma or space separated' }
-  foreach ($w in ($po -split '[, ]+')) { if ($w -ne '') { $permit[(Get-PickOwner $w).ToLowerInvariant()] = 1 } }
+  # the env var is a permission, not a filter: a word that names no team handle is skipped with a warning, never fatal
+  if ($po -cmatch '[^A-Za-z0-9_.@, -]') { [Console]::Error.WriteLine('warning: SKILLATOR_PICK_OWNERS is handles, comma or space separated - ignored'); $po = '' }
+  foreach ($w in ($po -split '[, ]+')) {
+    if ($w -eq '') { continue }
+    try { $permit[(Get-PickOwner $w).ToLowerInvariant()] = 1 }
+    catch { [Console]::Error.WriteLine("warning: SKILLATOR_PICK_OWNERS: $($_.Exception.Message -replace '^ticket-meta: ', '') - skipped") }
+  }
   $hasBoard = Test-Path -LiteralPath $bf -PathType Leaf
   if ($ids.Count -eq 0 -and -not $hasBoard) { Fail "no TICKETS.md at $bf" }
   $team = $null -ne (Get-TeamFile)
@@ -919,7 +924,7 @@ function Do-Pick([string[]]$a) {
       $om = [regex]::Match($bl, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
       $ow[$id] = ''
       if ($om.Success) { $ow[$id] = $om.Groups[1].Value }
-      $pm = [regex]::Match($bl, '\[priority:[ \t]*[Pp]([1-5])[ \t]*\]')
+      $pm = [regex]::Match($bl, '(?i)\[priority:[ \t]*p([1-5])[ \t]*\]')
       if (-not $pm.Success) { $pm = [regex]::Match($bl, '\. P([1-5])[;,.]') }
       $pr[$id] = ''
       if ($pm.Success) { $pr[$id] = 'P' + $pm.Groups[1].Value }
@@ -2189,19 +2194,34 @@ function Invoke-Selftest {
       "- [~] F3 $dash Sher in body. P1; started [owner: @sher]`n- [ ] F4 $dash Sher second. P2. later [owner: @sher]`n" +
       "- [ ] F5 $dash Asha one. P1, soon [owner: @asha]`n- [ ] F6 $dash Neo unranked [owner: @neo]`n" +
       "- [%] F7 $dash Sher built. P1; waits on a test [owner: @sher]`n- [x] F8 $dash Sher shipped. P1; done [owner: @sher]`n" +
-      "- [ ] F9 $dash Tag beats body. P3; old words [priority: P2] [owner: @sher]`n- [ ] F10 $dash Prose only, exactly P2, several words [owner: @sher]`n")
+      "- [ ] F9 $dash Tag beats body. P3; old words [priority: P2] [owner: @sher]`n- [ ] F10 $dash Prose only, exactly P2, several words [owner: @sher]`n" +
+      "- [ ] F11 $dash Tag in any case [PRIORITY: p3] [owner: @neo]`n")
     & git config user.email asha@x.com
-    Eq 'F212 no words: as F80' (Run pick) 'you: @asha pick F1 skip F2 @sher skip F3 @sher skip F4 @sher pick F5 skip F6 @neo skip F9 @sher skip F10 @sher'
+    Eq 'F212 no words: as F80' (Run pick) 'you: @asha pick F1 skip F2 @sher skip F3 @sher skip F4 @sher pick F5 skip F6 @neo skip F9 @sher skip F10 @sher skip F11 @neo'
     Eq 'F212 p1 sher' (Run pick '--priority' P1 '--owner' '@sher') 'you: @asha pick F2 owner @sher pick F3 owner @sher'
     Eq 'F212 p1: F80 holds for owners not named' (Run pick '--priority' p1) 'you: @asha pick F1 skip F2 @sher skip F3 @sher pick F5'
     Eq 'F212 owner alone, no @' (Run pick '--owner' sher) 'you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher pick F10 owner @sher'
     Eq 'F212 range, handle any case, tag beats body, prose is no priority' (Run pick '--priority' 'p1-p2' '--owner' Sher) 'you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher'
-    Eq 'F212 two priority flags' (Run pick '--priority' p2 '--priority' p3) 'you: @asha skip F4 @sher skip F9 @sher'
-    Eq 'F212 comma list' (Run pick '--priority' 'P3,p2') 'you: @asha skip F4 @sher skip F9 @sher'
+    Eq 'F212 two priority flags' (Run pick '--priority' p2 '--priority' p3) 'you: @asha skip F4 @sher skip F9 @sher skip F11 @neo'
+    Eq 'F212 comma list' (Run pick '--priority' 'P3,p2') 'you: @asha skip F4 @sher skip F9 @sher skip F11 @neo'
     Eq 'F212 ids with filters: never silent, a sub-part is its parent''s' (Run pick '--priority' P1 '--owner' sher F2 F4 F5 F6 F2a F77 F1) 'you: @asha pick F2 owner @sher skip F4 P2 skip F5 @asha skip F6 unranked pick F2a owner @sher skip F77 unranked skip F1 unowned'
     Eq 'F212 a priority nothing has' (Run pick '--priority' P5) 'you: @asha'
     $env:SKILLATOR_PICK_OWNERS = '@sher'
     try { Eq 'F212 env: the permission, no filter' (Run pick F2 F5 F6) 'you: @asha pick F2 owner @sher pick F5 skip F6 @neo' } finally { Remove-Item Env:\SKILLATOR_PICK_OWNERS }
+    Eq 'F212 the [priority:] tag in any case' (Run pick '--priority' p3 F11) 'you: @asha skip F11 @neo'
+    $pickErr = {
+      param([string]$po, [string[]]$pa)
+      $env:SKILLATOR_PICK_OWNERS = $po
+      $sw = New-Object System.IO.StringWriter; $orig = [Console]::Error; [Console]::SetError($sw)
+      try { $got = Run pick @pa } finally { [Console]::SetError($orig); Remove-Item Env:\SKILLATOR_PICK_OWNERS }
+      return @([string]::Join(' ', @($got)), $sw.ToString())
+    }
+    $pe = & $pickErr '@ghost,@sher' @('F2', 'F5', 'F6')
+    Eq 'F212 env: an unknown handle is skipped, not fatal' $pe[0] 'you: @asha pick F2 owner @sher pick F5 skip F6 @neo'
+    if ($pe[1] -notmatch 'warning: SKILLATOR_PICK_OWNERS: @ghost is not in \.skillator/team\.md - skipped') { Write-Output "FAIL: F212 env: unknown handle warning: [$($pe[1])]"; $script:fail = 1 }
+    $pe = & $pickErr '@sher;rm' @('F2')
+    Eq 'F212 env: a malformed value is ignored, not fatal' $pe[0] 'you: @asha skip F2 @sher'
+    if ($pe[1] -notmatch 'warning: SKILLATOR_PICK_OWNERS is handles, comma or space separated - ignored') { Write-Output "FAIL: F212 env: malformed value warning: [$($pe[1])]"; $script:fail = 1 }
     $env:SKILLATOR_ME = '@sher'
     try { Eq 'F212 naming myself needs no permission' (Run pick '--priority' P1 '--owner' '@sher') 'you: @sher pick F2 pick F3' } finally { Remove-Item Env:\SKILLATOR_ME }
     $msg = ErrOf pick '--owner' ghost
@@ -2214,6 +2234,9 @@ function Invoke-Selftest {
     Eq 'F212 priority needs no team' (Run pick '--priority' p2) 'you: - (no .skillator/team.md: every ticket) pick F4 pick F9'
     $msg = ErrOf pick '--owner' sher
     if ($msg -notmatch 'an owner word needs a team') { Write-Output "FAIL: F212 no-team owner message: [$msg]"; $script:fail = 1 }
+    $pe = & $pickErr '@sher' @('--priority', 'p2')
+    Eq 'F212 env with no team.md: skipped, every ticket' $pe[0] 'you: - (no .skillator/team.md: every ticket) pick F4 pick F9'
+    if ($pe[1] -notmatch 'warning: SKILLATOR_PICK_OWNERS: no \.skillator/team\.md - an owner word needs a team - skipped') { Write-Output "FAIL: F212 env no-team warning: [$($pe[1])]"; $script:fail = 1 }
     Move-Item -LiteralPath "$T/f212-team.md" -Destination "$R/.skillator/team.md"
 
     # --- F80: whoami, picking, claims, one lead

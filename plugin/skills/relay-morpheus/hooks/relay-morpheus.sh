@@ -263,8 +263,15 @@ owned_to() {   # <file> [n]: "ID<TAB>owner" per ticket (stage n's, else the chai
   fi
   rm -f "$1.err"
 }
+claim_ids() {   # <id...>: the ids to claim - a ticket a named owner holds (F212, SKILLATOR_PICK_OWNERS:
+  # ticket-meta pick prints `pick <ID> owner <owner>`) keeps that owner and is left out of the claim
+  [ -n "${SKILLATOR_PICK_OWNERS:-}" ] || { printf '%s ' "$@"; return 0; }
+  _cx=$(tmeta pick "$@" 2>/dev/null | awk '$1 == "pick" && $3 == "owner" { printf " %s ", $2 }') || _cx=
+  for _ci in "$@"; do case "$_cx" in *" $_ci "*) ;; *) printf '%s ' "$_ci" ;; esac; done
+}
 claim_stage() {   # <n>: claim stage n's tickets for this session's person; a refusal is a note
-  _ids=$(chain_tickets "$1" | tr '\n' ' ')
+  # shellcheck disable=SC2046
+  _ids=$(claim_ids $(chain_tickets "$1"))
   [ -n "$_ids" ] || return 0
   # shellcheck disable=SC2086
   tmeta claim $_ids >/dev/null 2>"$RUN.claim.$$" || sed 's/^/note: claim refused - /' "$RUN.claim.$$" >&2
@@ -1689,7 +1696,9 @@ chain_dispatch() {
   # F80: the claim is the gate, before the row flips - a ticket someone else owns, or
   # claimed first, never starts here. A refused claim is only a note when no one else
   # owns the tickets (not on the team, a ticket not on the board).
-  _ids=$(chain_tickets "$n" | tr '\n' ' ')
+  # F212: a named owner's ticket (SKILLATOR_PICK_OWNERS) is left out of the claim - it keeps its owner
+  # shellcheck disable=SC2046
+  _ids=$(claim_ids $(chain_tickets "$n"))
   # shellcheck disable=SC2086
   if [ -n "$_ids" ] && ! _ce=$(tmeta claim $_ids 2>&1 >/dev/null); then
     OWNF="$RUN.own.$$"; owned_to "$OWNF" "$n"; w=$(head -1 "$OWNF"); rm -f "$OWNF"; OWNF=
@@ -2788,6 +2797,19 @@ f80_selftest() {
   set +e; out=$( (chain_dispatch "$t3" --driver @cc-a) 2>&1 ); rc=$?; set -e
   [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q 'F3 is owned by @vidul' || die "F80: dispatch of another's ticket: want exit 2, got $rc: $out"
   grep -q "^| $t3 | $(code_of "$t3") F3 theirs |   |" "$RUN" || die "F80: a refused dispatch touched the row"
+  # F212: a named owner (SKILLATOR_PICK_OWNERS) is the permission - the stage starts, its ticket keeps
+  # its owner and is left out of the claim (no refused claim, no note); the stage's other ticket is claimed.
+  # Run on copies of the run file and board, put back after, so the checks below see stage t3 unstarted.
+  cp "$RUN" "$d8/run.keep"; cp "$d8/TICKETS.md" "$d8/tickets.keep"
+  awk -v n="$t3" '$0 ~ ("^### [A-Z0-9]+ - stage " n " - ") { b = 1 } b && /^tickets: F3$/ { $0 = "tickets: F3, F7"; b = 0 } { print }' "$RUN" > "$RUN.t" && mv "$RUN.t" "$RUN"
+  printf -- '%s\n' "- [ ] F7 $em spare" >> "$d8/TICKETS.md"
+  set +e; out=$( (SKILLATOR_PICK_OWNERS=@vidul; export SKILLATOR_PICK_OWNERS; chain_dispatch "$t3" --driver @cc-a) 2>&1 ); rc=$?; set -e
+  [ "$rc" = 0 ] || die "F212: dispatch of a named owner's stage: want exit 0, got $rc: $out"
+  printf '%s\n' "$out" | grep -q 'claim refused' && die "F212: the named owner's ticket went into the claim (refused): $out"
+  grep -q "^- \[.\] F3 $em theirs \[owner: @vidul\]" "$d8/TICKETS.md" || die "F212: the named owner's ticket lost its owner: $(grep F3 "$d8/TICKETS.md")"
+  grep -q "^- \[.\] F7 $em spare \[owner: @asha\]" "$d8/TICKETS.md" || die "F212: the stage's other ticket was not claimed: $(grep F7 "$d8/TICKETS.md")"
+  lease_locked lease_release_ "$(run_tag)" "$t3" || :
+  mv "$d8/run.keep" "$RUN"; mv "$d8/tickets.keep" "$d8/TICKETS.md"
   chain_dispatch "$t2" --driver @cc-a >/dev/null 2>&1 || die "F80: dispatch of my own ticket refused"
   # review: each check below says FAIL and the block dies at its end, so every red line shows
   bad=

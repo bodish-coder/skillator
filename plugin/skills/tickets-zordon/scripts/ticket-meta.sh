@@ -835,15 +835,17 @@ pick_priority() {
 }
 
 # F212: TH <- the team handle an owner word names (the @ may be left off, any case), in the team's spelling.
-pick_owner() {
-  TH=$1
+# pick_owner_try returns 1 with POW (why) instead; pick_owner (the --owner flag) dies on it.
+pick_owner_try() {
+  TH=$1 POW=''
   case $TH in @*) ;; *) TH="@$TH" ;; esac
-  one_line "$TH" && printf '%s' "$TH" | grep -Eqx '@[A-Za-z0-9_.-]+' || die "not a handle (@name): $1"
-  team_file > /dev/null || die "no .skillator/team.md - an owner word needs a team"
+  if ! { one_line "$TH" && printf '%s' "$TH" | grep -Eqx '@[A-Za-z0-9_.-]+'; }; then POW="not a handle (@name): $1"; return 1; fi
+  team_file > /dev/null || { POW="no .skillator/team.md - an owner word needs a team"; return 1; }
   ph=$(team_rows | H=$(lc "$TH") awk 'tolower($1) == ENVIRON["H"] { print $1; exit }')
-  [ -n "$ph" ] || die "$TH is not in .skillator/team.md"
+  [ -n "$ph" ] || { POW="$TH is not in .skillator/team.md"; return 1; }
   TH=$ph
 }
+pick_owner() { pick_owner_try "$1" || die "$POW"; }
 
 PICK_USAGE='usage: pick [--priority P1[,P2|-P3]]... [--owner @handle]... [ID...]'
 
@@ -869,8 +871,12 @@ cmd_pick() {
     esac
   done
   PERMIT=$OWN
-  case ${SKILLATOR_PICK_OWNERS:-} in *[!A-Za-z0-9_.@,\ -]*) die "SKILLATOR_PICK_OWNERS is handles, comma or space separated" ;; esac
-  for pw in $(printf '%s' "${SKILLATOR_PICK_OWNERS:-}" | tr ',' ' '); do pick_owner "$pw"; PERMIT="$PERMIT $TH"; done
+  # the env var is a permission, not a filter: a word that names no team handle is skipped with a warning, never fatal
+  po=${SKILLATOR_PICK_OWNERS:-}
+  case $po in *[!A-Za-z0-9_.@,\ -]*) echo "warning: SKILLATOR_PICK_OWNERS is handles, comma or space separated - ignored" >&2; po='' ;; esac
+  for pw in $(printf '%s' "$po" | tr ',' ' '); do
+    if pick_owner_try "$pw"; then PERMIT="$PERMIT $TH"; else echo "warning: SKILLATOR_PICK_OWNERS: $POW - skipped" >&2; fi
+  done
   [ -n "$ids" ] || [ -f "$bf" ] || die "no TICKETS.md at $bf"
   team=''
   if team_file > /dev/null; then
@@ -885,7 +891,7 @@ cmd_pick() {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1); o = ""; p = ""
       if (match($0, /\[owner:[ \t]*[^]]*\]/)) { o = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", o) }
-      if (match($0, /\[priority:[ \t]*[Pp][1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
+      if (match(tolower($0), /\[priority:[ \t]*p[1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
       else if (match($0, /\. P[1-5][;,.]/)) p = substr($0, RSTART + 2, 2)
       print id "\t" mk "\t" o "\t" p }')
   echo "you: $you"
@@ -1982,18 +1988,25 @@ selftest() {
     printf -- '- [x] F8 %s Sher shipped. P1; done [owner: @sher]\n' "$D"
     printf -- '- [ ] F9 %s Tag beats body. P3; old words [priority: P2] [owner: @sher]\n' "$D"
     printf -- '- [ ] F10 %s Prose only, exactly P2, several words [owner: @sher]\n' "$D"
+    printf -- '- [ ] F11 %s Tag in any case [PRIORITY: p3] [owner: @neo]\n' "$D"
   } > TICKETS.md
   git config user.email asha@x.com
-  eq "F212 no words: as F80" "$(run pick)" "you: @asha pick F1 skip F2 @sher skip F3 @sher skip F4 @sher pick F5 skip F6 @neo skip F9 @sher skip F10 @sher"
+  eq "F212 no words: as F80" "$(run pick)" "you: @asha pick F1 skip F2 @sher skip F3 @sher skip F4 @sher pick F5 skip F6 @neo skip F9 @sher skip F10 @sher skip F11 @neo"
   eq "F212 p1 sher" "$(run pick --priority P1 --owner @sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher"
   eq "F212 p1: F80 holds for owners not named" "$(run pick --priority p1)" "you: @asha pick F1 skip F2 @sher skip F3 @sher pick F5"
   eq "F212 owner alone, no @" "$(run pick --owner sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher pick F10 owner @sher"
   eq "F212 range, handle any case, tag beats body, prose is no priority" "$(run pick --priority p1-p2 --owner Sher)" "you: @asha pick F2 owner @sher pick F3 owner @sher pick F4 owner @sher pick F9 owner @sher"
-  eq "F212 two priority flags" "$(run pick --priority p2 --priority p3)" "you: @asha skip F4 @sher skip F9 @sher"
-  eq "F212 comma list" "$(run pick --priority P3,p2)" "you: @asha skip F4 @sher skip F9 @sher"
+  eq "F212 two priority flags" "$(run pick --priority p2 --priority p3)" "you: @asha skip F4 @sher skip F9 @sher skip F11 @neo"
+  eq "F212 comma list" "$(run pick --priority P3,p2)" "you: @asha skip F4 @sher skip F9 @sher skip F11 @neo"
   eq "F212 ids with filters: never silent, a sub-part is its parent's" "$(run pick --priority P1 --owner sher F2 F4 F5 F6 F2a F77 F1)" "you: @asha pick F2 owner @sher skip F4 P2 skip F5 @asha skip F6 unranked pick F2a owner @sher skip F77 unranked skip F1 unowned"
   eq "F212 a priority nothing has" "$(run pick --priority P5)" "you: @asha"
   eq "F212 env: the permission, no filter" "$(SKILLATOR_PICK_OWNERS=@sher run pick F2 F5 F6)" "you: @asha pick F2 owner @sher pick F5 skip F6 @neo"
+  eq "F212 the [priority:] tag in any case" "$(run pick --priority p3 F11)" "you: @asha skip F11 @neo"
+  eq "F212 env: an unknown handle is skipped, not fatal" "$(SKILLATOR_PICK_OWNERS='@ghost,@sher' run pick F2 F5 F6)" "you: @asha pick F2 owner @sher pick F5 skip F6 @neo"
+  SKILLATOR_PICK_OWNERS='@ghost,@sher' sh "$self" pick F2 > /dev/null 2> "$T/err" || { echo "FAIL: F212 env: an unknown handle made pick die"; fail=1; }
+  grep -q 'warning: SKILLATOR_PICK_OWNERS: @ghost is not in .skillator/team.md - skipped' "$T/err" || { echo "FAIL: F212 env: unknown handle warning: $(cat "$T/err")"; fail=1; }
+  SKILLATOR_PICK_OWNERS='@sher;rm' sh "$self" pick F2 > /dev/null 2> "$T/err" || { echo "FAIL: F212 env: a malformed value made pick die"; fail=1; }
+  grep -q 'warning: SKILLATOR_PICK_OWNERS is handles, comma or space separated - ignored' "$T/err" || { echo "FAIL: F212 env: malformed value warning: $(cat "$T/err")"; fail=1; }
   eq "F212 naming myself needs no permission" "$(SKILLATOR_ME=@sher run pick --priority P1 --owner @sher)" "you: @sher pick F2 pick F3"
   sh "$self" pick --owner ghost > /dev/null 2> "$T/err" && { echo "FAIL: F212 pick took an owner not on the team"; fail=1; }
   grep -q '@ghost is not in .skillator/team.md' "$T/err" || { echo "FAIL: F212 unknown owner message: $(cat "$T/err")"; fail=1; }
@@ -2005,6 +2018,9 @@ selftest() {
   eq "F212 priority needs no team" "$(run pick --priority p2)" "you: - (no .skillator/team.md: every ticket) pick F4 pick F9"
   sh "$self" pick --owner sher > /dev/null 2> "$T/err" && { echo "FAIL: F212 an owner word worked with no team.md"; fail=1; }
   grep -q 'an owner word needs a team' "$T/err" || { echo "FAIL: F212 no-team owner message: $(cat "$T/err")"; fail=1; }
+  eq "F212 env with no team.md: skipped, every ticket" "$(SKILLATOR_PICK_OWNERS=@sher run pick --priority p2)" "you: - (no .skillator/team.md: every ticket) pick F4 pick F9"
+  SKILLATOR_PICK_OWNERS=@sher sh "$self" pick F2 > /dev/null 2> "$T/err" || { echo "FAIL: F212 env with no team.md made pick die"; fail=1; }
+  grep -q 'warning: SKILLATOR_PICK_OWNERS: no .skillator/team.md - an owner word needs a team - skipped' "$T/err" || { echo "FAIL: F212 env no-team warning: $(cat "$T/err")"; fail=1; }
   mv "$T/f212-team.md" .skillator/team.md
 
   # --- F80: whoami, picking, claims, one lead

@@ -1046,8 +1046,16 @@ function OwnedMap($n) {   # ID -> owner, per ticket (stage n's, else the chain's
   }
   $m
 }
+function ClaimIds([string[]]$ids) {   # the ids to claim - a ticket a named owner holds (F212, SKILLATOR_PICK_OWNERS:
+  # ticket-meta pick prints `pick <ID> owner <owner>`) keeps that owner and is left out of the claim
+  if (-not $env:SKILLATOR_PICK_OWNERS -or -not @($ids).Count) { return @($ids) }
+  $r = TMeta (@('pick') + $ids)
+  $held = @{}
+  if ($r -and $r.code -eq 0) { foreach ($l in $r.out) { if ($l -cmatch '^pick (\S+) owner \S+$') { $held[$Matches[1]] = 1 } } }
+  return @($ids | Where-Object { -not $held.ContainsKey($_) })
+}
 function ClaimStage($n) {   # claim stage n's tickets for this session's person; a refusal is a note
-  $ids = @(ChainTickets $n)
+  $ids = @(ClaimIds @(ChainTickets $n))
   if (-not $ids.Count) { return }
   $r = TMeta (@('claim') + $ids)
   if ($r -and $r.code -ne 0) { foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ })) { [Console]::Error.WriteLine("note: claim refused - $l") } }
@@ -1240,8 +1248,10 @@ function DoChainDispatch($n) {
     # F80: the claim is the gate, before the row flips - a ticket someone else owns, or
     # claimed first, never starts here. A refused claim is only a note when no one else
     # owns the tickets (not on the team, a ticket not on the board).
+    # F212: a named owner's ticket (SKILLATOR_PICK_OWNERS) is left out of the claim - it keeps its owner
     $ids = @(ChainTickets $n)
-    $r = $null; if ($ids.Count) { $r = TMeta (@('claim') + $ids) }
+    $cids = @(ClaimIds $ids)
+    $r = $null; if ($cids.Count) { $r = TMeta (@('claim') + $cids) }
     if ($r -and $r.code -ne 0) {
       $om = OwnedMap $n
       foreach ($tid in $ids) { if ($om.ContainsKey($tid)) { Refuse "stage ${n}: $tid is owned by $($om[$tid]) - a run takes only unassigned tickets and yours (ticket-meta pick); its owner or the lead reassigns it" } }
@@ -4019,6 +4029,23 @@ function F80Selftest($d) {
     $script:Driver = '@cc-a'
     No 'F80: dispatch of another''s ticket' 'F3 is owned by @vidul' { DoChainDispatch $t3 }
     if (-not (Select-String -LiteralPath $Run -Pattern "^\| $t3 \| $(CodeOf $t3) F3 theirs \|   \|" -Quiet)) { Die "F80: a refused dispatch touched the row" }
+    # F212: a named owner (SKILLATOR_PICK_OWNERS) is the permission - the stage starts, its ticket keeps
+    # its owner and is left out of the claim (no refused claim, no note); the stage's other ticket is claimed.
+    # Run on copies of the run file and board, put back after, so the checks below see stage t3 unstarted.
+    $runKeep = [IO.File]::ReadAllText($Run, $u8); $tbKeep = [IO.File]::ReadAllText($tb, $u8)
+    $rx = [regex]"(?ms)(^### [A-Z0-9]+ - stage $t3 - .*?^tickets: )F3$"
+    [IO.File]::WriteAllText($Run, $rx.Replace($runKeep, '${1}F3, F7', 1), $u8)
+    [IO.File]::AppendAllText($tb, "- [ ] F7 $em spare`n", $u8)
+    $env:SKILLATOR_PICK_OWNERS = '@vidul'
+    $sw = New-Object IO.StringWriter; $oe = [Console]::Error; [Console]::SetError($sw)
+    $derr = ''; try { DoChainDispatch $t3 | Out-Null } catch { $derr = "$_" } finally { [Console]::SetError($oe); $env:SKILLATOR_PICK_OWNERS = $null }
+    if ($derr) { Die "F212: dispatch of a named owner's stage was refused: $derr" }
+    if ($sw.ToString() -match 'claim refused') { Die "F212: the named owner's ticket went into the claim (refused): $sw" }
+    $board = [IO.File]::ReadAllText($tb, $u8)
+    if ($board -notmatch "(?m)^- \[.\] F3 $em theirs \[owner: @vidul\]") { Die "F212: the named owner's ticket lost its owner: $board" }
+    if ($board -notmatch "(?m)^- \[.\] F7 $em spare \[owner: @asha\]") { Die "F212: the stage's other ticket was not claimed: $board" }
+    try { LeaseRelease $t3 } catch {}
+    [IO.File]::WriteAllText($Run, $runKeep, $u8); [IO.File]::WriteAllText($tb, $tbKeep, $u8)
     DoChainDispatch $t2 | Out-Null
     # review: each check below says FAIL and the block dies at its end, so every red line shows
     $bad = $false
