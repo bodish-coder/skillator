@@ -626,7 +626,8 @@ and stop; none plans every open ticket sequentially and runs.
    file **before** the agent exists. Note the worktree each names (stderr
    `stage <n> works and commits in: <path>`; none = the run worktree), flip
    its ticket `[~]` (`RM board <ID> '~'` - it claims an unowned ticket to
-   you, as `ticket-meta start` does (F106)). Call
+   you, as `ticket-meta start` does (F106); a picked `[!]` row first takes
+   `ticket-meta unblock <ID>` - `[!]` -> `[~]` is not drawn - then the flip). Call
    `Workflow({scriptPath, args: {phase: <k>, prepare: true, accepted, worktrees}})`
    with the successfully dispatched stages. The result supplies their build
    prompts without starting agents. Use a resumable Claude Code Agent for
@@ -690,7 +691,8 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
    each eligible ACCEPT stage, `RM chain dispatch <n> --driver
    <the Driver tag from the table> --owner <delegate>` - the row goes `~` and
    the prompt into the run file **before** any agent exists. Note the worktree each names, flip its
-   ticket `[~]` (`RM board <ID> '~'`).
+   ticket `[~]` (`RM board <ID> '~'`; a picked `[!]` row first takes `ticket-meta unblock <ID>` -
+   `[!]` -> `[~]` is not drawn - then the flip).
 3. Measure every delegated or in-session seat as described in **Measure each model call**, including triage and builder resumes. Per ticket, through the delegate: the implementer gets the stage prompt (the
    In-flight block's text, with the recorded scope, risk, and stage worktree
    when one was named - the same text `implement(it)` builds); on its

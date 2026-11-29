@@ -921,7 +921,8 @@ cmd_board() {
       exit 1
     fi
   fi
-  if awk -v id="$bid" -v mk="$mk" '!f && substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { $0 = "- [" mk substr($0, 5); f = 1 } { print } END { exit !f }' "$_bf" > "$_bf.tmp.$$"; then
+  # P4: [!] -> [ ] drops the (blocked: ..) note, as ticket-meta unblock does
+  if awk -v id="$bid" -v mk="$mk" -v o="$_bo" '!f && substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { $0 = "- [" mk substr($0, 5); if (o == "!" && mk == " ") gsub(/[ \t]+\(blocked:[^()]*\)/, ""); f = 1 } { print } END { exit !f }' "$_bf" > "$_bf.tmp.$$"; then
     mv "$_bf.tmp.$$" "$_bf"
     if git -C "$_bm" ls-files --error-unmatch -- "$_bf" > /dev/null 2>&1 && ! git -C "$_bm" diff --quiet HEAD -- "$_bf" 2> /dev/null &&
        ! git -C "$_bm" commit -q -m "board: $bid [$mk]" -- "$_bf" > /dev/null 2>&1; then
@@ -2807,6 +2808,14 @@ f80_selftest() {
   printf -- '%s\n' "- [~] F5 $em worked (@cc-zzzzzz)" >> "$d8/TICKETS.md"
   ( cd "$d8" && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F5 '!' >/dev/null 2>&1 ) || die "F109: board ! of a [~] failed"
   grep -q "^- \[!\] F5 $em worked (@cc-zzzzzz)\$" "$d8/TICKETS.md" || die "F109: a flip out of [~] replaced the worker's tag (A143): $(grep F5 "$d8/TICKETS.md")"
+  # O2: [~] -> > (defer) is drawn and box-only
+  printf -- '%s\n' "- [~] F77 $em parked (@cc-yyyyyy)" >> "$d8/TICKETS.md"
+  ( cd "$d8" && SKILLATOR_ME=@asha cmd_board F77 '>' >/dev/null 2>"$d8/berr" ) || die "O2: board [~] -> > refused: $(cat "$d8/berr")"
+  grep -q "^- \[>\] F77 $em parked (@cc-yyyyyy)\$" "$d8/TICKETS.md" || die "O2: board [~] -> > did not flip: $(grep F77 "$d8/TICKETS.md")"
+  # P4: [!] -> ' ' drops the (blocked: ..) note, as ticket-meta unblock does
+  printf -- '%s\n' "- [!] F78 $em waits (blocked: F1)" >> "$d8/TICKETS.md"
+  ( cd "$d8" && SKILLATOR_ME=@asha cmd_board F78 ' ' >/dev/null 2>"$d8/berr" ) || die "P4: board [!] -> ' ' refused: $(cat "$d8/berr")"
+  grep "F78 $em" "$d8/TICKETS.md" | grep -q "^- \[ \] F78 $em waits\( (@[^)]*)\)\{0,1\}\$" || die "P4: board [!] -> ' ' kept the blocked note: $(grep F78 "$d8/TICKETS.md")"
   # F109 review: board ~ on a committed board is two commits - the flip, then the claim carrying
   # the run-mode stamp; the stamp after it is a no-op, never a third commit rewriting direct -> run
   d9="$d/f109"; mkdir -p "$d9/.skillator"; git init -q "$d9"; git -C "$d9" config user.name t; git -C "$d9" config user.email asha@x.com
@@ -2823,7 +2832,7 @@ f80_selftest() {
     [ "$rc" != 0 ] && [ "$out" = "$2" ] || die "F216: board F6 '$1': want the refusal, got rc $rc: $out"
     cmp -s "$d9/TICKETS.md" "$d9/keep.md" && [ "$(git -C "$d9" rev-list --count HEAD)" = "$n9" ] || die "F216: a refused board move '$1' touched the board"
   }
-  f216_refused x "F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked"
+  f216_refused x "F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked, [>] deferred"
   f216_refused '?' "F6 is [~] in progress - board [?] is drawn only as ticket-meta decide; run that"
   ( cd "$d9" && cmd_board F6 c >/dev/null 2>"$d9/berr" ) || die "F216: board [~] -> c refused: $(cat "$d9/berr")"
   f216_refused v "F6 is [c] coded - board [v] is drawn only as ticket-meta verify pass; run that"
@@ -3350,7 +3359,7 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   em=$(printf '\342\200\224')   # the board's dash, kept out of this ASCII file
   printf '%s\n' '# board' "- [ ] F9 $em lease me" "- [ ] F90 $em not me" "- [v] F92 $em verified" > "$d6/TICKETS.md"
   # F216: no ticket-meta here (RELAY_TICKET_META points nowhere) - [ ] -> ~ only; any other move refused with a note
-  ( cd "$d6" && cmd_board F9 '~' >/dev/null ) || die "F36: board failed"
+  ( cd "$d6" && RELAY_TICKET_META="$d/nope.sh" cmd_board F9 '~' >/dev/null ) || die "F36: board failed"
   grep -q "^- \\[~\\] F9 $em lease me\$" "$d6/TICKETS.md" && grep -q "^- \\[ \\] F90 $em not me\$" "$d6/TICKETS.md" || die "F36: board flipped the wrong line: $(cat "$d6/TICKETS.md")"
   cp "$d6/TICKETS.md" "$d6/keep.md"
   set +e; out=$( (cd "$d6" && RELAY_TICKET_META="$d/nope.sh" cmd_board F9 '?') 2>&1 >/dev/null ); rc=$?; set -e

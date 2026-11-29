@@ -1758,7 +1758,11 @@ function DoBoard {
     $lines = $raw -split "`r?`n"; $hit = $false; $old = ''
     for ($i = 0; $i -lt $lines.Count; $i++) {
       $l = $lines[$i]
-      if (-not $hit -and $l.Length -ge 7 -and $l.StartsWith('- [') -and $l.Substring(4, 2) -ceq '] ' -and $l.Substring(6).StartsWith("$Ticket ", [StringComparison]::Ordinal)) { $old = $l.Substring(3, 1); $lines[$i] = '- [' + $Mark + $l.Substring(4); $hit = $true }
+      if (-not $hit -and $l.Length -ge 7 -and $l.StartsWith('- [') -and $l.Substring(4, 2) -ceq '] ' -and $l.Substring(6).StartsWith("$Ticket ", [StringComparison]::Ordinal)) {
+        $old = $l.Substring(3, 1); $lines[$i] = '- [' + $Mark + $l.Substring(4); $hit = $true
+        # P4: [!] -> [ ] drops the (blocked: ..) note, as ticket-meta unblock does
+        if ($old -ceq '!' -and $Mark -ceq ' ') { $lines[$i] = $lines[$i] -replace '[ \t]+\(blocked:[^()]*\)', '' }
+      }
     }
     if (-not $hit) { Die "board: no ticket $Ticket in $f" }
     # F216: only a move `ticket-meta flow` draws (from the box now, to the mark) under a box-only key - a move
@@ -4038,6 +4042,16 @@ function F80Selftest($d) {
       $script:Ticket = 'F5'; $script:Mark = '!'; DoBoard | Out-Null
       $board = [IO.File]::ReadAllText($tb, $u8)
       if ($board -notmatch "(?m)^- \[!\] F5 $em worked \(@cc-zzzzzz\)$") { Die "F109: a flip out of [~] replaced the worker's tag (A143): $board" }
+      # O2: [~] -> > (defer) is drawn and box-only
+      [IO.File]::AppendAllText($tb, "- [~] F77 $em parked (@cc-yyyyyy)`n", $u8)
+      $script:Ticket = 'F77'; $script:Mark = '>'; DoBoard | Out-Null
+      $board = [IO.File]::ReadAllText($tb, $u8)
+      if ($board -notmatch "(?m)^- \[>\] F77 $em parked \(@cc-yyyyyy\)$") { Die "O2: board [~] -> > did not flip: $board" }
+      # P4: [!] -> ' ' drops the (blocked: ..) note, as ticket-meta unblock does
+      [IO.File]::AppendAllText($tb, "- [!] F78 $em waits (blocked: F1)`n", $u8)
+      $script:Ticket = 'F78'; $script:Mark = ' '; DoBoard | Out-Null
+      $board = [IO.File]::ReadAllText($tb, $u8)
+      if ($board -notmatch "(?m)^- \[ \] F78 $em waits( \(@[^)]*\))?$") { Die "P4: board [!] -> ' ' kept the blocked note: $board" }
     } finally { Pop-Location; $script:Run = $sr; $env:SKILLATOR_ME = $null; $env:CLAUDE_CODE_SESSION_ID = $null; $script:Ticket = ''; $script:Mark = $null }
     # F109 review: board ~ on a committed board is two commits - the flip, then the claim carrying
     # the run-mode stamp; the stamp after it is a no-op, never a third commit rewriting direct -> run
@@ -4058,7 +4072,7 @@ function F80Selftest($d) {
       param($mk) Push-Location -LiteralPath $d9; $script:Ticket = 'F6'; $script:Mark = $mk; $rf = ''
       try { $script:Run = ''; DoBoard | Out-Null } catch { $rf = "$_" } finally { Pop-Location; $script:Run = $sr; $script:Ticket = ''; $script:Mark = $null }
       $rf }
-    foreach ($c9 in @(@('x', 'F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked'),
+    foreach ($c9 in @(@('x', 'F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked, [>] deferred'),
                       @('?', 'F6 is [~] in progress - board [?] is drawn only as ticket-meta decide; run that'),
                       @('c', ''),
                       @('v', 'F6 is [c] coded - board [v] is drawn only as ticket-meta verify pass; run that'))) {
