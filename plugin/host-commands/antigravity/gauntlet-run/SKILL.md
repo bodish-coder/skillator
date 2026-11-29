@@ -49,7 +49,15 @@ recovery guards; it never replaces a modern `PLAN.mode` plan. Keep the
    With grayskull-power on (`.skillator/grayskull.md` present) every stage prompt opens with this line, and without it does not: `Load skillator:code-yoda first (restraint, full): the smallest diff that meets the ticket - no speculative abstraction, no new dependency, no refactor outside the ticket, no ceremony; run its review lens on your diff before /code-review and cut what it flags.`
    A stage whose ticket someone else owns is refused there (F80, `IDLE <n> owned <ID> <owner>`): leave it
    out of the phase and list it as skipped with its owner; dispatch claims the rest.
+   A saved plan with a non-empty `PLAN.owners` (F212: `/gauntlet-plan` was given owner words): pass `SKILLATOR_PICK_OWNERS=<those handles, comma separated>` on every `chain next`, `chain plan` and `chain dispatch`, per call - sh: `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell, set, run and remove in one command line: `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never for the session (it would leak into later runs, or be lost to a fresh shell); it is cleared when the run ends - and list those owners' tickets as `<ID> - @handle's, named in the arguments`; they run here and keep their owner.
 3. Measure each model call as described in marathon.md, including triage, reviewers and every builder resume. After each build, run marathon.md's **After build: deterministic checks**. After a recorded pass or skip, follow **After checks: route reviewers**. Resume the same builder for `CHANGES` and rerun the checks before another review.
 4. Land each phase as marathon.md says; park the owner's questions for one end batch; the six stops are
    asked the moment they are reached. Never push unasked: headless or no answer, end with
-   `push: waiting for the owner`.
+   `push: waiting for the owner`. A landed ticket goes to Testing `[%]` with a testing note (ticket-meta edits the main checkout's board from any worktree):
+   `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) (`sh <skills>/tickets-zordon/scripts/ticket-meta.sh` / PowerShell
+   `<skills>/tickets-zordon/scripts/ticket-meta.ps1`), never done `[x]` (F213 owner ruling): the closing pass below selects it; done stays a separate close (F207).
+5. After the last phase and the final stage's landing, before the push question: marathon.md's
+   **After the last phase: verify-shifu** (F213), once - one fresh verifier per ticket this run built
+   and moved to Testing (read and run tests only), each verdict recorded with `ticket-meta verify`, the
+   `shifu.mjs report` HTML written. The end report carries
+   `verify-shifu: <n> verified - <p> PASS, <f> FAIL, <o> OWNER - report: <path>`. It never gates the push question.

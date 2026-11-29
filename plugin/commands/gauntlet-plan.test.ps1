@@ -73,6 +73,68 @@ Assert-Condition ($mContent -match 'confirmation choice') `
 Assert-Condition ($mContent.Contains('### Mode - sequential or parallel (F112)')) `
     "marathon.md retains F112 section"
 
+Write-Host "Testing F212 requirements (priority and owner words)..."
+function Get-HostCopies([string]$name) {
+    @(
+        (Join-Path $pluginDir "commands\$name.md"),
+        (Join-Path $pluginDir "host-commands\antigravity\$name\SKILL.md"),
+        (Join-Path $pluginDir "host-commands\cursor\$name.md"),
+        (Join-Path $pluginDir "host-commands\gemini\$name.toml"),
+        (Join-Path $pluginDir "host-commands\opencode\$name.md"),
+        (Join-Path $pluginDir "host-commands\pi\$name.md")
+    )
+}
+foreach ($name in @('gauntlet-plan', 'pending-sentinel')) {
+    foreach ($f in (Get-HostCopies $name)) {
+        $rel = $f.Substring($pluginDir.Length + 1)
+        $content = [IO.File]::ReadAllText($f)
+        Assert-Condition ($content.Contains('`p1 p2`') -and $content.Contains('`p1-p2`')) "$rel names the priority words"
+        Assert-Condition ($content.Contains('`sher` or `@sher`')) "$rel names the owner words"
+        Assert-Condition ($content.Contains('--priority') -and $content.Contains('--owner')) "$rel maps the words to ticket-meta pick flags"
+        Assert-Condition ($content.Contains('named in the arguments')) "$rel reports a named-owner pick"
+        Assert-Condition ($content.Contains('SKILLATOR_PICK_OWNERS')) "$rel carries the permission to the chain"
+        Assert-Condition ($content -match 'not an\s+option') "$rel keeps the not-an-option stop"
+        Assert-Condition ($content.Contains('Remove-Item Env:SKILLATOR_PICK_OWNERS') -and $content.Contains('per call')) "$rel passes the permission per call, removed in the same PowerShell line"
+        Assert-Condition (-not $content.Contains('$env:SKILLATOR_PICK_OWNERS = ')) "$rel never sets the permission for the session"
+        Assert-Condition ($content.Contains('cleared when the run ends')) "$rel says the permission is cleared when the run ends"
+        Assert-Condition ($content.Contains('the first `. Pn;`, `. Pn,` or `. Pn.` on its line') -and $content.Contains('(any case)')) "$rel reads priority as tickets-zordon does"
+        Assert-Condition (-not $content.Contains('leading its body')) "$rel drops the old leading-Pn wording"
+        Assert-Condition ($content.Contains('is written with its `@`')) "$rel says a priority- or ID-like handle needs its @"
+    }
+}
+foreach ($f in (Get-HostCopies 'gauntlet-run')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    $content = [IO.File]::ReadAllText($f)
+    Assert-Condition ($content.Contains('PLAN.owners')) "$rel honors a saved plan's named owners"
+    Assert-Condition (-not $content.Contains('--priority')) "$rel takes no priority words (ruling 3)"
+    Assert-Condition ($content.Contains('Remove-Item Env:SKILLATOR_PICK_OWNERS') -and $content.Contains('cleared when the run ends')) "$rel passes the saved owners per call"
+    Assert-Condition ($content.Contains("ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'")) "$rel lands with a ticket-meta testing note"
+    Assert-Condition (-not $content.Contains("RM board <ID> '%'")) "$rel no longer lands with a bare board flip"
+}
+Assert-Condition ($mContent.Contains('PLAN.owners') -and $mContent.Contains('SKILLATOR_PICK_OWNERS')) "marathon.md carries the saved owner permission"
+Write-Host "Testing F213 requirements (closing verify-shifu pass)..."
+foreach ($name in @('gauntlet-plan', 'gauntlet-run')) {
+    foreach ($f in (Get-HostCopies $name)) {
+        $rel = $f.Substring($pluginDir.Length + 1)
+        $content = [IO.File]::ReadAllText($f)
+        Assert-Condition ($content.Contains('verify-shifu') -and $content.Contains('F213')) "$rel carries the closing verify-shifu pass"
+        Assert-Condition ($content.Contains('Testing `[%]`')) "$rel lands each ticket in Testing (F213 owner ruling)"
+    }
+}
+foreach ($f in (Get-HostCopies 'gauntlet-run')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    $content = [IO.File]::ReadAllText($f)
+    Assert-Condition ($content.Contains('verify-shifu: <n> verified - <p> PASS, <f> FAIL, <o> OWNER - report: <path>')) "$rel names the end-report line"
+    Assert-Condition ($content.Contains('before the push question')) "$rel places the pass before the push question"
+}
+foreach ($f in (Get-HostCopies 'pending-sentinel')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    Assert-Condition (-not [IO.File]::ReadAllText($f).Contains('verify-shifu')) "$rel is unchanged by F213"
+}
+Assert-Condition ($mContent.Contains('### After the last phase: verify-shifu (F213)')) "marathon.md has the verify-shifu section"
+Assert-Condition ($mContent.Contains('{shifu: true, repo') -and $mContent.Contains('shifu.mjs report')) "marathon.md names the Workflow call and the report"
+$tContent = [IO.File]::ReadAllText((Join-Path $pluginDir 'skills\relay-morpheus\templates\marathon-workflow.js'))
+Assert-Condition ($tContent.Contains("{ title: 'Verify'")) "the template's meta shows the Verify phase"
 Write-Host "Total passes: $passCount, failures: $failCount"
 if ($failCount -gt 0) {
     exit 1

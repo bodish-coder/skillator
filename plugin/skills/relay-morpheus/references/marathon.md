@@ -254,7 +254,7 @@ Claude Code runs it with the Workflow tool, the other hosts with their delegate
 
 `/gauntlet-run [sequential|parallel] [N|max] [IDs]` **or** `/gauntlet-run [RUN id]`.
 
-- Mode first (optional): `sequential` or `parallel`. Then an optional count: a whole number ≥ 1 or `max`. Then optional ticket IDs. No mode and no count = `sequential`. A bare count still works (`2 F12`); `sequential` takes no count (`sequential 2`: say so and stop); `parallel 1` runs as `1`. No IDs = every open ticket on TICKETS.md (`[ ]`, `[~]`, `[!]` re-checked), picked through `ticket-meta pick` (F80).
+- Mode first (optional): `sequential` or `parallel`. Then an optional count: a whole number ≥ 1 or `max`. Then optional ticket IDs. No mode and no count = `sequential`. A bare count still works (`2 F12`); `sequential` takes no count (`sequential 2`: say so and stop); `parallel 1` runs as `1`. No IDs = every open ticket on TICKETS.md (`[ ]`, `[~]`, `[!]` re-checked), picked through `ticket-meta pick` (F80). `/gauntlet-plan` alone also takes priority words and owner words among the IDs (F212): `ticket-meta pick --priority <word> --owner <word>`, a named owner's tickets picked as `pick <ID> owner <@handle>` and the handles saved as `PLAN.owners`; `/gauntlet-run` takes neither.
 - A RUN id alone (`RUN-0019`) runs the plan `/gauntlet-plan` saved for it, as saved (today's behaviour). A mode or count beside a RUN id → say the saved plan fixes its shape (Legacy recovery below applies only to pre-F112 plans) and stop.
 - Nothing typed: the one open run with a `.workflow.js` beside it and an unlanded stage → run it (today); two or more → list them and stop (today); none → plan over every open ticket, `sequential`, and run.
 - A first word that is neither a mode, a count, a ticket ID nor a RUN id (`0`, `two`) → say it is not an option and stop.
@@ -383,13 +383,13 @@ For an eligible legacy selection, use Legacy recovery above and stop; steps
 5. The script: copy `templates/marathon-workflow.js` (this skill) to the run
    file's own name with `.workflow.js` for `.md`, beside it; fill `meta` (name
    `marathon-RUN-<0000>`, one `Phase <k>` entry per phase - a ticket's
-   implementer and verifier both run under it, no separate Verify phase) and
+   implementer and verifier both run under it, no separate per-ticket Verify phase - then one last `Verify` entry, the closing verify-shifu pass (F213)) and
    `PLAN` (mode normalized as above, `sequential` when none; `runWorktree` = what `init` printed; per ticket: stage, code from
    `chain plan`, ID, files, Done line, the prompt file's text verbatim as a
-   JS string). Nothing below `PLAN` is edited.
+   JS string); `owners` = the owner handles the command was given (F212), `[]` when none. Nothing below `PLAN` is edited.
 6. Show it: the run file's stages, each phase with its tickets, codes and files,
    tickets left out and why, the base agent count (an implementer and code
-   reviewer per accepted ticket, with extra seats selected after build), the
+   reviewer per accepted ticket, with extra seats selected after build) plus the Verify phase's (F213: one verify-shifu verifier per planned ticket that lands in Testing), the
    script's path, and the line `run it: /gauntlet-run RUN-<0000>` with what runs
    it on this host: Claude Code `(Workflow tool)`; cursor `(Task tool, one Task
    per agent)`; antigravity/agy `(background subagents)`; codex `(subagents)`;
@@ -555,6 +555,48 @@ changes the diff, run the gate and review again before committing. Compare the
 committed changes to what was reviewed and supply the actual commit SHA to
 the landing step. Use the code review result for Done evidence and parking.
 
+### After the last phase: verify-shifu (F213)
+
+Once per gauntlet run, after the final stage's landing (`RM land <n> --finish`:
+the run is merged into main, code and board in one checkout) and before the
+push question. `/pending-sentinel` has no such pass. It never gates: a FAIL or
+OWNER is reported and the push is still asked.
+
+1. From the main checkout: `node <skills>/tickets-zordon/scripts/shifu.mjs
+   select verify <every ticket ID in `PLAN.phases` whose stage landed>` - the
+   run's PLAN tickets only. A landed stage's ticket that is not in PLAN (an
+   owner-directed replacement stage, step 4 of the Run) is not selected: list it
+   in the end report as not verified (not in plan). Verify only the selected
+   `tickets` whose `state` is `Testing` - what this run built and moved to
+   Testing. List the others (already Verified, and the `unavailable` IDs) in
+   the end report as not verified, with their state. None in Testing: skip
+   steps 2-3 and still write the report with `results: []`.
+2. One fresh verifier per ticket, read and run tests only - never an edit, a
+   commit or TICKETS.md: `Workflow({scriptPath, args: {shifu: true, repo: <main
+   checkout>, tickets: [{ticket, row}], models, usageId}})`, `row` being the
+   ticket's `line` from step 1. It returns `{stage, id, verdict, evidence,
+   checks, seatUsage}` per ticket; a verifier that returned nothing usable is
+   `FAIL`. A ticket passed in that is not in PLAN gets no verifier: its row has
+   `verdict: null` and `not verified (not in plan)` - list it so, never record
+   it with `ticket-meta verify` nor put it in the report's `results`. Record
+   `seatUsage` as **Measure each model call** says. A saved plan whose driver
+   precedes F213 runs through the temporary copy of Run step 2.
+   Without the Workflow tool: the template's `shifuPrompt(it)` text through the
+   host's delegate, one per ticket, asking for a single `SHIFU: <json>` line
+   matching `SHIFU`; no delegate - check each ticket yourself in turn under the
+   same read-only rule and say so.
+3. Record each verdict: `ticket-meta verify <ID> pass|fail|owner <evidence>` -
+   one line, no parentheses or asterisks (strip any the verifier wrote). PASS
+   moves the ticket to Verified; FAIL or OWNER leaves it in Testing.
+4. Read the states back (`select verify <IDs>` again), write
+   `{command:"verify-shifu", deep:false, unavailable, results:[{id, verdict,
+   previous:"Testing", state, evidence, checks}]}` to a JSON file in the host's
+   temp directory outside the repository, then from the main checkout `node
+   <skills>/tickets-zordon/scripts/shifu.mjs report <run.json>` - it prints the
+   HTML report's path.
+5. The end report carries one line, before the push question:
+   `verify-shifu: <n> verified - <p> PASS, <f> FAIL, <o> OWNER - report: <path>`.
+
 **Run** (`/gauntlet-run [RUN id] | [sequential|parallel] [N|max] [IDs]`):
 a RUN id runs as saved; mode/count/IDs plan as Plan above, show it, then run
 without a pause. A mode or count beside a RUN id: the saved plan fixes its
@@ -569,12 +611,15 @@ and stop; none plans every open ticket sequentially and runs.
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. For pending stages without
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next`, `chain plan` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Plan and dispatch leave those tickets out of their claim: they keep their owner. For pending stages without
    recorded triage, call `Workflow({scriptPath, args: {phase: <k>, triage: true, usageId,
    stages: [<pending n>, ...]}})` and record every result as described above.
-   For a modern saved plan with a driver preceding F186, F187, F188 or F189, execute a temporary copy
+   For a modern saved plan with a driver preceding F186, F187, F188, F189 or F213, execute a temporary copy
    combining its unchanged `meta` and `PLAN` with the current template's driver
    below the `nothing below is edited per run` marker. Keep the saved plan intact.
+   A plan saved before F213 has no `Verify` entry in `meta.phases`: the copy
+   appends `{ title: 'Verify' }` to its `meta.phases` (the copy only, never the
+   saved plan), so the closing verify-shifu pass has its phase.
    Then, for each eligible ACCEPT stage, `RM chain dispatch <n> --driver
    @<sid> --owner workflow` (`ticket-meta session`) - the row goes `~` and the prompt into the run
    file **before** the agent exists. Note the worktree each names (stderr
@@ -595,13 +640,19 @@ and stop; none plans every open ticket sequentially and runs.
    call when no stages qualify.
 3. Land each approved row as chain.md Step 3 (a `parked` verdict → Park first,
    a `stop` other than `none` → that stop, now): review, `RM chain merge <n>`
-   for a stage worktree, `RM stage <n> x workflow <sha>`, `RM board <ID> x`.
+   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) -
+   `sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing <ID> '...'`, PowerShell
+   `<skills>/tickets-zordon/scripts/ticket-meta.ps1 testing <ID> '...'` (quoted: the comma; it edits
+   the main checkout's board from any worktree, as `RM board` does). The ticket goes to Testing `[%]`
+   with a `(testing: ..)` note, never done `[x]` (F213 owner ruling): the
+   closing verify-shifu pass selects it, a PASS moves it to Verified `[v]`, and
+   done stays a separate close (a live test or a `--no-live` reason, F207).
 4. An owner-directed replacement stage (`RM add`, `chain plan`) gets fresh
    triage and the same build, gate and review loop. Keep the saved script intact.
 5. All phases done → `RM chain next` until `FINAL`, then the end batch above
    (asked once, after the work), then the final stage: `RM stage <final> '~'`,
    Landing above (`RM land <n> --start`, sweep, `/code-review`, the bump,
-   `--finish`), the push asked alone - headless: `push: waiting for the owner`.
+   `--finish`), the push asked alone - headless: `push: waiting for the owner`. After `--finish` and before the push question: **After the last phase: verify-shifu** above, once; its line goes in the end report.
 
 ### Run without the Workflow tool
 
@@ -631,7 +682,7 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. Triage each pending stage with
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next`, `chain plan` and `chain dispatch` gets `SKILLATOR_PICK_OWNERS=<those handles>` for that one call - sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell set, run and remove in one command line, `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` - never set for the session (it leaks into later runs, or is lost when a tool call gets a fresh shell); it is cleared when the run ends. Without it those stages are `IDLE <n> owned`; say whose tickets run on that permission. Plan and dispatch leave those tickets out of their claim: they keep their owner. Triage each pending stage with
    no recorded triage through the host's delegate, or in-session when none is
    available. Ask the triager for a single `TRIAGE: <json>` line matching
    `TRIAGE` and record it using the shared triage instructions above. Then, for
@@ -666,4 +717,4 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
    in-session - the saved
    script is not edited mid-run.
 7. The end batch, the final stage and the push: step 5 of the Run above,
-   unchanged.
+   unchanged - the verify-shifu pass through this host's delegate, as its section says.

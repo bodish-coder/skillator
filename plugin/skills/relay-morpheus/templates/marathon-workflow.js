@@ -5,22 +5,31 @@
 //   First: args = {phase: 1, triage: true, stages: [12]} (read-only, before dispatch).
 //   After dispatch: args = {phase: 1, prepare: true, accepted, worktrees}.
 //   After host build, checks and routing: args = {phase: 1, accepted, worktrees, checked, models}.
+//   Last, once, after the final stage landed (F213): args = {shifu: true, repo, tickets: [{ticket, row}], models} - one fresh
+//   verify-shifu verifier per PLAN ticket the run moved to Testing; returns {stage, id, verdict, evidence, checks, seatUsage} rows,
+//   and for a ticket not in PLAN a row with verdict null, 'not verified (not in plan)' - no verifier runs for it.
 // args.phase   - the phase to run, 1-based.
 // args.worktrees - stage number -> the worktree `chain dispatch` named for it (a stage worktree
 //                when another stage was in flight); missing = PLAN.runWorktree.
 // PLAN.mode (F112) is the plan shape: 'sequential' = one ticket per phase, 'parallel' = file-disjoint tickets, 'parallel <N>' = at most N; the check below refuses a wider phase.
+// PLAN.owners (F212) is data for the host: the owner handles /gauntlet-plan was given, passed as SKILLATOR_PICK_OWNERS on each chain next and
+// chain dispatch call only (sh: SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next; PowerShell: set, run and Remove-Item Env: in one
+// command line) - never set for the session; cleared when the run ends.
 // Returns one row per ticket: {stage, code, ticket, worktree, verdict}; verdict null = the agent died.
 // Agents: Workflow triages and verifies. The host keeps the implementer resumable across checks. Pure ASCII.
 // The agents never touch the board: each ticket is [~] and claimed before its phase runs - chain dispatch
 // claims it (F80), and RM board <ID> '~' claims an unowned one again on the flip, as ticket-meta start does (F106).
+// A landed ticket goes to Testing with ticket-meta testing <ID> 'gauntlet landed, verify-shifu next' (SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off) - never done x (F213 owner ruling): the closing verify-shifu
+// pass selects it, a PASS moves it to Verified [v], and done stays a separate close (live test or --no-live, F207).
 // Hosts with no Workflow tool read meta and PLAN as data and never execute this file -
 // relay-morpheus references/marathon.md, "Run without the Workflow tool".
 
 export const meta = {
   name: 'marathon-RUN-0000',
-  description: 'RUN-0000 <title> (<mode>): one implementer per ticket, phases serial where tickets share files, one verifier per ticket in its phase',
+  description: 'RUN-0000 <title> (<mode>): one implementer per ticket, phases serial where tickets share files, one verifier per ticket in its phase, then one closing verify-shifu pass',
   phases: [
     { title: 'Phase 1', detail: '<tickets in phase 1, e.g. F1 F2>' },
+    { title: 'Verify', detail: 'verify-shifu: one fresh verifier per ticket the run moved to Testing (F213)' },
   ],
 }
 
@@ -33,6 +42,7 @@ const PLAN = {
   run: 'RUN-0000',
   runWorktree: '<the run worktree init printed>',
   mode: 'sequential', // 'sequential' | 'parallel' | 'parallel <N>' - the mode /gauntlet-plan or /gauntlet-run was given (F112)
+  owners: [], // F212: the owner handles /gauntlet-plan was given, e.g. ['@sher'] - /gauntlet-run passes them as SKILLATOR_PICK_OWNERS per chain next / chain dispatch call
   phases: [
     [
       { stage: 0, code: 'XXXX', ticket: 'F0', files: ['<path>'], done: '<the ticket Done line>', prompt: '<prompt file text>' },
@@ -71,14 +81,15 @@ PLAN.phases.forEach((p, i) => {
   if (p.length > cap) throw new Error(`PLAN.mode ${PLAN.mode} needs ${cap === 1 ? 'one ticket per phase' : `at most ${cap} tickets per phase`} - phase ${i + 1} holds ${p.length}`)
 })
 
+const shifu = !!args && args.shifu === true
 const k = args && args.phase
-if (!Number.isInteger(k) || k < 1 || k > PLAN.phases.length) {
+if (!shifu && (!Number.isInteger(k) || k < 1 || k > PLAN.phases.length)) {
   throw new Error(`args.phase must be 1..${PLAN.phases.length}`)
 }
-const planned = PLAN.phases[k - 1]
+const planned = shifu ? [] : PLAN.phases[k - 1]
 const wts = (args && args.worktrees) || {}
 const wtOf = it => wts[String(it.stage)] || PLAN.runWorktree
-const title = `Phase ${k}`
+const title = shifu ? 'Verify' : `Phase ${k}`
 
 const TRIAGE = {
   type: 'object',
@@ -133,6 +144,60 @@ const measuredAgent = async (it, seat, prompt, options) => {
     const endedAt = Date.now()
     if (endedAt >= startedAt) record.elapsedMs = endedAt - startedAt
   }
+}
+
+// F213: the closing verify-shifu pass - one fresh verifier per ticket the run moved to Testing.
+const SHIFU = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    verdict: { enum: ['PASS', 'FAIL', 'OWNER'] },
+    evidence: { type: 'string', minLength: 1, description: 'one line, no parentheses or asterisks' },
+    checks: { type: 'array', items: { type: 'string' }, description: 'each check that ran now and what it printed' },
+  },
+  required: ['id', 'verdict', 'evidence'],
+}
+
+const shifuPrompt = it => `You are a fresh verify-shifu verifier for one ticket of ${PLAN.run}. Read and run tests only: never edit code, commit, or touch TICKETS.md.
+Ticket ${it.ticket}. Repo root: ${args.repo} - use git -C "<repo root>" and absolute paths, never cd.
+Its board row, now in Testing:
+---
+${it.row}
+---
+Done = ${it.done}
+Re-check every Done criterion against evidence gathered now, including its named tests, files, and relevant commits.
+Return PASS, FAIL, or OWNER with concrete evidence. Preserve owner-only requirements such as an owner's visual check, account, or device as OWNER. Missing or failing checks are FAIL; say what failed and why when known.
+Set id to ${it.ticket}. evidence is one line without parentheses or asterisks; list each check that ran in checks.`
+
+if (shifu) {
+  const all = PLAN.phases.flat()
+  const inPlan = t => all.some(it => it.ticket === t.ticket)
+  if (typeof args.repo !== 'string' || !args.repo || !Array.isArray(args.tickets) ||
+      args.tickets.some(t => typeof t?.ticket !== 'string' || !t.ticket || (inPlan(t) && (typeof t.row !== 'string' || !t.row)))) {
+    throw new Error('args.shifu needs repo and tickets [{ticket, row}]')
+  }
+  // A ticket not in PLAN (an owner-directed replacement stage's, say) gets no verifier: a row with
+  // verdict null, reported as not verified, never recorded with ticket-meta verify nor put in the report.
+  const outside = args.tickets.filter(t => !inPlan(t)).map(t => ({
+    stage: null, id: t.ticket, verdict: null, evidence: 'not verified (not in plan)', checks: [], seatUsage: [],
+  }))
+  phase(title)
+  if (outside.length) log(`${PLAN.run} ${title}: not verified (not in plan): ${outside.map(r => r.id).join(' ')}`)
+  const items = args.tickets.filter(inPlan).map(t => ({ ...all.find(it => it.ticket === t.ticket), row: t.row }))
+  if (!items.length) return outside
+  log(`${PLAN.run} ${title}: ${items.map(it => it.ticket).join(' ')} - verify-shifu`)
+  const results = await pipeline(items, it => measuredAgent(it, 'verify-shifu', shifuPrompt(it), {
+    model: (args.models ?? { build: 'opus' }).build, label: `${it.code} verify-shifu:${it.ticket}`, phase: title, schema: SHIFU,
+  }))
+  return items.map((it, i) => {
+    const r = results[i]
+    const ok = r?.id === it.ticket && SHIFU.properties.verdict.enum.includes(r.verdict) && typeof r.evidence === 'string' && r.evidence.trim()
+    return {
+      stage: it.stage, id: it.ticket, verdict: ok ? r.verdict : 'FAIL',
+      evidence: ok ? r.evidence : 'verifier returned no usable result',
+      checks: ok && Array.isArray(r.checks) ? r.checks : [], seatUsage: seatUsage.get(it.stage) ?? [],
+    }
+  }).concat(outside)
 }
 
 if (args.triage === true) {

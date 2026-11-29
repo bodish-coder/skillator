@@ -78,6 +78,79 @@ test('Workflow triages every selected pending stage and verifies only ACCEPT wit
   assert.match(calls.at(-1).prompt, /No .skillator\/checks script configured/)
 })
 
+test('F213: the closing verify-shifu pass runs one fresh verifier per Testing ticket and its rows feed the Shifu report', async t => {
+  const calls = []
+  const answers = {
+    F1: { id: 'F1', verdict: 'PASS', evidence: 'Done check passes', checks: ['node --test: 3 pass'] },
+    F2: { id: 'F2', verdict: 'OWNER', evidence: 'Needs the owner device' },
+    F3: null,
+  }
+  const agent = (prompt, options) => { calls.push({ prompt, ...options }); return answers[options.label.split(':')[1]] }
+  const pipeline = (items, seat) => Promise.all(items.map(item => seat(item)))
+  const run = args => workflow(args, agent, () => {}, () => {}, pipeline)
+  await assert.rejects(run({ shifu: true, tickets: [{ ticket: 'F1', row: 'row' }] }), /args\.shifu needs repo and tickets/)
+  await assert.rejects(run({ shifu: true, repo: 'repo-root', tickets: [{ ticket: 'F1' }] }), /args\.shifu needs repo and tickets/)
+  assert.deepEqual(await run({ shifu: true, repo: 'repo-root', tickets: [] }), [])
+  const notInPlan = { stage: null, id: 'F9', verdict: null, evidence: 'not verified (not in plan)', checks: [], seatUsage: [] }
+  assert.deepEqual(await run({ shifu: true, repo: 'repo-root', tickets: [{ ticket: 'F9' }] }), [notInPlan])
+  assert.equal(calls.length, 0)
+  const mixed = await run({ shifu: true, repo: 'repo-root', tickets: [{ ticket: 'F9' }, { ticket: 'F1', row: '- [%] F1 - Built' }] })
+  assert.deepEqual(mixed.map(({ id, verdict }) => [id, verdict]), [['F1', 'PASS'], ['F9', null]])
+  assert.deepEqual(mixed[1], notInPlan)
+  assert.deepEqual(calls.map(({ label }) => label), ['AAA1 verify-shifu:F1'])
+  calls.length = 0
+  const rows = await run({
+    shifu: true, repo: 'repo-root', usageId: 'shifu', models: { build: 'opus', deep: 'fable' },
+    tickets: ['F1', 'F2', 'F3'].map(ticket => ({ ticket, row: `- [%] ${ticket} - Built (testing: owner check)` })),
+  })
+  assert.deepEqual(calls.map(({ label, model, phase }) => [label, model, phase]), [
+    ['AAA1 verify-shifu:F1', 'opus', 'Verify'], ['AAA2 verify-shifu:F2', 'opus', 'Verify'], ['AAA3 verify-shifu:F3', 'opus', 'Verify'],
+  ])
+  assert.ok(calls.every(({ prompt, schema }) => prompt.includes('Read and run tests only') && prompt.includes('Repo root: repo-root') &&
+    schema.properties.verdict.enum.join() === 'PASS,FAIL,OWNER'))
+  assert.match(calls[0].prompt, /- \[%\] F1 - Built \(testing: owner check\)/)
+  assert.deepEqual(rows.map(({ stage, id, verdict }) => [stage, id, verdict]), [[1, 'F1', 'PASS'], [2, 'F2', 'OWNER'], [3, 'F3', 'FAIL']])
+  assert.equal(rows[2].evidence, 'verifier returned no usable result')
+  assert.deepEqual(rows[0].checks, ['node --test: 3 pass'])
+  assert.ok(rows.every(row => row.seatUsage.length === 1 && row.seatUsage[0].seat === 'verify-shifu'))
+  await assert.rejects(run({}), /args\.phase must be 1\.\.1/)
+
+  const repo = mkdtempSync(join(tmpdir(), 'f213 '))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', repo])
+  writeFileSync(join(repo, 'TICKETS.md'), '- [v] F1 - Built\n- [%] F2 - Built\n- [%] F3 - Built\n')
+  const runJson = join(repo, 'run.json')
+  writeFileSync(runJson, JSON.stringify({
+    command: 'verify-shifu', deep: false, unavailable: [],
+    results: rows.map(({ id, verdict, evidence, checks }) => ({ id, verdict, previous: 'Testing', evidence, checks })),
+  }))
+  const report = execFileSync(process.execPath, [join(root, '../tickets-zordon/scripts/shifu.mjs'), 'report', runJson], { cwd: repo, encoding: 'utf8' }).trim()
+  assert.ok(existsSync(report) && report.endsWith('.html'))
+  const page = readFileSync(report, 'utf8')
+  assert.match(page, /3 selected · 1 PASS · 1 FAIL · 1 OWNER/)
+  assert.match(page, /Testing → Verified/)
+})
+
+test('F213 owner ruling: a landed gauntlet ticket goes to Testing [%] with a testing note, never done [x], so the verify-shifu pass selects it', () => {
+  const land = "ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'"
+  assert.ok(template.includes(land))
+  const marathon = readFileSync(join(root, 'references/marathon.md'), 'utf8')
+  assert.ok(marathon.includes('`RM stage <n> x workflow <sha>`, `' + land + '`'))
+  assert.ok(marathon.includes('ticket-meta.sh testing <ID>') && marathon.includes('ticket-meta.ps1 testing <ID>'))
+  assert.doesNotMatch(marathon, /`RM board <ID> x`/)
+  assert.doesNotMatch(marathon, /`RM board <ID> '%'`/)
+  const run = readFileSync(join(root, '../../commands/gauntlet-run.md'), 'utf8')
+  assert.ok(run.includes(land))
+  assert.doesNotMatch(run, /RM board <ID> '%'/)
+})
+
+test('F213: a plan saved before F213 gets a Verify phase in its temporary copy; marathon.md selects only PLAN tickets', () => {
+  const marathon = readFileSync(join(root, 'references/marathon.md'), 'utf8')
+  assert.match(marathon, /no `Verify` entry[^;]*\{ title: 'Verify' \}/)
+  assert.match(marathon, /every ticket ID in `PLAN\.phases` whose stage landed/)
+  assert.match(marathon, /not verified \(not in plan\)/)
+})
+
 const windows = process.platform === 'win32'
 const powershell = windows ? 'powershell.exe' : 'pwsh'
 const gitSh = 'C:/Program Files/Git/bin/sh.exe'

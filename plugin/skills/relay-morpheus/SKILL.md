@@ -143,7 +143,7 @@ Board edits from a run worktree go through `relay-morpheus.sh board <ID>
 session person's own (tickets-zordon `ticket-meta pick`; no `team.md` = every
 ticket, as before). A stage whose `tickets:` name one someone else owns is
 `IDLE <n> owned <ID> <owner>` in `chain next` - listed as skipped with its
-owner, never run - and its `chain dispatch` is refused (exit 2). `chain plan`
+owner, never run - and its `chain dispatch` is refused (exit 2). An owner the command named (F212) is the exception: with `SKILLATOR_PICK_OWNERS=<@handle,...>` passed on that one `chain plan`, `chain next` or `chain dispatch` call (sh `SKILLATOR_PICK_OWNERS=@h sh relay-morpheus.sh chain next`; PowerShell `$env:SKILLATOR_PICK_OWNERS='@h'; <the chain call>; Remove-Item Env:SKILLATOR_PICK_OWNERS` on one command line - never set for the session, cleared when the run ends), that owner's stages start and the ticket keeps its owner: plan and dispatch leave it out of their claim; a handle not on the team is skipped with a warning. `chain plan`
 and `chain dispatch` claim the stage's tickets (`ticket-meta claim`: `[owner:
 <me>]`, box kept); at plan a refused claim is a `note:` on stderr, at dispatch
 the claim is the gate - before the row flips, refused (exit 2) when someone

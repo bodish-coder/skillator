@@ -155,6 +155,7 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh iam @asha       # F92: this se
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh stamp F12       # F109: the (@sid:owner:mode) tag only
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh session         # F109: <sid> <mode>
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh pick F12 F14    # F80: pick / skip <ID> <owner>
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh pick --priority p1 --owner sher   # F212: @sher's open P1 tickets, picked on the named owner's permission
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh claim F12       # F80: [owner: <me>], box kept
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh team lead @asha # F80: set / hand over the lead
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh reconcile       # F81: read-only, `ID [now] -> [proposed]  reason`
@@ -206,6 +207,7 @@ lead: @vidul
   `[~]` `[!]` ticket). Runs take only the picked; a skipped one is listed as
   skipped with its owner, never run. Not on the team → only unassigned tickets.
   No team file → every ticket is picked and nothing is claimed, as before.
+  F212: `--priority <P1|P1,P2|p1-p3>` keeps the tickets of exactly those priorities - the `[priority: Pn]` tag, else the first `. Pn;` `. Pn,` `. Pn.` on the line; an unranked ticket matches none. `--owner <@handle>` keeps that owner's tickets and is the permission to take them: `pick <ID> owner <@handle>`; owners not named are still skipped. Both repeat. With IDs given, a ticket a filter drops prints `skip <ID> <Pn|unranked>` or `skip <ID> <owner|unowned>`. `SKILLATOR_PICK_OWNERS=@a,@b` is that permission with no filter - a run that named owners sets it on its `chain next` and `chain dispatch` calls.
 - These checks are a **team convention, not security**: git's email is self-set
   and anyone can edit `team.md` or `TICKETS.md` by hand. They stop honest
   mistakes - two people running one ticket - not a determined teammate.
