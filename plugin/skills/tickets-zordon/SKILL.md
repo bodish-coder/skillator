@@ -118,7 +118,8 @@ Every tag is optional and lines without them stay valid; never add an empty one.
   sit in. `tag` and `done` keep an existing `[app:]`. To change it, use `assign-app`
   or recompute it from commits with `tag --force-app`.
 - `src` is one optional value for who or what raised the ticket, such as `owner`,
-  `tester`, `agent`, or a tool name. It follows `[app:]` when both are present.
+  `tester`, `agent`, or a tool name - or the done ticket it follows up (`[src: F12]`,
+  O6: a failure after done is a new ticket, never a reopen). It follows `[app:]` when both are present.
 - `[live-tester: @handle]` - who rules a ticket in live testing `[^]`; written by
   `ticket-meta live`, a `.skillator/team.md` member designated a live tester (an
   indented `  role: live-tester` line under the member). It follows `[tester:]`.
@@ -213,11 +214,13 @@ lead: @vidul
   and anyone can edit `team.md` or `TICKETS.md` by hand. They stop honest
   mistakes - two people running one ticket - not a determined teammate.
 
-**An assignment keeps the box, and reopens a closed ticket** (F216):
+**An assignment keeps the box, and reopens only a cancelled ticket** (F216, O6):
 
 - **"assign F12 to @asha"**, "assign it to asha" → `assign`: sets or replaces
-  `[owner: ..]`; the box stays, except a done `[x]` or cancelled `[-]` ticket,
-  which reopens to `[ ]`.
+  `[owner: ..]`; the box stays, except a cancelled `[-]` ticket, which reopens
+  to `[ ]`. A done `[x]` ticket is refused (owner ruling O6): a failure after
+  done (a beta test, a bug found later) is logged as a **new** ticket naming the
+  old one with `[src: <old ID>]` (`ticket-meta src <new ID> <old ID>`).
 - **"assign it for a decision to @asha"**, "Asha decides F12" → `decide`: sets or
   replaces `[decide: ..]` and the box becomes `[?]`, from `[ ]` or `[~]` only;
   from `[~]` it writes `[decide-from: ~]`.
@@ -242,8 +245,8 @@ lead: @vidul
 - **`done`, `block`, `defer`** (F64) set `[x]`, `[!]`, `[>]` only on the moves
   `ticket-meta flow` draws (F216): `done` from `[%]` with `--no-live` (A255) or
   from `[^]`, `block` from `[ ]` or `[~]`, `defer` from `[ ]` or `[~]` (owner ruling O2); `unblock` takes
-  `[!]` back to `[ ]`. Any other box is refused (reopen a done `[x]` with
-  `assign`). `block`/`defer` replace an earlier `(blocked: ..)` or
+  `[!]` back to `[ ]`. Any other box is refused (a done `[x]` stays done - a
+  failure after it is a new ticket with `[src: <old ID>]`). `block`/`defer` replace an earlier `(blocked: ..)` or
   `(deferred: ..)` note — the line says only the current wait — and the same
   text again on the same box says `no change`. Tags, other notes and the session
   tag stay; leaving `[~]` warns like `assign`.

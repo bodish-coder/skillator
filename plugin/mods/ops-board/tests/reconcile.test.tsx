@@ -214,7 +214,7 @@ for (const surface of SURFACES) {
   test(`${surface}: F81 pick applies only the rows picked; a refusal goes in the toast`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
     w.answer = argv => argv[2] === 'reconcile' ? ran(PROPOSALS)
-      : argv[2] === 'block' ? ran('', 1, 'ticket-meta: F8 is [x] (closed) - reopen it first (assign), then block\n') : null
+      : argv[2] === 'block' ? ran('', 1, 'ticket-meta: F8 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked\n') : null
     const pane = await start($, clock, surface)
     await pane.press({ key: 'key:reconcile' })
     await pane.press({ key: 'rec:F8' })
@@ -226,7 +226,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'reconcile:picked' }))?.text).toBe('Apply picked (1)')
     await pane.press({ key: 'reconcile:picked' })
     expect(w.runs.slice(1)).toEqual([sh('block', 'F8', 'RUN-0001 stage 1 failed')])
-    expect(w.toasts.at(-1)).toBe('✗ reconcile: 0 of 1 applied\n✗ F8 refused: ticket-meta: F8 is [x] (closed) - reopen it first (assign), then block')
+    expect(w.toasts.at(-1)).toBe('✗ reconcile: 0 of 1 applied\n✗ F8 refused: ticket-meta: F8 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked')
     expect(await form($)).toBeNull()
     expect(w.writes).toEqual([])
     await pane.unmount()

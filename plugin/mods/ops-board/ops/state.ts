@@ -15,7 +15,7 @@ import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, ticketIns
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
+import { doneNoReopen, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
@@ -385,7 +385,9 @@ export function dialogLines(s: State): string[] {
   if (noLiveTester(s)) out.push('  no live tester yet - add "  role: live-tester" under a member in .skillator/team.md')
   for (const m of peopleOf(s)) out.push(`  ${!onAdd && m.handle === d.handle ? '› ' : '  '}${m.handle.padEnd(10)}${m.name ?? ''}`.trimEnd())
   out.push(`  ${onAdd ? '› ' : '  '}+ add person`)
-  if (tk) {
+  const noReopen = doneNoReopen(tk, d.kind)
+  if (noReopen) out.push(`  ! ${noReopen}`)
+  else if (tk) {
     if (d.kind === 'tester') {
       out.push(`  Change  [${from}] ${STATE_NAME[from]}, tester ${d.handle ?? '(pick someone)'}`)
     } else if (d.kind === 'live') {
@@ -437,6 +439,8 @@ function confirmAssign(s: State): Step {
       : { ...x, dialog: null, toast: [`✓ ${id} assigned to session ${code}: ${tk.title}`, ...notesOf(r.out), ran(r.argv)].join('\n') }
     return { state: s, effects: [run('meta-assign-session', [id, code], done)] }
   }
+  const noReopen = doneNoReopen(tk, d.kind)
+  if (noReopen) return { state: { ...s, dialog: { ...d, result: noReopen } }, effects: [] }
   if (!d.handle) return { state: { ...s, dialog: { ...d, result: 'pick someone first' } }, effects: [] }
   const handle = d.handle
   const then: Then = r => x => {

@@ -128,19 +128,19 @@ const WHO = { auto: 'AUTO', dev: 'DEV', owner: 'OWNER' };
 // Your v2 flow (2026-11-29) with the rulings, plus the prioritisation steps (F217).
 const DEFAULT = {
   nodes: [
-    { id: 'logged',    kind: 'step',   box: '+',   name: 'ticket logged',  x: 30,  y: 30 },
-    { id: 'prio',      kind: 'step',   box: 'P?',  name: 'prioritise',     x: 497, y: 15 },
+    { id: 'logged',    kind: 'step',   box: '+',   name: 'ticket logged',  x: 30, y: 30 },
+    { id: 'prio',      kind: 'step',   box: 'P?',  name: 'prioritise',     x: 450, y: 20 },
     { id: 'pending',   kind: 'status', box: '[ ]', name: 'pending',        x: 494, y: 211 },
-    { id: 'deferred',  kind: 'status', box: '[>]', name: 'deferred',       x: 880, y: 25 },
-    { id: 'cancelled', kind: 'status', box: '[-]', name: 'cancelled',      x: 891, y: 144 },
-    { id: 'blocked',   kind: 'status', box: '[!]', name: 'blocked',        x: 12, y: 237 },
-    { id: 'progress',  kind: 'status', box: '[~]', name: 'in progress',    x: 279, y: 362 },
-    { id: 'decide',    kind: 'status', box: '[?]', name: 'decide',         x: 962, y: 246 },
-    { id: 'coded',     kind: 'status', box: '[c]', name: 'coded',          x: 866, y: 382 },
-    { id: 'verified',  kind: 'status', box: '[v]', name: 'verified',       x: 817, y: 651 },
-    { id: 'testing',   kind: 'status', box: '[%]', name: 'testing',        x: 598, y: 476 },
-    { id: 'live',      kind: 'status', box: '[^]', name: 'live testing',   x: 236, y: 529 },
-    { id: 'done',      kind: 'status', box: '[x]', name: 'done',           x: 262, y: 679 },
+    { id: 'deferred',  kind: 'status', box: '[>]', name: 'deferred',       x: 842, y: 41 },
+    { id: 'cancelled', kind: 'status', box: '[-]', name: 'cancelled',      x: 26, y: 403 },
+    { id: 'blocked',   kind: 'status', box: '[!]', name: 'blocked',        x: 0, y: 130 },
+    { id: 'progress',  kind: 'status', box: '[~]', name: 'in progress',    x: 456, y: 339 },
+    { id: 'decide',    kind: 'status', box: '[?]', name: 'decide',         x: 1008, y: 319 },
+    { id: 'coded',     kind: 'status', box: '[c]', name: 'coded',          x: 473, y: 496 },
+    { id: 'verified',  kind: 'status', box: '[v]', name: 'verified',       x: 483, y: 637 },
+    { id: 'testing',   kind: 'status', box: '[%]', name: 'testing',        x: 982, y: 710 },
+    { id: 'live',      kind: 'status', box: '[^]', name: 'live testing',   x: 56, y: 693 },
+    { id: 'done',      kind: 'status', box: '[x]', name: 'done',           x: 772, y: 830 },
   ],
   edges: [
     // prioritisation (F217)
@@ -173,8 +173,7 @@ const DEFAULT = {
     { from: 'pending',  to: 'deferred', label: 'defer',                       who: 'owner', by: 'ticket-meta defer / tickets-zordon', exists: true },
     { from: 'progress', to: 'deferred', label: 'defer',                       who: 'owner', by: 'ticket-meta defer / tickets-zordon', exists: true },
     { from: 'pending',  to: 'cancelled',label: 'cancel',                      who: 'owner', by: 'tickets-zordon cancel', exists: true },
-    // reopen (owner ruling Q2)
-    { from: 'done',     to: 'pending',  label: 'assign @who (reopen)',        who: 'owner', by: 'ticket-meta assign', exists: true },
+    // reopen (owner ruling Q2; O6: only a cancelled ticket - a failure after done is a new ticket with [src: <old ID>])
     { from: 'cancelled',to: 'pending',  label: 'assign @who (reopen)',        who: 'owner', by: 'ticket-meta assign', exists: true },
   ],
 };
@@ -194,8 +193,8 @@ const SCENARIOS = [
     note: 'Every fail goes back to in progress with its evidence and keeps its priority; the next run or developer picks it up again. No cap (owner ruling).' },
   { name: 'Prioritisation', path: ['logged>prio', 'prio>pending', 'pending>prio', 'blocked>prio', 'deferred>prio'],
     note: 'Rules run when a ticket is logged, before every run picks, and when it comes back (unblock, un-defer). A hand-set priority a rule would change is asked (keep or take the rule). Critical = P1. A blocker is raised to what it blocks. Unranked are asked at the end of a run.' },
-  { name: 'Blocked / parked / dropped', path: ['pending>blocked', 'progress>blocked', 'blocked>prio', 'pending>decide', 'progress>decide', 'decide>pending', 'decide>progress', 'pending>deferred', 'progress>deferred', 'deferred>prio', 'pending>cancelled', 'done>pending', 'cancelled>pending'],
-    note: 'Side boxes: blocked waits for its blocker; decide waits for your answer and returns where it was; deferred waits for you (in progress can be deferred too); done and cancelled reopen to pending only by assign.' },
+  { name: 'Blocked / parked / dropped', path: ['pending>blocked', 'progress>blocked', 'blocked>prio', 'pending>decide', 'progress>decide', 'decide>pending', 'decide>progress', 'pending>deferred', 'progress>deferred', 'deferred>prio', 'pending>cancelled', 'cancelled>pending'],
+    note: 'Side boxes: blocked waits for its blocker; decide waits for your answer and returns where it was; deferred waits for you (in progress can be deferred too); only cancelled reopens to pending, by assign; a failure after done is logged as a new ticket naming the old one ([src: <old ID>]).' },
 ];
 
 let flow = load();

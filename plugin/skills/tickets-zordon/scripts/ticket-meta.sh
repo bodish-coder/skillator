@@ -6,7 +6,7 @@
 #   ticket-meta.sh app-of <path>...     the app(s) those paths belong to
 #   ticket-meta.sh by <ID>              @handles (or emails) of the ticket's committers
 #   ticket-meta.sh apps-of <ID>         apps the ticket's commits touched
-#   ticket-meta.sh assign <ID> @handle  [owner: @handle] (implements it), box kept; F216 Q2: [x] / [-] reopen to [ ]
+#   ticket-meta.sh assign <ID> @handle  [owner: @handle] (implements it), box kept; F216 Q2: a cancelled [-] reopens to [ ] (O6: a done [x] does not)
 #   ticket-meta.sh assign-app <ID> <app,...> [app: <app,...>], box kept
 #   ticket-meta.sh assign-tester <ID> @handle [tester: @handle], box kept
 #   ticket-meta.sh assign-session <ID> <code>|-  F178: [session: <code>] (a F109 session code), box kept; - clears
@@ -385,7 +385,8 @@ managed_wait_notes() {
 # line changes). `flow` prints it; edit_line refuses a FLOW_KEY move whose box is not a from of
 # that key, and a key with one row from that box sets the box to its to. docs/status-flow.json
 # is the drawing; flow.test.mjs holds the two equal. The assign rows are the owner's Q2 ruling:
-# assign keeps the box, a closed [x] / [-] ticket reopens to [ ]. ticket-meta.ps1 holds the same rows.
+# assign keeps the box, a cancelled [-] ticket reopens to [ ]; O6: a done [x] is not reopened (a failure after
+# done is a new ticket naming it with [src: <old ID>]). ticket-meta.ps1 holds the same rows.
 # An empty to (`decided|?|`) is the pending box [ ] - a trailing space would not survive an editor.
 FLOW_TABLE='start| |~
 coded|~|c
@@ -432,7 +433,6 @@ assign|^|^
 assign|!|!
 assign|?|?
 assign|>|>
-assign|x|
 assign|-|
 hand cancel| |-'
 cmd_flow() { printf '%s\n' "$FLOW_TABLE" | awk -F'|' '{ printf "%s\t[%s]\t[%s]\n", $1, $2, ($3 == "" ? " " : $3) }'; }
@@ -524,6 +524,7 @@ edit_line() {
   fi
   # F64: REFUSE_MARKS lists the boxes this change may not start from.
   case ${REFUSE_MARKS:-} in *"$mk"*)
+    [ "$mk" = x ] && die "$ID is [x] (closed) - a failure after done is a new ticket naming it with [src: $ID], not $CMD"
     die "$ID is [$mk] (closed) - reopen it first (assign), then $CMD" ;;
   esac
   # F62/F64: the same note on a line already in that box is a no-op, like a
@@ -826,7 +827,8 @@ may_take() {
   [ -n "$LEAD" ] && [ "$(lc "$LEAD")" = "$(lc "$ME")" ]
 }
 
-# F45: an assignment. Implementation -> [owner:]; F216 Q2: the box is kept, a closed [x] / [-] reopens to [ ];
+# F45: an assignment. Implementation -> [owner:]; F216 Q2: the box is kept, a cancelled [-] reopens to [ ]
+# (O6: a done [x] is refused - log a new ticket with [src: <old ID>]);
 # decision -> [decide:] and the box [?]; the same handle again changes nothing.
 # F80: a ticket owned by someone else is reassigned only by that owner or the lead.
 cmd_assign() {
@@ -1714,7 +1716,7 @@ selftest() {
   eq "empty repo tag" "$(run tag F1)" "- [ ] F1 $D New"
 
   # --- F45: assigning; a decision assignment is the [?] state. F216: decide only from [ ] / [~]
-  # (on [?] it changes the decider); Q2: assign keeps the box, only [x] / [-] reopen to [ ]
+  # (on [?] it changes the decider); Q2: assign keeps the box, only [-] reopens to [ ] (O6)
   A="$T/f45"
   mkdir -p "$A/.skillator" && cd "$A" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
   printf -- '- @vidul: vidul@ikran.in\n- @asha: asha@x.com\n' > .skillator/team.md
@@ -1727,7 +1729,7 @@ selftest() {
     printf -- '- [?] F24 %s Waiting [decide: @asha]\n' "$D"
     printf -- '- [ ] F25 %s Both [app: web] [by: @vidul]\n' "$D"
     printf -- '- [x] F26 %s Shipped (@cc-3)\n' "$D"
-    printf -- '- [x] F27 %s Kept [owner: @asha]\n' "$D"
+    printf -- '- [-] F27 %s Kept [owner: @asha]\n' "$D"
     printf -- '- [ ] F28 %s Decided before [decide: @asha]\n' "$D"
     printf -- '- [?] F29 %s Owner waiting [owner: @vidul]\n' "$D"
     printf -- '- [~] F31 %s Working (@cc-bbbbbb)\n' "$D"
@@ -1741,10 +1743,12 @@ selftest() {
   eq "decide from [ ]" "$(run decide F22 @vidul)" "- [?] F22 $D Open thing [decide: @vidul]"
   eq "assign from [?] keeps [?]" "$(run assign F20 @vidul)" "- [?] F20 $D Done thing [decide: @asha] [owner: @vidul] (@cc-1)"
   eq "assign from [-]" "$(run assign F23 @vidul)" "- [ ] F23 $D Dropped thing [owner: @vidul]"
-  eq "assign from [x]" "$(run assign F26 @asha)" "- [ ] F26 $D Shipped [owner: @asha] (@cc-3)"
+  # O6: a done [x] is not reopened by assign (a failure after done is a new ticket with [src: F26])
+  sh "$self" assign F26 @asha > "$T/out" 2>&1 && { echo "FAIL: O6: assign reopened a done [x] ticket"; fail=1; }
+  grep -qF 'F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [v] verified, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' "$T/out" || { echo "FAIL: O6: assign from [x]: $(cat "$T/out")"; fail=1; }
   eq "decided" "$(run decided F24)" "- [ ] F24 $D Waiting"
   # the same handle with the box not yet the target still moves the box (by its owner, F80 review)
-  eq "same owner from [x]" "$(SKILLATOR_ME=@asha sh "$self" assign F27 @asha 2>&1)" "- [ ] F27 $D Kept [owner: @asha]"
+  eq "same owner from [-]" "$(SKILLATOR_ME=@asha sh "$self" assign F27 @asha 2>&1)" "- [ ] F27 $D Kept [owner: @asha]"
   eq "same decider from [ ]" "$(run decide F28 @asha)" "- [?] F28 $D Decided before [decide: @asha]"
   # Q2: on [?] the box is already where assign keeps it - the same owner is no change
   eq "same owner on [?]" "$(SKILLATOR_ME=@vidul sh "$self" assign F29 @vidul 2>&1 | tr -d '\r' | tr '\n' ' ' | sed 's/ $//')" "- [?] F29 $D Owner waiting [owner: @vidul] no change: F29 already has [owner: @vidul]"
@@ -1781,7 +1785,7 @@ selftest() {
     printf -- '- [ ] F23 %s Dropped thing [owner: @vidul]\n' "$D"
     printf -- '- [ ] F24 %s Waiting\n' "$D"
     printf -- '- [?] F25 %s Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]\n' "$D"
-    printf -- '- [ ] F26 %s Shipped [owner: @asha] (@cc-3)\n' "$D"
+    printf -- '- [x] F26 %s Shipped (@cc-3)\n' "$D"
     printf -- '- [ ] F27 %s Kept [owner: @asha]\n' "$D"
     printf -- '- [?] F28 %s Decided before [decide: @asha]\n' "$D"
     printf -- '- [?] F29 %s Owner waiting [owner: @vidul]\n' "$D"
@@ -2027,10 +2031,13 @@ selftest() {
   eq "F216: defer from [ ]" "$(run defer F321 q4)" "- [>] F321 $D Block and defer from pending (deferred: q4)"
   eq "F216: done adds evidence to a closed ticket" "$(run done F317 abc1234)" "- [x] F317 $D Closed **Done $V: abc1234**"
   case "$(run pick F322)" in *"skip F322 coded") ;; *) echo "FAIL: F216: pick did not skip a [c] ticket: $(run pick F322)"; fail=1 ;; esac
-  # Q2 (owner ruling): assign changes the owner and keeps the box; only [x] / [-] reopen to [ ]
+  # Q2 (owner ruling): assign changes the owner and keeps the box; only [-] reopens to [ ] (O6)
   eq "F216: assign on [~] keeps [~]" "$(run assign F323 @vidul)" "- [~] F323 $D Assign keeps [owner: @vidul] (@cc-dddddd)"
   eq "F216: assign on [c] keeps [c]" "$(run assign F322 @vidul)" "- [c] F322 $D Coded stays [owner: @vidul]"
-  eq "F216: assign on [x] reopens to [ ]" "$(run assign F324 @vidul)" "- [ ] F324 $D Assign reopens [owner: @vidul]"
+  # O6 (owner ruling): no done -> pending reopen - assign on [x] is refused, the board untouched
+  cp TICKETS.md "$T/o6.md"
+  no216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [v] verified, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 @vidul
+  cmp -s TICKETS.md "$T/o6.md" || { echo "FAIL: O6: a refused assign on [x] changed the board"; fail=1; }
   eq "F216: assign on [-] reopens to [ ]" "$(run assign F318 @vidul)" "- [ ] F318 $D Dropped [owner: @vidul]"
   # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
   case "$(SKILLATOR_SESSION=@cx-zzzz run assign F325 @vidul)" in *"[working: cc-aaaa] (@cc-aaaa)") ;;
@@ -2043,7 +2050,7 @@ selftest() {
   # O3 (owner ruling): verify FAIL back to [~] keeps the worker's session tag, not the verifier's
   case "$(SKILLATOR_SESSION=@cx-zzzz run verify F328 fail export test red)" in "- [~] F328 "*"(@cc-aaaa)") ;;
     *) echo "FAIL: F216: verify fail replaced the worker's session tag: $(grep F328 TICKETS.md)"; fail=1 ;; esac
-  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "48"
+  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "47"
   eq "F216: flow first rows" "$(sh "$self" flow | tr -d '\r' | sed -n '1,2p' | tr '\t\n' '| ' | sed 's/ $//')" "start|[ ]|[~] coded|[~]|[c]"
   # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
   # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2401,6 +2408,9 @@ selftest() {
   grep -q "SKILLATOR_SESSION must be @<agent>-<id>, not '@sher'" "$T/err" || { echo "FAIL: dashless SKILLATOR_SESSION message: $(cat "$T/err")"; fail=1; }
   # review: a closed ticket is not claimed
   sh "$self" claim F8 > /dev/null 2>&1 && { echo "FAIL: claim of a closed ticket succeeded"; fail=1; }
+  # O6: a done [x] is not reopened - the refusal says a failure after done is a new ticket
+  sh "$self" claim F5 > /dev/null 2> "$T/err" && { echo "FAIL: claim of a done ticket succeeded"; fail=1; }
+  grep -qF 'F5 is [x] (closed) - a failure after done is a new ticket naming it with [src: F5], not claim' "$T/err" || { echo "FAIL: O6: claim of [x]: $(cat "$T/err")"; fail=1; }
   grep -q "^- \[-\] F8 $D Dropped\$" TICKETS.md || { echo "FAIL: claim wrote onto a closed ticket: $(grep F8 TICKETS.md)"; fail=1; }
   sh "$self" claim F2 > "$T/out" 2>&1 || { echo "FAIL: claim of my own ticket failed: $(cat "$T/out")"; fail=1; }
   grep -q 'no change' "$T/out" || { echo "FAIL: claim of my own ticket is not no change: $(cat "$T/out")"; fail=1; }

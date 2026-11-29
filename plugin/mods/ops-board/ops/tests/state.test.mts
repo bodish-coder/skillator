@@ -1783,3 +1783,16 @@ test('M7: the status dialog offers only the targets the flow draws from the box'
   assert.deepEqual(at('>'), ['pending', 'deferred'])
   for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
 })
+
+test('O6: assign does not offer a done [x] row as a reopen - it says to log a new ticket and runs nothing', () => {
+  const d = reduce({ ...s0, selected: 'F4' }, key('a')).state
+  assert.equal(d.dialog?.id, 'F4')
+  const lines = dialogLines(d)
+  assert.ok(!lines.some(l => l.includes('Change  [x]')), lines.join('\n'))
+  assert.ok(lines.includes('  ! F4 is done - a failure after done is a new ticket with [src: F4]; assign reopens only a cancelled ticket'), lines.join('\n'))
+  const r = reduce(d, key('return'))
+  assert.equal(r.effects.length, 0)
+  assert.equal(r.state.dialog?.result, 'F4 is done - a failure after done is a new ticket with [src: F4]; assign reopens only a cancelled ticket')
+  // a decision or tester assignment on [x] is not a reopen - left to ticket-meta as before
+  assert.equal(reduce(reduce(d, key('t')).state, key('return')).effects.length, 1)
+})

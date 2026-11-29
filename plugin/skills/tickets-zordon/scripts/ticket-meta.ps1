@@ -440,7 +440,7 @@ $script:FlowTable = @(
   'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|!|!',
   'status deferred| |>', 'status deferred|~|>', 'status deferred|>|>',
   'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|v|v', 'assign|%|%', 'assign|^|^',
-  'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|x| ', 'assign|-| ',
+  'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|-| ',
   'hand cancel| |-')
 function Get-BoxName([string]$b) {
   switch -CaseSensitive ($b) { ' ' { 'pending' } '~' { 'in progress' } 'c' { 'coded' } 'v' { 'verified' } '%' { 'testing' } '^' { 'live testing' }
@@ -510,7 +510,10 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($o.flow -ceq 'verify fail') { $o.keepsession = $true }
     }
     # F64: refuse lists the boxes this change may not start from.
-    if ($o.refuse -and $o.refuse.Contains($mk)) { Fail "$id is [$mk] (closed) - reopen it first (assign), then $($o.cmd)" }
+    if ($o.refuse -and $o.refuse.Contains($mk)) {
+      if ($mk -ceq 'x') { Fail "$id is [x] (closed) - a failure after done is a new ticket naming it with [src: $id], not $($o.cmd)" }
+      Fail "$id is [$mk] (closed) - reopen it first (assign), then $($o.cmd)"
+    }
     # F62/F64: the same note on a line already in that box is a no-op, like a
     # same-handle assignment. notekey + noteval is ` (<key>: <val>)`.
     if (-not $o.guarded -and $o.noteval -and $mk -ceq $o.mark) {
@@ -799,7 +802,8 @@ function Test-MayTake([string]$owner, [string]$me, [string]$lead) {
   return ($lead -ne '' -and $lead -ieq $me)
 }
 
-# F45: an assignment. Implementation -> [owner:]; F216 Q2: the box is kept, a closed [x] / [-] reopens to [ ];
+# F45: an assignment. Implementation -> [owner:]; F216 Q2: the box is kept, a cancelled [-] reopens to [ ]
+# (O6: a done [x] is refused - log a new ticket with [src: <old ID>]);
 # decision -> [decide:] and the box [?]; the same handle again changes nothing.
 # F80: a ticket owned by someone else is reassigned only by that owner or the lead.
 function Do-Assign([string[]]$a) {
@@ -1942,13 +1946,13 @@ function Invoke-Selftest {
     Eq 'empty repo tag' (Run tag F1) "- [ ] F1 $dash New"
 
     # --- F45: assigning; a decision assignment is the [?] state. F216: decide only from [ ] / [~]
-    # (on [?] it changes the decider); Q2: assign keeps the box, only [x] / [-] reopen to [ ]
+    # (on [?] it changes the decider); Q2: assign keeps the box, only [-] reopens to [ ] (O6)
     $A = "$T/f45"
     Init-Repo $A
     W "$A/.skillator/team.md" "- @vidul: vidul@ikran.in`n- @asha: asha@x.com`n"
     W "$A/TICKETS.md" ("# TICKETS`n`n- [?] F20 $dash Done thing [decide: @asha] (@cc-1)`n- [>] F21 $dash Later thing (deferred: q4) (@cc-2)`n" +
       "- [ ] F22 $dash Open thing`n- [-] F23 $dash Dropped thing`n- [?] F24 $dash Waiting [decide: @asha]`n" +
-      "- [ ] F25 $dash Both [app: web] [by: @vidul]`n- [x] F26 $dash Shipped (@cc-3)`n- [x] F27 $dash Kept [owner: @asha]`n" +
+      "- [ ] F25 $dash Both [app: web] [by: @vidul]`n- [x] F26 $dash Shipped (@cc-3)`n- [-] F27 $dash Kept [owner: @asha]`n" +
       "- [ ] F28 $dash Decided before [decide: @asha]`n- [?] F29 $dash Owner waiting [owner: @vidul]`n" +
       "- [~] F31 $dash Working (@cc-bbbbbb)`n- [~] F32 $dash Busy (a note) (@cc-cccccc)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
@@ -1960,10 +1964,12 @@ function Invoke-Selftest {
     Eq 'decide from [ ]' (Run decide F22 '@vidul') "- [?] F22 $dash Open thing [decide: @vidul]"
     Eq 'assign from [?] keeps [?]' (Run assign F20 '@vidul') "- [?] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)"
     Eq 'assign from [-]' (Run assign F23 '@vidul') "- [ ] F23 $dash Dropped thing [owner: @vidul]"
-    Eq 'assign from [x]' (Run assign F26 '@asha') "- [ ] F26 $dash Shipped [owner: @asha] (@cc-3)"
+    # O6: a done [x] is not reopened by assign (a failure after done is a new ticket with [src: F26])
+    $e = ErrOf assign F26 '@asha'
+    if (-not $e.Contains('F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [v] verified, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled')) { Write-Output "FAIL: O6: assign from [x]: [$e]"; $script:fail = 1 }
     Eq 'decided' (Run decided F24) "- [ ] F24 $dash Waiting"
     # the same handle with the box not yet the target still moves the box
-    $env:SKILLATOR_ME = '@asha'; try { Eq 'same owner from [x]' (Run assign F27 '@asha') "- [ ] F27 $dash Kept [owner: @asha]" } finally { $env:SKILLATOR_ME = $null }   # by its owner, F80 review
+    $env:SKILLATOR_ME = '@asha'; try { Eq 'same owner from [-]' (Run assign F27 '@asha') "- [ ] F27 $dash Kept [owner: @asha]" } finally { $env:SKILLATOR_ME = $null }   # by its owner, F80 review
     Eq 'same decider from [ ]' (Run decide F28 '@asha') "- [?] F28 $dash Decided before [decide: @asha]"
     # Q2: on [?] the box is already where assign keeps it - the same owner is no change
     $env:SKILLATOR_ME = '@vidul'; try { Eq 'same owner on [?]' (Run assign F29 '@vidul') "- [?] F29 $dash Owner waiting [owner: @vidul] no change: F29 already has [owner: @vidul]" } finally { $env:SKILLATOR_ME = $null }
@@ -1993,7 +1999,7 @@ function Invoke-Selftest {
     if (-not ($o[0].EndsWith('(@cc-cccccc)'))) { Write-Output "FAIL: decide dropped the [~] session tag: [$($o[0])]"; $script:fail = 1 }
     $want45 = "# TICKETS`n`n- [?] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)`n- [>] F21 $dash Later thing (deferred: q4) (@cc-2)`n" +
       "- [?] F22 $dash Open thing [decide: @vidul]`n- [ ] F23 $dash Dropped thing [owner: @vidul]`n- [ ] F24 $dash Waiting`n" +
-      "- [?] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]`n- [ ] F26 $dash Shipped [owner: @asha] (@cc-3)`n- [ ] F27 $dash Kept [owner: @asha]`n" +
+      "- [?] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]`n- [x] F26 $dash Shipped (@cc-3)`n- [ ] F27 $dash Kept [owner: @asha]`n" +
       "- [?] F28 $dash Decided before [decide: @asha]`n- [?] F29 $dash Owner waiting [owner: @vidul]`n" +
       "- [~] F31 $dash Working [owner: @asha] (@cc-bbbbbb)`n- [?] F32 $dash Busy [decide: @vidul] [decide-from: ~] (a note) (@cc-cccccc)`n"
     if (-not (& $same $want45)) { Write-Output 'FAIL: F45 board bytes'; $script:fail = 1 }
@@ -2199,10 +2205,13 @@ function Invoke-Selftest {
     Eq 'F216: done adds evidence to a closed ticket' (Run done F317 abc1234) "- [x] F317 $dash Closed **Done ${V216}: abc1234**"
     $o = [string]::Join(' ', @(Run pick F322))
     if (-not $o.EndsWith('skip F322 coded')) { Write-Output "FAIL: F216: pick did not skip a [c] ticket: [$o]"; $script:fail = 1 }
-    # Q2 (owner ruling): assign changes the owner and keeps the box; only [x] / [-] reopen to [ ]
+    # Q2 (owner ruling): assign changes the owner and keeps the box; only [-] reopens to [ ] (O6)
     Eq 'F216: assign on [~] keeps [~]' (Run assign F323 '@vidul') "- [~] F323 $dash Assign keeps [owner: @vidul] (@cc-dddddd)"
     Eq 'F216: assign on [c] keeps [c]' (Run assign F322 '@vidul') "- [c] F322 $dash Coded stays [owner: @vidul]"
-    Eq 'F216: assign on [x] reopens to [ ]' (Run assign F324 '@vidul') "- [ ] F324 $dash Assign reopens [owner: @vidul]"
+    # O6 (owner ruling): no done -> pending reopen - assign on [x] is refused, the board untouched
+    $o6 = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
+    No216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [v] verified, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 '@vidul'
+    if (-not (& $same $o6)) { Write-Output 'FAIL: O6: a refused assign on [x] changed the board'; $script:fail = 1 }
     Eq 'F216: assign on [-] reopens to [ ]' (Run assign F318 '@vidul') "- [ ] F318 $dash Dropped [owner: @vidul]"
     # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
     $prevSession = $env:SKILLATOR_SESSION
@@ -2219,7 +2228,7 @@ function Invoke-Selftest {
     # O2 (owner ruling): [~] -> [>] by defer, and by status deferred, which mirrors defer's from boxes
     Eq 'F216: defer from [~]' @(Run defer F327 q4)[0] "- [>] F327 $dash Defer from progress (deferred: q4) (@cc-eeeeee)"
     Eq 'F216: status deferred from [~]' @(Run status F329 deferred "[~] F329 $dash Status defer from progress (@cc-ffffff)" q4)[0] "- [>] F329 $dash Status defer from progress (deferred: q4) (@cc-ffffff)"
-    Eq 'F216: flow rows' (@(Run flow).Count) '48'
+    Eq 'F216: flow rows' (@(Run flow).Count) '47'
     Eq 'F216: flow first rows' (@(Run flow)[0..1] -join '|') "start`t[ ]`t[~]|coded`t[~]`t[c]"
     # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
     # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2533,6 +2542,9 @@ function Invoke-Selftest {
     if ($msg -notmatch [regex]::Escape("SKILLATOR_SESSION must be @<agent>-<id>, not '@sher'")) { Write-Output "FAIL: dashless SKILLATOR_SESSION message: [$msg]"; $script:fail = 1 }
     # review: a closed ticket is not claimed
     if (-not (Refused claim F8)) { Write-Output 'FAIL: claim of a closed ticket succeeded'; $script:fail = 1 }
+    # O6: a done [x] is not reopened - the refusal says a failure after done is a new ticket
+    $e = ErrOf claim F5
+    if (-not $e.Contains('F5 is [x] (closed) - a failure after done is a new ticket naming it with [src: F5], not claim')) { Write-Output "FAIL: O6: claim of [x]: [$e]"; $script:fail = 1 }
     if ([System.IO.File]::ReadAllText($board, $Utf8) -cnotmatch "(?m)^- \[-\] F8 $dash Dropped`$") { Write-Output 'FAIL: claim wrote onto a closed ticket'; $script:fail = 1 }
     $o = [string]::Join(' ', @(Run claim F2))
     if ($o -notmatch 'no change') { Write-Output "FAIL: claim of my own ticket is not no change: [$o]"; $script:fail = 1 }

@@ -274,23 +274,27 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'who:@vidul' }))?.text).toMatch(/^› @vidul +Vidul/)
     expect((await pane.find({ key: 'who:@asha' }))?.text).toMatch(/^ {2}@asha +Asha/)
     expect((await pane.find({ key: 'who:+add' }))?.text).toBe('  + add person')
-    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● done -> ● pending  owner @vidul')
+    // O6 (owner ruling): an owner assignment does not reopen a done [x] ticket - no Change line, no Assign
+    expect(await pane.find({ key: 'change' })).toBeUndefined()
+    expect((await pane.find({ key: 'noreopen' }))?.text).toBe('! F1 is done - a failure after done is a new ticket with [src: F1]; assign reopens only a cancelled ticket')
+    expect(await pane.find({ key: 'go' })).toBeUndefined()
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @vidul')
-    expect((await pane.find({ key: 'go' }))?.props.variant).toBe('primary')
     expect(await pane.find({ key: 'cancel' })).toBeDefined()
-    // State is colour in the Change line: the two dots differ.
-    const dots = (await pane.find({ key: 'change' }))!.children
-      .filter(c => typeof (c as { children?: unknown[] }).children?.[0] === 'string' && ((c as { children: string[] }).children[0]!).startsWith('●'))
-      .map(c => (c as { props: { color?: string } }).props.color)
-    expect(dots).toHaveLength(2)
-    expect(dots[0]).not.toBe(dots[1])
 
     await pane.press({ key: 'who:@asha' })
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @asha')
     await pane.press({ key: 'kind:decision' })
     expect((await pane.find({ key: 'kind:decision' }))?.text).toBe('(•) decision')
     expect(await title(pane)).toBe('Assign F1 for a decision  Esc cancels')
+    expect(await pane.find({ key: 'noreopen' })).toBeUndefined()
     expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● done -> ● decide  decide @asha')
+    expect((await pane.find({ key: 'go' }))?.props.variant).toBe('primary')
+    // State is colour in the Change line: the two dots differ.
+    const dots = (await pane.find({ key: 'change' }))!.children
+      .filter(c => typeof (c as { children?: unknown[] }).children?.[0] === 'string' && ((c as { children: string[] }).children[0]!).startsWith('●'))
+      .map(c => (c as { props: { color?: string } }).props.color)
+    expect(dots).toHaveLength(2)
+    expect(dots[0]).not.toBe(dots[1])
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta decide F1 @asha')
 
     await pane.press({ key: 'go' })
