@@ -3,6 +3,7 @@ import type { Call } from './calls'
 import type { Color } from 'claude-code'
 import { GROUPS, isOpen, PRIORITIES, STATE_NAME, visible } from './board'
 import { sameHandle } from './team'
+import { insightNotOpen } from './insights'
 
 // F128: dedicated collapsible sections personalized to the active user;
 // F178: a third, 'This session (<code>)', when the board knows its own session code
@@ -262,7 +263,7 @@ export function buildModel(v: View): Model {
   }
   lines.push({ key: 'gap2', rows: 1 }, { key: 'count', rows: 1 }, { key: 'keys', rows: 1 })
 
-  const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine)
+  const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine || v.filter.only)
   const all = v.board?.tickets ?? []
   const pool = v.board ? visible(v.board, { ...v.filter, showDone: true }, v.me) : []
   // Open = [ ] [~] [%] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
@@ -274,7 +275,10 @@ export function buildModel(v: View): Model {
   const dots = OPEN_STATES.map(box => ({ box, n: n(pool, box) })).filter(d => d.n > 0)
   const closed = (['x', '-'] as State[]).map(box => ({ box, n: n(pool, box) })).filter(d => d.n > 0)
   const closedN = closed.reduce((s, d) => s + d.n, 0)
-  const text = filterActive
+  // F215: an insight row no open ticket matches (Closed, Deferred, Done ..) counts the tickets it shows
+  const text = filterActive && insightNotOpen(v.filter.only) && v.board
+    ? `${visible(v.board, v.filter, v.me).length} match`
+    : filterActive
     ? `${openT.length} open match · ${hidden} hidden by filter`
     : `${openT.length} open` + dots.map(d => ` ●${d.n}`).join('') +
       (v.filter.showDone ? (closedN ? ' ·' + closed.map(d => ` ●${d.n}`).join('') + ' closed' : '')

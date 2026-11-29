@@ -11,6 +11,7 @@ import type { View } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { QUICK_WORDS } from '../hooks/lib/dashboard'
+import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, ticketInsights } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
@@ -87,6 +88,7 @@ export type PointerAction =
   | { kind: 'rule-field'; row: number }      // a row of the rule form (0 = Level)
   | { kind: 'rule-option'; index: number }   // a value in the rule form's picker
   | { kind: 'tab'; tab: Tab }
+  | { kind: 'insight'; key: string }         // F215: a Dashboard insight row (an insight key)
   | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team'; id: string }
   | { kind: 'person'; index: number }
   | { kind: 'reconcile'; index: number }
@@ -183,6 +185,7 @@ export function point(s: State, a: PointerAction): Step {
     ? reduce({ ...s, reconcile: { ...s.reconcile, index: a.index } }, { name: 'space' }) : same
   if (a.kind === 'filter-field') return !pointerModal(s) || s.filterField ? { state: { ...s, filterField: a.field }, effects: [] } : same
   if (pointerModal(s)) return same
+  if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board) ? openInsight(s, a.key) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
   if (a.kind !== 'row') return same
   let next = s
@@ -243,6 +246,8 @@ export type State = {
   ruleEdit?: RuleEdit
   rulesPreview?: { busy?: boolean; message?: string; preview?: { token: string; counts: string; rows: string[]; offset: number; warning?: string } }
   explorer: ExState                        // F75: the Explorer tab (ops/explorer.ts)
+  dashInsights?: boolean                   // F215: the Dashboard's insights view is up (i)
+  insightSel?: string | null               // F215: its cursor, an insight key; unset = the first link row
 } & RunState                               // F79: the Run tab's file, row, form, job
 export type Setup = SetupValues & {
   result: string | null; confirmClear: boolean; touched: boolean; formId: object
@@ -1640,7 +1645,11 @@ function ticketsKey(s: State, k: Key): Step {
     case 'd': return { state: openDecide(s), effects: [] }
     case 'D': return decided(s)
     case 'f': return { state: { ...s, filterField: 'app' }, effects: [] }
-    case 'x': return { state: { ...s, filter: { ...s.filter, showDone: !s.filter.showDone } }, effects: [] }
+    case 'x': {   // F215: hiding done drops an insight filter only closed tickets match (it would empty the list)
+      const showDone = !s.filter.showDone
+      return { state: { ...s, filter: { ...s.filter, showDone, ...(!showDone && insightClosedOnly(s.filter.only) ? { only: null } : {}) } }, effects: [] }
+    }
+    case 'e': return s.filter.only ? { state: { ...s, filter: { ...s.filter, only: null } }, effects: [] } : same   // F215: clear the insight filter
     case 't': return { state: { ...s, showTeam: true }, effects: [] }
     case 'c': return openReconcile(s)
     case 'i': return openIntake(s)
@@ -1937,6 +1946,36 @@ function messagesKey(s: State, k: Key): Step {
       return k.name === 'y' ? copyUrl(s) : armRun(s, k.name === 'c' ? 'team-arm' : 'team-disarm')
     case 'escape': return { state: { ...s, toast: null }, effects: [] }
     default: return { state: s, effects: [] }
+  }
+}
+
+// --- F215: the Dashboard's ticket insights ---
+
+// The cursor in force: the stored key while it is still a link row, else the first one.
+export const insightCursor = (s: State): string | null => {
+  const m = ticketInsights(s.board)
+  const keys = m ? insightLinks(m).map(r => r.key) : []
+  return s.insightSel != null && keys.includes(s.insightSel) ? s.insightSel : keys[0] ?? null
+}
+
+// A row's link: Tickets cut to exactly the tickets the row counted, every group open.
+function openInsight(s: State, key: string): Step {
+  return { state: { ...s, tab: 'tickets', help: null, filter: insightFilter(key), filterField: null,
+    open: INSIGHT_OPEN, selected: null, expanded: null, showTeam: false }, effects: [] }
+}
+
+function insightKey(s: State, k: Key): Step | null {
+  const m = ticketInsights(s.board)
+  const keys = m ? insightLinks(m).map(r => r.key) : []
+  const cur = insightCursor(s)
+  const at = cur === null ? -1 : keys.indexOf(cur)
+  const to = (i: number): Step => ({ state: keys.length ? { ...s, insightSel: keys[Math.max(0, Math.min(keys.length - 1, i))]! } : s, effects: [] })
+  switch (k.name) {
+    case 'up': case 'k': return to(at - 1)
+    case 'down': case 'j': return to(at + 1)
+    case 'return': case 'enter': return cur ? openInsight(s, cur) : { state: s, effects: [] }
+    case 'escape': return { state: { ...s, dashInsights: false, toast: null }, effects: [] }
+    default: return null
   }
 }
 
@@ -3203,6 +3242,8 @@ export function reduce(s: State, k: Key): Step {
     if (k.name === 'p') return readProfiles(s)
   }
   if (s.tab === 'dashboard' && !k.ctrl && !k.meta) {   // F206: the TUI cannot reach a Claude session, so the quick row copies the word
+    if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights }, effects: [] }   // F215
+    if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
     const word = QUICK_WORDS.find(([, hk]) => hk === k.name)?.[0]
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }
   }

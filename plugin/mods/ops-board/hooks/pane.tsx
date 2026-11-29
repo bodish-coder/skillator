@@ -27,6 +27,10 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from './lib/dashboard'
+import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
+import type { InsightRow } from './lib/insights'
+
+const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order
 import { loadRules, renderRuleForm, renderRules } from './rules'
 
 // The ops board pane (design §5): tab bar, the Tickets tab with its filter row,
@@ -149,10 +153,18 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       </Box>,
     )
   } else {
+    // F215: the insight row the list is cut to, as a button that clears it; its width comes off the
+    // text. It is cut to what the g button, the two hotkey prefixes and the gaps leave, so the row
+    // stays the one row chromeRows budgets.
+    const onlyRoom = Math.max(4, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - 3 - 2)
+    const only = f.only ? cutTo('only ' + cutTo(insightLabel(f.only), 16, glyphs.cut), onlyRoom, glyphs.cut) : ''
+    const textRoom = v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
     out.push(
-      <Box key="filters" flexDirection="row" gap={2}>{byPriority}<Text wrap="truncate-end">
-        {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, Math.max(0, v.cols - (v.byPriority ? 8 : 11) - 3 - 2), glyphs.cut)}
-      </Text></Box>,
+      <Box key="filters" flexDirection="row" gap={2}>{byPriority}
+        {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
+        {textRoom > 0 ? <Text wrap="truncate-end">
+          {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, textRoom, glyphs.cut)}
+        </Text> : null}</Box>,
     )
   }
   out.push(<Text key="gap"> </Text>)
@@ -280,7 +292,8 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       {m.ticket && <Button key="key:priority" plain dimColor hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>priority</Button>}
       <Button key="key:decide" plain dimColor hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>decide</Button>
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
-      <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone }))}>done</Button>
+      <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
+        ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
       <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>team</Button>
       <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>reconcile</Button>
       <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>intake</Button>
@@ -351,27 +364,30 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const glyphs = ascii ? ASCII : UNI
   const unread = await unreadOf($)          // F66: the unread count rides on the Messages tab
   const log = await readLog($)
+  // One tab switch for the tab bar and the F195 Dashboard panel titles. The pressed tab's id is the
+  // only drawing value it takes; the current tab is read at press time.
+  const switchTab = async (id: Tab) => {
+    // B44: the tab at press time, never the one this drawing captured (the host keeps a
+    // drawing's handlers; a stale `tab` skipped F202's collapse). Collapse lands before the switch.
+    const was = await read($, tabA).catch(() => tab)   // a failed read falls back, never blocks the switch
+    if (id !== 'tickets') void clearForm($).catch(() => {})
+    if (id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
+    await update($, tabA, () => id)
+    if (id === 'runs' || (id === 'dashboard' && was !== 'dashboard')) {
+      void pollRuns($).catch(() => {})
+      void pollAgents($).catch(() => {})
+    }
+    if (id === 'messages' && was !== 'messages') void enterMessages($).catch(() => {})
+    if (id === 'priorities') void loadRules($).catch(() => {})            // F203: the rules list
+    if (id === 'explorer') void enterExplorer($).catch(() => {})        // F75: read on entering the tab
+    if (id === 'run') void enterRun($).catch(() => {})            // F79: first open scans
+    if (id === 'help') void enterHelp($).catch(() => {})          // F160 / A198: load selected skill doc
+  }
   const bar = (   // B14: whole tabs wrap to a second row in a narrow pane, never cut mid-word
     <Box key="tabs" flexDirection="row" flexWrap="wrap" gap={1}>
       {paneTabs(cols).map(x => (
         <Button key={'tab:' + x.id} variant={x.id === tab ? 'primary' : undefined} dimColor={x.id !== tab}
-          onPress={async () => {
-            // B44: the tab at press time, never the one this drawing captured (the host keeps a
-            // drawing's handlers; a stale `tab` skipped F202's collapse). Collapse lands before the switch.
-            const was = await read($, tabA).catch(() => tab)   // a failed read falls back, never blocks the switch
-            if (x.id !== 'tickets') void clearForm($).catch(() => {})
-            if (x.id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
-            await update($, tabA, () => x.id)
-            if (x.id === 'runs' || (x.id === 'dashboard' && was !== 'dashboard')) {
-              void pollRuns($).catch(() => {})
-              void pollAgents($).catch(() => {})
-            }
-            if (x.id === 'messages' && was !== 'messages') void enterMessages($).catch(() => {})
-            if (x.id === 'priorities') void loadRules($).catch(() => {})            // F203: the rules list
-            if (x.id === 'explorer') void enterExplorer($).catch(() => {})        // F75: read on entering the tab
-            if (x.id === 'run') void enterRun($).catch(() => {})            // F79: first open scans
-            if (x.id === 'help') void enterHelp($).catch(() => {})          // F160 / A198: load selected skill doc
-          }}>{ascii ? (x.id === tab ? '[' : ' ') : x.id === tab ? glyphs.active : ''}{x.id === 'messages' && unread ? `${x.label} ${unread}` : x.id === 'log' && log.length ? `${x.label} ${log.length}` : x.label}{ascii ? (x.id === tab ? ']' : ' ') : ''}</Button>
+          onPress={() => switchTab(x.id)}>{ascii ? (x.id === tab ? '[' : ' ') : x.id === tab ? glyphs.active : ''}{x.id === 'messages' && unread ? `${x.label} ${unread}` : x.id === 'log' && log.length ? `${x.label} ${log.length}` : x.label}{ascii ? (x.id === tab ? ']' : ' ') : ''}</Button>
       ))}
     </Box>
   )
@@ -384,9 +400,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     ])
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ board, health, runs: loaded ? runs : null, unread, workflow }).map(panel => (
+    const panels = dashboardPanels({ board, health, runs: loaded ? runs : null, unread, workflow }).map((panel, i) => (
       <Box key={panel.title} width={room} flexDirection="column">
-        <Text bold color="suggestion">{panel.title}</Text>
+        {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
+        <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
+          <Text bold color="suggestion">{panel.title}</Text></Button>
         <Text wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>
         {panel.details?.map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)}
       </Box>
@@ -404,6 +422,46 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         ))}
       </Box>
     )
+    // F215: ticket insights under the panels. A press takes only the row's own key from this
+    // drawing; every state value is written at press time (B44), the collapse before the switch (F202).
+    // The handler returns its promise, as the tab buttons do, so the press settles after the switch.
+    const insights = ticketInsights(board)
+    const columns = insightCols(cols), colWidth = insightWidth(cols)
+    const openInsight = async (key: string) => {
+      await collapseTickets($).catch(() => {})
+      await update($, filterOpenA, () => false)
+      await update($, teamViewA, () => null)   // a Team view left open on Tickets would hide the list
+      await update($, byPriorityA, () => false)
+      await update($, filterA, () => insightFilter(key))
+      await update($, openA, () => INSIGHT_OPEN)
+      await update($, tabA, () => 'tickets')
+    }
+    const insightRow = (r: InsightRow, text: string) => r.count
+      ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
+      : <Box key={'insight:' + r.key}><Text dimColor>{text}</Text></Box>   // the host keeps a Box's key, not a Text's
+    const bands = insights && insights.totals[3]!.count
+      ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
+      : []
+    const insightBlock = insights && (
+      <Box key="insights" flexDirection="column" gap={1}>
+        <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
+          {insights.totals.map(r => insightRow(r, `${r.label} ${r.count}`))}
+        </Box>
+        {!insights.totals[3]!.count && <Box key="insight:empty"><Text dimColor>No tickets on the board</Text></Box>}
+        {bands.map((band, i) => (
+          <Box key={'insight:band:' + i} flexDirection="row" gap={2}>
+            {band.map(sec => (
+              <Box key={'insight:sec:' + sec.id} width={colWidth} flexDirection="column">
+                <Text bold color="suggestion">{sec.title}</Text>
+                {sec.rows.map(r => insightRow(r, insightText(r, colWidth - 2, glyphs.cut)))}
+                {sec.more > 0 && <Box key={'insight:more:' + sec.id}><Text dimColor>{`+${sec.more} more`}</Text></Box>}
+                {!sec.rows.length && <Box key={'insight:none:' + sec.id}><Text dimColor>none</Text></Box>}
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    )
     return (
       <Box flexDirection="column">
         {bar}
@@ -414,6 +472,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Box flexDirection="row" gap={4}>{panels.slice(0, 2)}</Box>
           <Box flexDirection="row" gap={4}>{panels.slice(2)}</Box>
         </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
+        {insightBlock && <Text> </Text>}
+        {insightBlock}
       </Box>
     )
   }

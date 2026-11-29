@@ -14,7 +14,8 @@ export type Ticket = {
 }
 export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null }
 export type Member = { handle: string; emails: string[]; name?: string; lead?: true; roles?: string[] }   // name: the `  name:` line under it; lead: the `lead:` line names it; F207 roles: the `  role: a, b` line
-export type Filter = { app: string | null; who: string | null; mine: boolean; showDone: boolean }
+export type Filter = { app: string | null; who: string | null; mine: boolean; showDone: boolean
+                       only?: string | null }   // F215: an insight key (hooks/lib/board.ts insightMatch) - the Dashboard row the list is cut to
 export type FilterPicker = { key: 'app' | 'who'; page: number } | null   // B35: the paged app / who list up
 export type Lock = { path: string; ageMin: number; holder: string }
 export type Machine = { at: number; drive: string; diskFree: number | null; diskTotal: number | null;

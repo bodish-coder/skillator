@@ -8,10 +8,11 @@
 import type { Color } from 'claude-code'
 import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
 import { clean } from '../hooks/lib/bandlines'
+import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { insightCursor, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
@@ -27,6 +28,8 @@ import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
+import { insightCols, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
+import type { InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
 const hot = (text: string, name: string, shift = false, isDim = false): Seg => ({
@@ -59,19 +62,9 @@ export function glyph(s: string, ascii: boolean): string {
   return ascii ? s.replace(ASCII_RE, c => ASCII[c] ?? c) : s
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const parts = (s: string) => [...graphemes.segment(s)].map(x => x.segment)
-const cellWidth = (s: string): number => {
-  if (/^[\p{Mark}\u200d\ufe0e\ufe0f]+$/u.test(s)) return 0
-  const c = s.codePointAt(0) ?? 0
-  return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(s) || c >= 0x1100 && (c <= 0x115f || c >= 0x2329 && c <= 0x232a || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 && c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe10 && c <= 0xfe19 || c >= 0xfe30 && c <= 0xfe6f || c >= 0xff01 && c <= 0xff60 || c >= 0xffe0 && c <= 0xffe6 || c >= 0x20000) ? 2 : 1
-}
-export const cells = (s: string): number => parts(s).reduce((n, g) => n + cellWidth(g), 0)
-const prefix = (s: string, room: number): string => {
-  let out = '', n = 0
-  for (const g of parts(s)) { n += cellWidth(g); if (n > room) break; out += g }
-  return out
-}
+// F215 review: the cell measure lives in hooks/lib/cells.ts so the pane's insight model shares it
+export { cells }
+
 export function fit(s: string, cols: number): string {
   return cells(s) <= cols ? s : cols <= 0 ? '' : prefix(s, cols - 1) + '…'
 }
@@ -305,7 +298,8 @@ function keysOf(s: State, m: Model): Seg[][] {
       ...(has && !s.rules!.invalid.length ? [h('p apply rules', 'p')] : []),
       ...(usable ? [h('n new rule', 'n')] : []), h('a Auto-assign', 'a'), h('tab switch', 'tab'), quit]
   }
-  if (s.tab === 'dashboard') return [[dim('copy')], ...QUICK_WORDS.map(([word, k]) => h(`${k} ${word}`, k)), h('tab switch', 'tab'), quit]
+  if (s.tab === 'dashboard') return [[dim('copy')], ...QUICK_WORDS.map(([word, k]) => h(`${k} ${word}`, k)),
+    ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') return [move, h('enter open', 'return'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'), h('s setup', 's'), quit]
   if (s.tab === 'explorer' && s.explorer.action) {
     const a = s.explorer.action
@@ -321,7 +315,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   const enter = isUsrHead ? (userOpen ? 'enter close' : 'enter open') : head ? (head.open ? 'enter close' : 'enter open') : 'enter line'
   const intake = s.rows <= 12 && s.cols <= 40 ? [] : [h('i intake', 'i')]
   const priority = sel && (s.rows > 12 || s.cols > 40) ? [h('p priority', 'p')] : []
-  return [move, h(enter, 'return'), h('a assign', 'a'), h('d decide', 'd'), ...(sel && isDecidable(sel) ? [h('D decided', 'D')] : []), h('t team', 't'), h('c reconcile', 'c'), ...intake, h('u ask', 'u'), h('r reload', 'r'), ...priority, quit]
+  return [move, h(enter, 'return'), h('a assign', 'a'), h('d decide', 'd'), ...(sel && isDecidable(sel) ? [h('D decided', 'D')] : []), h('t team', 't'), h('c reconcile', 'c'), ...intake, h('u ask', 'u'), h('r reload', 'r'), ...priority, ...(s.filter.only ? [h('e clear only', 'e')] : []), quit]
 }
 
 export function keysLines(s: State, m: Model): Seg[][] {
@@ -466,7 +460,19 @@ function filterLine(s: State): Seg[] {
     left.push(dim(' · '), { text: 'who: ', color: 'permission' }, val('who', f.mine ? 'me' : f.who ?? 'all', !!(f.mine || f.who)), dim(' · '), { text: 'mine: ', color: 'permission' }, val('mine', f.mine ? 'on' : 'off', !!f.mine))
   }
   if (f.showDone) left.push(dim(' · '), { text: 'done: ', color: 'permission' }, { text: 'shown', color: 'success' })
-  return spread(left, [hot('f filter', 'f'), dim(' · '), hot(`x ${f.showDone ? 'hide' : 'show'} done`, 'x')], s.cols)
+  // F215: the insight row the list is cut to; the value and [e all] both clear it
+  const right = [...(f.only ? [hot('e all', 'e'), dim(' · ')] : []), hot('f filter', 'f'), dim(' · '), hot(`x ${f.showDone ? 'hide' : 'show'} done`, 'x')]
+  if (f.only) {
+    left.push(dim(' · '), { text: 'only: ', color: 'permission' })
+    // the label takes what the hints leave (cut with '..', which --ascii keeps two cells); with no
+    // room for the hints at all, what the row has left
+    const label = insightLabel(f.only)
+    const hinted = s.cols - width(left) - width(right) - 2
+    const room = hinted >= 4 ? hinted : Math.max(1, s.cols - width(left))
+    left.push({ text: cells(label) <= room ? label : prefix(label, Math.max(0, room - 2)) + '..'.slice(0, room),
+      color: 'warning', bold: true, action: { kind: 'key', key: { name: 'e' } } })
+  }
+  return spread(left, right, s.cols)
 }
 
 function chipLine(t: Ticket): Seg[] {
@@ -1287,7 +1293,7 @@ function ticketStatusBar(s: State): Mono[] {
   })
 }
 
-function dashboardBody(s: State, room: number): Seg[][] {
+function overviewBody(s: State, room: number): Seg[][] {
   const panels = dashboardPanels({
     board: s.board,
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
@@ -1317,6 +1323,63 @@ function dashboardBody(s: State, room: number): Seg[][] {
     })
     return i && room > contentRows ? [[], ...pair] : pair
   })
+}
+
+// F215: the ticket insights block - the totals line, then the four breakdowns in 4, 2 or 1 columns.
+// Each line names the insight keys drawn on it, so a window can keep the cursor's line in view.
+function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
+  const m = ticketInsights(s.board)
+  if (!m) return [{ segs: [dim(s.board?.error ?? 'Reading TICKETS.md')], keys: [] }]
+  const link = (r: InsightRow, text: string): Seg => r.count
+    ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
+    : dim(text)
+  // the totals, as many to a line as fit; a narrow terminal takes them on two lines
+  const out: { segs: Seg[]; keys: string[] }[] = []
+  for (const r of m.totals) {
+    const seg = link(r, `${r.label} ${r.count}`), last = out[out.length - 1]
+    if (last && width(last.segs) + 3 + cells(seg.text) <= s.cols) { last.segs.push({ text: ' · ' }, seg); last.keys.push(r.key) }
+    else out.push({ segs: [seg], keys: [r.key] })
+  }
+  if (!m.totals[3]!.count) return [...out, { segs: [dim('No tickets on the board')], keys: [] }]
+  const n = insightCols(s.cols), w = insightWidth(s.cols)
+  // a cell is its text padded to the column plus the two-cell gap; the last column is left unpadded
+  const cell = (segs: Seg[], last: boolean): Seg[] => (last ? segs : [...segs, { text: ' '.repeat(Math.max(0, w - width(segs)) + 2) }])
+  for (let at = 0; at < m.sections.length; at += n) {
+    const band = m.sections.slice(at, at + n)
+    const body = band.map(sec => [
+      ...sec.rows.map(r => ({ key: r.key, seg: link(r, insightText(r, w, '..')) })),
+      ...(sec.more ? [{ key: '', seg: dim(`+${sec.more} more`) }] : []),
+      ...(sec.rows.length ? [] : [{ key: '', seg: dim('none') }]),
+    ])
+    out.push({ segs: [], keys: [] })
+    out.push({ segs: band.flatMap((sec, i) => cell([{ text: cut(sec.title, w), color: 'suggestion' as Color, bold: true }], i === band.length - 1)), keys: [] })
+    for (let y = 0; y < Math.max(...body.map(b => b.length)); y++) {
+      out.push({
+        segs: band.flatMap((_, i) => cell(body[i]![y] ? [body[i]![y]!.seg] : [], i === band.length - 1)),
+        keys: body.flatMap(b => (b[y]?.key ? [b[y]!.key] : [])),
+      })
+    }
+  }
+  return out
+}
+
+// The block in `room` lines. Taller than that: the window keeps the cursor's line in view and the
+// last line says more is below, so walking down reaches every row.
+function insightBody(s: State, room: number, sel: string | null): Seg[][] {
+  const lines = insightLines(s, sel)
+  if (lines.length <= room) return lines.map(l => l.segs)
+  if (room <= 1) return lines.slice(0, Math.max(0, room)).map(l => l.segs)
+  const at = Math.max(0, lines.findIndex(l => sel !== null && l.keys.includes(sel)))
+  const top = Math.max(0, Math.min(at - (room - 2), lines.length - room))
+  const shown = lines.slice(top, top + room).map(l => l.segs)
+  return top + room < lines.length ? [...shown.slice(0, room - 1), [dim('  …')]] : shown
+}
+
+function dashboardBody(s: State, room: number): Seg[][] {
+  if (s.dashInsights) return insightBody(s, room, insightCursor(s))
+  const base = overviewBody(s, room)
+  const left = room - base.length - 1
+  return left >= 5 && ticketInsights(s.board) ? [...base, [], ...insightBody(s, left, null)] : base
 }
 
 function bodyOf(s: State, m: Model, h: number): Seg[][] {

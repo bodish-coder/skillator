@@ -65,3 +65,21 @@ Pending
   [ ] A1 — Unhandled promise rejection in the upload worker
 
 ${COUNT}`
+
+// F215: one ticket in every box, with apps, owners and priorities. 13 tickets: 9 open, 1 deferred, 3 closed.
+export const INSIGHT_BOARD = `# Tickets
+
+- [~] F1 — cart drawer [app: web] [priority: P1] [owner: @asha]
+- [~] F2 — orders page [app: api] [priority: P2] [owner: @asha]
+- [%] F3 — export csv [app: api] [priority: P2] [owner: @vidul]
+- [^] F4 — live search [app: web, api] [owner: @vidul] [live-tester: @asha]
+- [v] B1 — focus ring [app: ui] [priority: P3] [owner: @asha]
+- [!] B2 — upload 500s [app: api] [priority: P1]
+- [?] F5 — pick chart lib [decide: @asha]
+- [ ] F6 — dark mode [app: ui] [priority: P5]
+- [ ] B3 — typo
+- [>] A1 — parser rewrite [app: api] [owner: @vidul]
+- [x] B4 — login loop [app: web] [owner: @asha] [priority: P1]
+- [x] F7 — saved filters
+- [-] B5 — old report
+`

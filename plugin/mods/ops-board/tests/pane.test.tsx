@@ -1,6 +1,7 @@
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
+import { INSIGHT_BOARD } from './fixtures'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
 const OPEN = `# Tickets
@@ -1129,5 +1130,134 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
   expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
   expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe('suggestion')
   expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
+  await ui.unmount()
+})
+
+// F215: the Dashboard's ticket insights - the model's numbers, each row a link into Tickets
+const INSIGHT_ROWS: [string, RegExp][] = [
+  ['insight:open', /^Open 9$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 13$/],
+  ['insight:box:~', /^In progress +2$/], ['insight:box:%', /^Testing +1$/], ['insight:box:^', /^Live testing +1$/],
+  ['insight:box:v', /^Verified +1$/], ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
+  ['insight:box: ', /^Pending +2$/], ['insight:box:>', /^Deferred +1$/], ['insight:box:x', /^Done +2$/], ['insight:box:-', /^Cancelled +1$/],
+  ['insight:priority:P1', /^P1 +2$/], ['insight:priority:P2', /^P2 +2$/], ['insight:priority:P3', /^P3 +1$/],
+  ['insight:priority:P4', /^P4 +0$/], ['insight:priority:P5', /^P5 +1$/], ['insight:priority:', /^Unranked +3$/],
+  ['insight:owner:@asha', /^@asha +3$/], ['insight:owner:@vidul', /^@vidul +2$/], ['insight:owner:', /^Unowned +4$/],
+  ['insight:app:api', /^api +4$/], ['insight:app:ui', /^ui +2$/], ['insight:app:web', /^web +2$/], ['insight:app:', /^No app +2$/],
+]
+test('F215: the Dashboard gives ticket insights by status, priority, owner and app at 60 and 100 columns', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  for (const bodyColumns of [60, 100]) {
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
+    const width = bodyColumns >= 80 ? Math.floor((bodyColumns - 6) / 4) : Math.floor((bodyColumns - 2) / 2)
+    expect(await ui.find({ type: 'Text', text: '9 open / 1 blocked / 1 to decide' })).toBeDefined()   // the F195 panel stays
+    for (const [key, text] of INSIGHT_ROWS) {
+      const el = await ui.find({ key })
+      expect(el).toBeDefined()
+      expect([key, text.test(el!.text)]).toEqual([key, true])
+      expect(el!.text.length).toBeLessThanOrEqual(width)
+    }
+    for (const id of ['status', 'priority', 'owner', 'app']) {
+      expect((await ui.find({ key: 'insight:sec:' + id }))?.props.width).toBe(width)
+    }
+    expect((await ui.find({ key: 'insight:totals' }))?.props.flexWrap).toBe('wrap')
+    const buttons = (await ui.findAll({ type: 'Button' })).map(b => b.key)
+    expect(buttons.includes('insight:owner:@asha')).toBe(true)
+    expect(buttons.includes('insight:priority:P4')).toBe(false)   // a zero row is text, not a link
+    await ui.unmount()
+  }
+})
+
+test('F215: an insight row opens Tickets showing exactly its tickets; the only button clears it', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:owner:@asha' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2', 'row:B1'])
+  expect((await ui.find({ key: 'key:only' }))?.text).toBe('only @asha')
+  await ui.press({ key: 'key:only' })
+  expect(await ui.find({ key: 'key:only' })).toBeUndefined()
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:closed' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await rowKeys(ui)).toEqual(['row:B4', 'row:F7', 'row:B5'])
+  expect((await ui.find({ key: 'key:only' }))?.text).toBe('only Closed')
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:box:~' })
+  expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2'])
+  await ui.unmount()
+})
+
+// F195: each Dashboard panel title is a press target that opens its tab, as the TUI's titles do
+test('F195: pressing each Dashboard panel title switches to its tab', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  await start($, clock)
+  for (const bodyColumns of [60, 100]) {
+    for (const [title, tab] of [['Tickets', 'tickets'], ['Health', 'health'], ['Workflows', 'runs'], ['Messages', 'messages']] as const) {
+      await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+      await clock.settle()
+      const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
+      const button = await ui.find({ key: 'panel:' + tab })
+      expect([tab, button?.type, button?.text]).toEqual([tab, 'Button', title])
+      await ui.press({ key: 'panel:' + tab })
+      expect([bodyColumns, title, await state($, 'tab')]).toEqual([bodyColumns, title, tab])
+      await ui.unmount()
+    }
+  }
+})
+
+// F215 review: an insight press after the Team view lands on the filtered list, not the team
+test('F215: an insight press from the Dashboard closes a Team view left open on Tickets', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD, '/r/.skillator/team.md': TEAM })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'key:team' })
+  expect(await ui.find({ key: 'member:@asha' })).toBeDefined()   // the Team view is up
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:owner:@asha' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await ui.find({ key: 'member:@asha' })).toBeUndefined()
+  expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2', 'row:B1'])
+  await ui.unmount()
+})
+
+// F215 review: a closed or deferred insight counts what the list shows, not the open tickets
+test('F215: the count line under a Closed or Deferred insight counts the tickets shown', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:closed' })
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 match')
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:box:>' })
+  expect(await rowKeys(ui)).toEqual(['row:A1'])
+  expect((await ui.find({ key: 'count' }))?.text).toBe('1 match')
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:owner:@asha' })
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 open match · 6 hidden by filter')
+  await ui.unmount()
+})
+
+// F215 review: in a narrow pane the only button is cut so the filter row stays one row
+test('F215: at 34 columns the only button fits the filter row', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 34 })
+  await ui.press({ key: 'insight:box:^' })
+  expect(await state($, 'tab')).toBe('tickets')
+  const only = (await ui.find({ key: 'key:only' }))?.text ?? ''
+  const by = (await ui.find({ key: 'key:by-priority' }))?.text ?? ''
+  expect(only.startsWith('only')).toBe(true)
+  // g: <by> + gap + e: <only> + gap: the hotkey prefixes and gaps the row budgets, one row in all
+  expect(3 + by.length + 2 + 3 + only.length + 2).toBeLessThanOrEqual(34)
   await ui.unmount()
 })
