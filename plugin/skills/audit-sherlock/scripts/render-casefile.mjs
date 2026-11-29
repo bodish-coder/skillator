@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const levels = ['critical', 'high', 'medium', 'low']
 const coverageStates = ['reviewed', 'partial', 'unavailable', 'out-of-scope']
@@ -289,7 +289,9 @@ function writeCasefile(output, record, { markdown, html }) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// B30: argv[1] keeps a link's spelling, import.meta.url is the real path - compare real paths.
+const entry = p => { try { p = realpathSync(p) } catch { p = resolve(p) } return process.platform === 'win32' ? p.toLowerCase() : p }
+if (process.argv[1] && entry(process.argv[1]) === entry(fileURLToPath(import.meta.url))) {
   try {
     const [input, output] = process.argv.slice(2)
     if (!input || !output || process.argv.length !== 4) throw new Error('Usage: node render-casefile.mjs <casefile.json> <output-directory>')

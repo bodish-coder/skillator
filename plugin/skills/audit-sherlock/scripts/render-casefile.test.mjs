@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { renderCasefile } from './render-casefile.mjs'
 
@@ -81,4 +81,16 @@ test('invalid and incomplete ledgers leave both files intact, while migration, v
   record.runs.shift()
   assert.notEqual(call(record).status, 0)
   assert.deepEqual(files(), complete)
+})
+
+// B30: the plugin cache is reached through a link; argv[1] keeps the link's spelling, so main never ran.
+test('B30: --help prints Usage when started through a linked plugin directory', t => {
+  const d = mkdtempSync(join(tmpdir(), 'b30-casefile-'))
+  const link = join(d, 'plinks')
+  symlinkSync(join(dirname(renderer), '..', '..', '..'), link, process.platform === 'win32' ? 'junction' : 'dir')
+  // The link goes first: a recursive rm must never walk through it into the repo.
+  t.after(() => { (process.platform === 'win32' ? rmdirSync : unlinkSync)(link); rmSync(d, { recursive: true, force: true }) })
+  const r = spawnSync(process.execPath, [join(link, 'skills', 'audit-sherlock', 'scripts', 'render-casefile.mjs'), '--help'], { cwd: d, encoding: 'utf8', timeout: 60000 })
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /^Usage: node render-casefile\.mjs /m)
 })
