@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ticket status flow - editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2c313a; --text: #e6e8eb; --dim: #8b929c;
+    --accent: #6cb6ff; --sel: #f778ba; --danger: #ff6b6b;
+    --auto: #3fb950; --dev: #58a6ff; --owner: #e3b341;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: auto auto 1fr; height: 100vh; }
+  header, .bar { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 10px 0 0; font-weight: 600; }
+  .bar { background: #181b20; }
+  .bar .lbl { color: var(--dim); font-size: 12px; margin-right: 2px; }
+  button { background: #262a32; color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.on { background: var(--accent); color: #0b1320; border-color: var(--accent); }
+  button.danger:hover { border-color: var(--danger); color: var(--danger); }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  #stage { position: relative; overflow: auto; }
+  svg { display: block; user-select: none; }
+  .node rect { fill: #232831; stroke: #3a414d; stroke-width: 1.5; }
+  .node.step rect { fill: #1d2620; stroke: var(--auto); stroke-dasharray: 6 4; }
+  .node.sel rect { stroke: var(--sel); stroke-width: 2.5; stroke-dasharray: none; }
+  .node.src rect { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 5 3; }
+  .node .box { font: 600 15px ui-monospace, Consolas, monospace; fill: var(--accent); }
+  .node.step .box { fill: var(--auto); }
+  .node .name { font-size: 13px; fill: var(--text); }
+  .node { cursor: grab; }
+  .edge path.vis { fill: none; stroke-width: 1.8; }
+  .edge.auto path.vis { stroke: var(--auto); } .edge.dev path.vis { stroke: var(--dev); } .edge.owner path.vis { stroke: var(--owner); }
+  .edge.new path.vis { stroke-dasharray: 7 5; }
+  .edge .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+  .edge.sel path.vis { stroke: var(--sel); stroke-width: 2.8; }
+  .edge text { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; cursor: pointer; }
+  .edge text.lab { font-size: 11.5px; fill: #d5dbe2; }
+  .edge text.by { font-size: 10px; fill: var(--dim); font-family: ui-monospace, Consolas, monospace; }
+  .edge.sel text.lab { fill: var(--sel); }
+  .dimmed { opacity: .12; }
+  .handle { fill: var(--sel); stroke: var(--bg); stroke-width: 2; cursor: move; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 14px; overflow: auto; grid-row: 3; grid-column: 2; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 16px 0 8px; }
+  aside h2:first-child { margin-top: 0; }
+  .legend div { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; }
+  .legend i { display: inline-block; width: 28px; height: 0; border-top: 3px solid; }
+  .legend i.dash { border-top-style: dashed; border-color: var(--dim); }
+  .legend .stepbox { width: 28px; height: 14px; border: 1.5px dashed var(--auto); border-radius: 4px; background: #1d2620; }
+  label { display: block; font-size: 12px; color: var(--dim); margin: 8px 0 3px; }
+  label.inline { display: flex; gap: 6px; align-items: center; color: var(--text); font-size: 13px; }
+  label.inline input { width: auto; }
+  input, textarea, select { width: 100%; background: #12151a; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; font: inherit; }
+  textarea { font: 12px/1.45 ui-monospace, Consolas, monospace; min-height: 200px; resize: vertical; }
+  .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .empty, .note { color: var(--dim); font-size: 13px; }
+  .scen-note { color: var(--text); font-size: 13px; background: #12151a; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  .toast { position: fixed; left: 40%; bottom: 18px; transform: translateX(-50%); background: #262a32;
+    border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Ticket status flow</h1>
+    <button id="bConnect" title="Click a box, then another, to draw a line (C)">Connect (C)</button>
+    <button id="bAdd" title="Add a new status box (N)">Add status (N)</button>
+    <button id="bAddStep" title="Add an automatic step (like prioritise)">Add step</button>
+    <button id="bDelete" class="danger" title="Delete the selected box or line (Del)">Delete (Del)</button>
+    <button id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="bRedo" title="Redo (Ctrl+Y)">Redo</button>
+    <span class="sep"></span>
+    <button id="bLayout" title="Boxes back to the default places, lines kept">Reset positions</button>
+    <button id="bLines" title="Straighten every bent line">Reset line shapes</button>
+    <button id="bDefaultLines" class="danger" title="Put back the default lines, keep your boxes">Reset transitions</button>
+    <button id="bReset" class="danger" title="Throw away all changes">Reset all</button>
+    <span class="sep"></span>
+    <button id="bExport" title="Download the flow as a JSON file">Export JSON</button>
+    <button id="bCopyJson" title="Copy the flow JSON to the clipboard">Copy JSON</button>
+    <button id="bImport" title="Load a saved JSON file">Load JSON</button>
+    <input id="fileIn" type="file" accept="application/json" hidden>
+  </header>
+  <div class="bar" id="scenBar">
+    <span class="lbl">Scenario:</span>
+  </div>
+  <div id="stage">
+    <svg id="svg" width="1180" height="880" aria-label="Status flow diagram">
+      <defs id="defs"></defs>
+      <g id="edges"></g>
+      <g id="nodes"></g>
+    </svg>
+  </div>
+  <aside>
+    <h2>Legend</h2>
+    <div class="legend">
+      <div><i style="border-color:var(--auto)"></i> automatic - happens by itself in a run (gauntlet / sentinel)</div>
+      <div><i style="border-color:var(--dev)"></i> dev - an agent or the dev-team tester runs the command</div>
+      <div><i style="border-color:var(--owner)"></i> you / live tester decide</div>
+      <div><i class="dash"></i> dashed = not built yet (F213 / F216 / F217)</div>
+      <div><span class="stepbox"></span> step - an automatic action, not a box on the board</div>
+    </div>
+    <div class="row"><button id="bBy" class="on" title="Show the skill or command under each line">Show commands</button></div>
+    <h2>Scenario</h2>
+    <div id="scenNote" class="scen-note">All lines. Pick a scenario above to see one path.</div>
+    <h2>Selected</h2>
+    <div id="inspector" class="empty">Click a box or a line to edit it. Drag boxes to move them; double-click to rename.</div>
+    <h2>Transitions (copy this back to Claude)</h2>
+    <textarea id="out" readonly aria-label="Transitions as text"></textarea>
+    <div class="row"><button id="bCopy">Copy text</button></div>
+  </aside>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const KEY = 'skillator-status-flow-v2';
+const W = 176, H = 54;
+const WHO = { auto: 'AUTO', dev: 'DEV', owner: 'OWNER' };
+
+// Your v2 flow (2026-11-29) with the rulings, plus the prioritisation steps (F217).
+const DEFAULT = {
+  nodes: [
+    { id: 'logged',    kind: 'step',   box: '+',   name: 'ticket logged',  x: 30,  y: 30 },
+    { id: 'prio',      kind: 'step',   box: 'P?',  name: 'prioritise',     x: 497, y: 15 },
+    { id: 'pending',   kind: 'status', box: '[ ]', name: 'pending',        x: 494, y: 211 },
+    { id: 'deferred',  kind: 'status', box: '[>]', name: 'deferred',       x: 880, y: 25 },
+    { id: 'cancelled', kind: 'status', box: '[-]', name: 'cancelled',      x: 891, y: 144 },
+    { id: 'blocked',   kind: 'status', box: '[!]', name: 'blocked',        x: 12, y: 237 },
+    { id: 'progress',  kind: 'status', box: '[~]', name: 'in progress',    x: 279, y: 362 },
+    { id: 'decide',    kind: 'status', box: '[?]', name: 'decide',         x: 962, y: 246 },
+    { id: 'coded',     kind: 'status', box: '[c]', name: 'coded',          x: 866, y: 382 },
+    { id: 'verified',  kind: 'status', box: '[v]', name: 'verified',       x: 817, y: 651 },
+    { id: 'testing',   kind: 'status', box: '[%]', name: 'testing',        x: 598, y: 476 },
+    { id: 'live',      kind: 'status', box: '[^]', name: 'live testing',   x: 236, y: 529 },
+    { id: 'done',      kind: 'status', box: '[x]', name: 'done',           x: 262, y: 679 },
+  ],
+  edges: [
+    // prioritisation (F217)
+    { from: 'logged',   to: 'prio',     label: 'rules on logging',            who: 'auto',  by: 'tickets-zordon log + priority-rules.md', exists: false },
+    { from: 'prio',     to: 'pending',  label: 'ranked / unranked asked',     who: 'auto',  by: 'queue-jarvis rules apply; hand-set change asked', exists: false },
+    { from: 'pending',  to: 'prio',     label: 'before a run picks',          who: 'auto',  by: '/gauntlet-plan, /pending-sentinel', exists: false },
+    { from: 'blocked',  to: 'prio',     label: 'unblock',                     who: 'dev',   by: 'ticket-meta unblock + rules', exists: false },
+    { from: 'deferred', to: 'prio',     label: 'un-defer',                    who: 'owner', by: 'tickets-zordon + rules', exists: false },
+    // work
+    { from: 'pending',  to: 'progress', label: 'start',                       who: 'auto',  by: 'ticket-meta start (run dispatch, build-jarvis)', exists: true },
+    { from: 'progress', to: 'coded',    label: 'land',                        who: 'auto',  by: 'gauntlet / sentinel / build-jarvis landing', exists: true },
+    { from: 'coded',    to: 'verified', label: 'verify-shifu PASS',           who: 'auto',  by: '/verify-shifu, end of /gauntlet-run', exists: true },
+    { from: 'coded',    to: 'progress', label: 'verify-shifu FAIL',           who: 'auto',  by: 'ticket-meta verify fail', exists: true },
+    { from: 'coded',    to: 'testing',  label: 'verify-shifu OWNER',          who: 'auto',  by: 'ticket-meta verify owner', exists: true },
+    // testing
+    { from: 'verified', to: 'testing',  label: 'testing <test>',              who: 'dev',   by: 'ticket-meta testing', exists: true },
+    { from: 'verified', to: 'live',     label: 'live @tester',                who: 'dev',   by: 'ticket-meta live / Ops board Assign', exists: true },
+    { from: 'testing',  to: 'live',     label: 'live @tester',                who: 'dev',   by: 'ticket-meta live / Ops board Assign', exists: true },
+    { from: 'testing',  to: 'done',     label: 'tested pass --no-live reason',who: 'dev',   by: 'ticket-meta tested pass --no-live / Ops Close', exists: true },
+    { from: 'testing',  to: 'progress', label: 'tested fail',                 who: 'dev',   by: 'ticket-meta tested fail', exists: true },
+    { from: 'live',     to: 'done',     label: 'tested pass',                 who: 'owner', by: 'ticket-meta tested pass (live tester)', exists: true },
+    { from: 'live',     to: 'progress', label: 'tested fail',                 who: 'owner', by: 'ticket-meta tested fail (live tester)', exists: true },
+    // side boxes
+    { from: 'pending',  to: 'decide',   label: 'decide @who',                 who: 'auto',  by: 'ticket-meta decide (relay-morpheus park)', exists: true },
+    { from: 'progress', to: 'decide',   label: 'decide @who',                 who: 'auto',  by: 'ticket-meta decide (relay-morpheus park)', exists: true },
+    { from: 'decide',   to: 'pending',  label: 'decided (back where it was)', who: 'owner', by: 'ticket-meta decided', exists: true },
+    { from: 'decide',   to: 'progress', label: 'decided (back where it was)', who: 'owner', by: 'ticket-meta decided', exists: true },
+    { from: 'pending',  to: 'blocked',  label: 'block',                       who: 'dev',   by: 'ticket-meta block', exists: true },
+    { from: 'progress', to: 'blocked',  label: 'block',                       who: 'dev',   by: 'ticket-meta block', exists: true },
+    { from: 'pending',  to: 'deferred', label: 'defer',                       who: 'owner', by: 'ticket-meta defer / tickets-zordon', exists: true },
+    { from: 'pending',  to: 'cancelled',label: 'cancel',                      who: 'owner', by: 'tickets-zordon cancel', exists: true },
+  ],
+};
+
+// Scenarios: the lines (from->to) each path uses, and what happens on it.
+const SCENARIOS = [
+  { name: 'All', note: 'All lines. Pick a scenario to see one path.', path: null },
+  { name: 'Gauntlet run (automatic)', path: ['pending>prio', 'prio>pending', 'pending>progress', 'progress>coded', 'coded>verified', 'coded>progress', 'coded>testing', 'progress>decide'],
+    note: '/gauntlet-run: rules re-rank the board, unranked are asked at the end; each ticket is started, built and landed to coded; at the end verify-shifu sends PASS to verified, FAIL back to in progress, OWNER to testing. Questions are parked (decide) for one end batch. Nothing goes to done without a person.' },
+  { name: 'Pending-sentinel run', path: ['pending>prio', 'prio>pending', 'pending>progress', 'progress>coded', 'progress>decide'],
+    note: '/pending-sentinel: same picking and landing to coded, one implementer per ticket, each diff reviewed; no verify-shifu pass at the end (gauntlet only) - run /verify-shifu yourself.' },
+  { name: 'Normal dev work', path: ['logged>prio', 'prio>pending', 'pending>progress', 'progress>coded', 'coded>verified', 'verified>testing', 'testing>done'],
+    note: 'One ticket by hand: logged and ranked, started, built (build-jarvis) and landed to coded, verify-shifu, then dev-team testing closes it with a no-live reason.' },
+  { name: 'Live testing', path: ['verified>live', 'testing>live', 'live>done', 'live>progress'],
+    note: 'A dev-team tester promotes a ticket to a live tester (from verified or testing); the live tester passes it to done or fails it back to in progress.' },
+  { name: 'Fail loops', path: ['coded>progress', 'testing>progress', 'live>progress', 'progress>coded'],
+    note: 'Every fail goes back to in progress with its evidence and keeps its priority; the next run or developer picks it up again. No cap (owner ruling).' },
+  { name: 'Prioritisation', path: ['logged>prio', 'prio>pending', 'pending>prio', 'blocked>prio', 'deferred>prio'],
+    note: 'Rules run when a ticket is logged, before every run picks, and when it comes back (unblock, un-defer). A hand-set priority a rule would change is asked (keep or take the rule). Critical = P1. A blocker is raised to what it blocks. Unranked are asked at the end of a run.' },
+  { name: 'Blocked / parked / dropped', path: ['pending>blocked', 'progress>blocked', 'blocked>prio', 'pending>decide', 'progress>decide', 'decide>pending', 'decide>progress', 'pending>deferred', 'deferred>prio', 'pending>cancelled'],
+    note: 'Side boxes: blocked waits for its blocker; decide waits for your answer and returns where it was; deferred waits for you; cancelled is final.' },
+];
+
+let flow = load();
+let sel = null, connect = false, connectFrom = null, drag = null, bendDrag = null, scen = 0, showBy = true;
+
+const $ = s => document.querySelector(s);
+const svg = $('#svg'), gN = $('#nodes'), gE = $('#edges');
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// One arrowhead per colour.
+for (const [id, col] of [['auto', '#3fb950'], ['dev', '#58a6ff'], ['owner', '#e3b341'], ['sel', '#f778ba']]) {
+  const m = el('marker', { id: 'ar-' + id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse' }, $('#defs'));
+  el('path', { d: 'M0,0 L10,5 L0,10 z', fill: col }, m);
+}
+
+function load() {
+  try { const j = JSON.parse(localStorage.getItem(KEY)); if (j && Array.isArray(j.nodes) && Array.isArray(j.edges)) return j; } catch {}
+  return structuredClone(DEFAULT);
+}
+const past = [], future = [];
+let lastSaved = JSON.stringify(flow), typingStep = null;
+function save(opts = {}) {
+  const now = JSON.stringify(flow);
+  if (now !== lastSaved) {
+    if (!(opts.typing && typingStep === opts.typing)) { past.push(lastSaved); if (past.length > 200) past.shift(); }
+    future.length = 0; lastSaved = now;
+  }
+  typingStep = opts.typing || null;
+  localStorage.setItem(KEY, now); renderOut();
+}
+function restore(json) { flow = JSON.parse(json); lastSaved = json; typingStep = null; localStorage.setItem(KEY, json); sel = null; render(); renderInspector(); renderOut(); }
+function undo() { if (!past.length) return toast('Nothing to undo'); future.push(lastSaved); restore(past.pop()); }
+function redo() { if (!future.length) return toast('Nothing to redo'); past.push(lastSaved); restore(future.pop()); }
+const nodeById = id => flow.nodes.find(n => n.id === id);
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 1800); }
+
+function border(n, tx, ty) {
+  const cx = n.x + W / 2, cy = n.y + H / 2, dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const s = Math.min(Math.abs((W / 2) / (dx || 1e-9)), Math.abs((H / 2) / (dy || 1e-9)));
+  return [cx + dx * s, cy + dy * s];
+}
+function edgePath(e) {
+  const a = nodeById(e.from), b = nodeById(e.to);
+  if (!a || !b || a === b) return null;
+  const same = flow.edges.filter(o => (o.from === e.from && o.to === e.to) || (o.from === e.to && o.to === e.from));
+  const k = same.indexOf(e), off = (k - (same.length - 1) / 2) * 44;
+  const acx = a.x + W / 2, acy = a.y + H / 2, bcx = b.x + W / 2, bcy = b.y + H / 2;
+  const [p, q] = e.from < e.to ? [[acx, acy], [bcx, bcy]] : [[bcx, bcy], [acx, acy]];
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  const nx = -(q[1] - p[1]) / len, ny = (q[0] - p[0]) / len;
+  const qx = (acx + bcx) / 2 + nx * off, qy = (acy + bcy) / 2 + ny * off;
+  const bx = e.bend ? (acx + bcx) / 2 + e.bend.dx : qx, by = e.bend ? (acy + bcy) / 2 + e.bend.dy : qy;
+  const [sx, sy] = border(a, bx, by), [tx, ty] = border(b, bx, by);
+  const hx = (sx + 2 * bx + tx) / 4, hy = (sy + 2 * by + ty) / 4;
+  return { d: `M${sx},${sy} Q${bx},${by} ${tx},${ty}`, hx, hy, mid: [(acx + bcx) / 2, (acy + bcy) / 2], ends: [sx, sy, tx, ty] };
+}
+
+function inScenario(e) { const p = SCENARIOS[scen].path; return !p || p.includes(e.from + '>' + e.to); }
+function nodeInScenario(n) { const p = SCENARIOS[scen].path; return !p || flow.edges.some(e => inScenario(e) && (e.from === n.id || e.to === n.id)); }
+
+function render() {
+  gE.textContent = ''; gN.textContent = '';
+  flow.edges.forEach((e, i) => {
+    const p = edgePath(e); if (!p) return;
+    const who = WHO[e.who] ? e.who : 'dev';
+    const isSel = sel && sel.kind === 'edge' && sel.index === i;
+    const cls = ['edge', who, e.exists === false ? 'new' : '', isSel ? 'sel' : '', inScenario(e) ? '' : 'dimmed'].filter(Boolean).join(' ');
+    const g = el('g', { class: cls, tabindex: 0, role: 'button', 'aria-label': `${e.from} to ${e.to}: ${e.label}, ${WHO[who]}${e.exists === false ? ', not built yet' : ''}` }, gE);
+    el('path', { d: p.d, class: 'hit' }, g);
+    el('path', { d: p.d, class: 'vis', 'marker-end': `url(#ar-${isSel ? 'sel' : who})` }, g);
+    const t = el('text', { x: p.hx, y: p.hy - (showBy && e.by ? 9 : 4), 'text-anchor': 'middle', class: 'lab' }, g); t.textContent = e.label || '(no label)';
+    if (showBy && e.by) { const b = el('text', { x: p.hx, y: p.hy + 4, 'text-anchor': 'middle', class: 'by' }, g); b.textContent = e.by.length > 46 ? e.by.slice(0, 45) + '…' : e.by; }
+    g.addEventListener('pointerdown', ev => { ev.stopPropagation(); select({ kind: 'edge', index: i }); });
+    g.addEventListener('dblclick', ev => { ev.stopPropagation(); focusField('eLabel'); });
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') select({ kind: 'edge', index: i }); });
+    if (isSel) {
+      const h = el('circle', { cx: p.hx, cy: p.hy, r: 7, class: 'handle', tabindex: 0, 'aria-label': 'Bend handle - drag, or arrow keys' }, gE);
+      h.addEventListener('pointerdown', ev => { ev.stopPropagation(); bendDrag = { e, p }; svg.setPointerCapture(ev.pointerId); });
+      h.addEventListener('keydown', ev => {
+        const step = ev.shiftKey ? 20 : 5, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+        if (!d) return; ev.preventDefault(); const b = e.bend || { dx: 0, dy: 0 }; e.bend = { dx: b.dx + d[0] * 2, dy: b.dy + d[1] * 2 }; save(); render();
+      });
+    }
+  });
+  flow.nodes.forEach(n => {
+    const isSel = sel && sel.kind === 'node' && sel.id === n.id;
+    const cls = ['node', n.kind === 'step' ? 'step' : '', isSel ? 'sel' : '', connectFrom === n.id ? 'src' : '', nodeInScenario(n) ? '' : 'dimmed'].filter(Boolean).join(' ');
+    const g = el('g', { class: cls, transform: `translate(${n.x},${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.box} ${n.name}${n.kind === 'step' ? ' (step)' : ''}` }, gN);
+    el('rect', { width: W, height: H, rx: n.kind === 'step' ? 27 : 10 }, g);
+    const b = el('text', { x: 16, y: 33, class: 'box' }, g); b.textContent = n.box;
+    const t = el('text', { x: 58, y: 32, class: 'name' }, g); t.textContent = n.name;
+    g.addEventListener('pointerdown', ev => onNodeDown(ev, n));
+    g.addEventListener('dblclick', ev => { ev.stopPropagation(); select({ kind: 'node', id: n.id }); focusField('nName'); });
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter') onNodeClick(n); });
+  });
+}
+
+function svgPoint(ev) { const r = svg.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+function onNodeDown(ev, n) {
+  ev.stopPropagation();
+  if (connect) { onNodeClick(n); return; }
+  select({ kind: 'node', id: n.id });
+  const p = svgPoint(ev); drag = { n, dx: p.x - n.x, dy: p.y - n.y, moved: false };
+  svg.setPointerCapture(ev.pointerId);
+}
+function onNodeClick(n) {
+  if (!connect) { select({ kind: 'node', id: n.id }); return; }
+  if (!connectFrom) { connectFrom = n.id; render(); toast(`From ${n.box} ${n.name} - now click the target`); return; }
+  if (connectFrom === n.id) { connectFrom = null; render(); return; }
+  flow.edges.push({ from: connectFrom, to: n.id, label: 'new transition', who: 'dev', by: '', exists: false });
+  connectFrom = null; save(); select({ kind: 'edge', index: flow.edges.length - 1 }); focusField('eLabel');
+  toast('Line added - name it and pick who does it on the right');
+}
+function bendTo(e, p, hx, hy) {
+  const [sx, sy, tx, ty] = p.ends, cx = 2 * hx - (sx + tx) / 2, cy = 2 * hy - (sy + ty) / 2;
+  e.bend = { dx: Math.round(cx - p.mid[0]), dy: Math.round(cy - p.mid[1]) };
+}
+svg.addEventListener('pointermove', ev => {
+  if (bendDrag) { const pt = svgPoint(ev); bendTo(bendDrag.e, bendDrag.p, pt.x, pt.y); bendDrag.moved = true; render(); return; }
+  if (!drag) return; const p = svgPoint(ev);
+  drag.n.x = Math.max(0, Math.round(p.x - drag.dx)); drag.n.y = Math.max(0, Math.round(p.y - drag.dy)); drag.moved = true; render();
+});
+svg.addEventListener('pointerup', () => { if ((drag && drag.moved) || (bendDrag && bendDrag.moved)) save(); drag = null; bendDrag = null; });
+svg.addEventListener('pointerdown', () => { if (!connect) select(null); });
+
+function select(s) { sel = s; render(); renderInspector(); }
+function focusField(id) { setTimeout(() => { const f = document.getElementById(id); f && (f.focus(), f.select && f.select()); }, 0); }
+
+function renderInspector() {
+  const box = $('#inspector');
+  if (!sel) { box.className = 'empty'; box.textContent = 'Click a box or a line to edit it. Drag boxes to move them; double-click to rename.'; return; }
+  box.className = '';
+  if (sel.kind === 'node') {
+    const n = nodeById(sel.id); if (!n) return select(null);
+    const ins = flow.edges.filter(e => e.to === n.id).length, outs = flow.edges.filter(e => e.from === n.id).length;
+    box.innerHTML = `<label for="nBox">Box</label><input id="nBox"><label for="nName">Name</label><input id="nName">
+      <label for="nKind">Kind</label><select id="nKind"><option value="status">status (a box on the board)</option><option value="step">step (an automatic action)</option></select>
+      <div class="note" style="margin-top:8px">${ins} line(s) in · ${outs} out</div>`;
+    const b = $('#nBox'), nm = $('#nName'), k = $('#nKind'); b.value = n.box; nm.value = n.name; k.value = n.kind || 'status';
+    b.oninput = () => { n.box = b.value; save({ typing: 'box:' + n.id }); render(); };
+    nm.oninput = () => { n.name = nm.value; save({ typing: 'name:' + n.id }); render(); };
+    k.onchange = () => { n.kind = k.value; save(); render(); };
+  } else {
+    const e = flow.edges[sel.index]; if (!e) return select(null);
+    const opts = flow.nodes.map(n => `<option value="${esc(n.id)}">${esc(n.box + ' ' + n.name)}</option>`).join('');
+    box.innerHTML = `<label for="eLabel">Label</label><input id="eLabel">
+      <label for="eWho">Who does it</label><select id="eWho"><option value="auto">automatic (in a run)</option><option value="dev">dev / dev-team tester</option><option value="owner">you / live tester</option></select>
+      <label for="eBy">Skill / command</label><input id="eBy" placeholder="e.g. ticket-meta start, /verify-shifu">
+      <label class="inline" style="margin-top:10px"><input type="checkbox" id="eExists"> exists in ticket-meta today</label>
+      <label for="eFrom">From</label><select id="eFrom">${opts}</select>
+      <label for="eTo">To</label><select id="eTo">${opts}</select>
+      <div class="row"><button id="eFlip">Reverse direction</button><button id="eStraight">Straighten</button></div>
+      <div class="note" style="margin-top:8px">Drag the pink handle on the line to bend it (arrow keys nudge it).</div>`;
+    const l = $('#eLabel'), w = $('#eWho'), by = $('#eBy'), ex = $('#eExists'), f = $('#eFrom'), t = $('#eTo');
+    l.value = e.label || ''; w.value = WHO[e.who] ? e.who : 'dev'; by.value = e.by || ''; ex.checked = e.exists !== false; f.value = e.from; t.value = e.to;
+    l.oninput = () => { e.label = l.value; save({ typing: 'label:' + sel.index }); render(); };
+    by.oninput = () => { e.by = by.value; save({ typing: 'by:' + sel.index }); render(); };
+    w.onchange = () => { e.who = w.value; save(); render(); };
+    ex.onchange = () => { e.exists = ex.checked; save(); render(); };
+    f.onchange = () => { e.from = f.value; save(); render(); };
+    t.onchange = () => { e.to = t.value; save(); render(); };
+    $('#eFlip').onclick = () => { [e.from, e.to] = [e.to, e.from]; save(); render(); renderInspector(); };
+    $('#eStraight').onclick = () => { delete e.bend; save(); render(); };
+  }
+}
+
+function renderOut() {
+  const nm = id => { const n = nodeById(id); return n ? `${n.box} ${n.name}` : `?${id}`; };
+  const lines = ['BOXES AND STEPS', ...flow.nodes.map(n => `  ${n.box} ${n.name}${n.kind === 'step' ? '  (step)' : ''}`), '', 'TRANSITIONS  from -> to : label  [who]  by  (new = not built yet)'];
+  for (const e of flow.edges) lines.push(`  ${nm(e.from)} -> ${nm(e.to)} : ${e.label}  [${WHO[e.who] || 'DEV'}]${e.by ? '  ' + e.by : ''}${e.exists === false ? '  (new)' : ''}`);
+  $('#out').value = lines.join('\n');
+}
+
+function renderScenarios() {
+  const bar = $('#scenBar'); bar.querySelectorAll('button').forEach(b => b.remove());
+  SCENARIOS.forEach((s, i) => {
+    const b = document.createElement('button'); b.textContent = s.name; b.className = i === scen ? 'on' : '';
+    b.onclick = () => { scen = i; renderScenarios(); render(); $('#scenNote').textContent = s.note; };
+    bar.appendChild(b);
+  });
+}
+
+function del() {
+  if (!sel) return toast('Select a box or a line first');
+  if (sel.kind === 'edge') flow.edges.splice(sel.index, 1);
+  else { flow.nodes = flow.nodes.filter(n => n.id !== sel.id); flow.edges = flow.edges.filter(e => e.from !== sel.id && e.to !== sel.id); }
+  save(); select(null);
+}
+function addNode(kind) {
+  const id = 'n' + Date.now().toString(36);
+  flow.nodes.push({ id, kind, box: kind === 'step' ? '>>' : '[ ]', name: kind === 'step' ? 'new step' : 'new status', x: 960, y: 260 + (flow.nodes.length % 6) * 40 });
+  save(); select({ kind: 'node', id }); focusField('nName');
+}
+function setConnect(on) { connect = on; connectFrom = null; $('#bConnect').classList.toggle('on', on); render(); if (on) toast('Connect: click the source box, then the target'); }
+
+$('#bConnect').onclick = () => setConnect(!connect);
+$('#bAdd').onclick = () => addNode('status');
+$('#bAddStep').onclick = () => addNode('step');
+$('#bDelete').onclick = del;
+$('#bUndo').onclick = undo;
+$('#bRedo').onclick = redo;
+$('#bLayout').onclick = () => { for (const n of flow.nodes) { const d = DEFAULT.nodes.find(x => x.id === n.id); if (d) { n.x = d.x; n.y = d.y; } } save(); render(); };
+$('#bLines').onclick = () => { flow.edges.forEach(e => delete e.bend); save(); render(); toast('Lines straightened'); };
+$('#bDefaultLines').onclick = () => {
+  if (!confirm('Replace every line with the default transitions? Boxes and positions stay. (Undo can bring it back.)')) return;
+  for (const d of DEFAULT.nodes) if (!nodeById(d.id)) flow.nodes.push({ ...d });
+  flow.edges = structuredClone(DEFAULT.edges); save(); select(null); toast('Default transitions back');
+};
+$('#bReset').onclick = () => { if (confirm('Throw away every change and go back to the default flow? (Undo can still bring it back.)')) { flow = structuredClone(DEFAULT); save(); select(null); } };
+$('#bExport').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(flow, null, 2)], { type: 'application/json' })); a.download = 'status-flow.json'; a.click(); URL.revokeObjectURL(a.href); };
+$('#bCopyJson').onclick = async () => { const t = JSON.stringify(flow, null, 2); try { await navigator.clipboard.writeText(t); toast('JSON copied'); } catch { $('#out').value = t; $('#out').select(); toast('Press Ctrl+C to copy'); } };
+$('#bImport').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try { const j = JSON.parse(await f.text()); if (!Array.isArray(j.nodes) || !Array.isArray(j.edges)) throw 0; flow = j; save(); select(null); toast('Loaded'); }
+  catch { toast('That file is not a saved flow'); }
+  ev.target.value = '';
+};
+$('#bCopy').onclick = async () => { try { await navigator.clipboard.writeText($('#out').value); toast('Copied'); } catch { $('#out').select(); toast('Press Ctrl+C to copy'); } };
+$('#bBy').onclick = () => { showBy = !showBy; $('#bBy').classList.toggle('on', showBy); render(); };
+document.addEventListener('keydown', ev => {
+  const typing = ev.target.matches('input, textarea, select');
+  if ((ev.ctrlKey || ev.metaKey) && !typing && ev.key.toLowerCase() === 'z') { ev.preventDefault(); return ev.shiftKey ? redo() : undo(); }
+  if ((ev.ctrlKey || ev.metaKey) && !typing && ev.key.toLowerCase() === 'y') { ev.preventDefault(); return redo(); }
+  if (typing || ev.ctrlKey || ev.metaKey) return;
+  if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); del(); }
+  else if (ev.key.toLowerCase() === 'c') setConnect(!connect);
+  else if (ev.key.toLowerCase() === 'n') addNode('status');
+  else if (ev.key === 'Escape') { setConnect(false); select(null); }
+});
+
+renderScenarios(); render(); renderInspector(); renderOut();
+</script>
+</body>
+</html>

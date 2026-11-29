@@ -6,7 +6,7 @@
 //   After dispatch: args = {phase: 1, prepare: true, accepted, worktrees}.
 //   After host build, checks and routing: args = {phase: 1, accepted, worktrees, checked, models}.
 //   Last, once, after the final stage landed (F213): args = {shifu: true, repo, tickets: [{ticket, row}], models} - one fresh
-//   verify-shifu verifier per PLAN ticket the run moved to Testing; returns {stage, id, verdict, evidence, checks, seatUsage} rows,
+//   verify-shifu verifier per PLAN ticket the run moved to Coded; returns {stage, id, verdict, evidence, checks, seatUsage} rows,
 //   and for a ticket not in PLAN a row with verdict null, 'not verified (not in plan)' - no verifier runs for it.
 // args.phase   - the phase to run, 1-based.
 // args.worktrees - stage number -> the worktree `chain dispatch` named for it (a stage worktree
@@ -19,8 +19,8 @@
 // Agents: Workflow triages and verifies. The host keeps the implementer resumable across checks. Pure ASCII.
 // The agents never touch the board: each ticket is [~] and claimed before its phase runs - chain dispatch
 // claims it (F80), and RM board <ID> '~' claims an unowned one again on the flip, as ticket-meta start does (F106).
-// A landed ticket goes to Testing with ticket-meta testing <ID> 'gauntlet landed, verify-shifu next' (SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off) - never done x (F213 owner ruling): the closing verify-shifu
-// pass selects it, a PASS moves it to Verified [v], and done stays a separate close (live test or --no-live, F207).
+// A landed ticket goes to Coded [c] with ticket-meta coded <ID> (SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off) - never done x: the closing verify-shifu
+// pass selects it; PASS moves it to Verified [v], FAIL back to In progress [~], OWNER to Testing [%]; done stays a separate close (live test or --no-live, F207).
 // Hosts with no Workflow tool read meta and PLAN as data and never execute this file -
 // relay-morpheus references/marathon.md, "Run without the Workflow tool".
 
@@ -29,7 +29,7 @@ export const meta = {
   description: 'RUN-0000 <title> (<mode>): one implementer per ticket, phases serial where tickets share files, one verifier per ticket in its phase, then one closing verify-shifu pass',
   phases: [
     { title: 'Phase 1', detail: '<tickets in phase 1, e.g. F1 F2>' },
-    { title: 'Verify', detail: 'verify-shifu: one fresh verifier per ticket the run moved to Testing (F213)' },
+    { title: 'Verify', detail: 'verify-shifu: one fresh verifier per ticket the run moved to Coded (F213)' },
   ],
 }
 
@@ -146,7 +146,7 @@ const measuredAgent = async (it, seat, prompt, options) => {
   }
 }
 
-// F213: the closing verify-shifu pass - one fresh verifier per ticket the run moved to Testing.
+// F213: the closing verify-shifu pass - one fresh verifier per ticket the run moved to Coded.
 const SHIFU = {
   type: 'object',
   properties: {
@@ -160,7 +160,7 @@ const SHIFU = {
 
 const shifuPrompt = it => `You are a fresh verify-shifu verifier for one ticket of ${PLAN.run}. Read and run tests only: never edit code, commit, or touch TICKETS.md.
 Ticket ${it.ticket}. Repo root: ${args.repo} - use git -C "<repo root>" and absolute paths, never cd.
-Its board row, now in Testing:
+Its board row, now in Coded:
 ---
 ${it.row}
 ---

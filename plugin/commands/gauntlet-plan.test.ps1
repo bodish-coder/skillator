@@ -108,7 +108,7 @@ foreach ($f in (Get-HostCopies 'gauntlet-run')) {
     Assert-Condition ($content.Contains('PLAN.owners')) "$rel honors a saved plan's named owners"
     Assert-Condition (-not $content.Contains('--priority')) "$rel takes no priority words (ruling 3)"
     Assert-Condition ($content.Contains('Remove-Item Env:SKILLATOR_PICK_OWNERS') -and $content.Contains('cleared when the run ends')) "$rel passes the saved owners per call"
-    Assert-Condition ($content.Contains("ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'")) "$rel lands with a ticket-meta testing note"
+    Assert-Condition ($content.Contains('ticket-meta coded <ID>') -and -not $content.Contains("verify-shifu next'")) "$rel lands with ticket-meta coded (F216)"
     Assert-Condition (-not $content.Contains("RM board <ID> '%'")) "$rel no longer lands with a bare board flip"
 }
 Assert-Condition ($mContent.Contains('PLAN.owners') -and $mContent.Contains('SKILLATOR_PICK_OWNERS')) "marathon.md carries the saved owner permission"
@@ -118,7 +118,7 @@ foreach ($name in @('gauntlet-plan', 'gauntlet-run')) {
         $rel = $f.Substring($pluginDir.Length + 1)
         $content = [IO.File]::ReadAllText($f)
         Assert-Condition ($content.Contains('verify-shifu') -and $content.Contains('F213')) "$rel carries the closing verify-shifu pass"
-        Assert-Condition ($content.Contains('Testing `[%]`')) "$rel lands each ticket in Testing (F213 owner ruling)"
+        Assert-Condition ($content.Contains('Coded `[c]`')) "$rel lands each ticket in Coded (F216)"
     }
 }
 foreach ($f in (Get-HostCopies 'gauntlet-run')) {
@@ -129,7 +129,7 @@ foreach ($f in (Get-HostCopies 'gauntlet-run')) {
 }
 foreach ($f in (Get-HostCopies 'pending-sentinel')) {
     $rel = $f.Substring($pluginDir.Length + 1)
-    Assert-Condition (-not [IO.File]::ReadAllText($f).Contains('verify-shifu')) "$rel is unchanged by F213"
+    Assert-Condition (-not [IO.File]::ReadAllText($f).Contains('ticket-meta verify')) "$rel runs no closing verify-shifu pass (F213)"
 }
 Assert-Condition ($mContent.Contains('### After the last phase: verify-shifu (F213)')) "marathon.md has the verify-shifu section"
 Assert-Condition ($mContent.Contains('{shifu: true, repo') -and $mContent.Contains('shifu.mjs report')) "marathon.md names the Workflow call and the report"

@@ -8,8 +8,8 @@ step for this repo's TICKETS.md. Arguments: `$ARGUMENTS`
 
 1. Run `ticket-meta reconcile [IDs]` (read-only; the ops board's `c` key runs the same rule) for
    its `ID [now] -> [proposed]  reason` rows, then walk every `[!]`, `[ ]` and `[~]` row: its line
-   and notes, `git log --grep` for its ID, any baselines or run file it cites. Propose `[x]`, `[%]`,
-   `[!]`, `[>]`, `[?]`, `[ ]`, `[~]` or stays, each with a one-line reason naming the evidence.
+   and notes, `git log --grep` for its ID, any baselines or run file it cites. Propose `[x]`, `[c]`
+   (landed work - never `[%]`), `[!]`, `[>]`, `[?]`, `[ ]`, `[~]` or stays, each with a one-line reason naming the evidence.
    Never invent evidence; unsure → stays, "evidence unclear".
 2. Show the proposals as one table (ID, now -> proposed, reason) and ask once: accept all /
    pick / none.

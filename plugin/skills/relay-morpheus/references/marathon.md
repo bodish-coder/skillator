@@ -389,7 +389,7 @@ For an eligible legacy selection, use Legacy recovery above and stop; steps
    JS string); `owners` = the owner handles the command was given (F212), `[]` when none. Nothing below `PLAN` is edited.
 6. Show it: the run file's stages, each phase with its tickets, codes and files,
    tickets left out and why, the base agent count (an implementer and code
-   reviewer per accepted ticket, with extra seats selected after build) plus the Verify phase's (F213: one verify-shifu verifier per planned ticket that lands in Testing), the
+   reviewer per accepted ticket, with extra seats selected after build) plus the Verify phase's (F213: one verify-shifu verifier per planned ticket that lands in Coded), the
    script's path, and the line `run it: /gauntlet-run RUN-<0000>` with what runs
    it on this host: Claude Code `(Workflow tool)`; cursor `(Task tool, one Task
    per agent)`; antigravity/agy `(background subagents)`; codex `(subagents)`;
@@ -567,9 +567,9 @@ OWNER is reported and the push is still asked.
    run's PLAN tickets only. A landed stage's ticket that is not in PLAN (an
    owner-directed replacement stage, step 4 of the Run) is not selected: list it
    in the end report as not verified (not in plan). Verify only the selected
-   `tickets` whose `state` is `Testing` - what this run built and moved to
-   Testing. List the others (already Verified, and the `unavailable` IDs) in
-   the end report as not verified, with their state. None in Testing: skip
+   `tickets` whose `state` is `Coded` - what this run built and moved to
+   Coded. List the others (already Verified, and the `unavailable` IDs) in
+   the end report as not verified, with their state. None in Coded: skip
    steps 2-3 and still write the report with `results: []`.
 2. One fresh verifier per ticket, read and run tests only - never an edit, a
    commit or TICKETS.md: `Workflow({scriptPath, args: {shifu: true, repo: <main
@@ -587,10 +587,11 @@ OWNER is reported and the push is still asked.
    same read-only rule and say so.
 3. Record each verdict: `ticket-meta verify <ID> pass|fail|owner <evidence>` -
    one line, no parentheses or asterisks (strip any the verifier wrote). PASS
-   moves the ticket to Verified; FAIL or OWNER leaves it in Testing.
+   moves the ticket to Verified; FAIL moves it back to In progress; OWNER
+   moves it to Testing.
 4. Read the states back (`select verify <IDs>` again), write
    `{command:"verify-shifu", deep:false, unavailable, results:[{id, verdict,
-   previous:"Testing", state, evidence, checks}]}` to a JSON file in the host's
+   previous:"Coded", state, evidence, checks}]}` to a JSON file in the host's
    temp directory outside the repository, then from the main checkout `node
    <skills>/tickets-zordon/scripts/shifu.mjs report <run.json>` - it prints the
    HTML report's path.
@@ -640,13 +641,13 @@ and stop; none plans every open ticket sequentially and runs.
    call when no stages qualify.
 3. Land each approved row as chain.md Step 3 (a `parked` verdict → Park first,
    a `stop` other than `none` → that stop, now): review, `RM chain merge <n>`
-   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) -
-   `sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing <ID> '...'`, PowerShell
-   `<skills>/tickets-zordon/scripts/ticket-meta.ps1 testing <ID> '...'` (quoted: the comma; it edits
-   the main checkout's board from any worktree, as `RM board` does). The ticket goes to Testing `[%]`
-   with a `(testing: ..)` note, never done `[x]` (F213 owner ruling): the
-   closing verify-shifu pass selects it, a PASS moves it to Verified `[v]`, and
-   done stays a separate close (a live test or a `--no-live` reason, F207).
+   for a stage worktree, `RM stage <n> x workflow <sha>`, `ticket-meta coded <ID>` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) -
+   `sh <skills>/tickets-zordon/scripts/ticket-meta.sh coded <ID>`, PowerShell
+   `<skills>/tickets-zordon/scripts/ticket-meta.ps1 coded <ID>` (it edits
+   the main checkout's board from any worktree, as `RM board` does). The ticket goes to Coded `[c]`,
+   never done `[x]`: the closing verify-shifu pass selects it; PASS moves it to
+   Verified `[v]`, FAIL back to In progress `[~]`, OWNER to Testing `[%]`; done
+   stays a separate close (a live test or a `--no-live` reason, F207).
 4. An owner-directed replacement stage (`RM add`, `chain plan`) gets fresh
    triage and the same build, gate and review loop. Keep the saved script intact.
 5. All phases done → `RM chain next` until `FINAL`, then the end batch above
