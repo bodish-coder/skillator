@@ -12,6 +12,7 @@
 #   ticket-meta.ps1 iam @handle   (F92: this session's owner; whoami reads it first)
 #   ticket-meta.ps1 stamp <ID> | session   (F109: the (@sid:owner:mode) tag; `<sid> <mode>`)
 #   ticket-meta.ps1 reconcile [ID...] | unblock <ID> | start <ID>   (F81)
+#   ticket-meta.ps1 coded <ID> | flow   (F216: [~] -> [c]; the allowed moves, key TAB [from] TAB [to], no repo needed)
 #
 # F82: every board write runs board-fresh.ps1 first (a refusal: its report, exit 2)
 # and is committed at once, `board: <subcommand> <ID>` - as ticket-meta.sh.
@@ -359,7 +360,7 @@ function Set-Tag([string]$line, [string]$key, [string]$val) {
   $tag = " [$key" + ": $val]"
   $m = Find-Tag $line $key
   if ($m.Success) { return $line.Substring(0, $m.Index) + $tag + $line.Substring($m.Index + $m.Length) }
-  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'owner', 'session', 'tester', 'live-tester', 'by', 'working', 'work-history')
+  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'decide-from', 'owner', 'session', 'tester', 'live-tester', 'by', 'working', 'work-history')
   $pos = -1
   for ($i = [array]::IndexOf($ord, $key) + 1; $i -lt $ord.Length; $i++) {
     $m = Find-Tag $line $ord[$i]
@@ -426,6 +427,27 @@ function Get-WaitMatches([string]$line) {
   }
 }
 
+# F216: the status flow - key|from|to, one row per allowed move; same rows, same order as
+# ticket-meta.sh FLOW_TABLE (which carries the reasoning). `flow` prints it; Edit-Line
+# refuses an $o.flow move whose box is not a from of that key.
+$script:FlowTable = @(
+  'start| |~', 'coded|~|c', 'verify pass|c|v', 'verify fail|c|~', 'verify owner|c|%',
+  'testing|v|%', 'testing|%|%', 'live|v|^', 'live|%|^', 'live|^|^',
+  'tested pass --no-live|%|x', 'tested pass|^|x', 'tested fail|%|~', 'tested fail|^|~',
+  'done --no-live|%|x', 'done|^|x', 'done|x|x',
+  'decide| |?', 'decide|~|?', 'decide|?|?', 'decided|?| ', 'decided|?|~',
+  'block| |!', 'block|~|!', 'block|!|!', 'defer| |>', 'defer|>|>', 'unblock|!| ',
+  'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|!|!',
+  'status deferred| |>', 'status deferred|>|>',
+  'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|v|v', 'assign|%|%', 'assign|^|^',
+  'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|x| ', 'assign|-| ',
+  'hand cancel| |-')
+function Get-BoxName([string]$b) {
+  switch -CaseSensitive ($b) { ' ' { 'pending' } '~' { 'in progress' } 'c' { 'coded' } 'v' { 'verified' } '%' { 'testing' } '^' { 'live testing' }
+    '!' { 'blocked' } '?' { 'decide' } '>' { 'deferred' } 'x' { 'done' } '-' { 'cancelled' } default { 'unknown' } }
+}
+function Do-Flow { foreach ($r in $script:FlowTable) { $p = $r.Split('|'); "$($p[0])`t[$($p[1])]`t[$($p[2])]" } }
+
 # Rewrite the one line of $id under the board lock. $o: app / decide / owner /
 # by (an empty or missing value leaves that tag as it is), mark (sets the box),
 # need (refuses a line whose box is not that), samekey + sameval (a line
@@ -453,7 +475,6 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.guarded) {
       $body = [regex]::Replace($line, '^[ \t]*- \[.\][ \t]+', '')
       if (-not [string]::Equals("[$mk] $body", [string]$o.expected, [StringComparison]::Ordinal)) { Fail "${id}: board changed since displayed; reopen status and reselect the change" }
-      if (@(' ', '!', '>') -cnotcontains $mk -or ($o.mark -ceq ' ' -and $mk -ceq ' ')) { Fail "$id is [$mk] - status only changes Pending, Blocked or Deferred" }
       $me = Get-Me; $o.me = $me.me; $o.mewhy = $me.why; $o.lead = Get-Lead
       $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
       if ($om.Success -and $om.Groups[1].Value -ne '' -and -not (Test-MayTake $om.Groups[1].Value $o.me $o.lead)) {
@@ -461,12 +482,29 @@ function Edit-Line([string]$id, [hashtable]$o) {
       }
     }
     if ($o.need -and $mk -cne $o.need) { Fail "$id is [$mk], not [$($o.need)] - nothing to change" }
-    if ($o.verify -and @('%', 'v') -cnotcontains $mk) { Fail "$id is [$mk] - verify requires [%] or [v]" }
-    # F207: needany lists the boxes this change may start from (live, tested).
-    if ($o.needany -and -not ([string]$o.needany).Contains($mk)) { Fail "$id is [$mk] - $($o.needwhy)" }
-    if ($o.nolive -and $mk -ceq '^') { Fail "$id is [$mk] - --no-live explains a close from testing [%] or verified [v]; a live test's own result is: tested $id pass|fail" }
     # noliveneeded is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
-    if ($o.noliveneeded -and @('%', 'v') -ccontains $mk) { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
+    if ($o.noliveneeded -and $mk -ceq '%') { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
+    # F216: a status command moves a ticket only along a row of FlowTable; a key with one row
+    # from this box puts the box at that row's to.
+    if ($o.flow) {
+      $from = ''; $to = ''
+      foreach ($r in $script:FlowTable) { $p = $r.Split('|'); if ($p[0] -ceq $o.flow) { $from += $p[1]; if ($p[1] -ceq $mk) { $to += $p[2] } } }
+      if (-not $from.Contains($mk)) {
+        $seen = ''; $names = @()
+        foreach ($c in $from.ToCharArray()) { if (-not $seen.Contains([string]$c)) { $seen += $c; $names += "[$c] $(Get-BoxName $c)" } }
+        Fail "$id is [$mk] $(Get-BoxName $mk) - $($o.flow) is allowed from: $($names -join ', ')"
+      }
+      if ($to.Length -eq 1) { $o.mark = $to }
+      # decide records where it came from; decided goes back there
+      if ($o.flow -ceq 'decide') { if ($mk -ceq '~') { $o.decidefrom = '~' } elseif ($mk -ceq ' ') { $o.dropdecidefrom = $true } }
+      # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
+      if ($o.flow -ceq 'decided') {
+        if ($line -cmatch '\[decide-from:\s*~\s*\]') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
+        $o.dropdecidefrom = $true
+      }
+      # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
+      if ($o.flow -ceq 'assign' -and $mk -ceq '~') { $o.keepsession = $true }
+    }
     # F64: refuse lists the boxes this change may not start from.
     if ($o.refuse -and $o.refuse.Contains($mk)) { Fail "$id is [$mk] (closed) - reopen it first (assign), then $($o.cmd)" }
     # F62/F64: the same note on a line already in that box is a no-op, like a
@@ -530,8 +568,8 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # tag (A143: the session tag and [owner:] are different facts) and names
     # that session afterwards, so it can be told its ticket moved.
     $warn = $null
-    # F62: [~] -> [%] is the working session's own next step, not a move away from it.
-    $moved = $mk -ceq '~' -and $o.mark -and $o.mark -cne '~' -and $o.mark -cne '%'
+    # F62: [~] -> [%] is the working session's own next step, not a move away from it; F216: so is [~] -> [c].
+    $moved = $mk -ceq '~' -and $o.mark -and $o.mark -cne '~' -and $o.mark -cne '%' -and $o.mark -cne 'c'
     # F109: every write stamps this session's tag - not a move out of [~] (A143)
     $tagText = ''
     if (-not $moved -and -not $o.src) { $tagText = Get-TagText ([string]$o.me) }
@@ -560,6 +598,9 @@ function Edit-Line([string]$id, [hashtable]$o) {
     }
     if ($o.dropsession) { $m = Find-Tag $line 'session'; $line = $line.Remove($m.Index, $m.Length) }
     if ($o.dropdecide) { $m = Find-Tag $line 'decide'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
+    # F216: [decide-from: ~] - where a [?] ticket returns on decided
+    if ($o.dropdecidefrom) { $m = Find-Tag $line 'decide-from'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
+    if ($o.decidefrom) { $line = Set-Tag $line 'decide-from' $o.decidefrom }
     if ($o.droplivetester) { $m = Find-Tag $line 'live-tester'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     # F62/F64: a note replaces the one matching its pattern, else goes before a
     # trailing (@agent-id) session tag, else at the end of the line. (testing: ..)
@@ -754,13 +795,13 @@ function Test-MayTake([string]$owner, [string]$me, [string]$lead) {
   return ($lead -ne '' -and $lead -ieq $me)
 }
 
-# F45: an assignment reopens. Implementation -> [owner:] and the box [ ];
+# F45: an assignment. Implementation -> [owner:]; F216 Q2: the box is kept, a closed [x] / [-] reopens to [ ];
 # decision -> [decide:] and the box [?]; the same handle again changes nothing.
 # F80: a ticket owned by someone else is reassigned only by that owner or the lead.
 function Do-Assign([string[]]$a) {
   $x = Get-IdAndHandle 'assign' $a
   $me = Get-Me
-  return (Edit-Line $x[0] @{ mark = ' '; owner = $x[1]; samekey = 'owner'; sameval = $x[1]; owncheck = $true; requireleadassign = $true; me = $me.me; mewhy = $me.why; lead = (Get-Lead) })
+  return (Edit-Line $x[0] @{ mark = ' '; owner = $x[1]; samekey = 'owner'; sameval = $x[1]; owncheck = $true; requireleadassign = $true; me = $me.me; mewhy = $me.why; lead = (Get-Lead); flow = 'assign' })
 }
 
 # F135: tester assignment open to all users at any time (leaves box mark as-is).
@@ -936,6 +977,7 @@ function Do-Pick([string[]]$a) {
   $res = New-Object System.Collections.ArrayList
   [void]$res.Add("you: $you")
   foreach ($id in $ids) {
+    if ($mk[$id] -ceq 'c') { [void]$res.Add("skip $id coded"); continue }
     if ($mk[$id] -ceq 'v') { [void]$res.Add("skip $id verified"); continue }
     if ($mk[$id] -ceq '^') { [void]$res.Add("skip $id live"); continue }
     $o = ''; $p = ''
@@ -958,18 +1000,18 @@ function Do-Pick([string[]]$a) {
 
 function Do-Decide([string[]]$a) {
   $x = Get-IdAndHandle 'decide' $a
-  return (Edit-Line $x[0] @{ mark = '?'; decide = $x[1]; samekey = 'decide'; sameval = $x[1] })
+  return (Edit-Line $x[0] @{ mark = '?'; decide = $x[1]; samekey = 'decide'; sameval = $x[1]; flow = 'decide' })
 }
 
-# The decision is made: [?] -> [ ] and the [decide:] tag cleared (B41).
+# The decision is made: [?] -> back where it came from ([~] with [decide-from: ~], else [ ]), the tags cleared (B41, F216).
 function Do-Decided([string[]]$a) {
   if ($a.Count -ne 1) { Fail 'usage: decided <ID>' }
   $id = Get-NormId $a[0]
-  return (Edit-Line $id @{ mark = ' '; need = '?'; dropdecide = $true })
+  return (Edit-Line $id @{ mark = ' '; dropdecide = $true; flow = 'decided' })
 }
 
-# F62: built, waiting on a test: the box [%] and ` (testing: <test>)` on the
-# line. The test is one line, trimmed, not blank, no parentheses (it sits in one).
+# F62: waiting on a test: the box [%] and ` (testing: <test>)` on the line; F216: from [v], or on [%] a new note.
+# The test is one line, trimmed, not blank, no parentheses (it sits in one).
 function Do-Testing([string[]]$a) {
   if ($a.Count -lt 2) { Fail 'usage: testing <ID> <what test>' }
   $id = Get-NormId $a[0]
@@ -978,7 +1020,7 @@ function Do-Testing([string[]]$a) {
   $t = $t.Trim()
   if ($t -eq '') { Fail 'usage: testing <ID> <what test> - the test is blank' }
   if ($t.Contains('(') -or $t.Contains(')')) { Fail 'the test cannot hold ( or ) - it sits in (testing: ..)' }
-  return (Edit-Line $id @{ mark = '%'; notekey = 'testing'; noteval = $t })
+  return (Edit-Line $id @{ mark = '%'; notekey = 'testing'; noteval = $t; flow = 'testing' })
 }
 
 # F64: the words after the id: one line, trimmed, no parentheses (it sits on
@@ -995,8 +1037,8 @@ function Get-NoteText([string]$cmd, [string]$what, [bool]$blank, [string[]]$a) {
 
 # F64: finished and verified: the box [x], the tag a close owes (app + by from
 # the commits), and with evidence ` **Done <YYYY-MM-DD>: <evidence>**` - the
-# form the board's closed lines use; it replaces an earlier Done note. Refuses
-# a cancelled [-] (reopen it with assign first). A255: from [%] or [v] it says why
+# form the board's closed lines use; it replaces an earlier Done note.
+# F216: only along the flow - [^] -> [x], [%] -> [x] with --no-live, [x] -> [x] for the Done note. A255: from [%] it says why
 # there was no live test - `--no-live system-test|not-possible`, as tested pass.
 function Do-Done([string[]]$a) {
   $tu = 'usage: done <ID> [--no-live system-test|not-possible] [evidence]'
@@ -1015,28 +1057,28 @@ function Do-Done([string[]]$a) {
   $info = Get-Info $id
   $apps = [string]::Join(', ', @(Get-AppsFrom $info))
   $by = [string]::Join(', ', @(Get-ByFrom $info))
-  $need = ''; $any = ''; if ($nl -eq '') { $need = "done $id" } else { $any = '%v' }
-  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; refuse = '-'; needany = $any; needwhy = 'done --no-live closes a ticket in testing [%] or verified [v]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done' })
+  $need = ''; $fk = 'done --no-live'; if ($nl -eq '') { $need = "done $id"; $fk = 'done' }
+  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done'; flow = $fk })
 }
 
-# F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`.
+# F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`. F216: from [ ] or [~].
 function Do-Block([string[]]$a) {
   if ($a.Count -lt 2) { Fail 'usage: block <ID> <on what>' }
   $id = Get-NormId $a[0]
   $t = Get-NoteText 'block' 'on what' $false $a
-  return (Edit-Line $id @{ mark = '!'; notekey = 'blocked'; noteval = $t; refuse = 'x-'; cmd = 'block' })
+  return (Edit-Line $id @{ mark = '!'; notekey = 'blocked'; noteval = $t; cmd = 'block'; flow = 'block' })
 }
 
-# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`.
+# F64: postponed by choice until a condition: [>], ` (deferred: <until what>)`. F216: from [ ].
 function Do-Defer([string[]]$a) {
   if ($a.Count -lt 2) { Fail 'usage: defer <ID> <until what>' }
   $id = Get-NormId $a[0]
   $t = Get-NoteText 'defer' 'until what' $false $a
-  return (Edit-Line $id @{ mark = '>'; notekey = 'deferred'; noteval = $t; refuse = 'x-'; cmd = 'defer' })
+  return (Edit-Line $id @{ mark = '>'; notekey = 'deferred'; noteval = $t; cmd = 'defer'; flow = 'defer' })
 }
 
-# The test's result: [%], [v] or [^] -> [x] on pass, [~] on fail; the (testing: ..) note stays as the record.
-# F207: a pass from [%] or [v] (the dev team closes) must say why there was no live test -
+# The test's result (F216 flow): pass [^] -> [x] (or [%] -> [x] with --no-live), fail [%] or [^] -> [~]; the (testing: ..) note stays.
+# F207: a pass from [%] (the dev team closes) must say why there was no live test -
 # `--no-live system-test|not-possible`; from [^] (the live tester's word) it takes no reason.
 function Do-Tested([string[]]$a) {
   $tu = 'usage: tested <ID> pass|fail [--no-live system-test|not-possible]'
@@ -1051,7 +1093,8 @@ function Do-Tested([string[]]$a) {
     $nl = Get-NoLiveReason $a[3] $tu
   }
   $need = ''; if ($mk -ceq 'x' -and $nl -eq '') { $need = "tested $id pass" }
-  return (Edit-Line $id @{ mark = $mk; needany = '%v^'; needwhy = 'tested needs a ticket in testing [%], verified [v] or live testing [^]'; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~'); cmd = 'tested' })
+  $fk = 'tested fail'; if ($mk -ceq 'x') { $fk = 'tested pass' }; if ($nl -ne '') { $fk = 'tested pass --no-live' }
+  return (Edit-Line $id @{ mark = $mk; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~'); cmd = 'tested'; flow = $fk })
 }
 
 # F207: --no-live <reason> -> the (no live test: ..) note; $tu is the caller's usage.
@@ -1077,11 +1120,11 @@ function Test-LiveTester([string]$h) {
 function Do-Live([string[]]$a) {
   $x = Get-IdAndHandle 'live' $a
   if (-not (Test-LiveTester $x[1])) { Fail ('note: ' + $x[1] + ' is not a live tester - add "  role: live-tester" under ' + $x[1] + ' in .skillator/team.md') }
-  return (Edit-Line $x[0] @{ mark = '^'; 'live-tester' = $x[1]; samekey = 'live-tester'; sameval = $x[1]; dropnolive = $true
-    needany = '%v^'; needwhy = 'live needs a ticket in testing [%] or verified [v], or in live testing [^] to change its tester'; cmd = 'live' })
+  return (Edit-Line $x[0] @{ mark = '^'; 'live-tester' = $x[1]; samekey = 'live-tester'; sameval = $x[1]; dropnolive = $true; cmd = 'live'; flow = 'live' })
 }
 
-# Record a verdict on a Testing or Verified ticket and replace its earlier verdict.
+# F216: verify-shifu's verdict on a coded [c] ticket - PASS -> [v], FAIL -> [~], OWNER -> [%];
+# the dated note replaces an earlier verdict.
 function Do-Verify([string[]]$a) {
   if ($a.Count -lt 3) { Fail 'usage: verify <ID> pass|fail|owner <evidence>' }
   $id = Get-NormId $a[0]
@@ -1089,8 +1132,8 @@ function Do-Verify([string[]]$a) {
   if (@('PASS', 'FAIL', 'OWNER') -cnotcontains $v) { Fail "usage: verify <ID> pass|fail|owner <evidence> - not '$($a[1])'" }
   $t = Get-NoteText 'verify' 'evidence' $false @($a[1..($a.Count - 1)])
   if ($t.Contains('*')) { Fail 'the evidence cannot hold * - it sits on the line as a note' }
-  $mark = '%'; if ($v -ceq 'PASS') { $mark = 'v' }
-  return (Edit-Line $id @{ mark = $mark; verify = "$v " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ': ' + $t; cmd = 'verify' })
+  $mark = '%'; if ($v -ceq 'PASS') { $mark = 'v' } elseif ($v -ceq 'FAIL') { $mark = '~' }
+  return (Edit-Line $id @{ mark = $mark; verify = "$v " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ': ' + $t; cmd = 'verify'; flow = 'verify ' + $v.ToLowerInvariant() })
 }
 
 # F81: the wait is over: [!] -> [ ], its (blocked: ..) note dropped. Only from [!].
@@ -1108,13 +1151,14 @@ function Do-Status([string[]]$a) {
     }
     default { Fail "unknown status target: $target" }
   }
+  $o.flow = "status $target"
   return (Edit-Line $id $o)
 }
 
 function Do-Unblock([string[]]$a) {
   if ($a.Count -ne 1) { Fail 'usage: unblock <ID>' }
   $id = Get-NormId $a[0]
-  return (Edit-Line $id @{ mark = ' '; need = '!'; unblock = $true })
+  return (Edit-Line $id @{ mark = ' '; unblock = $true; flow = 'unblock' })
 }
 
 # F81: work on it has begun: [ ] -> [~]. Only from [ ].
@@ -1122,9 +1166,15 @@ function Do-Start([string[]]$a) {
   if ($a.Count -ne 1) { Fail 'usage: start <ID>' }
   $id = Get-NormId $a[0]
   # F106: an unowned ticket is claimed to me on the way; another's is left alone and said.
-  $opt = @{ mark = '~'; need = ' '; working = (Get-SessionTag); keepsession = $true }
+  $opt = @{ mark = '~'; working = (Get-SessionTag); keepsession = $true; flow = 'start' }
   if ($null -ne (Get-TeamFile)) { $me = Get-Me; $opt.claimfree = $true; $opt.me = $me.me; $opt.mewhy = $me.why }
   return (Edit-Line $id $opt)
+}
+
+# F216: the work has landed: [~] -> [c] coded, waiting on verify-shifu. Only from [~].
+function Do-Coded([string[]]$a) {
+  if ($a.Count -ne 1) { Fail 'usage: coded <ID>' }
+  return (Edit-Line (Get-NormId $a[0]) @{ mark = 'c'; cmd = 'coded'; flow = 'coded' })
 }
 
 function Do-Handoff([string[]]$a) {
@@ -1235,7 +1285,8 @@ function Do-Reconcile([string[]]$a) {
         if (-not $mk.ContainsKey($w)) { $gone += $w } elseif ($mk[$w] -cne 'x') { $open += $w } else { $done += $w }
       }
     }
-    if ($ev -ne '' -and $o -ne '' -and $open.Count -eq 0) { & $say $id $k '%' "code landed in $ev; $o"; continue }
+    # F216: every proposal is one drawn move - a landed [~] row -> [c], a landed [ ] row -> [~]; a [!] row only to [ ]
+    if ($ev -ne '' -and $o -ne '' -and $open.Count -eq 0 -and $k -cne '!') { $to = '~'; if ($k -ceq '~') { $to = 'c' }; & $say $id $k $to "code landed in $ev; $o"; continue }
     if ($k -ceq '!') {
       if (-not $bm.Success) { & $say $id $k $k 'evidence unclear: no blocked note on the line'; continue }
       if ($ws.Count -eq 0) { & $say $id $k $k "evidence unclear: blocked on '$b', no ticket to check" }
@@ -1250,8 +1301,8 @@ function Do-Reconcile([string[]]$a) {
         if (-not [DateTime]::TryParseExact($s.hb, "yyyy-MM-dd'T'HH:mm'Z'", [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$hb)) {
           & $say $id $k $k "evidence unclear: $sn in flight, no heartbeat"
         } elseif (($now - $hb).TotalMinutes -ge 1440) { & $say $id $k '!' "$sn stale, last heartbeat $($s.hb)" }
-      } elseif ($s.state -ceq 'x') { & $say $id $k '%' "$sn landed $($s.land) - verify its Done line" }
-    } elseif ($s -and $s.state -ceq 'x') { & $say $id $k '%' "$sn landed $($s.land) - verify its Done line" }
+      } elseif ($s.state -ceq 'x') { & $say $id $k 'c' "$sn landed $($s.land) - verify-shifu next" }
+    } elseif ($s -and $s.state -ceq 'x') { & $say $id $k '~' "$sn landed $($s.land) - start it, then coded" }
     elseif ($cn.ContainsKey($id)) {
       $nm = ' commits name it'
       if ($cn[$id] -eq 1) { $nm = ' commit names it' }
@@ -1592,6 +1643,8 @@ function Do-Intake([string[]]$a) {
 }
 
 function Invoke-Cmd([string]$c, [string[]]$a) {
+  # F216: flow needs no repo
+  if ($c -ceq 'flow') { if ($a.Count -ne 0) { Fail 'usage: flow' }; return (Do-Flow) }
   # Resolved first: outside a repo every subcommand stops here.
   $null = Get-Top
   $script:Sub = $c
@@ -1606,6 +1659,7 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'assign-session' { return (Do-AssignSession $a) }
     'decide' { return (Do-Decide $a) }
     'decided' { return (Do-Decided $a) }
+    'coded' { return (Do-Coded $a) }
     'testing' { return (Do-Testing $a) }
     'tested' { return (Do-Tested $a) }
     'live' { return (Do-Live $a) }
@@ -1792,15 +1846,16 @@ function Invoke-Selftest {
     Eq 'assign F12' (Run assign F12 '@asha') "- [ ] F12 $dash Bulk delete [app: web, api] [owner: @asha]"
     Eq 'F82: board write committed' (& git log -1 --format=%s) 'board: assign F12'
     Eq 'F82: board left clean' (& git status --porcelain -- TICKETS.md) ''
-    Eq 'assign F1' (Run assign F1 'asha') "- [ ] F1 $dash Dark mode [owner: @asha] (@cc-bbbbbb) warning: F1 was in progress under @cc-bbbbbb - its box left [~], the session tag stays; tell that session"
+    # F216 Q2: an assignment keeps the box - a [~] ticket stays [~], no "was in progress" warning
+    Eq 'assign F1' (Run assign F1 'asha') "- [~] F1 $dash Dark mode [owner: @asha] (@cc-bbbbbb)"
     & git config user.email asha@x.com   # F80: only the owner (or the lead) reassigns
-    Eq 'reassign F1' (Run assign F1 '@vidul') "- [ ] F1 $dash Dark mode [owner: @vidul] (@cc-bbbbbb)"
-    Eq 'tag F1' (Run tag F1) "- [ ] F1 $dash Dark mode [app: ui, web] [owner: @vidul] [by: @vidul] (@cc-bbbbbb)"
+    Eq 'reassign F1' (Run assign F1 '@vidul') "- [~] F1 $dash Dark mode [owner: @vidul] (@cc-bbbbbb)"
+    Eq 'tag F1' (Run tag F1) "- [~] F1 $dash Dark mode [app: ui, web] [owner: @vidul] [by: @vidul] (@cc-bbbbbb)"
     Eq 'tag B2' (Run tag B2) "- [ ] B2 $dash Button misaligned [app: ui] [by: ghost@x.com] (@cc-aaaaaa)"
     Eq 'tag F3 keeps hand app' (Run tag F3) "- [ ] F3 $dash Hand tagged [app: web] (@cc-cccccc)"
     if (-not (Refused tag F9)) { Write-Output 'FAIL: tag accepted a missing ticket'; $script:fail = 1 }
     $want = "# TICKETS`n`n## Bugs`n`n- [ ] B2 $dash Button misaligned [app: ui] [by: ghost@x.com] (@cc-aaaaaa)`n`n## Features`n`n" +
-      "- [ ] F1 $dash Dark mode [app: ui, web] [owner: @vidul] [by: @vidul] (@cc-bbbbbb)`n- [ ] F12 $dash Bulk delete [app: web, api] [owner: @asha]`n" +
+      "- [~] F1 $dash Dark mode [app: ui, web] [owner: @vidul] [by: @vidul] (@cc-bbbbbb)`n- [ ] F12 $dash Bulk delete [app: web, api] [owner: @asha]`n" +
       "- [ ] F3 $dash Hand tagged [app: web] (@cc-cccccc)`n"
     $got = [System.IO.File]::ReadAllBytes("$M/TICKETS.md")
     if ([Convert]::ToBase64String($got) -ne [Convert]::ToBase64String($Utf8.GetBytes($want))) {
@@ -1882,28 +1937,32 @@ function Invoke-Selftest {
     if ($msg -ne '') { Write-Output "FAIL: by threw in a repo with no commits: [$msg]"; $script:fail = 1 }
     Eq 'empty repo tag' (Run tag F1) "- [ ] F1 $dash New"
 
-    # --- F45: assigning reopens; a decision assignment is the [?] state
+    # --- F45: assigning; a decision assignment is the [?] state. F216: decide only from [ ] / [~]
+    # (on [?] it changes the decider); Q2: assign keeps the box, only [x] / [-] reopen to [ ]
     $A = "$T/f45"
     Init-Repo $A
     W "$A/.skillator/team.md" "- @vidul: vidul@ikran.in`n- @asha: asha@x.com`n"
-    W "$A/TICKETS.md" ("# TICKETS`n`n- [x] F20 $dash Done thing (@cc-1)`n- [>] F21 $dash Later thing (deferred: q4) (@cc-2)`n" +
+    W "$A/TICKETS.md" ("# TICKETS`n`n- [?] F20 $dash Done thing [decide: @asha] (@cc-1)`n- [>] F21 $dash Later thing (deferred: q4) (@cc-2)`n" +
       "- [ ] F22 $dash Open thing`n- [-] F23 $dash Dropped thing`n- [?] F24 $dash Waiting [decide: @asha]`n" +
       "- [ ] F25 $dash Both [app: web] [by: @vidul]`n- [x] F26 $dash Shipped (@cc-3)`n- [x] F27 $dash Kept [owner: @asha]`n" +
       "- [ ] F28 $dash Decided before [decide: @asha]`n- [?] F29 $dash Owner waiting [owner: @vidul]`n" +
       "- [~] F31 $dash Working (@cc-bbbbbb)`n- [~] F32 $dash Busy (a note) (@cc-cccccc)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$A/TICKETS.md"
-    Eq 'decide from [x]' (Run decide F20 '@asha') "- [?] F20 $dash Done thing [decide: @asha] (@cc-1)"
-    Eq 'decide from [>]' (Run decide F21 'asha') "- [?] F21 $dash Later thing [decide: @asha] (deferred: q4) (@cc-2)"
+    $e = ErrOf decide F26 '@asha'
+    if (-not $e.Contains('F26 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide')) { Write-Output "FAIL: F216: decide from [x]: [$e]"; $script:fail = 1 }
+    $e = ErrOf decide F21 'asha'
+    if (-not $e.Contains('F21 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide')) { Write-Output "FAIL: F216: decide from [>]: [$e]"; $script:fail = 1 }
     Eq 'decide from [ ]' (Run decide F22 '@vidul') "- [?] F22 $dash Open thing [decide: @vidul]"
-    Eq 'assign from [?]' (Run assign F20 '@vidul') "- [ ] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)"
+    Eq 'assign from [?] keeps [?]' (Run assign F20 '@vidul') "- [?] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)"
     Eq 'assign from [-]' (Run assign F23 '@vidul') "- [ ] F23 $dash Dropped thing [owner: @vidul]"
     Eq 'assign from [x]' (Run assign F26 '@asha') "- [ ] F26 $dash Shipped [owner: @asha] (@cc-3)"
     Eq 'decided' (Run decided F24) "- [ ] F24 $dash Waiting"
     # the same handle with the box not yet the target still moves the box
     $env:SKILLATOR_ME = '@asha'; try { Eq 'same owner from [x]' (Run assign F27 '@asha') "- [ ] F27 $dash Kept [owner: @asha]" } finally { $env:SKILLATOR_ME = $null }   # by its owner, F80 review
     Eq 'same decider from [ ]' (Run decide F28 '@asha') "- [?] F28 $dash Decided before [decide: @asha]"
-    $env:SKILLATOR_ME = '@vidul'; try { Eq 'same owner from [?]' (Run assign F29 '@vidul') "- [ ] F29 $dash Owner waiting [owner: @vidul]" } finally { $env:SKILLATOR_ME = $null }
+    # Q2: on [?] the box is already where assign keeps it - the same owner is no change
+    $env:SKILLATOR_ME = '@vidul'; try { Eq 'same owner on [?]' (Run assign F29 '@vidul') "- [?] F29 $dash Owner waiting [owner: @vidul] no change: F29 already has [owner: @vidul]" } finally { $env:SKILLATOR_ME = $null }
     $f45a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
     if (-not (Refused decided F23)) { Write-Output 'FAIL: decided flipped a ticket that is not [?]'; $script:fail = 1 }
     if (-not (Refused decided "F22`nF23")) { Write-Output 'FAIL: decided took a multi-line id'; $script:fail = 1 }
@@ -1918,36 +1977,36 @@ function Invoke-Selftest {
     if (-not (& $same $f45a)) { Write-Output 'FAIL: a same-handle assignment changed the board'; $script:fail = 1 }
     # tag order: app, decide, owner, by
     Eq 'decide between tags' (Run decide F25 '@asha') "- [?] F25 $dash Both [app: web] [decide: @asha] [by: @vidul]"
-    Eq 'owner after decide' (Run assign F25 '@vidul') "- [ ] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]"
-    # leaving [~] drops that session's tag and says whose it was; other (..) stay
-    $o = @(Run assign F31 '@asha')
-    Eq 'assign from [~]' $o[0] "- [ ] F31 $dash Working [owner: @asha] (@cc-bbbbbb)"
-    if (([string]::Join(' ', $o)) -notmatch 'F31 was in progress under @cc-bbbbbb') { Write-Output "FAIL: no warning naming the [~] session: [$o]"; $script:fail = 1 }
+    Eq 'owner after decide' (Run assign F25 '@vidul') "- [?] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]"
+    # Q2: assign on [~] keeps [~] and the session tag, and warns nobody - the ticket did not move
+    Eq 'assign on [~] keeps [~]' (Run assign F31 '@asha') "- [~] F31 $dash Working [owner: @asha] (@cc-bbbbbb)"
+    # leaving [~] keeps that session's tag and says whose it was; other (..) stay. F216: decide from [~] records it
     $o = @(Run decide F32 '@vidul')
-    Eq 'decide from [~]' $o[0] "- [?] F32 $dash Busy [decide: @vidul] (a note) (@cc-cccccc)"
+    Eq 'decide from [~]' $o[0] "- [?] F32 $dash Busy [decide: @vidul] [decide-from: ~] (a note) (@cc-cccccc)"
     if (([string]::Join(' ', $o)) -notmatch 'F32 was in progress under @cc-cccccc') { Write-Output "FAIL: no warning naming the [~] session: [$o]"; $script:fail = 1 }
     # A143: the session tag and the owner are different facts - both stay
     if (([string]::Join(' ', $o)) -match 'no longer the owner') { Write-Output "FAIL: warning still says the session lost the ticket: [$o]"; $script:fail = 1 }
     if (-not ($o[0].EndsWith('(@cc-cccccc)'))) { Write-Output "FAIL: decide dropped the [~] session tag: [$($o[0])]"; $script:fail = 1 }
-    $want45 = "# TICKETS`n`n- [ ] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)`n- [?] F21 $dash Later thing [decide: @asha] (deferred: q4) (@cc-2)`n" +
+    $want45 = "# TICKETS`n`n- [?] F20 $dash Done thing [decide: @asha] [owner: @vidul] (@cc-1)`n- [>] F21 $dash Later thing (deferred: q4) (@cc-2)`n" +
       "- [?] F22 $dash Open thing [decide: @vidul]`n- [ ] F23 $dash Dropped thing [owner: @vidul]`n- [ ] F24 $dash Waiting`n" +
-      "- [ ] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]`n- [ ] F26 $dash Shipped [owner: @asha] (@cc-3)`n- [ ] F27 $dash Kept [owner: @asha]`n" +
-      "- [?] F28 $dash Decided before [decide: @asha]`n- [ ] F29 $dash Owner waiting [owner: @vidul]`n" +
-      "- [ ] F31 $dash Working [owner: @asha] (@cc-bbbbbb)`n- [?] F32 $dash Busy [decide: @vidul] (a note) (@cc-cccccc)`n"
+      "- [?] F25 $dash Both [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]`n- [ ] F26 $dash Shipped [owner: @asha] (@cc-3)`n- [ ] F27 $dash Kept [owner: @asha]`n" +
+      "- [?] F28 $dash Decided before [decide: @asha]`n- [?] F29 $dash Owner waiting [owner: @vidul]`n" +
+      "- [~] F31 $dash Working [owner: @asha] (@cc-bbbbbb)`n- [?] F32 $dash Busy [decide: @vidul] [decide-from: ~] (a note) (@cc-cccccc)`n"
     if (-not (& $same $want45)) { Write-Output 'FAIL: F45 board bytes'; $script:fail = 1 }
 
-    # --- F62: [%] testing - built, waiting on a test; pass -> [x], fail -> [~]
+    # --- F62: [%] testing - waiting on a test; pass -> [x], fail -> [~]. F216: testing starts
+    # from verified [v] only (on [%] it replaces the note); [~] and [ ] are refused
     $P = "$T/f62"
     Init-Repo $P
-    W "$P/TICKETS.md" ("# TICKETS`n`n- [~] F40 $dash Built (@cc-dddddd)`n- [ ] F41 $dash Plain`n" +
+    W "$P/TICKETS.md" ("# TICKETS`n`n- [v] F40 $dash Built (@cc-dddddd)`n- [v] F41 $dash Plain`n" +
       "- [%] F42 $dash Under test (testing: old check)`n- [%] F43 $dash Passing (testing: unit run)`n" +
-      "- [%] F44 $dash Failing (testing: live check)`n- [ ] F46 $dash Not testing`n")
+      "- [%] F44 $dash Failing (testing: live check)`n- [ ] F46 $dash Not testing`n- [~] F47 $dash Busy (@cc-dddddd)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$P/TICKETS.md"
     $o = @(Run testing F40 owner live check in Antigravity)
-    Eq 'testing from [~]' $o[0] "- [%] F40 $dash Built (testing: owner live check in Antigravity) (@cc-dddddd)"
+    Eq 'testing from [v], session tag kept' $o[0] "- [%] F40 $dash Built (testing: owner live check in Antigravity) (@cc-dddddd)"
     if (([string]::Join(' ', $o)) -match 'was in progress') { Write-Output "FAIL: testing warned like a reassignment: [$o]"; $script:fail = 1 }
-    Eq 'testing from [ ]' (Run testing F41 'unit tests') "- [%] F41 $dash Plain (testing: unit tests)"
+    Eq 'testing from [v]' (Run testing F41 'unit tests') "- [%] F41 $dash Plain (testing: unit tests)"
     Eq 'testing replaces the note' (Run testing F42 '  new check ') "- [%] F42 $dash Under test (testing: new check)"
     $o = [string]::Join(' ', @(Run testing F42 new check))
     if ($o -notmatch 'no change') { Write-Output "FAIL: same testing did not say no change: [$o]"; $script:fail = 1 }
@@ -1961,10 +2020,14 @@ function Invoke-Selftest {
     if (-not (Refused testing F46 '  ')) { Write-Output 'FAIL: testing took a blank test'; $script:fail = 1 }
     if (-not (Refused testing F46 'run (it)')) { Write-Output 'FAIL: testing took a test with parentheses'; $script:fail = 1 }
     if (-not (Refused testing F46 "a`nb")) { Write-Output 'FAIL: testing took a test with a line break'; $script:fail = 1 }
+    $e = ErrOf testing F47 unit tests
+    if (-not $e.Contains('F47 is [~] in progress - testing is allowed from: [v] verified, [%] testing')) { Write-Output "FAIL: F216: testing from [~]: [$e]"; $script:fail = 1 }
+    $e = ErrOf testing F46 unit tests
+    if (-not $e.Contains('F46 is [ ] pending - testing is allowed from: [v] verified, [%] testing')) { Write-Output "FAIL: F216: testing from [ ]: [$e]"; $script:fail = 1 }
     if (-not (& $same $f62a)) { Write-Output 'FAIL: a refused testing/tested changed the board'; $script:fail = 1 }
     $want62 = "# TICKETS`n`n- [%] F40 $dash Built (testing: owner live check in Antigravity) (@cc-dddddd)`n- [%] F41 $dash Plain (testing: unit tests)`n" +
       "- [%] F42 $dash Under test (testing: new check)`n- [x] F43 $dash Passing (testing: unit run) (no live test: planned for system test)`n" +
-      "- [~] F44 $dash Failing (testing: live check)`n- [ ] F46 $dash Not testing`n"
+      "- [~] F44 $dash Failing (testing: live check)`n- [ ] F46 $dash Not testing`n- [~] F47 $dash Busy (@cc-dddddd)`n"
     if (-not (& $same $want62)) { Write-Output 'FAIL: F62 board bytes'; $script:fail = 1 }
 
     # --- F207: [^] live testing - promoted from [%] or [v] to a designated live tester ([live-tester:]),
@@ -1976,8 +2039,8 @@ function Invoke-Selftest {
       "- [%] F202 $dash Nope [tester: @vidul] [live-tester: @asha] (testing: unit run)`n- [^] F203 $dash Live fails [live-tester: @asha] (testing: unit run)`n" +
       "- [ ] F204 $dash Not built`n- [^] F205 $dash In live [live-tester: @asha]`n- [%] F206 $dash Reopened (testing: unit run) (no live test: not possible)`n" +
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
-      "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [v] F210 $dash Verified fails (verified PASS 2026-01-01: ok)`n" +
-      "- [%] F211 $dash Done sys (testing: unit run)`n- [v] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
+      "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [%] F210 $dash Verified fails (verified PASS 2026-01-01: ok)`n" +
+      "- [%] F211 $dash Done sys (testing: unit run)`n- [%] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
       "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
@@ -2004,7 +2067,16 @@ function Invoke-Selftest {
     $e255 = ErrOf done F211
     if ($e255 -eq '') { Write-Output 'FAIL: A255: done closed a [%] ticket with no reason'; $script:fail = 1 }
     if (-not $e255.Contains('done F211 --no-live system-test|not-possible')) { Write-Output "FAIL: A255: the done refusal does not name the reasons: [$e255]"; $script:fail = 1 }
-    if (-not (Refused done F212 shipped)) { Write-Output 'FAIL: A255: done closed a [v] ticket with no reason'; $script:fail = 1 }
+    if (-not (Refused done F212 shipped)) { Write-Output 'FAIL: A255: done closed a [%] ticket with evidence but no reason'; $script:fail = 1 }
+    # F216: a [v] ticket does not close at all - it goes to testing or live testing first
+    $e = ErrOf done F209 '--no-live' system-test
+    if (-not $e.Contains('F209 is [v] verified - done --no-live is allowed from: [%] testing')) { Write-Output "FAIL: F216: done --no-live from [v]: [$e]"; $script:fail = 1 }
+    $e = ErrOf tested F209 pass '--no-live' system-test
+    if (-not $e.Contains('F209 is [v] verified - tested pass --no-live is allowed from: [%] testing')) { Write-Output "FAIL: F216: tested pass --no-live from [v]: [$e]"; $script:fail = 1 }
+    $e = ErrOf tested F209 fail
+    if (-not $e.Contains('F209 is [v] verified - tested fail is allowed from: [%] testing, [^] live testing')) { Write-Output "FAIL: F216: tested fail from [v]: [$e]"; $script:fail = 1 }
+    $e = ErrOf done F204
+    if (-not $e.Contains('F204 is [ ] pending - done is allowed from: [^] live testing, [x] done')) { Write-Output "FAIL: F216: done from [ ]: [$e]"; $script:fail = 1 }
     if (-not (Refused done F213 '--no-live' 'system-test')) { Write-Output 'FAIL: A255: done --no-live accepted on a [^] ticket'; $script:fail = 1 }
     if (-not (Refused done F211 '--no-live' 'later')) { Write-Output 'FAIL: A255: done --no-live took an unknown reason'; $script:fail = 1 }
     if (-not (Refused done F211 '--no-live')) { Write-Output 'FAIL: A255: done --no-live took no reason'; $script:fail = 1 }
@@ -2024,12 +2096,12 @@ function Invoke-Selftest {
     Eq 'F207: live tester fails' (Run tested F203 fail) "- [~] F203 $dash Live fails [live-tester: @asha] (testing: unit run)"
     Eq 'F207: live drops a no-live note' (Run live F206 '@asha') "- [^] F206 $dash Reopened [live-tester: @asha] (testing: unit run)"
     Eq 'F207: live from [v]' (Run live F207 '@vidul') "- [^] F207 $dash Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
-    Eq 'F207: close from [v], planned for system test' (Run tested F209 pass '--no-live' 'system-test') "- [x] F209 $dash Verified close (verified PASS 2026-01-01: ok) (no live test: planned for system test)"
-    Eq 'A255: fail from [v] drops the verified note' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
+    Eq 'F216: [v] stays [v] after the refused closes' ([regex]::Match($Utf8.GetString([System.IO.File]::ReadAllBytes($board)), '(?m)^.* F209 .*$').Value) "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)"
+    Eq 'A255: fail from [%] drops the verified note' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
     Eq 'A255: done from [%], planned for system test' (Run done F211 '--no-live' 'system-test') "- [x] F211 $dash Done sys (testing: unit run) (no live test: planned for system test)"
-    Eq 'A255: done from [v], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope (verified PASS 2026-01-01: ok) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope (verified PASS 2026-01-01: ok) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
     Eq 'A255: done from [^] takes no reason' (Run done F213) "- [x] F213 $dash Done live [live-tester: @vidul]"
-    Eq 'A255: done from [ ] unchanged' (Run done F204) "- [x] F204 $dash Not built"
+    Eq 'F216: done from [ ] refused, the box kept' ([regex]::Match($Utf8.GetString([System.IO.File]::ReadAllBytes($board)), '(?m)^.* F204 .*$').Value) "- [ ] F204 $dash Not built"
     Eq 'A255: last role: live-tester wins' (Run live F214 '@dlive') "- [^] F214 $dash Two roles [live-tester: @dlive] (testing: unit run)"
     $p207 = [string]::Join(' ', @(Run pick F205))
     if (-not $p207.EndsWith('skip F205 live')) { Write-Output "FAIL: F207: pick did not skip a [^] ticket: [$p207]"; $script:fail = 1 }
@@ -2041,36 +2113,136 @@ function Invoke-Selftest {
     $t207 = [string]::Join(' ', @(Run team remove '@asha'))
     if (-not $t207.Contains('warning: @asha is still named on open tickets: F203, F205, F206 - reassign them')) { Write-Output "FAIL: F207: team remove did not warn about live testers: [$t207]"; $script:fail = 1 }
     if ([System.IO.File]::ReadAllText("$L/.skillator/team.md", $Utf8) -match 'Asha Rao|role: lead') { Write-Output "FAIL: F207: team remove left the member's name or role line"; $script:fail = 1 }
-    # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit
+    # --- F216: status flow v2 - [c] coded, verify on [c], decided returns where it came from,
+    # and every move the flow does not draw refused, naming the allowed boxes
+    $R216 = "$T/f216"
+    Init-Repo $R216
+    W "$R216/.skillator/team.md" "- @vidul: vidul@ikran.in`n- @asha: asha@x.com`n  role: live-tester`n"
+    W "$R216/TICKETS.md" ("# TICKETS`n`n- [ ] F300 $dash Fresh`n- [~] F301 $dash Working (@cc-aaaaaa)`n- [c] F302 $dash Landed pass`n" +
+      "- [c] F303 $dash Landed fail`n- [c] F304 $dash Landed owner`n- [v] F305 $dash Verified to testing (verified PASS 2026-01-01: ok)`n" +
+      "- [v] F306 $dash Verified to live (verified PASS 2026-01-01: ok)`n- [%] F307 $dash Testing to live (testing: unit run)`n" +
+      "- [%] F308 $dash Testing closes (testing: unit run)`n- [%] F309 $dash Testing fails (testing: unit run)`n" +
+      "- [^] F310 $dash Live passes [live-tester: @asha]`n- [^] F311 $dash Live fails [live-tester: @asha]`n- [ ] F312 $dash Decide from pending`n" +
+      "- [~] F313 $dash Decide from progress [working: cc-bbbbbb] (@cc-bbbbbb)`n- [?] F314 $dash Legacy decide [decide: @asha]`n" +
+      "- [!] F315 $dash Blocked (blocked: F300)`n- [>] F316 $dash Deferred (deferred: q4)`n- [x] F317 $dash Closed`n- [-] F318 $dash Dropped`n" +
+      "- [v] F319 $dash Verified stays (verified PASS 2026-01-01: ok)`n- [~] F320 $dash Block from progress (@cc-cccccc)`n" +
+      "- [ ] F321 $dash Block and defer from pending`n- [c] F322 $dash Coded stays`n- [~] F323 $dash Assign keeps (@cc-dddddd)`n" +
+      "- [x] F324 $dash Assign reopens`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
+      "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n")
+    Commit 'vidul@ikran.in' 'init' 'README.md'
+    $board = "$R216/TICKETS.md"
+    $f216a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
+    # refused: $want = the message it must print, the rest = the command; the board keeps every byte
+    function No216([string]$want, [string]$c) {
+      $e = ErrOf $c @args
+      if ($e -eq '') { Write-Output "FAIL: F216: not refused: $c $args"; $script:fail = 1 }
+      elseif (-not $e.Contains($want)) { Write-Output "FAIL: F216: refusal of [$c $args]: expected [$want] got [$e]"; $script:fail = 1 }
+    }
+    No216 'F319 is [v] verified - done --no-live is allowed from: [%] testing' done F319 '--no-live' system-test
+    No216 'F319 is [v] verified - done is allowed from: [^] live testing, [x] done' done F319 shipped
+    No216 'F319 is [v] verified - tested pass --no-live is allowed from: [%] testing' tested F319 pass '--no-live' system-test
+    No216 'F319 is [v] verified - tested fail is allowed from: [%] testing, [^] live testing' tested F319 fail
+    No216 'F300 is [ ] pending - done is allowed from: [^] live testing, [x] done' done F300
+    No216 'F301 is [~] in progress - done is allowed from: [^] live testing, [x] done' done F301 looks fine
+    No216 'F301 is [~] in progress - testing is allowed from: [v] verified, [%] testing' testing F301 unit run
+    No216 'F322 is [c] coded - testing is allowed from: [v] verified, [%] testing' testing F322 unit run
+    No216 'F308 is [%] testing - verify pass is allowed from: [c] coded' verify F308 pass unit tests green
+    No216 'F319 is [v] verified - verify fail is allowed from: [c] coded' verify F319 fail export test red
+    No216 'F301 is [~] in progress - verify owner is allowed from: [c] coded' verify F301 owner visual check
+    No216 'F300 is [ ] pending - coded is allowed from: [~] in progress' coded F300
+    No216 'F322 is [c] coded - coded is allowed from: [~] in progress' coded F322
+    No216 'F317 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F317 waits on F300
+    No216 'F322 is [c] coded - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F322 waits on F300
+    No216 'F301 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' defer F301 q4
+    No216 'F322 is [c] coded - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F322 '@asha'
+    No216 'F316 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F316 '@asha'
+    No216 'F317 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F317 '@asha'
+    No216 'F301 is [~] in progress - start is allowed from: [ ] pending' start F301
+    No216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
+    No216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
+    No216 'F322 is [c] coded - live is allowed from: [v] verified, [%] testing, [^] live testing' live F322 '@asha'
+    No216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [>] deferred' status F315 deferred "[!] F315 $dash Blocked (blocked: F300)" later
+    No216 'tested F308 pass --no-live system-test|not-possible' tested F308 pass
+    No216 'done F308 --no-live system-test|not-possible' done F308
+    if (-not (& $same $f216a)) { Write-Output 'FAIL: F216: a refused move changed the board'; $script:fail = 1 }
+    $V216 = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
+    $o = [string]::Join(' ', @(Run start F300))
+    if (-not $o.StartsWith("- [~] F300 $dash Fresh")) { Write-Output "FAIL: F216: start: [$o]"; $script:fail = 1 }
+    Eq 'F216: coded' (Run coded F301) "- [c] F301 $dash Working (@cc-aaaaaa)"
+    Eq 'F216: verify pass' (Run verify F302 pass unit tests green) "- [v] F302 $dash Landed pass (verified PASS ${V216}: unit tests green)"
+    Eq 'F216: verify fail' (Run verify F303 fail export test red) "- [~] F303 $dash Landed fail (verified FAIL ${V216}: export test red)"
+    Eq 'F216: verify owner' (Run verify F304 owner visual check) "- [%] F304 $dash Landed owner (verified OWNER ${V216}: visual check)"
+    Eq 'F216: a failed verify lands again' (Run coded F303) "- [c] F303 $dash Landed fail (verified FAIL ${V216}: export test red)"
+    Eq 'F216: testing from [v]' (Run testing F305 dev team run) "- [%] F305 $dash Verified to testing (verified PASS 2026-01-01: ok) (testing: dev team run)"
+    Eq 'F216: live from [v]' (Run live F306 '@asha') "- [^] F306 $dash Verified to live [live-tester: @asha] (verified PASS 2026-01-01: ok)"
+    Eq 'F216: live from [%]' (Run live F307 '@asha') "- [^] F307 $dash Testing to live [live-tester: @asha] (testing: unit run)"
+    Eq 'F216: close from [%]' (Run tested F308 pass '--no-live' system-test) "- [x] F308 $dash Testing closes (testing: unit run) (no live test: planned for system test)"
+    Eq 'F216: fail from [%]' (Run tested F309 fail) "- [~] F309 $dash Testing fails (testing: unit run)"
+    Eq 'F216: live pass' (Run tested F310 pass) "- [x] F310 $dash Live passes [live-tester: @asha]"
+    Eq 'F216: live fail' (Run tested F311 fail) "- [~] F311 $dash Live fails [live-tester: @asha]"
+    Eq 'F216: decide from [ ]' (Run decide F312 '@asha') "- [?] F312 $dash Decide from pending [decide: @asha]"
+    Eq 'F216: decided back to [ ]' (Run decided F312) "- [ ] F312 $dash Decide from pending"
+    Eq 'F216: decide from [~] records the origin' @(Run decide F313 '@asha')[0] "- [?] F313 $dash Decide from progress [decide: @asha] [decide-from: ~] [working: cc-bbbbbb] (@cc-bbbbbb)"
+    Eq 'F216: decided back to [~]' (Run decided F313) "- [~] F313 $dash Decide from progress [working: cc-bbbbbb] (@cc-bbbbbb)"
+    Eq 'F216: a [?] row with no origin returns to [ ]' (Run decided F314) "- [ ] F314 $dash Legacy decide"
+    Eq 'F216: unblock' (Run unblock F315) "- [ ] F315 $dash Blocked"
+    Eq 'F216: un-defer' (Run status F316 pending "[>] F316 $dash Deferred (deferred: q4)") "- [ ] F316 $dash Deferred"
+    Eq 'F216: block from [~]' @(Run block F320 waits on F300)[0] "- [!] F320 $dash Block from progress (blocked: waits on F300) (@cc-cccccc)"
+    Eq 'F216: block from [ ]' (Run block F321 waits on F300) "- [!] F321 $dash Block and defer from pending (blocked: waits on F300)"
+    Eq 'F216: unblock again' (Run unblock F321) "- [ ] F321 $dash Block and defer from pending"
+    Eq 'F216: defer from [ ]' (Run defer F321 q4) "- [>] F321 $dash Block and defer from pending (deferred: q4)"
+    Eq 'F216: done adds evidence to a closed ticket' (Run done F317 abc1234) "- [x] F317 $dash Closed **Done ${V216}: abc1234**"
+    $o = [string]::Join(' ', @(Run pick F322))
+    if (-not $o.EndsWith('skip F322 coded')) { Write-Output "FAIL: F216: pick did not skip a [c] ticket: [$o]"; $script:fail = 1 }
+    # Q2 (owner ruling): assign changes the owner and keeps the box; only [x] / [-] reopen to [ ]
+    Eq 'F216: assign on [~] keeps [~]' (Run assign F323 '@vidul') "- [~] F323 $dash Assign keeps [owner: @vidul] (@cc-dddddd)"
+    Eq 'F216: assign on [c] keeps [c]' (Run assign F322 '@vidul') "- [c] F322 $dash Coded stays [owner: @vidul]"
+    Eq 'F216: assign on [x] reopens to [ ]' (Run assign F324 '@vidul') "- [ ] F324 $dash Assign reopens [owner: @vidul]"
+    Eq 'F216: assign on [-] reopens to [ ]' (Run assign F318 '@vidul') "- [ ] F318 $dash Dropped [owner: @vidul]"
+    # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
+    $env:SKILLATOR_SESSION = '@cx-zzzz'
+    try {
+      $o = [string]::Join(' ', @(Run assign F325 '@vidul'))
+      if (-not $o.EndsWith('[working: cc-aaaa] (@cc-aaaa)')) { Write-Output "FAIL: F216: assign on [~] replaced the worker's session tag: [$o]"; $script:fail = 1 }
+      $o = [string]::Join(' ', @(Run decided F326))
+      if ($o -cnotlike "- [[] ] F326 *(@cx-zzzz:*") { Write-Output "FAIL: F216: decided to [ ] did not stamp the deciding session: [$o]"; $script:fail = 1 }
+    } finally { Remove-Item Env:\SKILLATOR_SESSION -ErrorAction SilentlyContinue }
+    Eq 'F216: flow rows' (@(Run flow).Count) '46'
+    Eq 'F216: flow first rows' (@(Run flow)[0..1] -join '|') "start`t[ ]`t[~]|coded`t[~]`t[c]"
+    # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
+    # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
     $Q = "$T/f64"
     Init-Repo $Q
     W "$Q/apps/web/f.txt" "x`n"
-    W "$Q/TICKETS.md" ("# TICKETS`n`n- [~] F50 $dash Built (@cc-eeeeee)`n- [%] F51 $dash Tested (testing: unit run)`n" +
-      "- [ ] F52 $dash Plain`n- [!] F53 $dash Stuck (blocked: old dep)`n- [~] F54 $dash Busy (@cc-ffffff)`n" +
-      "- [?] F55 $dash Choice [decide: @asha]`n- [-] F56 $dash Dropped`n- [x] F57 $dash Shipped`n- [>] F58 $dash Later (deferred: q4)`n")
+    W "$Q/TICKETS.md" ("# TICKETS`n`n- [^] F50 $dash Built (@cc-eeeeee)`n- [%] F51 $dash Tested (testing: unit run)`n" +
+      "- [ ] F52 $dash Plain`n- [!] F53 $dash Stuck (blocked: old dep)`n- [ ] F54 $dash Busy (@cc-ffffff)`n" +
+      "- [ ] F55 $dash Choice [decide: @asha]`n- [-] F56 $dash Dropped`n- [x] F57 $dash Shipped`n- [>] F58 $dash Later (deferred: q4)`n" +
+      "- [~] F59 $dash Working (@cc-ffffff)`n- [?] F48 $dash Asking [decide: @asha]`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F50: built' 'apps/web/a.js'
     $board = "$Q/TICKETS.md"
     $today = [DateTime]::UtcNow.ToString('yyyy-MM-dd')
-    $o = @(Run done F50 'RED/GREEN' '3/3,' 'abc1234')
-    Eq 'done from [~], tagged, evidence' $o[0] "- [x] F50 $dash Built [app: web] **Done ${today}: RED/GREEN 3/3, abc1234** (@cc-eeeeee)"
-    if (([string]::Join(' ', $o)) -notmatch 'F50 was in progress under @cc-eeeeee') { Write-Output "FAIL: done from [~] did not warn: [$o]"; $script:fail = 1 }
+    Eq 'done from [^], tagged, evidence' (Run done F50 'RED/GREEN' '3/3,' 'abc1234') "- [x] F50 $dash Built [app: web] **Done ${today}: RED/GREEN 3/3, abc1234** (@cc-eeeeee)"
     Eq 'done from [%], no evidence' (Run done F51 '--no-live' 'system-test') "- [x] F51 $dash Tested (testing: unit run) (no live test: planned for system test)"
     Eq 'block from [ ]' (Run block F52 needs S3 creds from ops) "- [!] F52 $dash Plain (blocked: needs S3 creds from ops)"
     Eq 'block replaces the note' (Run block F53 '  new dep ') "- [!] F53 $dash Stuck (blocked: new dep)"
     $o = [string]::Join(' ', @(Run block F53 new dep))
     if ($o -notmatch 'no change') { Write-Output "FAIL: same block did not say no change: [$o]"; $script:fail = 1 }
-    $o = @(Run defer F54 after the parser rewrite)
-    Eq 'defer from [~]' $o[0] "- [>] F54 $dash Busy (deferred: after the parser rewrite) (@cc-ffffff)"
-    if (([string]::Join(' ', $o)) -notmatch 'F54 was in progress under @cc-ffffff') { Write-Output "FAIL: defer from [~] did not warn: [$o]"; $script:fail = 1 }
-    Eq 'defer from [?] keeps tags' (Run defer F55 q1) "- [>] F55 $dash Choice [decide: @asha] (deferred: q1)"
+    Eq 'defer from [ ], session tag kept' (Run defer F54 after the parser rewrite) "- [>] F54 $dash Busy (deferred: after the parser rewrite) (@cc-ffffff)"
+    Eq 'defer from [ ] keeps tags' (Run defer F55 q1) "- [>] F55 $dash Choice [decide: @asha] (deferred: q1)"
     $o = [string]::Join(' ', @(Run defer F58 q4))
     if ($o -notmatch 'no change') { Write-Output "FAIL: same defer did not say no change: [$o]"; $script:fail = 1 }
-    Eq 'block from [>] replaces deferred' (Run block F58 the vendor fix) "- [!] F58 $dash Later (blocked: the vendor fix)"
-    $f64a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
+    $f64a =$Utf8.GetString([System.IO.File]::ReadAllBytes($board))
     if (-not (Refused done F56)) { Write-Output 'FAIL: done closed a cancelled ticket'; $script:fail = 1 }
     if (-not (Refused block F57 dep)) { Write-Output 'FAIL: block took a closed [x] ticket'; $script:fail = 1 }
     if (-not (Refused defer F56 later)) { Write-Output 'FAIL: defer took a cancelled ticket'; $script:fail = 1 }
+    # F216: the moves the flow does not draw, each naming the boxes it is allowed from
+    No216 'F59 is [~] in progress - done is allowed from: [^] live testing, [x] done' done F59 looks fine
+    No216 'F59 is [~] in progress - defer is allowed from: [ ] pending, [>] deferred' defer F59 later
+    No216 'F48 is [?] decide - defer is allowed from: [ ] pending, [>] deferred' defer F48 later
+    No216 'F58 is [>] deferred - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F58 the vendor fix
+    No216 'F57 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F57 dep
+    No216 'F56 is [-] cancelled - done is allowed from: [^] live testing, [x] done' done F56
     $msg = ErrOf block F99 dep
     if ($msg -notmatch '0 matching lines') { Write-Output "FAIL: unknown-id refusal: [$msg]"; $script:fail = 1 }
     if (-not (Refused block F52)) { Write-Output 'FAIL: block took no reason'; $script:fail = 1 }
@@ -2086,12 +2258,12 @@ function Invoke-Selftest {
       "- [x] F51 $dash Tested (testing: unit run) (no live test: planned for system test)`n- [!] F52 $dash Plain (blocked: needs S3 creds from ops)`n" +
       "- [!] F53 $dash Stuck (blocked: new dep)`n- [>] F54 $dash Busy (deferred: after the parser rewrite) (@cc-ffffff)`n" +
       "- [>] F55 $dash Choice [decide: @asha] (deferred: q1)`n- [-] F56 $dash Dropped`n- [x] F57 $dash Shipped`n" +
-      "- [!] F58 $dash Later (blocked: the vendor fix)`n"
+      "- [>] F58 $dash Later (deferred: q4)`n- [~] F59 $dash Working (@cc-ffffff)`n- [?] F48 $dash Asking [decide: @asha]`n"
     if (-not (& $same $want64)) { Write-Output 'FAIL: F64 board bytes'; $script:fail = 1 }
     # A137 / B3: a CRLF board stays CRLF through done, block and defer; LF stays LF
     foreach ($nl in @("`r`n", "`n")) {
       $name = 'lf'; if ($nl -ceq "`r`n") { $name = 'crlf' }
-      W $board ("# TICKETS$nl$nl- [~] F50 $dash One (@cc-eeeeee)$nl- [ ] F52 $dash Two$nl- [ ] F53 $dash Three$nl")
+      W $board ("# TICKETS$nl$nl- [^] F50 $dash One (@cc-eeeeee)$nl- [ ] F52 $dash Two$nl- [ ] F53 $dash Three$nl")
       Run done F50 unit run | Out-Null
       Run block F52 ops | Out-Null
       Run defer F53 q2 | Out-Null
@@ -2100,26 +2272,30 @@ function Invoke-Selftest {
       if (-not (& $same $want)) { Write-Output "FAIL: $name done/block/defer line endings or bytes"; $script:fail = 1 }
     }
 
-    # --- F72/F167: verify - /verify-shifu's verdict on a [%] ticket; one
-    # (verified PASS|FAIL|OWNER ..) note and Testing/Verified transitions
+    # --- F72/F167: verify - /verify-shifu's verdict; one (verified PASS|FAIL|OWNER ..) note.
+    # F216: on a coded [c] ticket only - PASS -> [v], FAIL -> [~], OWNER -> [%]
     $V = "$T/f72"
     Init-Repo $V
     W "$V/apps/web/f.txt" "x`n"
-    W "$V/TICKETS.md" ("# TICKETS`n`n- [%] F60 $dash Built (testing: unit run) (@cc-gggggg)`n- [%] F61 $dash Failing (testing: live check)`n- [ ] F62 $dash Not testing`n- [%] F63 $dash Legacy (verify failed 2026-01-01: old)`n")
+    W "$V/TICKETS.md" ("# TICKETS`n`n- [c] F60 $dash Built (testing: unit run) (@cc-gggggg)`n- [c] F61 $dash Failing (testing: live check)`n- [ ] F62 $dash Not testing`n- [c] F63 $dash Legacy (verify failed 2026-01-01: old)`n- [c] F64 $dash Owner (testing: unit run)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F60: built' 'apps/web/a.js'
     $board = "$V/TICKETS.md"
     Eq 'verify pass, any case, moves to [v]' (Run verify F60 PaSs 'RED/GREEN' '3/3,' 'abc1234') "- [v] F60 $dash Built (testing: unit run) (verified PASS ${today}: RED/GREEN 3/3, abc1234) (@cc-gggggg)"
-    Eq 'verify pass again replaces the note' (Run verify F60 pass again) "- [v] F60 $dash Built (testing: unit run) (verified PASS ${today}: again) (@cc-gggggg)"
-    Eq 'verify fail stays [%]' (Run verify F61 fail unit run 'red,' 2 of 5 - exit 1 on the fixture) "- [%] F61 $dash Failing (testing: live check) (verified FAIL ${today}: unit run red, 2 of 5 - exit 1 on the fixture)"
-    Eq 'verify fail replaces the note' (Run verify F61 FAIL '  still red ') "- [%] F61 $dash Failing (testing: live check) (verified FAIL ${today}: still red)"
+    No216 'F60 is [v] verified - verify pass is allowed from: [c] coded' verify F60 pass again
+    Eq 'verify fail goes back to [~]' (Run verify F61 fail unit run 'red,' 2 of 5 - exit 1 on the fixture) "- [~] F61 $dash Failing (testing: live check) (verified FAIL ${today}: unit run red, 2 of 5 - exit 1 on the fixture)"
+    Run coded F61 | Out-Null
+    Eq 'verify fail replaces the note' (Run verify F61 FAIL '  still red ') "- [~] F61 $dash Failing (testing: live check) (verified FAIL ${today}: still red)"
     Eq 'verify replaces a legacy verify-failed note' (Run verify F63 pass ok) "- [v] F63 $dash Legacy (verified PASS ${today}: ok)"
-    Eq 'owner check demotes [v]' (Run verify F60 owner 'needs device') "- [%] F60 $dash Built (testing: unit run) (verified OWNER ${today}: needs device) (@cc-gggggg)"
-    Eq 'pass replaces owner check' (Run verify F60 pass 'device checked') "- [v] F60 $dash Built (testing: unit run) (verified PASS ${today}: device checked) (@cc-gggggg)"
+    No216 'F60 is [v] verified - verify owner is allowed from: [c] coded' verify F60 owner 'needs device'
+    Eq 'owner check moves [c] to [%]' (Run verify F64 owner 'needs device') "- [%] F64 $dash Owner (testing: unit run) (verified OWNER ${today}: needs device)"
+    Run tested F64 fail | Out-Null; Run coded F64 | Out-Null
+    Eq 'pass replaces owner check' (Run verify F64 pass 'device checked') "- [v] F64 $dash Owner (testing: unit run) (verified PASS ${today}: device checked)"
     Eq 'explicit pick skips verified' (Run pick F60) 'you: - (no .skillator/team.md: every ticket) skip F60 verified'
-    Eq 'fail demotes [v]' (Run verify F60 fail 'regression') "- [%] F60 $dash Built (testing: unit run) (verified FAIL ${today}: regression) (@cc-gggggg)"
+    No216 'F60 is [v] verified - verify fail is allowed from: [c] coded' verify F60 fail 'regression'
+    Run coded F61 | Out-Null
     $f72a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
-    if (-not (Refused verify F62 fail red)) { Write-Output 'FAIL: verify took a ticket outside Testing and Verified'; $script:fail = 1 }
+    if (-not (Refused verify F62 fail red)) { Write-Output 'FAIL: verify took a ticket that is not coded'; $script:fail = 1 }
     if (-not (Refused verify F61 maybe red)) { Write-Output 'FAIL: verify took an unknown verdict'; $script:fail = 1 }
     if (-not (Refused verify F61 pass)) { Write-Output 'FAIL: verify took no evidence'; $script:fail = 1 }
     if (-not (Refused verify F61 fail '  ')) { Write-Output 'FAIL: verify took blank evidence'; $script:fail = 1 }
@@ -2327,11 +2503,15 @@ function Invoke-Selftest {
     Eq 'handoff preserves owner and stamp' (AsSess '' '@cc-o0kb' { Run handoff F14 cx-next }) "- [~] F14 $dash Fresh two [owner: @asha] [working: cx-next] [work-history: cc-o0kb] (@cc-o0kb:asha:direct)"
     if (-not (AsSess '' '@cx-third' { Refused takeover F14 --from cc-o0kb })) { Write-Output 'FAIL: takeover accepted a stale worker'; $script:fail = 1 }
     Eq 'takeover preserves worker history' (AsSess '' '@cc-o0kb' { Run takeover F14 --from cx-next }) "- [~] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:direct)"
-    Eq 'stamp replaces, mode run' @(AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'run' { Run testing F14 live look } })[0] "- [%] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (testing: live look) (@cc-o0kb:asha:run)"
+    # F216: [~] -> [c] (coded) is the working session's own next step - stamped, no "was in progress"
+    Eq 'stamp replaces, mode run' (AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'run' { Run coded F14 } }) "- [c] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:run)"
     Eq 'stamp replaces an old-shape tag' @(AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'agent' { Run tag F7 } })[0] "- [~] F7 $dash Working [owner: @asha] (@cc-o0kb:asha:agent)"
-    $o = @(AsSess 'x-ffffff' '' { AsMe 'asha' { Run assign F7 '@neo' } })
-    Eq "A143: a move out of [~] keeps the worker's tag" $o[0] "- [ ] F7 $dash Working [owner: @neo] (@cc-o0kb:asha:agent)"
+    # A143: a move out of [~] keeps the worker's tag (F216: block is such a move; assign no longer is)
+    $o = @(AsSess 'x-ffffff' '' { AsMe 'asha' { Run block F7 on review } })
+    Eq "A143: a move out of [~] keeps the worker's tag" $o[0] "- [!] F7 $dash Working [owner: @asha] (blocked: on review) (@cc-o0kb:asha:agent)"
     if ([string]::Join(' ', $o) -notmatch 'F7 was in progress under @cc-o0kb:asha:agent') { Write-Output "FAIL: the warning names the new-shape tag: [$o]"; $script:fail = 1 }
+    Eq "unblock keeps the worker's tag" (Run unblock F7) "- [ ] F7 $dash Working [owner: @asha] (@cc-o0kb:asha:agent)"
+    Eq "assign on [ ] keeps the worker's tag" (AsMe 'asha' { Run assign F7 '@neo' }) "- [ ] F7 $dash Working [owner: @neo] (@cc-o0kb:asha:agent)"
     Eq 'stamp' (AsSess 'x-ffffff' '' { AsMe 'neo' { AsMode 'workflow' { Run stamp F7 } } }) "- [ ] F7 $dash Working [owner: @neo] (@cc-5qtl:neo:workflow)"
     Eq 'stamp, no session' (Run stamp F7) 'no change: no session tag'
     # review: a title ending in a dashless (@handle) is user text - kept, the stamp appended after it
@@ -2351,12 +2531,14 @@ function Invoke-Selftest {
     # assign: a member's reassign of another's ticket refused; the owner's and the lead's accepted
     $msg = ErrOf assign F3 '@asha'
     if ($msg -notmatch 'F3 is owned by @vidul') { Write-Output "FAIL: reassign refusal: [$msg]"; $script:fail = 1 }
-    # review: "assigning" another's ticket to its own owner would reset its box - refused too
-    if (-not (Refused assign F3 '@vidul')) { Write-Output "FAIL: a member reset another's ticket by assigning it to its owner"; $script:fail = 1 }
+    # review: "assigning" another's ticket to its own owner used to reset its box. F216 Q2: assign keeps
+    # the box, so it is the same owner on the same box - no change, and the board keeps every byte
+    $o = [string]::Join(' ', @(Run assign F3 '@vidul'))
+    if (-not $o.Contains('no change: F3 already has [owner: @vidul]')) { Write-Output "FAIL: F216: assigning a ticket to its own owner is not no change: [$o]"; $script:fail = 1 }
     $same = { param($want) [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($board)) -ceq [Convert]::ToBase64String($Utf8.GetBytes($want)) }
     if (-not (& $same $f80b)) { Write-Output 'FAIL: a refused claim or reassign changed the board'; $script:fail = 1 }
-    Eq 'owner reassigns' @(AsMe '@vidul' { Run assign F3 '@neo' })[0] "- [ ] F3 $dash Theirs [owner: @neo] (@cc-aaaaaa)"
-    Eq 'assign unowned' (Run assign F4 '@vidul') "- [ ] F4 $dash Stuck [owner: @vidul] (blocked: x)"
+    Eq 'owner reassigns, [~] kept (Q2)' @(AsMe '@vidul' { Run assign F3 '@neo' })[0] "- [~] F3 $dash Theirs [owner: @neo] (@cc-aaaaaa)"
+    Eq 'assign unowned, [!] kept (Q2)' (Run assign F4 '@vidul') "- [!] F4 $dash Stuck [owner: @vidul] (blocked: x)"
     # one lead: set when there is none; only the lead hands it over or clears it; never removed
     $teamIs = { param($want) [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($tf)) -ceq [Convert]::ToBase64String($Utf8.GetBytes($want)) }
     Eq 'team list, no lead' (Run team list) '@vidul: vidul@ikran.in (Vidul) @asha: Asha@X.com (you) @neo: neo@x.com'
@@ -2455,8 +2637,8 @@ function Invoke-Selftest {
       "F6 [ ] -> [~]  1 commit names it, newest $s6",
       "F7 [~] -> [!]  RUN-0001 stage 1 failed",
       "F8 [~] -> [!]  RUN-0001 stage 2 stale, last heartbeat 2020-01-01T00:00Z",
-      "F9 [~] -> [%]  RUN-0001 stage 3 landed abc1234 - verify its Done line",
-      "F10 [ ] -> [%]  code landed in $s10; the owner must confirm: a live check")
+      "F9 [~] -> [c]  RUN-0001 stage 3 landed abc1234 - verify-shifu next",
+      "F10 [ ] -> [~]  code landed in $s10; the owner must confirm: a live check")
     $got81 = [string]::Join("`n", @(Run reconcile))
     if ($got81 -cne [string]::Join("`n", $want81)) { Write-Output "FAIL: reconcile proposals: [$got81]"; $script:fail = 1 }
     if ($Utf8.GetString([System.IO.File]::ReadAllBytes("$K/TICKETS.md")) -cne $f81a) { Write-Output 'FAIL: reconcile wrote the board'; $script:fail = 1 }
@@ -2501,7 +2683,7 @@ function Invoke-Selftest {
     # post is the script's own last step, after the edit is printed.
     if ((Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../../teams-uhura/scripts/team.mjs'))) {
       W "$T/teams.json" "{ `"token`": `"dG9rZW4=`", `"workflowUrl`": `"https://127.0.0.1:1/x`", `"port`": 3978, `"statusPosts`": true }`n"
-      W "$S/TICKETS.md" "# TICKETS`n`n- [ ] F7 $dash Seven`n- [ ] F8 $dash Eight`n- [%] F10 $dash Ten`n"
+      W "$S/TICKETS.md" "# TICKETS`n`n- [^] F7 $dash Seven`n- [ ] F8 $dash Eight`n- [c] F10 $dash Ten`n- [ ] F11 $dash Eleven`n"
       $saved = @($env:SKILLATOR_TEAMS_CONFIG, $env:TEAMS_STATUS_POSTS)
       $env:SKILLATOR_TEAMS_CONFIG = "$T/teams.json"
       $child = { param($c) $env:TEAMS_STATUS_POSTS = $c[0]; & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @($c[1..($c.Count - 1)]) 2> "$T/err" > "$T/out"; return $LASTEXITCODE }
@@ -2516,7 +2698,7 @@ function Invoke-Selftest {
       Eq 'F66 posts off exits 0' $code '0'
       if ([System.IO.File]::ReadAllText("$T/err") -match 'teams') { Write-Output 'FAIL: F66 posts off still posted'; $script:fail = 1 }
       W "$T/teams.json" "{ `"token`": `"dG9rZW4=`", `"workflowUrl`": `"https://127.0.0.1:1/x`", `"port`": 3978, `"statusPosts`": false }`n"
-      [void](& $child @('', 'defer', 'F8', 'later'))
+      [void](& $child @('', 'defer', 'F11', 'later'))
       if ([System.IO.File]::ReadAllText("$T/err") -match 'teams') { Write-Output 'FAIL: F66 statusPosts false still posted'; $script:fail = 1 }
       # A151: the post never starts a node the repo supplies - not through '.' on PATH
       # nor an absolute PATH entry inside the repo; the real node still posts (and fails,
@@ -2529,7 +2711,7 @@ function Invoke-Selftest {
         W "$d/node" "#!/bin/sh`necho PLANTED > planted`n"
       }
       foreach ($p in @('.', (Resolve-Path -LiteralPath "$S/bin").Path)) {
-        W "$S/TICKETS.md" "# TICKETS`n`n- [ ] F9 $dash Nine`n"
+        W "$S/TICKETS.md" "# TICKETS`n`n- [^] F9 $dash Nine`n"
         Remove-Item -LiteralPath "$S/planted" -ErrorAction SilentlyContinue
         $env:Path = "$p;$($sp[0])"
         [void](& $child @('on', 'done', 'F9', 'x'))
@@ -2601,7 +2783,7 @@ function Invoke-Selftest {
 }
 
 if ($args.Count -lt 1) {
-  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|selftest')
+  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|flow|selftest')
   exit 1
 }
 $cmd = [string]$args[0]
@@ -2624,5 +2806,5 @@ $stdout = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $Ut
 $stdout.NewLine = "`n"
 foreach ($o in @($out)) { if ($null -ne $o) { $stdout.WriteLine([string]$o) } }
 $stdout.Flush()
-if (@('assign', 'assign-app', 'assign-tester', 'testing', 'tested', 'live', 'verify', 'done', 'block', 'defer') -ccontains $cmd) { Invoke-TeamsPost $cmd $rest }
+if (@('assign', 'assign-app', 'assign-tester', 'coded', 'testing', 'tested', 'live', 'verify', 'done', 'block', 'defer') -ccontains $cmd) { Invoke-TeamsPost $cmd $rest }
 exit 0
