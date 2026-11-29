@@ -262,7 +262,7 @@ export function buildModel(v: View): Model {
   }
   lines.push({ key: 'gap2', rows: 1 }, { key: 'count', rows: 1 }, { key: 'keys', rows: 1 })
 
-  const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine)
+  const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine || v.filter.only)
   const all = v.board?.tickets ?? []
   const pool = v.board ? visible(v.board, { ...v.filter, showDone: true }, v.me) : []
   // Open = [ ] [~] [%] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps

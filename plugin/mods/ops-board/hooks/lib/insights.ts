@@ -1,0 +1,78 @@
+import type { Color } from 'claude-code'
+import type { Board, Box, Filter, Priority } from '../../types'
+import { GROUPS, insightMatch, paint, PRIORITIES, STATE_NAME } from './board'
+
+// F215: the Dashboard's ticket insights - totals and counts by status, priority, owner and app.
+// Pure; pane.tsx and the ops app draw it. Every count is insightMatch (board.ts), the predicate
+// the Tickets filter uses for Filter.only, so a row's link opens exactly the tickets it counted.
+// insightPriority (tag, else a Pn; body word) sits beside insightMatch in board.ts - an import
+// from here would be a cycle - and is re-exported for the model's callers.
+export { insightPriority } from './board'
+export type InsightRow = { key: string; label: string; count: number; color?: Color }
+export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; rows: InsightRow[]; more: number }
+export type Insights = { totals: InsightRow[]; sections: InsightSection[] }
+
+export const INSIGHT_CAP = 5                                          // named owners / apps drawn; the rest are "+n more"
+export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+export function insightLabel(key: string): string {
+  const at = key.indexOf(':')
+  const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
+  if (kind === 'box') return capital(STATE_NAME[value as Box] ?? value)
+  if (kind === 'priority') return value || 'Unranked'
+  if (kind === 'owner') return value || 'Unowned'
+  if (kind === 'app') return value || 'No app'
+  return capital(kind)   // open, closed, total
+}
+
+export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights | null {
+  if (!board || board.error) return null
+  const tickets = board.tickets
+  const row = (key: string, color?: Color): InsightRow =>
+    ({ key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length, ...(color ? { color } : {}) })
+  // a tag's named values over open tickets, most tickets first then by name; the unset row after them
+  const ranked = (kind: 'owner' | 'app', values: string[]) => {
+    const named = [...new Set(values)].map(v => row(kind + ':' + v)).filter(r => r.count > 0)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, undefined, { numeric: true }))
+    const unset = row(kind + ':', kind === 'owner' ? 'warning' : undefined)
+    return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap) }
+  }
+  return {
+    totals: [row('open'), row('closed'), row('total')],
+    sections: [
+      { id: 'status', title: 'Status', rows: GROUPS.map(g => row('box:' + g.box, paint(g.box))).filter(r => r.count > 0), more: 0 },
+      { id: 'priority', title: 'Priority (open)', more: 0,
+        rows: [...(Object.keys(PRIORITIES) as Priority[]).map(p => row('priority:' + p, PRIORITIES[p].color)), row('priority:')] },
+      { id: 'owner', title: 'Owner (open)', ...ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : []))) },
+      { id: 'app', title: 'App (open)', ...ranked('app', tickets.flatMap(t => t.apps)) },
+    ],
+  }
+}
+
+// The rows that are links, in the order a cursor walks them: totals, then each section. A zero row is text.
+export const insightLinks = (m: Insights): InsightRow[] =>
+  [...m.totals, ...m.sections.flatMap(s => s.rows)].filter(r => r.count > 0)
+
+// The Tickets filter a row opens: nothing but the row, closed tickets shown when the row counts them.
+export const insightFilter = (key: string): Filter => ({
+  app: null, who: null, mine: false,
+  showDone: key === 'total' || key === 'closed' || key === 'box:x' || key === 'box:-',
+  only: key === 'total' ? null : key,
+})
+
+// Layout both surfaces share: 4 columns from 80, 2 from 36, else 1; two cells between columns.
+export const insightCols = (cols: number): number => (cols >= 80 ? 4 : cols >= 36 ? 2 : 1)
+export const insightWidth = (cols: number): number => {
+  const n = insightCols(cols)
+  return Math.floor((cols - (n - 1) * 2) / n)
+}
+
+// One row as `width` cells: the label left, the count against the right edge. The count is placed
+// first and never cut; a label too long for what is left ends in `cut`.
+export function insightText(r: InsightRow, width: number, cut = '…'): string {
+  const n = String(r.count), room = Math.max(0, width - n.length - 1)
+  const label = r.label.length <= room ? r.label : r.label.slice(0, Math.max(0, room - cut.length)) + cut.slice(0, room)
+  return label.padEnd(room) + ' ' + n
+}

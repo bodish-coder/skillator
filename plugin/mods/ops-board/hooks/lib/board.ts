@@ -166,11 +166,39 @@ export async function withWorkingStates(
   return changed ? { ...board, tickets } : board
 }
 
+// F215 (orchestrator ruling): the priority an insight row counts - the [priority: Pn] tag, else the
+// first Pn; / Pn, / Pn. word in the line, the rule F212 uses, since the board writes priority as prose
+// ("P1; user report"). Ticket.priority (the Priorities tab) stays the tag only. Cost: a line naming
+// another ticket's level that way is counted at that level.
+export function insightPriority(t: Ticket): Priority | null {
+  return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(t.line)?.[1] as Priority | undefined) ?? null
+}
+
+// F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
+// filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, closed, total,
+// box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>; an empty value is the unset row
+// (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
+export function insightMatch(t: Ticket, key: string): boolean {
+  const at = key.indexOf(':')
+  const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
+  switch (kind) {
+    case 'total': return true
+    case 'open': return isOpen(t)
+    case 'closed': return t.box === 'x' || t.box === '-'
+    case 'box': return t.box === value
+    case 'priority': return isOpen(t) && (value ? insightPriority(t) === value : !insightPriority(t))
+    case 'owner': return isOpen(t) && (value ? t.owner === value : !t.owner)
+    case 'app': return isOpen(t) && (value ? t.apps.includes(value) : t.apps.length === 0)
+    default: return false
+  }
+}
+
 export function visible(b: Board, f: Filter, me: string | null): Ticket[] {
   const who = (f.mine ? me : f.who)?.toLowerCase() ?? null
   const app = f.app?.toLowerCase() ?? null
   return b.tickets.filter(t => {
     if (!f.showDone && (t.box === 'x' || t.box === '-')) return false
+    if (f.only && !insightMatch(t, f.only)) return false   // F215
     if (app && !t.apps.includes(app)) return false
     if (f.mine && !me) return false
     if (who && t.owner !== who && t.decide !== who && t.tester !== who && t.liveTester !== who && !t.by.includes(who)) return false
