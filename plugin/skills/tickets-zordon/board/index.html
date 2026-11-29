@@ -935,8 +935,8 @@ function fromHash() {
   if (p.get("q")) { app.q = p.get("q"); $("#q").value = app.q; }
   if (p.get("s") !== null) {
     const keys = new Set(p.get("s").split(",").filter(Boolean));
-    // F216: an unversioned s= predates coded, live and verified; f=2 lists exactly what the user chose
-    if (p.get("f") === null && (keys.has("inprogress") || keys.has("testing"))) ["coded", "live", "verified"].forEach(k => keys.add(k));
+    // F216: an unversioned s= predates coded (live and verified were already keys); f=2 lists exactly what the user chose
+    if (p.get("f") === null && (keys.has("inprogress") || keys.has("testing"))) keys.add("coded");
     app.states = new Set(STATES.filter(s => keys.has(s.key)).map(s => s.k));
   }
   if (p.get("t") !== null) {

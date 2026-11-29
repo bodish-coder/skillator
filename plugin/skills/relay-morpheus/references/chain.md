@@ -77,7 +77,8 @@ refusal (exit 2) means another run's stage holds one of this stage's files:
 back after that run lands. Ticket boxes are flipped with `RM board <ID> <mark>`
 - the main checkout's board, under its lock - for start, coded, unblock and
 hand cancel only; block, defer and status moves go through `ticket-meta
-block|defer <ID> <why>` or `ticket-meta status <ID> <name> <row>`, which write the reason.
+block|defer <ID> <why>` or `ticket-meta status <ID> pending '<current row>'`
+(blocked|deferred also take `<why>` after the row), which write the reason.
 
 `chain plan` allocates the 4-character code (`next-id.sh --runs .skillator W`),
 prefixes it to the stage cell, and appends a block under `## Chain`. It refuses

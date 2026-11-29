@@ -263,9 +263,10 @@ test("F216: an old saved s= with in-progress or testing but no coded still shows
   assert.ok(!loadBoardRuntime("#s=pending,blocked").app.states.has("c"));
 });
 
-test("F216: an unversioned s= gains every key newer than the old hash (coded, live, verified)", () => {
+test("F216: an unversioned s= gains coded only; a hidden live or verified stays hidden", () => {
   const old = loadBoardRuntime("#s=inprogress");
-  for (const k of ["~", "c", "^", "v"]) assert.ok(old.app.states.has(k), k);
+  for (const k of ["~", "c"]) assert.ok(old.app.states.has(k), k);
+  for (const k of ["^", "v"]) assert.ok(!old.app.states.has(k), k);
 });
 
 test("F216: an f=2 hash keeps a hidden coded hidden, and toHash -> fromHash round-trips it", () => {

@@ -141,7 +141,8 @@ Board edits from a run worktree go through `relay-morpheus.sh board <ID>
 `TICKETS.md` under its lock - only a move `ticket-meta flow` draws under a
 box-only key (start, coded, unblock, hand cancel; F216) - block, defer and
 status write or drop notes: `ticket-meta block|defer <ID> <why>` or
-`ticket-meta status <ID> <name> <row>` (e.g. `status <ID> pending` for [>] -> [ ]).
+`ticket-meta status <ID> pending '<current row>'` ([>] -> [ ]) or
+`ticket-meta status <ID> blocked|deferred '<current row>' <why>`.
 A move drawn only under a key that writes notes or tags exits 1 naming that
 `ticket-meta` command; an undrawn one names the boxes the flow allows.
 **Only my tickets (F80).** A run takes only tickets that are unassigned or the
