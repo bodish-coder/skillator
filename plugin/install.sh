@@ -526,8 +526,9 @@ subst() {
     # mktemp: a fresh private file, never a guessable /tmp name another user could pre-place as a link
     _subst_cr=; _sp=$(mktemp "${TMPDIR:-/tmp}/skillator-crprobe.XXXXXX" 2>/dev/null) || _sp=
     # (the trailing . keeps the CRLF off the end, where Git Bash's $() turns it into LF itself)
-    if [ -n "$_sp" ] && { printf 'a\r\n' > "$_sp"; } 2>/dev/null; then _sr=$(sed '' "$_sp"; echo .); rm -f "$_sp"
+    if [ -n "$_sp" ] && { printf 'a\r\n' > "$_sp"; } 2>/dev/null; then _sr=$(sed '' "$_sp"; echo .)
     else _sr=$(printf 'a\r\n' | sed ''; echo .); fi
+    [ -z "$_sp" ] || rm -f "$_sp"
     case $_sr in "a
 .") _subst_cr=$(printf '\r') ;; esac
   fi
