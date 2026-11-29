@@ -23,15 +23,15 @@ function git(repo, ...args) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-test('select defaults to Testing for verify and Testing plus Verified for analyse', () => {
-  assert.deepEqual(selectTickets(board, 'verify').eligible, ['F190', 'F191']);
-  assert.deepEqual(selectTickets(board, 'verify').tickets.map(row => row.id), ['F190']);
+test('select: verify takes no Testing or Verified row (F216: Coded only); analyse takes both', () => {
+  assert.deepEqual(selectTickets(board, 'verify').eligible, []);
+  assert.deepEqual(selectTickets(board, 'verify').tickets, []);
   assert.deepEqual(selectTickets(board, 'analyse').eligible, ['F190', 'F191']);
   const selected = selectTickets(board, 'analyse', ['F191', 'F192', 'F191']);
   assert.deepEqual(selected.tickets.map(row => row.id), ['F191']);
   assert.deepEqual(selected.unavailable, ['F192']);
-  assert.deepEqual(selectTickets(board, 'verify', ['F191']).tickets.map(row => row.id), ['F191']);
-  const children = `${board}- [%] AB190a — Child.\n- [%] AB190abc — Invalid.\n`;
+  assert.deepEqual(selectTickets(board, 'verify', ['F191']).unavailable, ['F191']);
+  const children = `${board}- [c] AB190a — Child.\n- [c] AB190abc — Invalid.\n`;
   assert.deepEqual(selectTickets(children, 'verify', ['ab190a', 'AB190']).tickets.map(row => row.id), ['AB190a']);
   assert.deepEqual(selectTickets(children, 'verify', ['AB190']).unavailable, ['AB190']);
 });
@@ -167,7 +167,16 @@ test('HTML escapes evidence, reads back state, and provides offline filters and 
 
 test('F207: a [^] live-testing ticket is never eligible for verify or analyse', () => {
   const live = `${board}- [^] F300 — Live. [live-tester: @asha]\n`;
-  assert.deepEqual(selectTickets(live, 'verify').eligible, ['F190', 'F191']);
+  assert.deepEqual(selectTickets(live, 'analyse').eligible, ['F190', 'F191']);
   assert.deepEqual(selectTickets(live, 'analyse', ['F300']).unavailable, ['F300']);
   assert.deepEqual(selectTickets(live, 'verify', ['F300']).tickets, []);
+});
+
+test('F216: select verify takes coded rows; analyse also takes testing and verified', () => {
+  const board = '- [c] F1 - coded\n- [%] F2 - testing\n- [v] F3 - verified\n- [~] F4 - wip\n';
+  assert.deepEqual(selectTickets(board, 'verify').tickets.map(t => [t.id, t.state]), [['F1', 'Coded']]);
+  const picked = selectTickets(board, 'verify', ['F1', 'F2', 'F3']);
+  assert.deepEqual(picked.tickets.map(t => t.id), ['F1']);
+  assert.deepEqual(picked.unavailable, ['F2', 'F3']);
+  assert.deepEqual(selectTickets(board, 'analyse').tickets.map(t => t.id), ['F1', 'F2', 'F3']);
 });

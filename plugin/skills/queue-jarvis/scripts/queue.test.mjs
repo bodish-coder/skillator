@@ -402,3 +402,16 @@ test('F207: [^] is the open status live; [live-tester:] is metadata, not title',
   assert.match(all.stdout, /B9/);
   assert.doesNotMatch(all.stdout, /B8/);
 });
+
+test('F216: [c] is the open status coded; [decide-from:] is metadata, not title', t => {
+  const { cwd, board } = fixture(t);
+  writeFileSync(board, '# TICKETS\n\n- [c] F9 - coded thing [decide-from: ~]\n- [x] B8 — Done\n');
+  const coded = run(cwd, 'list', 'status=coded');
+  assert.equal(coded.status, 0, coded.stderr);
+  assert.match(coded.stdout, /F9\b.*\bcoded thing$/m);
+  assert.doesNotMatch(coded.stdout, /decide-from/);
+  const all = run(cwd, 'list');
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /F9/);
+  assert.doesNotMatch(all.stdout, /B8/);
+});

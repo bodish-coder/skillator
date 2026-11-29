@@ -300,8 +300,13 @@ selftest() {
   h=$(cd "$t/plain" && GIT_CEILING_DIRECTORIES=$t sh "$me" A 2>"$t/err2")
   [ "$h" = 8 ] || fail "outside git: want 8, got $h"
   grep -q 'not in a git repo' "$t/err2" || fail "outside git: no stderr note"
+  # F216: a [c] (coded) row holds its id like any other box.
+  printf -- '- [c] F7 - coded
+' > "$t/plain/TICKETS.md"
+  h=$(cd "$t/plain" && GIT_CEILING_DIRECTORIES=$t sh "$me" F 2>/dev/null)
+  [ "$h" = 8 ] || fail "[c] row: want F8, got F$h"
 
-  echo "ok - next-id.sh selftest passed (4, 5, 21, peek 22, stale lock -> 22, flag order, bad flag, missing board, B 3, archive B41/B61, RUN 1, tip fetched 41, runs RUN 6, runs S 13-15, W AAAB/AAAC/AABB/peek/count 3/BABA/9999/exhausted, no-git 8)"
+  echo "ok - next-id.sh selftest passed (4, 5, 21, peek 22, stale lock -> 22, flag order, bad flag, missing board, B 3, archive B41/B61, RUN 1, tip fetched 41, runs RUN 6, runs S 13-15, W AAAB/AAAC/AABB/peek/count 3/BABA/9999/exhausted, no-git 8, [c] F8)"
 }
 
 if [ "${1:-}" = --selftest ]; then

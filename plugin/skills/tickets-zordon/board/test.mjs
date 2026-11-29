@@ -239,5 +239,18 @@ test("F207: [^] live testing parses, counts as open, sits after testing", () => 
   const c = tally(tickets);
   assert.equal(c.live, 1);
   assert.equal(c.open, 3);
-  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 0 coded · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+});
+
+test("F216: [c] coded parses, counts as open, [decide-from:] is a tag", () => {
+  const { parse, tally } = loadBoardRuntime();
+  const { tickets, errs } = parse("## Features\n- [%] F40 — Built\n- [c] F45 — Coded thing [decide-from: ~]\n- [~] F41 — Going\n- [x] F42 — Done\n");
+  assert.equal(errs.length, 0);
+  assert.deepEqual(Array.from(tickets, t => t.st), ["%", "c", "~", "x"]);   // a host array: the runtime lives in a vm context
+  const coded = tickets.find(t => t.id === "F45");
+  assert.equal(coded.title, "Coded thing");
+  assert.equal(coded.tags.map(([k, v]) => `${k}=${v}`).join(","), "decide-from=~");
+  const c = tally(tickets);
+  assert.equal(c.coded, 1);
+  assert.equal(c.open, 3);
 });
