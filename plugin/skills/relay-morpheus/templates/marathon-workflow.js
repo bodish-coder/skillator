@@ -9,6 +9,7 @@
 // args.worktrees - stage number -> the worktree `chain dispatch` named for it (a stage worktree
 //                when another stage was in flight); missing = PLAN.runWorktree.
 // PLAN.mode (F112) is the plan shape: 'sequential' = one ticket per phase, 'parallel' = file-disjoint tickets, 'parallel <N>' = at most N; the check below refuses a wider phase.
+// PLAN.owners (F212) is data for the host: the owner handles /gauntlet-plan was given, exported as SKILLATOR_PICK_OWNERS on chain next and chain dispatch.
 // Returns one row per ticket: {stage, code, ticket, worktree, verdict}; verdict null = the agent died.
 // Agents: Workflow triages and verifies. The host keeps the implementer resumable across checks. Pure ASCII.
 // The agents never touch the board: each ticket is [~] and claimed before its phase runs - chain dispatch
@@ -33,6 +34,7 @@ const PLAN = {
   run: 'RUN-0000',
   runWorktree: '<the run worktree init printed>',
   mode: 'sequential', // 'sequential' | 'parallel' | 'parallel <N>' - the mode /gauntlet-plan or /gauntlet-run was given (F112)
+  owners: [], // F212: the owner handles /gauntlet-plan was given, e.g. ['@sher'] - /gauntlet-run exports them as SKILLATOR_PICK_OWNERS on chain next and chain dispatch
   phases: [
     [
       { stage: 0, code: 'XXXX', ticket: 'F0', files: ['<path>'], done: '<the ticket Done line>', prompt: '<prompt file text>' },

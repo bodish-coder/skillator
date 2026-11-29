@@ -254,7 +254,7 @@ Claude Code runs it with the Workflow tool, the other hosts with their delegate
 
 `/gauntlet-run [sequential|parallel] [N|max] [IDs]` **or** `/gauntlet-run [RUN id]`.
 
-- Mode first (optional): `sequential` or `parallel`. Then an optional count: a whole number ≥ 1 or `max`. Then optional ticket IDs. No mode and no count = `sequential`. A bare count still works (`2 F12`); `sequential` takes no count (`sequential 2`: say so and stop); `parallel 1` runs as `1`. No IDs = every open ticket on TICKETS.md (`[ ]`, `[~]`, `[!]` re-checked), picked through `ticket-meta pick` (F80).
+- Mode first (optional): `sequential` or `parallel`. Then an optional count: a whole number ≥ 1 or `max`. Then optional ticket IDs. No mode and no count = `sequential`. A bare count still works (`2 F12`); `sequential` takes no count (`sequential 2`: say so and stop); `parallel 1` runs as `1`. No IDs = every open ticket on TICKETS.md (`[ ]`, `[~]`, `[!]` re-checked), picked through `ticket-meta pick` (F80). `/gauntlet-plan` alone also takes priority words and owner words among the IDs (F212): `ticket-meta pick --priority <word> --owner <word>`, a named owner's tickets picked as `pick <ID> owner <@handle>` and the handles saved as `PLAN.owners`; `/gauntlet-run` takes neither.
 - A RUN id alone (`RUN-0019`) runs the plan `/gauntlet-plan` saved for it, as saved (today's behaviour). A mode or count beside a RUN id → say the saved plan fixes its shape (Legacy recovery below applies only to pre-F112 plans) and stop.
 - Nothing typed: the one open run with a `.workflow.js` beside it and an unlanded stage → run it (today); two or more → list them and stop (today); none → plan over every open ticket, `sequential`, and run.
 - A first word that is neither a mode, a count, a ticket ID nor a RUN id (`0`, `two`) → say it is not an option and stop.
@@ -386,7 +386,7 @@ For an eligible legacy selection, use Legacy recovery above and stop; steps
    implementer and verifier both run under it, no separate Verify phase) and
    `PLAN` (mode normalized as above, `sequential` when none; `runWorktree` = what `init` printed; per ticket: stage, code from
    `chain plan`, ID, files, Done line, the prompt file's text verbatim as a
-   JS string). Nothing below `PLAN` is edited.
+   JS string); `owners` = the owner handles the command was given (F212), `[]` when none. Nothing below `PLAN` is edited.
 6. Show it: the run file's stages, each phase with its tickets, codes and files,
    tickets left out and why, the base agent count (an implementer and code
    reviewer per accepted ticket, with extra seats selected after build), the
@@ -569,7 +569,7 @@ and stop; none plans every open ticket sequentially and runs.
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. For pending stages without
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` runs with `SKILLATOR_PICK_OWNERS=<those handles>` in its environment, else those stages are `IDLE <n> owned`; say whose tickets run on that permission. For pending stages without
    recorded triage, call `Workflow({scriptPath, args: {phase: <k>, triage: true, usageId,
    stages: [<pending n>, ...]}})` and record every result as described above.
    For a modern saved plan with a driver preceding F186, F187, F188 or F189, execute a temporary copy
@@ -631,7 +631,7 @@ Cursor, antigravity/agy, codex, muse, pi, opencode and gemini run the same
 2. Phase by phase, in order, skipping a phase with no pending work:
    `RM chain decide`; use no RELAY_CHAIN_PARALLEL for sequential,
    `RELAY_CHAIN_PARALLEL=<stages in the phase>` for parallel,
-   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. Triage each pending stage with
+   `RELAY_CHAIN_PARALLEL=<N>` for parallel N. A non-empty `PLAN.owners` (F212): every `chain next` and `chain dispatch` runs with `SKILLATOR_PICK_OWNERS=<those handles>` in its environment, else those stages are `IDLE <n> owned`; say whose tickets run on that permission. Triage each pending stage with
    no recorded triage through the host's delegate, or in-session when none is
    available. Ask the triager for a single `TRIAGE: <json>` line matching
    `TRIAGE` and record it using the shared triage instructions above. Then, for

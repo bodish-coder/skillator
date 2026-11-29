@@ -1,16 +1,18 @@
 ---
 description: "Work the open tickets, or the IDs given, to the end with subagents: a relay-morpheus run, one fresh implementer per ticket (sequential by default, or parallel and file-disjoint), each diff reviewed and landed, the run merged, the push asked (relay-morpheus)"
-argument-hint: "[sequential|parallel] [N|max] [ticket ids, e.g. parallel 2 F12 F14]"
+argument-hint: "[sequential|parallel] [N|max] [p1..p5] [owner] [ticket ids, e.g. parallel 2 p1 sher F12 F14]"
 ---
 
 Load `skillator:relay-morpheus` (run file, chain, worktrees), `skillator:tickets-zordon` (the board) and `skillator:tasks-sentinels` (one fresh implementer per task) and work the tickets to the end with subagents. Arguments: `$ARGUMENTS`
 
 **Arguments.** An optional mode first - `sequential` or `parallel` - then an optional agent count,
-then optional ticket IDs (`parallel F12 F14`, `parallel 2`, `2 F12`, `F12`). No mode and no count =
+then optional priority words, owner words and ticket IDs in any order (`parallel F12 F14`, `parallel 2`, `2 F12`, `F12`, `p1 sher`). No mode and no count =
 `sequential`. The count is a whole number of at least 1 or `max`; a bare count still works, and
 `sequential` takes none (`sequential 2`: say so and stop) and `parallel 1` runs as `1`. No IDs = every open ticket on TICKETS.md (`[ ]`, `[~]`, `[!]` re-checked).
-A first word that is neither a mode, a count nor a ticket ID (`0`, `two`) → say it is not an
+A word that is neither a mode, a count, a priority word, a ticket ID nor an owner word on the team (`0`, `two`) → say it is not an
 option and stop.
+
+**Priority and owner words (F212)** - after the mode and count, in any order with the ticket IDs: priority words (`p1`..`p5`, any case; `p1 p2`, `p1-p2` take each, a range is inclusive; exactly that priority - a ticket's `[priority: Pn]` tag, else the `Pn;` leading its body; a ticket with none matches no priority word) and owner words (`sher` or `@sher`, a `.skillator/team.md` handle). A word is read as a priority word, then a ticket ID, then an owner word. They become `ticket-meta pick [--priority <word>]... [--owner <word>]... [IDs]` - one flag per word; `ticket-meta` checks the handle, and its refusal is the not an option stop. An owner word is the permission: that owner's tickets come back as `pick <ID> owner <@handle>` and run here though someone else starts the command - say each one in the report as `<ID> - @handle's, named in the arguments`; the claim's refusal for it is expected (a note; the ticket keeps its owner), and owners not named are still skipped (F80). Nothing picked → say what matched nothing (`no open P1 ticket of @sher`) and stop. With owners named, write `Ruling: owners named in the arguments: <@h,...> - their tickets run in this run - if wrong, another person's ticket was built here` in the run file and call every `chain next` and `chain dispatch` of this run with `SKILLATOR_PICK_OWNERS=<@h,...>` in its environment (PowerShell: `$env:SKILLATOR_PICK_OWNERS = '<@h,...>'`) - without it the chain holds those stages as `IDLE <n> owned`.
 
 | Typed | Runs | `RELAY_CHAIN_PARALLEL` |
 |---|---|---|
@@ -23,8 +25,8 @@ option and stop.
   merged back on landing, still held by the watchdog; a count caps it.
 - Tickets whose files overlap never run together, whatever the mode.
 
-1. **Pick.** First `ticket-meta pick [IDs]` (tickets-zordon, F80): only its `pick` lines run - unassigned
-   tickets and yours; each `skip <ID> <owner>` is listed as skipped with its owner, never run.
+1. **Pick.** First `ticket-meta pick [--priority <word>]... [--owner <word>]... [IDs]` (tickets-zordon, F80, F212): only its `pick` lines run - unassigned
+   tickets, yours, and a named owner's (`pick <ID> owner <@handle>`); each `skip <ID> <owner>` is listed as skipped with its owner, never run.
    Then skip `[%]` (owner checks), `[>]` deferred, `[x]` and `[-]`; say which were skipped
    and why. Nothing left → say so and stop.
 2. **Plan** (relay-morpheus, its chain reference): `init` one run over TICKETS.md - one stage per
@@ -41,7 +43,7 @@ option and stop.
    each agent: it writes the row and the exact prompt into the run file first. Sequential: `chain
    next`, one stage at a time. Parallel: `RELAY_CHAIN_PARALLEL` from the table above on `chain
    next --all`, one dispatch and one agent per `NEXT` line; refill the
-   free slots after each landing.
+   free slots after each landing. With owners named, every `chain next` and `chain dispatch` carries `SKILLATOR_PICK_OWNERS` (F212 above).
 4. **Land** each stage when its own agent returns: read the diff, regression sweep, <!-- host-section:review -->`/code-review` (`code-review:code-review`) on the staged diff;<!-- /host-section:review -->
    fix findings through a new implementer. A stage in its own worktree: `chain merge <n>` first
    (exit 3 = conflict: the stage is `!`, a retry stage is planned on the merged branch). Then

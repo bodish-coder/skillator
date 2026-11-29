@@ -73,6 +73,36 @@ Assert-Condition ($mContent -match 'confirmation choice') `
 Assert-Condition ($mContent.Contains('### Mode - sequential or parallel (F112)')) `
     "marathon.md retains F112 section"
 
+Write-Host "Testing F212 requirements (priority and owner words)..."
+function Get-HostCopies([string]$name) {
+    @(
+        (Join-Path $pluginDir "commands\$name.md"),
+        (Join-Path $pluginDir "host-commands\antigravity\$name\SKILL.md"),
+        (Join-Path $pluginDir "host-commands\cursor\$name.md"),
+        (Join-Path $pluginDir "host-commands\gemini\$name.toml"),
+        (Join-Path $pluginDir "host-commands\opencode\$name.md"),
+        (Join-Path $pluginDir "host-commands\pi\$name.md")
+    )
+}
+foreach ($name in @('gauntlet-plan', 'pending-sentinel')) {
+    foreach ($f in (Get-HostCopies $name)) {
+        $rel = $f.Substring($pluginDir.Length + 1)
+        $content = [IO.File]::ReadAllText($f)
+        Assert-Condition ($content.Contains('`p1 p2`') -and $content.Contains('`p1-p2`')) "$rel names the priority words"
+        Assert-Condition ($content.Contains('`sher` or `@sher`')) "$rel names the owner words"
+        Assert-Condition ($content.Contains('--priority') -and $content.Contains('--owner')) "$rel maps the words to ticket-meta pick flags"
+        Assert-Condition ($content.Contains('named in the arguments')) "$rel reports a named-owner pick"
+        Assert-Condition ($content.Contains('SKILLATOR_PICK_OWNERS')) "$rel carries the permission to the chain"
+        Assert-Condition ($content -match 'not an\s+option') "$rel keeps the not-an-option stop"
+    }
+}
+foreach ($f in (Get-HostCopies 'gauntlet-run')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    $content = [IO.File]::ReadAllText($f)
+    Assert-Condition ($content.Contains('PLAN.owners')) "$rel honors a saved plan's named owners"
+    Assert-Condition (-not $content.Contains('--priority')) "$rel takes no priority words (ruling 3)"
+}
+Assert-Condition ($mContent.Contains('PLAN.owners') -and $mContent.Contains('SKILLATOR_PICK_OWNERS')) "marathon.md carries the saved owner permission"
 Write-Host "Total passes: $passCount, failures: $failCount"
 if ($failCount -gt 0) {
     exit 1
