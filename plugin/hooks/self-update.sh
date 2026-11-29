@@ -404,7 +404,7 @@ EOS
   # ms: milliseconds where date has %N, else whole seconds
   ms() { x=$(date +%s%N); case $x in *N) echo $(($(date +%s) * 1000)) ;; *) echo $((x / 1000000)) ;; esac; }
   # wait_run: until the detached run has written lastCheck
-  wait_run() { i=0; until st | grep -q '"lastCheck":[1-9]' || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done; }
+  wait_run() { i=0; until st | grep -q '"lastCheck":[1-9]' || [ $i -ge 60 ]; do sleep 1; i=$((i + 1)); done; }
   cd "$d/repo" || exit 1
   now=$(date +%s)
 
@@ -594,11 +594,15 @@ claude plugin list --json'
   reset; ws 0 $((now - 60))
   sh "$me" due-run > /dev/null
   t 'run started 1 min ago: no second spawn' 'st | grep -q "\"startedAt\":$((now - 60))," && [ ! -s "$d/log" ]'
+  # The contract: due-run never waits for the run it starts. The run sleeps SU_SLEEP s
+  # in the marketplace update, so returning sooner with lastCheck still 0 proves it.
+  # Not a fixed 1 s bound: on Git Bash a bare `sh` start plus the lock's forks alone
+  # takes 1-3 s under load, with or without the spawn (the ps1 times in-process).
   reset; ws 0 $((now - 3600))
   s=$(ms)
-  SU_SLEEP=3 sh "$me" due-run > /dev/null
+  SU_SLEEP=8 sh "$me" due-run > /dev/null
   e=$(ms)
-  t 'due-run returns in under 1 s, only startedAt written' '[ $((e - s)) -lt 1000 ] && st | grep -q "\"lastCheck\":0," && ! st | grep -q "\"startedAt\":$((now - 3600)),"'
+  t 'due-run returns before the detached run ends, only startedAt written' '[ $((e - s)) -lt 8000 ] && st | grep -q "\"lastCheck\":0," && ! st | grep -q "\"startedAt\":$((now - 3600)),"'
   wait_run
   t 'due-run: the detached run finished the update and wrote lastCheck' 'lg | grep -q "^installer" && st | grep -q "\"lastResult\":\"updated"'
 
