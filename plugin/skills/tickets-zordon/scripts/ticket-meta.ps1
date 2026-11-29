@@ -437,7 +437,7 @@ $script:FlowTable = @(
   'done --no-live|%|x', 'done|^|x', 'done|x|x',
   'decide| |?', 'decide|~|?', 'decide|?|?', 'decided|?| ', 'decided|?|~',
   'block| |!', 'block|~|!', 'block|!|!', 'defer| |>', 'defer|~|>', 'defer|>|>', 'unblock|!| ',
-  'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|!|!',
+  'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|~|!', 'status blocked|!|!',
   'status deferred| |>', 'status deferred|~|>', 'status deferred|>|>',
   'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|v|v', 'assign|%|%', 'assign|^|^',
   'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|-| ',
@@ -1500,7 +1500,7 @@ function Do-TeamRemove([string[]]$a) {
   foreach ($bl in ([System.IO.File]::ReadAllText($b, $Utf8).Replace("`r", '').Split([char]10))) {
     $m = [regex]::Match($bl, '^[ \t]*- \[(.)\][ \t]+([A-Z]+[0-9]+[a-z]?)')
     if (-not $m.Success) { continue }
-    if (@(' ', '~', '!', '?', '%', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [!] [?] [%] [^]
+    if (@(' ', '~', 'c', 'v', '!', '?', '%', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [c] [v] [!] [?] [%] [^]
     $hit = $false
     foreach ($tg in [regex]::Matches($bl, '\[(owner|decide|tester|live-tester|by):([^\]]*)\]')) {
       foreach ($x in ($tg.Groups[2].Value -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
@@ -2139,7 +2139,8 @@ function Invoke-Selftest {
       "- [ ] F321 $dash Block and defer from pending`n- [c] F322 $dash Coded stays`n- [~] F323 $dash Assign keeps (@cc-dddddd)`n" +
       "- [x] F324 $dash Assign reopens`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
       "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n- [~] F327 $dash Defer from progress (@cc-eeeeee)`n" +
-      "- [c] F328 $dash Verify fail keeps worker (@cc-aaaa)`n- [~] F329 $dash Status defer from progress (@cc-ffffff)`n")
+      "- [c] F328 $dash Verify fail keeps worker (@cc-aaaa)`n- [~] F329 $dash Status defer from progress (@cc-ffffff)`n" +
+      "- [~] F330 $dash Status block from progress (@cc-gggggg)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$R216/TICKETS.md"
     $f216a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
@@ -2228,7 +2229,8 @@ function Invoke-Selftest {
     # O2 (owner ruling): [~] -> [>] by defer, and by status deferred, which mirrors defer's from boxes
     Eq 'F216: defer from [~]' @(Run defer F327 q4)[0] "- [>] F327 $dash Defer from progress (deferred: q4) (@cc-eeeeee)"
     Eq 'F216: status deferred from [~]' @(Run status F329 deferred "[~] F329 $dash Status defer from progress (@cc-ffffff)" q4)[0] "- [>] F329 $dash Status defer from progress (deferred: q4) (@cc-ffffff)"
-    Eq 'F216: flow rows' (@(Run flow).Count) '47'
+    Eq 'F216: status blocked from [~], as block' @(Run status F330 blocked "[~] F330 $dash Status block from progress (@cc-gggggg)" F300)[0] "- [!] F330 $dash Status block from progress (blocked: F300) (@cc-gggggg)"
+    Eq 'F216: flow rows' (@(Run flow).Count) '48'
     Eq 'F216: flow first rows' (@(Run flow)[0..1] -join '|') "start`t[ ]`t[~]|coded`t[~]`t[c]"
     # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
     # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2330,7 +2332,8 @@ function Invoke-Selftest {
     Init-Repo $G
     W "$G/TICKETS.md" ("# TICKETS`n`n- [ ] F1 $dash One [owner: @asha]`n- [x] F2 $dash Two [owner: @asha]`n" +
       "- [?] F3 $dash Three [decide: @asha]`n- [-] F4 $dash Four [by: @asha]`n- [>] F5 $dash Five [by: @vidul, @asha]`n" +
-      "- [ ] F6 $dash Six`n- [ ] F7 $dash Seven [owner: @ashab]`n- [~] F8 $dash Eight [owner: @asha]`n- [!] F9 $dash Nine [by: @asha]`n- [%] F10 $dash Ten [owner: @asha] (testing: a live check)`n")
+      "- [ ] F6 $dash Six`n- [ ] F7 $dash Seven [owner: @ashab]`n- [~] F8 $dash Eight [owner: @asha]`n- [!] F9 $dash Nine [by: @asha]`n- [%] F10 $dash Ten [owner: @asha] (testing: a live check)`n" +
+      "- [c] F11 $dash Eleven [owner: @asha]`n- [v] F12 $dash Twelve [owner: @asha] (verified PASS 2026-01-01: ok)`n")
     $tf = "$G/.skillator/team.md"
     $teamIs = { param($want) (Test-Path -LiteralPath $tf) -and ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($tf)) -ceq [Convert]::ToBase64String($Utf8.GetBytes($want))) }
     Eq 'team list, no file' (Run team list) ''
@@ -2365,7 +2368,7 @@ function Invoke-Selftest {
     if ($msg -notmatch 'not in') { Write-Output "FAIL: unknown-handle refusal does not say not in: [$msg]"; $script:fail = 1 }
     if (-not (& $teamIs $team2)) { Write-Output 'FAIL: a refused team remove changed team.md'; $script:fail = 1 }
     $boardBefore = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$G/TICKETS.md"))
-    Eq 'team remove, open tickets' (Run team remove '@asha') 'removed: @asha warning: @asha is still named on open tickets: F1, F3, F8, F9, F10 - reassign them'
+    Eq 'team remove, open tickets' (Run team remove '@asha') 'removed: @asha warning: @asha is still named on open tickets: F1, F3, F8, F9, F10, F11, F12 - reassign them'
     if (-not (& $teamIs "# Team`n`n- @vidul: vidul@ikran.in, V2@X.com, x@y.org`n  name: Vidul Ikran`n")) { Write-Output 'FAIL: team remove'; $script:fail = 1 }
     if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$G/TICKETS.md")) -cne $boardBefore) { Write-Output 'FAIL: team remove changed the board'; $script:fail = 1 }
     if (Test-Path -LiteralPath "$G/TICKETS.md.lock") { Write-Output 'FAIL: team remove left the board lock behind'; $script:fail = 1 }

@@ -58,7 +58,7 @@ All four, or it is a `Ruling:` with the default, as today:
 4. a default a ruling would pick.
 
 A park is the question written down **before** the next dispatch: park (disk) →
-board flip (`[!] (blocked: RUN-n Qk - <8 words>)`, or split `F2a` done / `F2b`
+`ticket-meta block <ID> RUN-n Qk - <8 words>` (`[!] (blocked: ..)`, or split `F2a` done / `F2b`
 blocked) → commit what passed → `RM stage <n> x|?` → ruling → `RM chain next`.
 
 ```sh

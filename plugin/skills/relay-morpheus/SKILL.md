@@ -139,7 +139,8 @@ or re-planning releases; a lease silent past 20 min is taken, with a ruling.
 Board edits from a run worktree go through `relay-morpheus.sh board <ID>
 <mark>` (`-Mode board -Ticket -Mark`), which writes the main checkout's
 `TICKETS.md` under its lock - only a move `ticket-meta flow` draws under a
-box-only key (start, coded, block, defer, unblock, status, hand cancel; F216).
+box-only key (start, coded, unblock, hand cancel; F216) - block, defer and
+status write or drop notes: `ticket-meta block|defer <ID> <why>`.
 A move drawn only under a key that writes notes or tags exits 1 naming that
 `ticket-meta` command; an undrawn one names the boxes the flow allows.
 **Only my tickets (F80).** A run takes only tickets that are unassigned or the

@@ -88,7 +88,7 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
     } catch (err) { await finish($, d, `${String(err)}\nCheck the board before retrying.`); return false }
   }
   if (!t || !d.target || !statusTargets(t).some(x => x === d.target) || !d.expectedRow) {
-    await finish($, d, 'Choose a Pending, Blocked or Deferred ticket and a target.'); return false
+    await finish($, d, 'Choose a Pending, In progress, Blocked or Deferred ticket and a target.'); return false
   }
   if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
   if (d.target !== 'pending' && (!d.reason.trim() || /[\r\n()]/.test(d.reason))) {

@@ -331,7 +331,7 @@ export function offsetFor(m: Model, item: string, top: number, bodyRows: number)
 }
 
 // F216: the status dialog's targets the flow draws from this box (ticket-meta's `status ..` rows).
-const STATUS_FROM = { pending: '!>', blocked: ' !', deferred: ' ~>' } as const
+const STATUS_FROM = { pending: '!>', blocked: ' ~!', deferred: ' ~>' } as const
 export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
   !t ? [] : (['pending', 'blocked', 'deferred'] as const).filter(x => STATUS_FROM[x].includes(t.box))
 

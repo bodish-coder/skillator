@@ -420,6 +420,7 @@ unblock|!|
 status pending|!|
 status pending|>|
 status blocked| |!
+status blocked|~|!
 status blocked|!|!
 status deferred| |>
 status deferred|~|>
@@ -1480,7 +1481,7 @@ team_remove() {
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1)
-      if (mk != " " && mk != "~" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [!] [?] [%] [^]
+      if (mk != " " && mk != "~" && mk != "c" && mk != "v" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [c] [v] [!] [?] [%] [^]
       s = $0; hit = 0
       while (match(s, /\[(owner|decide|tester|live-tester|by):[^]]*\]/)) {
         t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
@@ -1968,6 +1969,7 @@ selftest() {
     printf -- '- [~] F327 %s Defer from progress (@cc-eeeeee)\n' "$D"
     printf -- '- [c] F328 %s Verify fail keeps worker (@cc-aaaa)\n' "$D"
     printf -- '- [~] F329 %s Status defer from progress (@cc-ffffff)\n' "$D"
+    printf -- '- [~] F330 %s Status block from progress (@cc-gggggg)\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   cp TICKETS.md "$T/f216a.md"
@@ -2047,10 +2049,11 @@ selftest() {
   # O2 (owner ruling): [~] -> [>] by defer, and by status deferred, which mirrors defer's from boxes
   eq "F216: defer from [~]" "$(sh "$self" defer F327 q4 2>/dev/null | head -n 1 | tr -d '\r')" "- [>] F327 $D Defer from progress (deferred: q4) (@cc-eeeeee)"
   eq "F216: status deferred from [~]" "$(sh "$self" status F329 deferred "[~] F329 $D Status defer from progress (@cc-ffffff)" q4 2>/dev/null | head -n 1 | tr -d '\r')" "- [>] F329 $D Status defer from progress (deferred: q4) (@cc-ffffff)"
+  eq "F216: status blocked from [~], as block" "$(sh "$self" status F330 blocked "[~] F330 $D Status block from progress (@cc-gggggg)" F300 2>/dev/null | head -n 1 | tr -d '\r')" "- [!] F330 $D Status block from progress (blocked: F300) (@cc-gggggg)"
   # O3 (owner ruling): verify FAIL back to [~] keeps the worker's session tag, not the verifier's
   case "$(SKILLATOR_SESSION=@cx-zzzz run verify F328 fail export test red)" in "- [~] F328 "*"(@cc-aaaa)") ;;
     *) echo "FAIL: F216: verify fail replaced the worker's session tag: $(grep F328 TICKETS.md)"; fail=1 ;; esac
-  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "47"
+  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "48"
   eq "F216: flow first rows" "$(sh "$self" flow | tr -d '\r' | sed -n '1,2p' | tr '\t\n' '| ' | sed 's/ $//')" "start|[ ]|[~] coded|[~]|[c]"
   # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
   # closes [^] (or [%] with --no-live) and re-notes [x]; block from [ ] [~]; defer from [ ]
@@ -2193,6 +2196,8 @@ selftest() {
     printf -- '- [~] F8 %s Eight [owner: @asha]\n' "$D"
     printf -- '- [!] F9 %s Nine [by: @asha]\n' "$D"
     printf -- '- [%%] F10 %s Ten [owner: @asha] (testing: a live check)\n' "$D"
+    printf -- '- [c] F11 %s Eleven [owner: @asha]\n' "$D"
+    printf -- '- [v] F12 %s Twelve [owner: @asha] (verified PASS 2026-01-01: ok)\n' "$D"
   } > TICKETS.md
   tf="$G/.skillator/team.md"
   eq "team list, no file" "$(run team list)" ""
@@ -2226,7 +2231,7 @@ selftest() {
   grep -q 'not in' "$T/err" || { echo "FAIL: unknown-handle refusal does not say not in: $(cat "$T/err")"; fail=1; }
   cmp -s "$tf" "$T/team2.md" || { echo "FAIL: a refused team remove changed team.md"; fail=1; }
   cp TICKETS.md "$T/board-before.md"
-  eq "team remove, open tickets" "$(run team remove @asha)" "removed: @asha warning: @asha is still named on open tickets: F1, F3, F8, F9, F10 - reassign them"
+  eq "team remove, open tickets" "$(run team remove @asha)" "removed: @asha warning: @asha is still named on open tickets: F1, F3, F8, F9, F10, F11, F12 - reassign them"
   printf -- '# Team\n\n- @vidul: vidul@ikran.in, V2@X.com, x@y.org\n  name: Vidul Ikran\n' > "$T/team3.md"
   cmp -s "$tf" "$T/team3.md" || { echo "FAIL: team remove"; diff "$T/team3.md" "$tf"; fail=1; }
   cmp -s TICKETS.md "$T/board-before.md" || { echo "FAIL: team remove changed the board"; fail=1; }

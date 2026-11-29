@@ -1771,7 +1771,7 @@ function DoBoard {
       $r = TMetaAt $m @('flow'); $rows = @(); if ($r -and $r.code -eq 0) { $rows = @($r.out | ForEach-Object { , ($_ -split "`t") }) }
       $nf = $rows.Count -eq 0; if ($nf) { $rows = @(, @('start', '[ ]', '[~]')) }
       $fb = "[$old]"; $tob = "[$Mark]"
-      $bo = @('start', 'coded', 'block', 'defer', 'unblock', 'status pending', 'status blocked', 'status deferred', 'hand cancel')
+      $bo = @('start', 'coded', 'unblock', 'hand cancel')
       $ok = $false; $key = ''
       foreach ($w in $rows) { if ($w[1] -ceq $fb -and $w[2] -ceq $tob) { if ($bo -ccontains $w[0]) { $ok = $true } elseif (-not $key) { $key = $w[0] } } }
       if (-not $ok) {
@@ -1815,8 +1815,8 @@ function DoBoard {
     try { $r = TMetaAt $m (@('claim', $Ticket)) } finally { $env:SKILLATOR_MODE = $pm }
     if ($r -and $r.code -ne 0) { foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ })) { [Console]::Error.WriteLine("note: claim refused - $l") } }
   }
-  # a move out of [~] keeps the worker's tag (A143)
-  if ($old -cne '~' -or $Mark -ceq '~') {
+  # a move out of [~] keeps the worker's tag (A143); [~] -> [c] stamps as ticket-meta coded does
+  if ($old -cne '~' -or $Mark -ceq '~' -or $Mark -ceq 'c') {
     $pm = $env:SKILLATOR_MODE; $env:SKILLATOR_MODE = $md
     try { $r = TMetaAt $m (@('stamp', $Ticket)) } finally { $env:SKILLATOR_MODE = $pm }
     if ($r -and $r.code -ne 0) { foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ })) { [Console]::Error.WriteLine("note: stamp failed - $l") } }
@@ -3792,10 +3792,9 @@ function DoSelftest {
       if ($o.rc -eq 0 -or ($o.out -replace "`r", '').TrimEnd() -cne $want -or [IO.File]::ReadAllText("$d6/TICKETS.md") -cne $tl) { Die "F216: no ticket-meta, board [~] -> ? not refused with a note (rc $($o.rc)): $($o.out)" }
       $tm6 = $env:RELAY_TICKET_META; $env:RELAY_TICKET_META = Join-Path $PSScriptRoot '..\..\tickets-zordon\scripts\ticket-meta.ps1'
       try {
-        # F45/F216: '!' (block) is a box-only move board makes; '?' (decide) is ticket-meta decide's
-        $o = R6 @('-Mode', 'board', '-Ticket', 'F9', '-Mark', '!'); if ($o.rc -ne 0) { Die "F216: board refused [~] -> '!': $($o.out)" }
-        $tl = [IO.File]::ReadAllText("$d6/TICKETS.md")
-        if (-not $tl.Contains("- [!] F9 $([char]0x2014) lease me`n") -or -not $tl.Contains("- [ ] F90 $([char]0x2014) not me")) { Die "F216: board did not set [!]: $tl" }
+        # F45/F216: '!' (block) writes the (blocked: ..) note - ticket-meta block's, refused here, the board as it was
+        $o = R6 @('-Mode', 'board', '-Ticket', 'F9', '-Mark', '!')
+        if ($o.rc -eq 0 -or ($o.out -replace "`r", '').TrimEnd() -cne 'F9 is [~] in progress - board [!] is drawn only as ticket-meta block; run that' -or [IO.File]::ReadAllText("$d6/TICKETS.md") -cne $tl) { Die "F216: board [~] -> ! not refused naming ticket-meta block (rc $($o.rc)): $($o.out)" }
         # F62/F216: '%' (testing) writes a note - ticket-meta testing's, refused here, the board as it was
         $o = R6 @('-Mode', 'board', '-Ticket', 'F92', '-Mark', '%')
         if ($o.rc -eq 0 -or ($o.out -replace "`r", '').TrimEnd() -cne 'F92 is [v] verified - board [%] is drawn only as ticket-meta testing; run that' -or [IO.File]::ReadAllText("$d6/TICKETS.md") -cne $tl) { Die "F62: board [v] -> % not refused naming ticket-meta testing (rc $($o.rc)): $($o.out)" }
@@ -4028,25 +4027,29 @@ function F80Selftest($d) {
     $sr = $script:Run
     Push-Location -LiteralPath $d8; $env:SKILLATOR_ME = '@asha'; $env:CLAUDE_CODE_SESSION_ID = '0a1b-4c5d-AB12CD'; $script:Ticket = 'F4'
     try {
-      # F216: box-only moves - [~] -> ! (block), [!] -> ' ' (unblock), [ ] -> > (defer)
-      $script:Run = ''; $script:Mark = '!'; $env:CLAUDE_CODE_SESSION_ID = $null; DoBoard | Out-Null
-      $env:CLAUDE_CODE_SESSION_ID = '0a1b-4c5d-AB12CD'; $script:Mark = ' '; DoBoard | Out-Null
+      # F216: box-only moves are start, coded, unblock and hand cancel; block / defer / status write or drop notes
+      $r8 = {   # id, mark, the refusal it must print; the board keeps every byte
+        param($id, $mk, $want) $pre = [IO.File]::ReadAllText($tb, $u8); $script:Ticket = $id; $script:Mark = $mk; $script:Run = ''; $rf = ''
+        try { DoBoard | Out-Null } catch { $rf = "$_" } finally { $script:Run = $sr }
+        if ($rf -cne $want -or [IO.File]::ReadAllText($tb, $u8) -cne $pre) { Die "F216: board $id '$mk': want '$want', got: $rf" } }
+      & $r8 'F4' '!' 'F4 is [~] in progress - board [!] is drawn only as ticket-meta block; run that'
+      # F216: [~] -> c is stamped run, as ticket-meta coded stamps
+      $script:Run = ''; $script:Ticket = 'F4'; $script:Mark = 'c'; DoBoard | Out-Null
       $board = [IO.File]::ReadAllText($tb, $u8)
-      if ($board -notmatch "(?m)^- \[ \] F4 $em unowned \[owner: @asha\] \(@cc-o0kb:asha:run\)$") { Die "F109: board flip not stamped: $board" }
+      if ($board -notmatch "(?m)^- \[c\] F4 $em unowned \[owner: @asha\] \(@cc-o0kb:asha:run\)$") { Die "F216: board [~] -> c not stamped: $board" }
       $script:Run = $sr
       if ((HdrParts)[2] -cne 'workflow') { Die 'F109: the f80 chain header is not mode: workflow' }
-      $script:Mark = '>'; DoBoard | Out-Null
+      [IO.File]::AppendAllText($tb, "- [!] F76 $em held [owner: @asha]`n", $u8)
+      $script:Ticket = 'F76'; $script:Mark = ' '; DoBoard | Out-Null
       $board = [IO.File]::ReadAllText($tb, $u8)
-      if ($board -notmatch "(?m)^- \[>\] F4 $em unowned \[owner: @asha\] \(@cc-o0kb:asha:workflow\)$") { Die "F109: workflow flip not stamped: $board" }
+      if ($board -notmatch "(?m)^- \[ \] F76 $em held \[owner: @asha\] \(@cc-o0kb:asha:workflow\)$") { Die "F109: workflow flip not stamped: $board" }
       [IO.File]::AppendAllText($tb, "- [~] F5 $em worked (@cc-zzzzzz)`n", $u8)
-      $script:Ticket = 'F5'; $script:Mark = '!'; DoBoard | Out-Null
-      $board = [IO.File]::ReadAllText($tb, $u8)
-      if ($board -notmatch "(?m)^- \[!\] F5 $em worked \(@cc-zzzzzz\)$") { Die "F109: a flip out of [~] replaced the worker's tag (A143): $board" }
-      # O2: [~] -> > (defer) is drawn and box-only
+      & $r8 'F5' '!' 'F5 is [~] in progress - board [!] is drawn only as ticket-meta block; run that'
+      # O2: [~] -> > (defer) is drawn, but defer writes the (deferred: ..) note - ticket-meta's
       [IO.File]::AppendAllText($tb, "- [~] F77 $em parked (@cc-yyyyyy)`n", $u8)
-      $script:Ticket = 'F77'; $script:Mark = '>'; DoBoard | Out-Null
-      $board = [IO.File]::ReadAllText($tb, $u8)
-      if ($board -notmatch "(?m)^- \[>\] F77 $em parked \(@cc-yyyyyy\)$") { Die "O2: board [~] -> > did not flip: $board" }
+      & $r8 'F77' '>' 'F77 is [~] in progress - board [>] is drawn only as ticket-meta defer; run that'
+      [IO.File]::AppendAllText($tb, "- [>] F75 $em later (deferred: q4)`n", $u8)
+      & $r8 'F75' ' ' 'F75 is [>] deferred - board [ ] is drawn only as ticket-meta status pending; run that'
       # P4: [!] -> ' ' drops the (blocked: ..) note, as ticket-meta unblock does
       [IO.File]::AppendAllText($tb, "- [!] F78 $em waits (blocked: F1)`n", $u8)
       $script:Ticket = 'F78'; $script:Mark = ' '; DoBoard | Out-Null

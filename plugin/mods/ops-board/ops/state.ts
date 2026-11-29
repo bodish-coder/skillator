@@ -373,7 +373,8 @@ export function dialogLines(s: State): string[] {
   if (!d) return []
   const tk = dialogTicket(s)
   const from: Box = tk?.box ?? ' '
-  const to: Box = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : ' '
+  // Q2/O6: an owner assign keeps the box; it reopens to pending only from cancelled
+  const to: Box = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : from === '-' ? ' ' : from
   const radio = (k: AssignDraft['kind']) => (d.kind === k ? '(•)' : '( )')
   // F77: the Ticket line - the field as typed ('_' the cursor while the keys are on it),
   // then what it resolves to.
@@ -396,7 +397,7 @@ export function dialogLines(s: State): string[] {
       out.push(`  Change  [${from}] ${STATE_NAME[from]} → [${to}] ${STATE_NAME[to]}, ${d.kind === 'decide' ? 'decide' : 'owner'} ${d.handle ?? '(pick someone)'}`)
     }
   }
-  if (tk?.box === '~' && d.kind !== 'tester' && d.kind !== 'live') {
+  if (tk?.box === '~' && d.kind === 'decide') {
     out.push(tk.session
       ? `  ! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
       : `  ! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)

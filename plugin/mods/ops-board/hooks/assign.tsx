@@ -564,7 +564,8 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const armed = !!focus && (['kind:implementation', 'kind:decision', 'kind:tester', 'kind:live', 'kind:session', 'who:+add', 'cancel', ...(canGo ? ['go'] : [])].includes(focus)
     || people.some(m => focus === 'who:' + m.handle) || sessions.some(x => focus === 'ses:' + x.code))
   const from: State = tk?.box ?? ' '
-  const to: State = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : ' '
+  // Q2/O6: an owner assign keeps the box; it reopens to pending only from cancelled
+  const to: State = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : from === '-' ? ' ' : from
   const set = (fn: (x: AssignDraft) => AssignDraft) => { void update($, assignA, x => (x ? fn({ ...x, result: null }) : x)) }
   const radioKey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'kind:implementation' : kind === 'decide' ? 'kind:decision' : kind === 'session' ? 'kind:session' : kind === 'live' ? 'kind:live' : 'kind:tester')
   const radioHotkey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'a' : kind === 'decide' ? 'd' : kind === 'session' ? 'e' : kind === 'live' ? 'l' : 't')
@@ -618,7 +619,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text dimColor wrap="truncate-end">{'  ' + cut(tk.title, Math.max(4, cols - STATE_NAME[tk.box].length - 4))}</Text>
       </Box>
     : <Box key="title">{typed ? <Text color="error">no such ticket</Text> : <Text dimColor>type a ticket ID, e.g. F12</Text>}</Box>
-  const warn = tk?.box === '~' && d.kind !== 'tester' && !isLive && !isSession
+  const warn = tk?.box === '~' && d.kind === 'decide'
     ? (tk.session
         ? `! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
         : `! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)

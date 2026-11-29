@@ -182,6 +182,14 @@ test('F207: a [^] live-testing ticket is never eligible for verify or analyse', 
   assert.deepEqual(selectTickets(live, 'verify', ['F300']).tickets, []);
 });
 
+test('F216: a report names a [^] row Live testing, not missing from the board', t => {
+  const repo = project(t);
+  writeFileSync(join(repo, 'TICKETS.md'), `${board}- [^] F300 — Live. [live-tester: @asha]\n`);
+  const output = readFileSync(report(repo, { results: [{ id: 'F300', verdict: 'PASS', previous: 'Testing', evidence: 'ok' }] }), 'utf8');
+  assert.match(output, /<details data-verdict="PASS" data-state="Live testing">/);
+  assert.match(output, /Testing → Live testing/);
+});
+
 test('F216: select verify takes coded rows; analyse also takes testing and verified', () => {
   const board = '- [c] F1 - coded\n- [%] F2 - testing\n- [v] F3 - verified\n- [~] F4 - wip\n';
   assert.deepEqual(selectTickets(board, 'verify').tickets.map(t => [t.id, t.state]), [['F1', 'Coded']]);

@@ -10,7 +10,7 @@ const adapterId = /^[a-z][a-z0-9-]*$/;
 const ticketId = /^[A-Z]{1,3}\d+[a-z]?$/;
 const normalizeId = id => typeof id === 'string' ? id.replace(/^[a-z]+/i, prefix => prefix.toUpperCase()) : '';
 const verdicts = ['PASS', 'FAIL', 'OWNER'];
-const ticketStates = { c: 'Coded', '%': 'Testing', v: 'Verified', x: 'Done', '-': 'Dropped', '~': 'In progress', '!': 'Blocked', '>': 'Deferred', '?': 'Decide', ' ': 'Pending' };
+const ticketStates = { c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Verified', x: 'Done', '-': 'Dropped', '~': 'In progress', '!': 'Blocked', '>': 'Deferred', '?': 'Decide', ' ': 'Pending' };
 const usage = `Shifu commands
 /verify-shifu | /verify-shifu F191 | /verify-shifu F190 F191
 /verify-shifu --deep F190 F191 | /verify-shifu --deep
@@ -37,7 +37,7 @@ function git(repo, ...args) {
 
 function boardRows(board) {
   return board.split(/\r?\n/).flatMap(line => {
-    const match = /^\s*- \[([c%vx~!>? -])\]\s+([A-Z]{1,3}\d+[a-z]?)\b/.exec(line);
+    const match = /^\s*- \[([c%^vx~!>? -])\]\s+([A-Z]{1,3}\d+[a-z]?)\b/.exec(line);
     return match ? [{ id: match[2], state: ticketStates[match[1]], line }] : [];
   });
 }

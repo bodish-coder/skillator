@@ -203,10 +203,15 @@ test('a dialog on a ticket in progress warns; an empty team starts on no one and
   const b = parseBoard('- [~] F9 — Busy (@cc-1)\n', 'T', 1, 1)
   const s = reduce({ ...onBoard(initial(80, 24, 0), b, [], null), open: ['~'] as Box[], selected: 'F9' }, key('a')).state
   assert.equal(s.dialog?.handle, null)
-  assert.ok(dialogLines(s).some(l => l.includes('F9 is in progress under @cc-1')))
+  // Q2/O6: an owner assign keeps [~] - no move, no warning
+  assert.ok(dialogLines(s).includes('  Change  [~] in progress → [~] in progress, owner (pick someone)'), dialogLines(s).join('\n'))
+  assert.ok(!dialogLines(s).some(l => l.includes('is in progress')))
+  // a decide still moves [~] to [?]: that warns
+  const dec = { ...s, dialog: { ...s.dialog!, kind: 'decide' as const } }
+  assert.ok(dialogLines(dec).some(l => l.includes('F9 is in progress under @cc-1 - this moves it to decide')))
   // A143: ticket-meta keeps the session tag beside the owner; the warning must not say it drops
-  assert.ok(dialogLines(s).some(l => l.includes('the tag stays - tell that session')))
-  assert.ok(!dialogLines(s).some(l => l.includes('drops that tag')))
+  assert.ok(dialogLines(dec).some(l => l.includes('the tag stays - tell that session')))
+  assert.ok(!dialogLines(dec).some(l => l.includes('drops that tag')))
   assert.ok(dialogLines(s).some(l => l.includes('no .skillator/team.md yet')))
   assert.equal(reduce(s, key('return')).effects.length, 0)
   // F77: nothing selected (no board yet) opens the dialog on an empty Ticket field, no toast
@@ -1778,7 +1783,7 @@ test('B44 returning to Tickets collapses every group', () => {
 test('M7: the status dialog offers only the targets the flow draws from the box', () => {
   const at = (box: Box) => statusTargets(parseBoard(`- [${box}] F1 — x\n`, 'T', 1, 1).tickets[0]!)
   assert.deepEqual(at(' '), ['blocked', 'deferred'])
-  assert.deepEqual(at('~'), ['deferred'])          // O2: [~] -> [>]
+  assert.deepEqual(at('~'), ['blocked', 'deferred'])   // O2: [~] -> [>]; status blocked draws [~] -> [!]
   assert.deepEqual(at('!'), ['pending', 'blocked'])
   assert.deepEqual(at('>'), ['pending', 'deferred'])
   for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
@@ -1793,6 +1798,10 @@ test('O6: assign does not offer a done [x] row as a reopen - it says to log a ne
   const r = reduce(d, key('return'))
   assert.equal(r.effects.length, 0)
   assert.equal(r.state.dialog?.result, 'F4 is done - a failure after done is a new ticket with [src: F4]; assign reopens only a cancelled ticket')
-  // a decision or tester assignment on [x] is not a reopen - left to ticket-meta as before
+  // a decision on [x] is refused too (ticket-meta refuses decide from [x]); a tester assignment runs
+  const dd = reduce(d, key('d')).state
+  assert.equal(dd.dialog?.kind, 'decide')
+  assert.ok(dialogLines(dd).includes('  ! F4 is done - a failure after done is a new ticket with [src: F4]; decide does not reopen it'), dialogLines(dd).join('\n'))
+  assert.equal(reduce(dd, key('return')).effects.length, 0)
   assert.equal(reduce(reduce(d, key('t')).state, key('return')).effects.length, 1)
 })

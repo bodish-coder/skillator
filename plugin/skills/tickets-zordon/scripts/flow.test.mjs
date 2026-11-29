@@ -47,17 +47,18 @@ test('F216: status-flow.json carries the drawn edges', () => {
 });
 
 // 35 status rows (DESIGN section 1) + 10 assign rows (owner ruling Q2: the box is kept, [-] reopens to [ ];
-// O6: no assign row from [x]) + defer and status deferred from [~] (owner ruling O2).
-test('F216: ticket-meta.sh flow prints 47 rows, key TAB [from] TAB [to]', () => {
+// O6: no assign row from [x]) + defer and status deferred from [~] (owner ruling O2) + status blocked from [~] (block draws it).
+test('F216: ticket-meta.sh flow prints 48 rows, key TAB [from] TAB [to]', () => {
   const rows = sh();
-  assert.equal(rows.length, 47);
+  assert.equal(rows.length, 48);
   for (const l of rows) assert.match(l, /^[a-z]+( [a-z]+)?( --no-live)?\t\[.\]\t\[.\]$/);
   assert.equal(rows[0], 'start\t[ ]\t[~]');
   assert.equal(rows[1], 'coded\t[~]\t[c]');
   assert.ok(!rows.some(l => l.startsWith('assign\t[x]')), 'no done -> pending reopen (O6)');
   assert.ok(rows.includes('assign\t[-]\t[ ]') && rows.includes('assign\t[~]\t[~]'), 'assign rows (Q2)');
   assert.ok(rows.includes('defer\t[~]\t[>]') && rows.includes('status deferred\t[~]\t[>]'), 'defer from [~] (O2)');
-  assert.equal(rows[46], 'hand cancel\t[ ]\t[-]');
+  assert.ok(rows.includes('status blocked\t[~]\t[!]'), 'status blocked from [~], as block');
+  assert.equal(rows[47], 'hand cancel\t[ ]\t[-]');
 });
 
 test('F216: every move ticket-meta allows is drawn, and every drawn move is allowed', () => {

@@ -8,7 +8,7 @@ import vm from "node:vm";
 const here = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(here, "index.html");
 
-function loadBoardRuntime() {
+function loadBoardRuntime(hash = "") {
   const html = readFileSync(htmlPath, "utf8");
   const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length >= 2, "index.html must contain the app script block");
@@ -49,7 +49,7 @@ function loadBoardRuntime() {
     setTimeout,
     clearTimeout,
     localStorage: { getItem: () => null, setItem() {} },
-    location: { hash: "", pathname: "/index.html" },
+    location: { hash, pathname: "/index.html" },
     history: { replaceState() {} },
     addEventListener() {},
     window: {
@@ -253,4 +253,12 @@ test("F216: [c] coded parses, counts as open, [decide-from:] is a tag", () => {
   const c = tally(tickets);
   assert.equal(c.coded, 1);
   assert.equal(c.open, 3);
+});
+
+test("F216: an old saved s= with in-progress or testing but no coded still shows [c] rows", () => {
+  const old = loadBoardRuntime("#s=pending,inprogress,testing");
+  assert.ok(old.app.states.has("c"));
+  assert.ok(old.app.states.has("~") && old.app.states.has("%") && old.app.states.has(" "));
+  // a list with neither keeps its choice: no coded added
+  assert.ok(!loadBoardRuntime("#s=pending,blocked").app.states.has("c"));
 });

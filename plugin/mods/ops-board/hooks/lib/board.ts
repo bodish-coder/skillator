@@ -77,7 +77,7 @@ export const STATE_NAME: Record<Box, string> = {
 }
 // O6 (owner ruling): an owner assignment does not reopen a done [x] ticket - the note said instead; null otherwise.
 export const doneNoReopen = (t: Ticket | null, kind: string): string | null =>
-  t && t.box === 'x' && kind === 'owner' ? `${t.id} is done - a failure after done is a new ticket with [src: ${t.id}]; assign reopens only a cancelled ticket` : null
+  t && t.box === 'x' && (kind === 'owner' || kind === 'decide') ? `${t.id} is done - a failure after done is a new ticket with [src: ${t.id}]; ${kind === 'decide' ? 'decide does not reopen it' : 'assign reopens only a cancelled ticket'}` : null
 // The box on the first line ticket-meta prints back (the edited ticket line); null when there is none.
 export const printedBox = (out: string): Box | null => (/^\s*- \[([ ~c%v^!?>x-])\]/.exec(out.split(/\r?\n/)[0] ?? '')?.[1] as Box | undefined) ?? null
 export const GROUPS: { box: Box; title: string }[] = [

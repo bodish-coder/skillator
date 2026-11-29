@@ -935,6 +935,8 @@ function fromHash() {
   if (p.get("q")) { app.q = p.get("q"); $("#q").value = app.q; }
   if (p.get("s") !== null) {
     const keys = new Set(p.get("s").split(",").filter(Boolean));
+    // F216: a URL saved before [c] existed names in-progress or testing but not coded
+    if ((keys.has("inprogress") || keys.has("testing")) && !keys.has("coded")) keys.add("coded");
     app.states = new Set(STATES.filter(s => keys.has(s.key)).map(s => s.k));
   }
   if (p.get("t") !== null) {
