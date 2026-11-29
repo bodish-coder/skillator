@@ -433,7 +433,7 @@ function Get-MachineKv {
   [void]$out.Add("DRIVE=$drive"); [void]$out.Add("DISK_FREE=$free")
   [void]$out.Add("DISK_TOTAL=$total"); [void]$out.Add("MEM_FREE=$mem")
   foreach ($l in (Get-LocksKv)) { [void]$out.Add($l) }
-  [void]$out.Add((Get-HoldKv))
+  foreach ($hk in @(Get-HoldKv)) { [void]$out.Add($hk) }   # B46: one entry per line
   foreach ($l in (Get-BoardKv)) { [void]$out.Add($l) }
   return @($out)
 }
@@ -937,6 +937,11 @@ function Invoke-Selftest {
     Eq 'held, blank file, human' (@(Run) | Where-Object { $_ -cmatch '^          1 stale lock' }) '          1 stale lock: .skillator/run.md.lock 34m (1234 sh MINGW); held (no'
     Remove-Item -LiteralPath "$R/.skillator/watchdog.hold" -Force
     Eq 'not held' (@(Run --machine) | Where-Object { $_ -cmatch '^HOLD=' }) 'HOLD=-'
+    # B46: watchdog off is two lines, as in the sh port - never one "HOLD=- WATCHDOG_OFF=1"
+    # line the ops board reads as a hold whose reason is "- WATCHDOG_OFF=1".
+    W "$R/.skillator/watchdog.off" ''
+    Eq 'watchdog off' ((@(Run --machine) | Where-Object { $_ -cmatch '^(HOLD|WATCHDOG_OFF)=' }) -join '|') 'HOLD=-|WATCHDOG_OFF=1'
+    Remove-Item -LiteralPath "$R/.skillator/watchdog.off" -Force
     # R2b: one rule for the hold's place - RELAY_DIR; else in git the main
     # checkout (common dir's parent, or the toplevel when the git dir lives
     # elsewhere); outside git ./.skillator of the location.
