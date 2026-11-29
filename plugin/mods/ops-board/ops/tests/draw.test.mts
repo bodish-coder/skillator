@@ -1142,3 +1142,16 @@ test('F207 the count line names live only when there is one; a [^] row carries i
   const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
   assert.doesNotMatch(plain, / live/)
 })
+
+// F216: [c] coded - its own group after In progress, named in the count line only when present;
+// a [c] row's right tag is its session, as a [~] row's is.
+test('F216 the count line names coded only when there is one; a [c] row carries its session tag as [~] does', () => {
+  const board = parseBoard('- [~] F7 — Wip (@cc-aa11)\n- [c] F8 — Landed (@cc-bb22)\n- [ ] F9 — Later\n', 'T', 0, 0)
+  const f = text({ ...onBoard(initial(100, 24, 0), board, [], null), open: ['~', 'c'] })
+  assert.match(f, /3 open \(1 pending · 1 in progress · 1 coded · 0 blocked · 0 decide\)/)
+  assert.match(f, /Coded \(1\)/)
+  assert.match(f, /F7 .*Wip.*@cc-aa11/)
+  assert.match(f, /F8 .*Landed.*@cc-bb22/)
+  const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
+  assert.doesNotMatch(plain, /coded/)
+})

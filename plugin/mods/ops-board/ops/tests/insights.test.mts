@@ -24,6 +24,14 @@ test('F215 model: totals and the four breakdowns of the fixture board', () => {
   assert.deepEqual(rowsOf('app'), [['api', 4], ['ui', 2], ['web', 2], ['No app', 2]])
 })
 
+// F216: a [c] coded row is open and has its own status row, after In progress.
+test('F216 model: a [c] row is a status row box:c labelled Coded, counted in open', () => {
+  const m = ticketInsights(parseBoard('- [~] F1 — a\n- [c] F2 — b\n', 'T', 1, 1))!
+  const status = m.sections.find(s => s.id === 'status')!.rows
+  assert.deepEqual(status.map(r => [r.key, r.label, r.count]), [['box:~', 'In progress', 1], ['box:c', 'Coded', 1]])
+  assert.equal(m.totals.find(r => r.key === 'open')!.count, 2)
+})
+
 test('F215 model: every link row counts exactly the tickets its Tickets filter shows', () => {
   const links = insightLinks(ticketInsights(board)!)
   assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',

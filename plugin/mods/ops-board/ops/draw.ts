@@ -194,7 +194,7 @@ function countLine(s: State, m: Model): Seg[] {
   // Name testing, live and verified only when present to conserve columns.
   const showBlocked = !n('v') || n('!') > 0
   const showDecide = !n('v') || n('?') > 0
-  const head = `${open} open (${n(' ')} pending · ${n('~')} in progress` + (n('%') ? ` · ${n('%')} testing` : '')
+  const head = `${open} open (${n(' ')} pending · ${n('~')} in progress` + (n('c') ? ` · ${n('c')} coded` : '') + (n('%') ? ` · ${n('%')} testing` : '')
     + (n('^') ? ` · ${n('^')} live` : '')
     + (n('v') ? ` · ${n('v')} verified` : '')
     + (showBlocked ? ` · ${n('!')} blocked` : '')
@@ -210,6 +210,7 @@ function countLine(s: State, m: Model): Seg[] {
     dim(' · '),
     { text: `${n('~')} in progress`, color: n('~') ? 'warning' : undefined, dim: !n('~') },
   ]
+  if (n('c')) segs.push(dim(' · '), { text: `${n('c')} coded`, color: paint('c') })
   if (n('%')) segs.push(dim(' · '), { text: `${n('%')} testing`, color: paint('%') })
   if (n('^')) segs.push(dim(' · '), { text: `${n('^')} live`, color: paint('^') })
   if (n('v')) segs.push(dim(' · '), { text: `${n('v')} verified`, color: paint('v') })
@@ -443,7 +444,7 @@ function bandSegs(s: State): Seg[][] {
 // --- the Tickets tab, as the mock ---
 
 const GROUP_WORD: Record<Box, string> = {
-  '~': 'In progress', '%': 'Testing', '^': 'Live testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
+  '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
 }
 
 function filterLine(s: State): Seg[] {
@@ -494,9 +495,9 @@ function chipLine(t: Ticket): Seg[] {
   return out
 }
 
-// The tag a row carries at its right: the session working it (only while [~] or [%] - A143
+// The tag a row carries at its right: the session working it (only while [~], [c] or [%] - A143
 // keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
-const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'
@@ -1272,7 +1273,7 @@ export function helpBody(s: State, room: number): Seg[][] {
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const
 const TICKET_BAR: ReadonlyArray<readonly [Box, string]> = [
-  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['v', '#'], ['!', '!'], ['?', '?'],
+  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['c', 'o'], ['v', '#'], ['!', '!'], ['?', '?'],
 ]
 
 function ticketStatusBar(s: State): Mono[] {

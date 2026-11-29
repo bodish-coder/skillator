@@ -18,7 +18,7 @@ const reconcileA = atom({ plugin: 'ops-board', key: 'reconcile' } as const, null
 let generation = 0
 const snapshot = (t: Ticket | null) => t ? `[${t.box}] ${t.line}` : null
 const eligible = (t: Ticket | null) => !!t && [' ', '!', '>'].includes(t.box)
-// F207: a Close choice - the test result on a [%] / [v] / [^] ticket, one `ticket-meta tested` argv
+// F207: a Close choice - the test result on a [%] / [^] ticket (F216: not [v]), one `ticket-meta tested` argv
 const isClose = (x: StatusDraft['target']): x is CloseChoice => x === 'close' || x === 'close-system-test' || x === 'close-not-possible' || x === 'fail'
 async function resolveTicket($: EngineInterface, id: string): Promise<Ticket | null> {
   const matches = (await read($, boardA))?.tickets.filter(t => t.id.toUpperCase() === id.trim().toUpperCase()) ?? []
@@ -72,9 +72,9 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
   const d = await claim($)
   if (!d) return false
   const t = await resolveTicket($, d.id)
-  // F207: Close - a [%] / [v] / [^] ticket's test result, one ticket-meta tested argv, the same snapshot guard
+  // F207: Close - a [%] / [^] ticket's test result, one ticket-meta tested argv, the same snapshot guard
   if (isClose(d.target)) {
-    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket in testing, verified or live testing and a result.'); return false }
+    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket in testing or live testing and a result.'); return false }
     if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
     try {
       const r = await runCall($, 'meta-tested', closeArgs(t.id, d.target))

@@ -1,4 +1,4 @@
-export type Box = ' ' | '~' | '%' | '^' | 'v' | '!' | '?' | '>' | 'x' | '-'   // F207: ^ live testing
+export type Box = ' ' | '~' | 'c' | '%' | '^' | 'v' | '!' | '?' | '>' | 'x' | '-'   // F207: ^ live testing; F216: c coded
 export type Priority = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 export type Ticket = {
   id: string; box: Box; title: string; line: string      // line = exact text after "- [b] "

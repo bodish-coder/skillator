@@ -34,7 +34,7 @@ export function dashboardPanels({ board, health, runs, unread, workflow }: Dashb
       `${tickets.filter(isOpen).length} open / ${blocked} blocked / ${decide} to decide`,
     details: board?.error ? [board.error] : board ? [
       `${count(' ')} pending / ${count('~')} in progress`,
-      `${count('%')} testing / ${count('^') ? `${count('^')} live / ` : ''}${count('v')} verified / ${count('>')} deferred`,
+      `${count('c') ? `${count('c')} coded / ` : ''}${count('%')} testing / ${count('^') ? `${count('^')} live / ` : ''}${count('v')} verified / ${count('>')} deferred`,
     ] : undefined,
     warning: !!(board?.error || blocked || decide),
   }
