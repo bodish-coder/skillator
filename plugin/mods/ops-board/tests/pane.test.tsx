@@ -1135,14 +1135,14 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
 
 // F215: the Dashboard's ticket insights - the model's numbers, each row a link into Tickets
 const INSIGHT_ROWS: [string, RegExp][] = [
-  ['insight:open', /^Open 9$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 13$/],
-  ['insight:box:~', /^In progress +2$/], ['insight:box:%', /^Testing +1$/], ['insight:box:^', /^Live testing +1$/],
+  ['insight:open', /^Open 10$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 14$/],
+  ['insight:box:~', /^In progress +2$/], ['insight:box:c', /^Coded +1$/], ['insight:box:%', /^Testing +1$/], ['insight:box:^', /^Live testing +1$/],
   ['insight:box:v', /^Verified +1$/], ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
   ['insight:box: ', /^Pending +2$/], ['insight:box:>', /^Deferred +1$/], ['insight:box:x', /^Done +2$/], ['insight:box:-', /^Cancelled +1$/],
-  ['insight:priority:P1', /^P1 +2$/], ['insight:priority:P2', /^P2 +2$/], ['insight:priority:P3', /^P3 +1$/],
+  ['insight:priority:P1', /^P1 +2$/], ['insight:priority:P2', /^P2 +2$/], ['insight:priority:P3', /^P3 +2$/],
   ['insight:priority:P4', /^P4 +0$/], ['insight:priority:P5', /^P5 +1$/], ['insight:priority:', /^Unranked +3$/],
-  ['insight:owner:@asha', /^@asha +3$/], ['insight:owner:@vidul', /^@vidul +2$/], ['insight:owner:', /^Unowned +4$/],
-  ['insight:app:api', /^api +4$/], ['insight:app:ui', /^ui +2$/], ['insight:app:web', /^web +2$/], ['insight:app:', /^No app +2$/],
+  ['insight:owner:@asha', /^@asha +3$/], ['insight:owner:@vidul', /^@vidul +3$/], ['insight:owner:', /^Unowned +4$/],
+  ['insight:app:api', /^api +5$/], ['insight:app:ui', /^ui +2$/], ['insight:app:web', /^web +2$/], ['insight:app:', /^No app +2$/],
 ]
 test('F215: the Dashboard gives ticket insights by status, priority, owner and app at 60 and 100 columns', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
@@ -1152,7 +1152,7 @@ test('F215: the Dashboard gives ticket insights by status, priority, owner and a
   for (const bodyColumns of [60, 100]) {
     const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
     const width = bodyColumns >= 80 ? Math.floor((bodyColumns - 6) / 4) : Math.floor((bodyColumns - 2) / 2)
-    expect(await ui.find({ type: 'Text', text: '9 open / 1 blocked / 1 to decide' })).toBeDefined()   // the F195 panel stays
+    expect(await ui.find({ type: 'Text', text: '10 open / 1 blocked / 1 to decide' })).toBeDefined()   // the F195 panel stays
     for (const [key, text] of INSIGHT_ROWS) {
       const el = await ui.find({ key })
       expect(el).toBeDefined()
@@ -1241,7 +1241,7 @@ test('F215: the count line under a Closed or Deferred insight counts the tickets
   expect((await ui.find({ key: 'count' }))?.text).toBe('1 match')
   await ui.press({ key: 'tab:dashboard' })
   await ui.press({ key: 'insight:owner:@asha' })
-  expect((await ui.find({ key: 'count' }))?.text).toBe('3 open match · 6 hidden by filter')
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 open match · 7 hidden by filter')
   await ui.unmount()
 })
 

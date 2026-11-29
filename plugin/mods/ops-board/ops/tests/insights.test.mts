@@ -13,15 +13,15 @@ const rowsOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => 
 
 test('F215 model: totals and the four breakdowns of the fixture board', () => {
   const m = ticketInsights(board)!
-  assert.deepEqual(m.totals.map(r => [r.key, r.label, r.count]), [['open', 'Open', 9], ['deferred', 'Deferred', 1], ['closed', 'Closed', 3], ['total', 'Total', 13]])
+  assert.deepEqual(m.totals.map(r => [r.key, r.label, r.count]), [['open', 'Open', 10], ['deferred', 'Deferred', 1], ['closed', 'Closed', 3], ['total', 'Total', 14]])
   assert.equal(m.totals[0]!.count + m.totals[1]!.count + m.totals[2]!.count, m.totals[3]!.count, 'open + deferred + closed = total')
   assert.deepEqual(m.sections.map(s => [s.id, s.title, s.more]),
     [['status', 'Status', 0], ['priority', 'Priority (open)', 0], ['owner', 'Owner (open)', 0], ['app', 'App (open)', 0]])
-  assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Testing', 1], ['Live testing', 1], ['Verified', 1], ['Blocked', 1],
+  assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Coded', 1], ['Testing', 1], ['Live testing', 1], ['Verified', 1], ['Blocked', 1],
     ['Decide', 1], ['Pending', 2], ['Deferred', 1], ['Done', 2], ['Cancelled', 1]])
-  assert.deepEqual(rowsOf('priority'), [['P1', 2], ['P2', 2], ['P3', 1], ['P4', 0], ['P5', 1], ['Unranked', 3]])
-  assert.deepEqual(rowsOf('owner'), [['@asha', 3], ['@vidul', 2], ['Unowned', 4]])
-  assert.deepEqual(rowsOf('app'), [['api', 4], ['ui', 2], ['web', 2], ['No app', 2]])
+  assert.deepEqual(rowsOf('priority'), [['P1', 2], ['P2', 2], ['P3', 2], ['P4', 0], ['P5', 1], ['Unranked', 3]])
+  assert.deepEqual(rowsOf('owner'), [['@asha', 3], ['@vidul', 3], ['Unowned', 4]])
+  assert.deepEqual(rowsOf('app'), [['api', 5], ['ui', 2], ['web', 2], ['No app', 2]])
 })
 
 // F216: a [c] coded row is open and has its own status row, after In progress.
@@ -35,7 +35,7 @@ test('F216 model: a [c] row is a status row box:c labelled Coded, counted in ope
 test('F215 model: every link row counts exactly the tickets its Tickets filter shows', () => {
   const links = insightLinks(ticketInsights(board)!)
   assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',
-    'box:~', 'box:%', 'box:^', 'box:v', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
+    'box:~', 'box:c', 'box:%', 'box:^', 'box:v', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
     'priority:P1', 'priority:P2', 'priority:P3', 'priority:P5', 'priority:',
     'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:'])
   for (const r of links) {
@@ -112,9 +112,9 @@ const dash = (cols: number, rows: number, extra: Partial<State> = {}): State =>
   ({ ...onBoard(initial(cols, rows, 0), board, [], null), tab: 'dashboard', ...extra })
 const insightHits = (sc: ReturnType<typeof screen>) => sc.hits.flatMap(h => (h.action.kind === 'insight' ? [h.action.key] : []))
 const LINKS = insightLinks(ticketInsights(board)!).map(r => r.key)
-const DRAWN = [/Open 9 · Deferred 1/, /Closed 3/, /Total 13/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
-  /In progress +2/, /Testing +1/, /Live testing +1/, /Verified +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
-  /P1 +2/, /P2 +2/, /P3 +1/, /P4 +0/, /P5 +1/, /Unranked +3/, /@asha +3/, /@vidul +2/, /Unowned +4/, /api +4/, /ui +2/, /web +2/, /No app +2/]
+const DRAWN = [/Open 10 · Deferred 1/, /Closed 3/, /Total 14/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
+  /In progress +2/, /Coded +1/, /Testing +1/, /Live testing +1/, /Verified +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
+  /P1 +2/, /P2 +2/, /P3 +2/, /P4 +0/, /P5 +1/, /Unranked +3/, /@asha +3/, /@vidul +3/, /Unowned +4/, /api +5/, /ui +2/, /web +2/, /No app +2/]
 
 test('F215 TUI: i opens the insights view; the four breakdowns draw and link at 40, 60, 80, 100 and 120 columns', () => {
   for (const cols of [40, 60, 80, 100, 120]) {
@@ -174,7 +174,7 @@ test('F215 TUI: enter or a click on a row opens Tickets filtered to it; e clears
   assert.deepEqual(buildModel(viewOf(closed)).rows.map(t => t.id), ['B4', 'F7', 'B5'])
   const total = point(dash(80, 30), { kind: 'insight', key: 'total' }).state
   assert.equal(total.filter.only, null)
-  assert.equal(buildModel(viewOf(total)).rows.length, 13)
+  assert.equal(buildModel(viewOf(total)).rows.length, 14)
   // a pointer target from another tab's frame does nothing
   const onTickets: State = { ...dash(80, 30), tab: 'tickets' }
   assert.equal(point(onTickets, { kind: 'insight', key: 'closed' }).state, onTickets)
@@ -183,12 +183,12 @@ test('F215 TUI: enter or a click on a row opens Tickets filtered to it; e clears
 test('F215 TUI: with rows to spare the overview shows the insights under the panels; without, i is on the keys row', () => {
   const roomy = screen(dash(120, 40), P)
   const text = roomy.lines.join('\n')
-  assert.match(text, /9 open \/ 1 blocked \/ 1 to decide/)
+  assert.match(text, /10 open \/ 1 blocked \/ 1 to decide/)
   for (const re of DRAWN) assert.match(text, re, `${re} under the panels`)
   assert.deepEqual([...new Set(insightHits(roomy))].sort(), [...LINKS].sort())
   roomy.lines.forEach(l => assert.ok(cells(l) <= 120, `overflow: "${l}"`))
   const tight = screen(dash(40, 18), P)
-  assert.match(tight.lines.join('\n'), /9 open/)
+  assert.match(tight.lines.join('\n'), /10 open/)
   assert.doesNotMatch(tight.lines.join('\n'), /Priority \(open\)/)
   for (const sc of [roomy, tight]) assert.ok(sc.hits.some(h => h.action.kind === 'key' && h.action.key.name === 'i'), 'i is clickable')
 })
@@ -213,7 +213,7 @@ test('F215 TUI: under a Closed or Deferred insight the count line counts the tic
   assert.deepEqual(buildModel(viewOf(deferred)).rows.map(t => t.id), ['A1'])
   assert.match(screen(deferred, P).lines.join('\n'), /^1 match$/m)
   const asha = point(dash(80, 30), { kind: 'insight', key: 'owner:@asha' }).state
-  assert.match(screen(asha, P).lines.join('\n'), /3 open match · 6 hidden by filter/)
+  assert.match(screen(asha, P).lines.join('\n'), /3 open match · 7 hidden by filter/)
 })
 
 test('F215 TUI: x hiding done drops an insight filter that only closed tickets match; others stay', () => {

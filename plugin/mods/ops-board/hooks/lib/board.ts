@@ -39,7 +39,7 @@ export const PRIORITY_FILTERS = [
 // F203: with `ranked` true every open ticket is eligible (the rules editor), not only the unprioritized ones.
 export function priorityFilterOptions(board: Board | null, ranked = false): { key: string; label: string; values: string[] }[] {
   const eligible = (board?.tickets ?? []).filter(ticket => isOpen(ticket) && (ranked || !/\[priority:/i.test(ticket.line)))
-  const status = ['pending', 'in-progress', 'testing', 'live', 'verified', 'blocked', 'decide']
+  const status = ['pending', 'in-progress', 'coded', 'testing', 'live', 'verified', 'blocked', 'decide']
   const types = ['bug', 'feature', 'agent-found']
   const severities = ['critical', 'high', 'medium', 'low', 'trivial']
   return PRIORITY_FILTERS.map(({ key, label }) => {

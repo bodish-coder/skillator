@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { parseBoard, listView, countLine, visible, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint } from '../hooks/lib/board'
+import { parseBoard, listView, countLine, visible, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions } from '../hooks/lib/board'
 import { parseTeam, meOf } from '../hooks/lib/team'
 import { BOARD, BY_TYPE, BY_STATUS } from './fixtures'
 
@@ -60,6 +60,7 @@ test('F216 [c] coded parses, is open, groups after in progress, counted when pre
   expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', 'v'])
   expect(countLine(b.tickets)).toContain('1 coded')
   expect(countLine([])).not.toContain('coded')
+  expect(priorityFilterOptions(b).find(f => f.key === 'status')!.values.slice(1, 3)).toEqual(['in-progress', 'coded'])
 })
 test('tags parsed, title kept', () => {
   const t = parseBoard('- [?] F3 — Pick the chart library [app: web, api] [decide: @asha] (@cc-a4f1c9)\n', 'T', 0, 0).tickets[0]!
