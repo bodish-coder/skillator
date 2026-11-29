@@ -1,0 +1,66 @@
+// F216: the drawn flow (docs/status-flow.json) and ticket-meta's allowed moves are the same set,
+// and the sh and ps1 ports print the same table.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '..', '..', '..', '..');
+const flow = JSON.parse(readFileSync(join(repo, 'docs', 'status-flow.json'), 'utf8'));
+
+const rowsOf = out => out.replace(/\r/g, '').split('\n').filter(Boolean);
+const sh = () => {
+  const r = spawnSync('sh', [join(here, 'ticket-meta.sh'), 'flow'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return rowsOf(r.stdout);
+};
+const ps = () => {
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'ticket-meta.ps1'), 'flow'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return rowsOf(r.stdout);
+};
+const moves = rows => new Set(rows.map(l => l.split('\t')).filter(c => c[1] !== c[2]).map(c => `${c[1]} -> ${c[2]}`));
+
+// The drawing's status-to-status moves; a step node (kind "step") is walked through, a self-loop dropped.
+function drawn(f) {
+  const box = new Map(f.nodes.filter(n => n.kind === 'status').map(n => [n.id, n.box]));
+  const reach = (id, seen = new Set()) => {
+    if (box.has(id)) return [box.get(id)];
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return f.edges.filter(e => e.from === id).flatMap(e => reach(e.to, seen));
+  };
+  const set = new Set();
+  for (const e of f.edges) {
+    if (!box.has(e.from)) continue;
+    for (const to of reach(e.to)) if (to !== box.get(e.from)) set.add(`${box.get(e.from)} -> ${to}`);
+  }
+  return set;
+}
+
+test('F216: status-flow.json carries the drawn edges', () => {
+  assert.ok(Array.isArray(flow.edges) && flow.edges.length > 0, 'docs/status-flow.json has no edges');
+  assert.equal(flow.nodes.length, 13);
+});
+
+// 35 status rows (DESIGN section 1) + 11 assign rows (owner ruling Q2: the box is kept, [x] / [-] reopen to [ ]).
+test('F216: ticket-meta.sh flow prints 46 rows, key TAB [from] TAB [to]', () => {
+  const rows = sh();
+  assert.equal(rows.length, 46);
+  for (const l of rows) assert.match(l, /^[a-z]+( [a-z]+)?( --no-live)?\t\[.\]\t\[.\]$/);
+  assert.equal(rows[0], 'start\t[ ]\t[~]');
+  assert.equal(rows[1], 'coded\t[~]\t[c]');
+  assert.ok(rows.includes('assign\t[x]\t[ ]') && rows.includes('assign\t[-]\t[ ]') && rows.includes('assign\t[~]\t[~]'), 'assign rows (Q2)');
+  assert.equal(rows[45], 'hand cancel\t[ ]\t[-]');
+});
+
+test('F216: every move ticket-meta allows is drawn, and every drawn move is allowed', () => {
+  assert.deepEqual([...moves(sh())].sort(), [...drawn(flow)].sort());
+});
+
+test('F216: ticket-meta.ps1 flow prints the same table', { skip: process.platform !== 'win32' }, () => {
+  assert.deepEqual(ps(), sh());
+});
