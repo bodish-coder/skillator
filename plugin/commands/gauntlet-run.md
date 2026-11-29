@@ -53,4 +53,10 @@ recovery guards; it never replaces a modern `PLAN.mode` plan. Keep the
 3. Measure each model call as described in marathon.md, including triage, reviewers and every builder resume. After each build, run marathon.md's **After build: deterministic checks**. After a recorded pass or skip, follow **After checks: route reviewers**. Resume the same builder for `CHANGES` and rerun the checks before another review.
 4. Land each phase as marathon.md says; park the owner's questions for one end batch; the six stops are
    asked the moment they are reached. Never push unasked: headless or no answer, end with
-   `push: waiting for the owner`.
+   `push: waiting for the owner`. A landed ticket goes to Testing `[%]` (`RM board <ID> '%'`), never done
+   `[x]` (F213 owner ruling): the closing pass below selects it; done stays a separate close (F207).
+5. After the last phase and the final stage's landing, before the push question: marathon.md's
+   **After the last phase: verify-shifu** (F213), once - one fresh verifier per ticket this run built
+   and moved to Testing (read and run tests only), each verdict recorded with `ticket-meta verify`, the
+   `shifu.mjs report` HTML written. The end report carries
+   `verify-shifu: <n> verified - <p> PASS, <f> FAIL, <o> OWNER - report: <path>`. It never gates the push question.

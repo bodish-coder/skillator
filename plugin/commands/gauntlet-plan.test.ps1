@@ -103,6 +103,29 @@ foreach ($f in (Get-HostCopies 'gauntlet-run')) {
     Assert-Condition (-not $content.Contains('--priority')) "$rel takes no priority words (ruling 3)"
 }
 Assert-Condition ($mContent.Contains('PLAN.owners') -and $mContent.Contains('SKILLATOR_PICK_OWNERS')) "marathon.md carries the saved owner permission"
+Write-Host "Testing F213 requirements (closing verify-shifu pass)..."
+foreach ($name in @('gauntlet-plan', 'gauntlet-run')) {
+    foreach ($f in (Get-HostCopies $name)) {
+        $rel = $f.Substring($pluginDir.Length + 1)
+        $content = [IO.File]::ReadAllText($f)
+        Assert-Condition ($content.Contains('verify-shifu') -and $content.Contains('F213')) "$rel carries the closing verify-shifu pass"
+        Assert-Condition ($content.Contains('Testing `[%]`')) "$rel lands each ticket in Testing (F213 owner ruling)"
+    }
+}
+foreach ($f in (Get-HostCopies 'gauntlet-run')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    $content = [IO.File]::ReadAllText($f)
+    Assert-Condition ($content.Contains('verify-shifu: <n> verified - <p> PASS, <f> FAIL, <o> OWNER - report: <path>')) "$rel names the end-report line"
+    Assert-Condition ($content.Contains('before the push question')) "$rel places the pass before the push question"
+}
+foreach ($f in (Get-HostCopies 'pending-sentinel')) {
+    $rel = $f.Substring($pluginDir.Length + 1)
+    Assert-Condition (-not [IO.File]::ReadAllText($f).Contains('verify-shifu')) "$rel is unchanged by F213"
+}
+Assert-Condition ($mContent.Contains('### After the last phase: verify-shifu (F213)')) "marathon.md has the verify-shifu section"
+Assert-Condition ($mContent.Contains('{shifu: true, repo') -and $mContent.Contains('shifu.mjs report')) "marathon.md names the Workflow call and the report"
+$tContent = [IO.File]::ReadAllText((Join-Path $pluginDir 'skills\relay-morpheus\templates\marathon-workflow.js'))
+Assert-Condition ($tContent.Contains("{ title: 'Verify'")) "the template's meta shows the Verify phase"
 Write-Host "Total passes: $passCount, failures: $failCount"
 if ($failCount -gt 0) {
     exit 1
