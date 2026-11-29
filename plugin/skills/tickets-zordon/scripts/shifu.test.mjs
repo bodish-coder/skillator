@@ -37,15 +37,20 @@ test('select: verify takes no Testing or Verified row (F216: Coded only); analys
 });
 
 test('Pi completions show flags and live eligible IDs and omit supplied IDs', t => {
-  const values = input => shifuSuggestions(input, board)?.items.map(item => item.value);
+  const coded = `${board}- [c] F193 — Coded.
+`;
+  const values = (input, rows = coded) => shifuSuggestions(input, rows)?.items.map(item => item.value);
   assert.equal(values('/something-else '), undefined);
   assert.deepEqual(values('/verify-shifu --d'), ['--deep']);
-  assert.deepEqual(values('/verify-shifu F'), ['F190', 'F191']);
-  assert.deepEqual(values('/verify-shifu --deep F'), ['F190', 'F191']);
+  // F216: verify completes Coded rows only; analyse completes Coded, Testing and Verified
+  assert.deepEqual(values('/verify-shifu F'), ['F193']);
+  assert.equal(values('/verify-shifu F', board), undefined);
+  assert.deepEqual(values('/analyse-shifu F'), ['F190', 'F191', 'F193']);
+  assert.deepEqual(values('/verify-shifu --deep F'), ['F193']);
   assert.equal(values('/verify-shifu --ids F'), undefined);
   assert.equal(values('/verify-shifu F190 --'), undefined);
   assert.equal(values('/analyse-shifu --configure F'), undefined);
-  assert.deepEqual(values('/analyse-shifu F190 F'), ['F191']);
+  assert.deepEqual(values('/analyse-shifu F190 F'), ['F191', 'F193']);
   const cwd = project(t);
   const existing = { triggerCharacters: ['@'], getSuggestions: () => 'existing suggestions', shouldTriggerFileCompletion: () => false };
   let provider;
@@ -55,8 +60,10 @@ test('Pi completions show flags and live eligible IDs and omit supplied IDs', t 
     callback({}, { cwd, ui: {} });
     callback({}, context);
   } });
-  const partial = '/verify-shifu F';
+  const partial = '/analyse-shifu F';
   assert.deepEqual(provider.getSuggestions([partial], 0, partial.length).items.map(item => item.value), ['F190', 'F191']);
+  const verifyPartial = '/verify-shifu F';
+  assert.equal(provider.getSuggestions([verifyPartial], 0, verifyPartial.length), null);
   const terminal = '/verify-shifu --ids ';
   assert.equal(provider.getSuggestions([terminal], 0, terminal.length), null);
   const emptyArgs = '/verify-shifu ';
@@ -113,6 +120,9 @@ test('deep cache ignores board status and verdict edits and invalidates criteria
   assert.equal(combine(repo, { id: 'F190', apps: [app, notApplicable] }).verdict, 'PASS');
   assert.equal(combine(repo, { id: 'F190', apps: [app] }).verdict, 'FAIL');
   assert.equal(combine(repo, { id: 'F190', apps: [app, notApplicable], owner: 'Owner checks hardware' }).verdict, 'OWNER');
+  // F216: a [c] -> [v] move (verify PASS) keeps the deep cache
+  writeFileSync(join(repo, 'TICKETS.md'), board.replace('[%]', '[c]'));
+  assert.equal(snapshot(repo, 'F190').identity, base.identity);
   writeFileSync(join(repo, 'TICKETS.md'), board.replace('[%]', '[v]').replace('run checks.', 'run checks. (verified PASS 2026-01-01: Reviewed)'));
   assert.equal(snapshot(repo, 'F190').cached.verdict, 'PASS');
   report(repo, { results: [] });

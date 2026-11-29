@@ -161,7 +161,7 @@ export function snapshot(repo, id) {
   if (tickets.length !== 1) throw new Error(`Expected one eligible ticket for ${id}`);
   // Retain the full ticket's authored text, including its acceptance criteria.
   const criteria = tickets[0].line
-    .replace(/^\s*- \[[%v]\]\s+/, '')
+    .replace(/^\s*- \[[c%v]\]\s+/, '')
     .replace(/\s+\((?:verified (?:PASS|FAIL|OWNER) |verify-failed\b)[^)]*\)(?=\s|$)/gi, '');
   const hash = createHash('sha256');
   const add = value => { hash.update(`${Buffer.byteLength(value)}:`); hash.update(value); };
