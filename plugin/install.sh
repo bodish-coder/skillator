@@ -523,9 +523,10 @@ install_into() {
 subst() {
   if [ "${_subst_for-}" != "$2" ]; then _subst_to=$(native "$2"); _subst_for=$2; fi
   if [ -z "${_subst_cr+set}" ]; then
-    _subst_cr=; _sp="${TMPDIR:-/tmp}/skillator-crprobe.$$"
+    # mktemp: a fresh private file, never a guessable /tmp name another user could pre-place as a link
+    _subst_cr=; _sp=$(mktemp "${TMPDIR:-/tmp}/skillator-crprobe.XXXXXX" 2>/dev/null) || _sp=
     # (the trailing . keeps the CRLF off the end, where Git Bash's $() turns it into LF itself)
-    if { printf 'a\r\n' > "$_sp"; } 2>/dev/null; then _sr=$(sed '' "$_sp"; echo .); rm -f "$_sp"
+    if [ -n "$_sp" ] && { printf 'a\r\n' > "$_sp"; } 2>/dev/null; then _sr=$(sed '' "$_sp"; echo .); rm -f "$_sp"
     else _sr=$(printf 'a\r\n' | sed ''; echo .); fi
     case $_sr in "a
 .") _subst_cr=$(printf '\r') ;; esac
