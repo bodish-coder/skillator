@@ -338,9 +338,9 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - this moves it to decide; the tag stays - tell that session')
     await pane.press({ key: 'kind:implementation' })
     await pane.press({ key: 'who:@asha' })
-    // Q2/O6: an owner assign keeps [~] - no move, no warning
+    // Q2/O6: an owner assign keeps [~] - no move; a soft warning to tell the session
     expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● in progress -> ● in progress  owner @asha')
-    expect(await pane.find({ key: 'warn' })).toBeUndefined()
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')
     await pane.press({ key: 'go' })
     expect(w.runs[0]!.argv).toEqual(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', META + '.ps1', 'assign', 'F3', '@asha'])
     expect(w.toasts[0]).toContain('✓ F3 assigned to @asha, still in progress: cart drawer keeps items on reload')
@@ -348,6 +348,28 @@ for (const surface of SURFACES) {
     expect(w.toasts[0]).toContain('ran: C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File ' + META + '.ps1 assign F3 @asha')
     onlyBoard(w)
     expect(w.writes).toEqual([])
+    await pane.unmount()
+  })
+
+  test(`${surface}: a decision is drawn only from [ ], [~], [?] - [c] and [-] are refused up front`, WITH, async ($, on) => {
+    const board = BOARD.replace('## Closed\n', '- [c] F5 — coded thing\n\n## Closed\n\n- [-] F6 — cancelled thing\n')
+    const [w, clock] = world(on, { '/r/TICKETS.md': board, '/r/.skillator/team.md': TEAM })
+    await start($, clock)
+    const pane = await mountPane($, surface)
+    await select($, 'B1')
+    await pane.press({ key: 'key:assign' })
+    await pane.press({ key: 'kind:decision' })
+    for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
+      await pane.input({ key: 'ticket', text: id!, kind: 'change' })
+      expect((await pane.find({ key: 'noreopen' }))?.text).toBe(`! ${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`)
+      expect(await pane.find({ key: 'go' })).toBeUndefined()
+    }
+    for (const id of ['B1', 'F2']) {
+      await pane.input({ key: 'ticket', text: id, kind: 'change' })
+      expect(await pane.find({ key: 'noreopen' })).toBeUndefined()
+      expect(await pane.find({ key: 'go' })).toBeDefined()
+    }
+    expect(w.runs).toHaveLength(0)
     await pane.unmount()
   })
 
@@ -551,7 +573,7 @@ for (const surface of SURFACES) {
     await pane.input({ key: 'ticket', text: 'f3', kind: 'change' })
     expect(await title(pane)).toBe('Assign F3  Esc cancels')
     expect((await pane.find({ key: 'title' }))?.text).toBe('● in progress  cart drawer keeps items on reload')
-    expect(await pane.find({ key: 'warn' })).toBeUndefined()
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')
     await pane.press({ key: 'who:@asha' })
     await pane.press({ key: 'go' })
     expect(w.runs.map(r => r.argv)).toEqual([['/bin/sh', META + '.sh', 'assign', 'F3', '@asha']])
@@ -808,7 +830,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'kind:implementation' }))?.text).toBe('(•) implementation')
     expect((await pane.find({ key: 'kind:decision' }))?.text).toBe('( ) decision')
     expect((await pane.find({ key: 'kind:tester' }))?.text).toBe('( ) tester')
-    expect(await pane.find({ key: 'warn' })).toBeUndefined()   // Q2/O6: an owner assign keeps [~] - no warning
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')   // Q2/O6: the box stays; a soft warning
 
     // Focus kind:tester to arm hotkeys and switch to tester mode
     await $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element: 'kind:tester', origin: { kind: 'person' } })

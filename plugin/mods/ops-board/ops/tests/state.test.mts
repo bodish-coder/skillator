@@ -203,9 +203,9 @@ test('a dialog on a ticket in progress warns; an empty team starts on no one and
   const b = parseBoard('- [~] F9 — Busy (@cc-1)\n', 'T', 1, 1)
   const s = reduce({ ...onBoard(initial(80, 24, 0), b, [], null), open: ['~'] as Box[], selected: 'F9' }, key('a')).state
   assert.equal(s.dialog?.handle, null)
-  // Q2/O6: an owner assign keeps [~] - no move, no warning
+  // Q2/O6: an owner assign keeps [~] - no move; a soft warning to tell the session
   assert.ok(dialogLines(s).includes('  Change  [~] in progress → [~] in progress, owner (pick someone)'), dialogLines(s).join('\n'))
-  assert.ok(!dialogLines(s).some(l => l.includes('is in progress')))
+  assert.ok(dialogLines(s).includes('  ! F9 is in progress under @cc-1 - the owner changes, the box stays; tell that session'), dialogLines(s).join('\n'))
   // a decide still moves [~] to [?]: that warns
   const dec = { ...s, dialog: { ...s.dialog!, kind: 'decide' as const } }
   assert.ok(dialogLines(dec).some(l => l.includes('F9 is in progress under @cc-1 - this moves it to decide')))
@@ -1787,6 +1787,24 @@ test('M7: the status dialog offers only the targets the flow draws from the box'
   assert.deepEqual(at('!'), ['pending', 'blocked'])
   assert.deepEqual(at('>'), ['pending', 'deferred'])
   for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
+})
+
+test('F216: a decision is refused up front on a box the flow does not draw it from ([c], [-]); [ ] and [?] go', () => {
+  const b = parseBoard('- [c] F5 — Coded\n- [-] F6 — Gone\n- [ ] F1 — Open\n- [?] F3 — Pick\n', 'T', 1, 1)
+  const base = { ...onBoard(initial(80, 24, 0), b, team, '@vidul'), open: [...ALL, 'c'] as Box[] }
+  for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
+    const d = reduce(reduce({ ...base, selected: id! }, key('a')).state, key('d')).state
+    const msg = `${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`
+    assert.ok(dialogLines(d).includes('  ! ' + msg), dialogLines(d).join('\n'))
+    const r = reduce(d, key('return'))
+    assert.equal(r.effects.length, 0)
+    assert.equal(r.state.dialog?.result, msg)
+  }
+  for (const id of ['F1', 'F3']) {
+    const d = reduce(reduce({ ...base, selected: id }, key('a')).state, key('d')).state
+    assert.ok(!dialogLines(d).some(l => l.includes('is drawn only')), dialogLines(d).join('\n'))
+    assert.equal(reduce(d, key('return')).effects.length, 1)
+  }
 })
 
 test('O6: assign does not offer a done [x] row as a reopen - it says to log a new ticket and runs nothing', () => {

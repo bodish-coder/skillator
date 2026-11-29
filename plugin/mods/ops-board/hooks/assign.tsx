@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, FsEntry, RenderElement, RenderInput } from 'claude-code'
 import type { AssignDraft, AutoPriorityDraft, Box as State, LiveSession, Member, PersonDraft, Priority, PriorityDraft, Ticket } from '../types'
-import { doneNoReopen, parseBoard, printedBox, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
+import { assignRefusal, parseBoard, printedBox, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
 export { isOpen } from './lib/board'
 import { runCall } from './lib/host'
 import { norm } from './lib/calls'
@@ -343,7 +343,7 @@ async function confirm($: EngineInterface) {
   const t = await findTicket($, d.id)
   if (!t) return
   if (d.kind === 'session') { await confirmSession($, t, d); return }
-  if (!d.handle || doneNoReopen(t, d.kind)) return
+  if (!d.handle || assignRefusal(t, d.kind)) return
   const call: Call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
   const r = await runCall($, call, [t.id, d.handle])
   if (r.code !== 0) {
@@ -559,7 +559,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const sessions = [...(d.sessions ?? [])]
   if (current && !sessions.some(x => x.code === current)) sessions.push({ code: current, owner: null })
   if (current) sessions.push({ code: '-', owner: null })
-  const noReopen = doneNoReopen(tk, d.kind)
+  const noReopen = assignRefusal(tk, d.kind)
   const canGo = !!tk && !noReopen && (isSession ? !!d.session && d.session !== (current ?? '-') : !!d.handle && (!isLive || people.some(m => m.handle === d.handle)))
   const armed = !!focus && (['kind:implementation', 'kind:decision', 'kind:tester', 'kind:live', 'kind:session', 'who:+add', 'cancel', ...(canGo ? ['go'] : [])].includes(focus)
     || people.some(m => focus === 'who:' + m.handle) || sessions.some(x => focus === 'ses:' + x.code))
@@ -623,7 +623,9 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
     ? (tk.session
         ? `! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
         : `! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
-    : null
+    : tk?.box === '~' && d.kind === 'owner' && tk.session
+      ? `! ${tk.id} is in progress under ${tk.session} - the owner changes, the box stays; tell that session`
+      : null
   const isGood = !!d.result?.startsWith('✓')
   return (
     <Box flexDirection="column">

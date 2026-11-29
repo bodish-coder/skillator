@@ -50,7 +50,7 @@ function loadBoardRuntime(hash = "") {
     clearTimeout,
     localStorage: { getItem: () => null, setItem() {} },
     location: { hash, pathname: "/index.html" },
-    history: { replaceState() {} },
+    history: { replaceState(_s, _t, url) { sandbox.lastUrl = url; } },
     addEventListener() {},
     window: {
       matchMedia: () => ({ matches: false, addEventListener() {} }),
@@ -68,12 +68,12 @@ function loadBoardRuntime(hash = "") {
   };
 
   vm.runInNewContext(
-    `${code}\n;globalThis.__board = { parse, tally, tallyLine, visible, grouped, setPlain, rowHTML, load, app };`,
+    `${code}\n;globalThis.__board = { parse, tally, tallyLine, visible, grouped, setPlain, rowHTML, load, app, toHash };`,
     sandbox,
     { filename: "index.html" }
   );
 
-  return { ...sandbox.__board, elements, getEl };
+  return { ...sandbox.__board, elements, getEl, sandbox };
 }
 
 test("source metadata is separate from the title", () => {
@@ -261,4 +261,19 @@ test("F216: an old saved s= with in-progress or testing but no coded still shows
   assert.ok(old.app.states.has("~") && old.app.states.has("%") && old.app.states.has(" "));
   // a list with neither keeps its choice: no coded added
   assert.ok(!loadBoardRuntime("#s=pending,blocked").app.states.has("c"));
+});
+
+test("F216: an unversioned s= gains every key newer than the old hash (coded, live, verified)", () => {
+  const old = loadBoardRuntime("#s=inprogress");
+  for (const k of ["~", "c", "^", "v"]) assert.ok(old.app.states.has(k), k);
+});
+
+test("F216: an f=2 hash keeps a hidden coded hidden, and toHash -> fromHash round-trips it", () => {
+  assert.ok(!loadBoardRuntime("#f=2&s=inprogress").app.states.has("c"));
+  const b = loadBoardRuntime("#f=2&s=pending,inprogress,testing");
+  b.toHash();
+  assert.match(b.sandbox.lastUrl, /f=2/);
+  const again = loadBoardRuntime(b.sandbox.lastUrl);
+  assert.ok(!again.app.states.has("c"));
+  assert.ok(again.app.states.has("~") && again.app.states.has("%"));
 });
