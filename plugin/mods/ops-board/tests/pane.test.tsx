@@ -110,12 +110,15 @@ const state = async ($: Engine, key: 'selected' | 'expanded' | 'narrow' | 'tab' 
 
 const SURFACES = ['terminal', 'desktop'] as const
 
+// A161 / F111 at 40 columns: the chrome grew on purpose (Log tab c9ad5c4, Prio tab 17ab8a0) and
+// wraps to more rows, so a 14-row pane left one or two list rows; 16 keeps the list a list.
+const ROWS = 16
 for (const ascii of [false, true]) {
   test(`A161: wheel and page keys reach every expanded row with fixed chrome, ASCII ${ascii}`, WITH, async ($, on) => {
     const raw = 'long detail '.repeat(50) + 'LAST-DETAIL'
     const [, clock] = world(on, { '/r/TICKETS.md': `- [ ] F1 — ${raw}\n` }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
     await start($, clock)
-    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: 14 } })
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: ROWS } })
     await ui.press({ key: 'head: ' })
     await ui.press({ key: 'row:F1' })
     expect(await ui.find({ key: 'raw:F1' })).toBeDefined()
@@ -123,20 +126,20 @@ for (const ascii of [false, true]) {
     const collect = async () => {
       const detail = await ui.find({ key: 'raw:F1' })
       for (const child of detail?.children ?? []) seen.add(labelOf(child))
-      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(14)
+      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(ROWS)
       for (const key of ['tabs', 'filters', 'count', 'keys']) expect(await ui.find({ key })).toBeDefined()
     }
     await collect()
     // The host clamps offset to zero because our rendered frame fits. by still carries the wheel distance.
     for (let i = 0; i < 25; i++) {
-      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: 14, contentRows: 14,
+      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: ROWS, contentRows: ROWS,
         origin: { kind: 'person' }, pointer: { column: 3, row: 6 } })
       await collect()
     }
     const full = `    - [ ] F1 — ${raw}`
     for (let i = 0; i < full.length; i += 40) expect(seen.has(full.slice(i, i + 40)), full.slice(i, i + 40)).toBe(true)
     expect((await ui.find({ key: 'raw:F1' }))?.text).toContain('LAST-DETAIL')
-    for (let i = 0; i < 8; i++) await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: -14, bodyRows: 14, contentRows: 14, origin: { kind: 'person' } })
+    for (let i = 0; i < 8; i++) await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: -ROWS, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
     expect(await ui.find({ key: 'row:F1' })).toBeDefined()
     await ui.unmount()
   })
@@ -145,26 +148,26 @@ for (const ascii of [false, true]) {
     const many = Array.from({ length: 30 }, (_, i) => `- [ ] F${i + 1} — ticket ${i + 1}`).join('\n')
     const [w, clock] = world(on, { '/r/TICKETS.md': many }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
     await start($, clock)
-    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: 14 } })
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: ROWS } })
     await ui.press({ key: 'head: ' })
     await $.ui.focus({ component: 'Pane', requestId: PANE_ID, plugin: 'ops-board', element: 'row:F1', origin: { kind: 'person' } })
     const seen = new Set(await rowKeys(ui))
     for (let i = 0; i < 12; i++) {
-      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 14, bodyRows: 14, contentRows: 14, origin: { kind: 'person' } })
+      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: ROWS, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
       for (const key of await rowKeys(ui)) seen.add(key)
-      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(14)
+      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(ROWS)
     }
     expect(await ui.find({ key: 'row:F30' })).toBeDefined()
     expect(seen.size).toBe(30)
     expect(await state($, 'selected')).toBe('F1')
     expect(w.offsets.every(offset => offset === 0)).toBe(true)
-    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: 14, contentRows: 14, origin: { kind: 'person' } })
+    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
     expect(await state($, 'selected')).toBe('F2')
     expect(await ui.find({ key: 'row:F2' })).toBeDefined()
     await ui.press({ key: 'key:assign' })
     expect((await ui.find({ key: 'form:title' }))?.text).toContain('Assign F2')
     const before = w.scrolls
-    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 2, by: 14, bodyRows: 14, contentRows: 16, origin: { kind: 'person' } })
+    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 2, by: ROWS, bodyRows: ROWS, contentRows: ROWS + 2, origin: { kind: 'person' } })
     expect(w.scrolls).toBe(before + 1)
     expect(w.offsets.at(-1)).toBe(2)
     await ui.press({ key: 'cancel' })
@@ -222,7 +225,8 @@ for (const cols of [40, 60, 80, 120]) {
       const many = OPEN + Array.from({ length: 40 }, (_, i) => `- [ ] F${i + 10} — pending ticket number ${i + 10}`).join('\n') + CLOSED
       const [, clock] = world(on, { '/r/TICKETS.md': many, '/r/.skillator/team.md': TEAM }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
       await start($, clock)
-      const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: cols, scroll: { offset: 0, bodyRows: 14 } })
+      const rows = cols === 40 ? ROWS : 14
+      const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: cols, scroll: { offset: 0, bodyRows: rows } })
       await ui.press({ key: 'head:~' })
       for (const el of await everyText(ui)) {
         expect(el.text.length, el.key ?? el.text).toBeLessThanOrEqual(cols)
@@ -242,13 +246,13 @@ for (const cols of [40, 60, 80, 120]) {
       await ui.press({ key: 'head: ' })
       expect(await state($, 'openGroups')).toContain(' ')
       expect((await ui.find({ key: 'more:down' }))?.text).toMatch(ascii ? /^  \.\.\. \d+ more rows v$/ : /^  … \d+ more rows ↓$/)
-      expect((await rowKeys(ui)).length).toBeLessThanOrEqual(14)
-      expect(await frameRows(ui, cols)).toBeLessThanOrEqual(14)
+      expect((await rowKeys(ui)).length).toBeLessThanOrEqual(rows)
+      expect(await frameRows(ui, cols)).toBeLessThanOrEqual(rows)
       await $.ui.focus({ component: 'Pane', requestId: PANE_ID, plugin: 'ops-board', element: 'row:F20', origin: { kind: 'person' } })
       expect(await ui.find({ key: 'row:F20' })).toBeDefined()
       expect(await ui.find({ key: 'more:up' })).toBeDefined()
       await ui.press({ key: 'row:F20' })
-      expect(await frameRows(ui, cols)).toBeLessThanOrEqual(14)
+      expect(await frameRows(ui, cols)).toBeLessThanOrEqual(rows)
       expect(await ui.find({ key: 'row:F20' })).toBeDefined()
       await ui.unmount()
     })
