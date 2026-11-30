@@ -12,6 +12,7 @@
 #   ticket-meta.ps1 iam @handle   (F92: this session's owner; whoami reads it first)
 #   ticket-meta.ps1 stamp <ID> | session   (F109: the (@sid:owner:mode) tag; `<sid> <mode>`)
 #   ticket-meta.ps1 reconcile [ID...] | unblock <ID> | start <ID>   (F81)
+#   F217: unblock and status <ID> pending then run queue-jarvis `auto pending <ID>`; its ASK lines follow the row
 #   ticket-meta.ps1 coded <ID> | flow   (F216: [~] -> [c]; the allowed moves, key TAB [from] TAB [to], no repo needed)
 #
 # F82: every board write runs board-fresh.ps1 first (a refusal: its report, exit 2)
@@ -1650,6 +1651,24 @@ function Do-Intake([string[]]$a) {
   }
 }
 
+# F217: a ticket back to pending (unblock, un-defer) is re-ranked by the priority rules -
+# queue-jarvis `auto pending <ID>` beside the skills; its lines (ASK ...) follow the row and a
+# board it changed is committed. No node or no queue.mjs: skipped; a failure never fails the
+# move. Same as ticket-meta.sh auto_pending.
+function Invoke-AutoPending([string]$id) {
+  $js = Join-Path $PSScriptRoot '../../queue-jarvis/scripts/queue.mjs'
+  if (-not (Test-Path -LiteralPath $js -PathType Leaf)) { return }
+  $node = Find-TicketNode
+  if (-not $node) { return }
+  $ErrorActionPreference = 'Continue'
+  $out = @(& $node $js auto pending $id)
+  if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("ticket-meta: auto priority for $id failed (the move stands)"); return }
+  $board = Join-Path (Get-MainRoot) 'TICKETS.md'
+  Lock-Board "$board.lock"
+  try { Commit-Board $board "board: auto priority $id" } finally { Unlock-Board }
+  return $out
+}
+
 function Invoke-Cmd([string]$c, [string[]]$a) {
   # F216: flow needs no repo
   if ($c -ceq 'flow') { if ($a.Count -ne 0) { Fail 'usage: flow' }; return (Do-Flow) }
@@ -1686,8 +1705,8 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'claim' { return (Do-Claim $a) }
     'pick' { return (Do-Pick $a) }
     'reconcile' { return (Do-Reconcile $a) }
-    'status' { return (Do-Status $a) }
-    'unblock' { return (Do-Unblock $a) }
+    'status' { $row = Do-Status $a; if ($a[1] -ceq 'pending') { return (@($row) + @(Invoke-AutoPending (Get-NormId $a[0]))) }; return $row }
+    'unblock' { $row = Do-Unblock $a; return (@($row) + @(Invoke-AutoPending (Get-NormId $a[0]))) }
     'start' { return (Do-Start $a) }
     'handoff' { return (Do-Handoff $a) }
     'takeover' { return (Do-Takeover $a) }
@@ -1814,6 +1833,26 @@ function Invoke-Selftest {
     W "$T/f116/TICKETS.md" "- $decomposed`n"
     Eq 'F116 ordinal Unicode snapshot refuses normalization' (Refused status F93 pending $composed) 'True'
     Eq 'F116 Unicode refusal preserves bytes' ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$T/f116/TICKETS.md"))) ([Convert]::ToBase64String($Utf8.GetBytes("- $decomposed`n")))
+
+    # F217: unblock and un-defer run queue-jarvis `auto pending <ID>` (a stub node on PATH,
+    # outside the repo) and pass its lines through after the row; fail moves never call it;
+    # no queue.mjs: unchanged.
+    Init-Repo "$T/f217"
+    W "$T/f217q/node.cmd" "@>>`"$T\f217\calls`" echo %*`r`n@echo ASK %4 P4 -^> P1 rule 1`r`n"
+    W "$T/f217/TICKETS.md" "- [!] F1 $dash One [priority: P4] (blocked: F9)`n- [>] F2 $dash Two (deferred: q4)`n- [c] F3 $dash Three [priority: P4]`n- [%] F4 $dash Four [priority: P4]`n- [!] F5 $dash Five`n"
+    $sp = $env:Path
+    $env:Path = "$((Resolve-Path -LiteralPath "$T/f217q").Path);$sp"
+    try {
+      Eq 'F217 unblock passes ASK through' (Run unblock F1) "- [ ] F1 $dash One [priority: P4] ASK F1 P4 -> P1 rule 1"
+      Eq 'F217 un-defer passes ASK through' (Run status F2 pending "[>] F2 $dash Two (deferred: q4)") "- [ ] F2 $dash Two ASK F2 P4 -> P1 rule 1"
+      Run verify F3 fail red | Out-Null; Run tested F4 fail | Out-Null
+      $calls = @([IO.File]::ReadAllLines("$T/f217/calls") | ForEach-Object { ($_ -replace '\S*queue\.mjs', 'queue.mjs').Trim() })
+      Eq 'F217 auto runs on unblock and un-defer only' $calls 'queue.mjs auto pending F1 queue.mjs auto pending F2'
+      W "$T/f217-solo/ticket-meta.ps1" ([IO.File]::ReadAllText($PSCommandPath, $Utf8))
+      $oe = [Console]::OutputEncoding; [Console]::OutputEncoding = $Utf8
+      try { $solo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File "$T/f217-solo/ticket-meta.ps1" unblock F5 2>$null) } finally { [Console]::OutputEncoding = $oe }
+      Eq 'F217 no queue.mjs: the row alone' $solo "- [ ] F5 $dash Five"
+    } finally { $env:Path = $sp }
 
     # --- monorepo fixture
     $M = "$T/mono"
