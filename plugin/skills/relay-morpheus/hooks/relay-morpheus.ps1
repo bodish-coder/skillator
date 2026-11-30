@@ -1596,8 +1596,9 @@ function DoAway {
 # memory below 1 GB): one file (where: R2b below),
 # "<since> <reason>", written under its own lock. While it exists every new
 # `chain dispatch` and every GREEN baseline-harness `run` is refused, exit 2.
-# Released only on purpose (-Action release, the mod's /ops resume) - never by
-# a reading that looks better. Same file and words as relay-morpheus.sh.
+# Released by -Action release, the mod's /ops resume, and (B45) the mod's next
+# reading that is not red; -Action status removes it while watchdog.off exists.
+# Same file and words as relay-morpheus.sh.
 # R2b: one file per clone, by one rule shared with baseline-harness
 # watchdog_refuse and pending: RELAY_DIR if set; else in git
 # <main>/.skillator/watchdog.hold, main = the common dir's parent when it ends
@@ -1632,7 +1633,8 @@ function DoWatchdog {
   $f = WdPath
   $off = $f -replace '\.hold$', '.off'
   if ($Action -ceq 'status') {
-    if (Test-Path -LiteralPath $off -PathType Leaf) { return 'OFF' }
+    # B45: while off a hold never holds - a stale one is removed
+    if (Test-Path -LiteralPath $off -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; return 'OFF' }
     $wdCur = WdRead
     if ($wdCur) { return "HELD $($wdCur.since) $($wdCur.why)" }
     return 'CLEAR'
@@ -2650,6 +2652,11 @@ function ChainSelftest($d) {
   if ((Wd 'release') -cne 'watchdog: released' -or (Test-Path -LiteralPath $wdFile)) { Die "F48: watchdog release did not remove the hold" }
   if ((Wd 'release') -cne 'watchdog: not held') { Die "F48: a second release did not say not held" }
   if ((Wd 'status') -cne 'CLEAR') { Die "F48: status after release: $(Wd 'status')" }
+  # B45: watchdog off - a hold file left behind never shows as held; status removes it.
+  $wdOff = $wdFile -replace '\.hold$', '.off'
+  [IO.File]::WriteAllText($wdOff, ''); [IO.File]::WriteAllText($wdFile, "2026-01-01T00:00Z disk 0.5 GB free`n")
+  if ((Wd 'status') -cne 'OFF' -or (Test-Path -LiteralPath $wdFile)) { Die "B45: watchdog off left the hold file behind" }
+  Remove-Item -LiteralPath $wdOff -Force
   ShouldFail 'usage: -Mode watchdog' { Wd 'plan' }
   # R2: one hold file per clone - <main checkout>/.skillator/watchdog.hold
   # whatever the location. Held from a subdir, it shows from the root and the

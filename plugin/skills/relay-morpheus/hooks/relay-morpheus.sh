@@ -1185,8 +1185,8 @@ cmd_away() {
 # memory below 1 GB): one file (where: R2b below),
 # "<since> <reason>", written under its own lock. While it exists every new
 # `chain dispatch` and every GREEN baseline-harness `run` is refused, exit 2.
-# Released only on purpose (`watchdog release`, the mod's /ops resume) - never
-# by a reading that looks better.
+# Released by `watchdog release`, the mod's /ops resume, and (B45) the mod's
+# next reading that is not red; `status` removes it while watchdog.off exists.
 # R2b: one file per clone, by one rule shared with baseline-harness
 # watchdog_refuse and pending: RELAY_DIR if set; else in git <main>/.skillator/watchdog.hold, main = the
 # common dir's parent when it ends in /.git, else the toplevel (a git dir
@@ -1255,7 +1255,8 @@ cmd_watchdog() {
     release) wd_locked wd_release_ ;;
     off) wd_locked wd_off_ ;;
     on) wd_locked wd_on_ ;;
-    status) if [ -f "$(wd_path | sed 's/\.hold$/.off/')" ]; then echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
+    status) _wsf=$(wd_path)   # B45: while off a hold never holds - a stale one is removed
+      if [ -f "${_wsf%.hold}.off" ]; then rm -f "$_wsf"; echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
     *) die 'usage: relay-morpheus.sh watchdog hold "<reason>" | release | on | off | status' ;;
   esac
 }
@@ -3041,6 +3042,10 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   [ "$(cmd_watchdog release)" = "watchdog: released" ] && [ ! -e "$wdf" ] || die "F48: watchdog release did not remove the hold"
   [ "$(cmd_watchdog release)" = "watchdog: not held" ] || die "F48: a second release did not say not held"
   [ "$(cmd_watchdog status)" = CLEAR ] || die "F48: status after release: $(cmd_watchdog status)"
+  # B45: watchdog off - a hold file left behind never shows as held; status removes it.
+  : > "${wdf%.hold}.off"; printf '2026-01-01T00:00Z disk 0.5 GB free\n' > "$wdf"
+  [ "$(cmd_watchdog status)" = OFF ] && [ ! -e "$wdf" ] || die "B45: watchdog off left the hold file behind"
+  rm -f "${wdf%.hold}.off"
   if (cmd_watchdog bogus >/dev/null 2>&1); then die "F48: watchdog took an unknown action"; fi
   # R2: one hold file per clone - <main checkout>/.skillator/watchdog.hold
   # whatever the cwd. Held from a subdir, it shows from the root and the

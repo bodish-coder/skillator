@@ -309,17 +309,35 @@ for (const surface of SURFACES) {
     expect((await resume()).text).toBe('still red: disk 0.8 GB free (below 1 GB) - not released')
     expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)
 
-    w.machine = kv(Math.round(4.12 * GB), 3435973836, ['HOLD=2026-10-18T12:00Z disk 0.8 GB free (below 1 GB)'])
+    // B45: the next reading that is not red releases the hold itself
+    w.machine = kv(Math.round(4.12 * GB), 3435973836, ['HOLD=-'])
     await clock.advance(60_000)
-    expect((await ui.find({ key: 'line:0' }))?.text).toContain('held - /ops resume to release')
-    const out = (await resume()).text ?? ''
     expect(w.runs.filter(a => a[3] === 'release').map(a => a.slice(2))).toEqual([['watchdog', 'release']])
-    expect(out).toBe(`watchdog: released\nran: /bin/sh ${RELAY} watchdog release`)
+    expect(w.held).toBeNull()
+    expect(w.toasts.at(-1)).toBe(`watchdog: released - the reading is not red\nran: /bin/sh ${RELAY} watchdog release`)
     expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('held')
     expect(holds(w)).toHaveLength(1)
     await ui.unmount()
   })
 }
+
+// B45: a hold clears itself on the first fresh reading that is not red (held by an earlier
+// session or another process included); an unknown figure keeps it; /ops resume on such a
+// reading releases once and reports it.
+test('B45: a held, not-red reading releases the hold; an unknown figure keeps it; resume says so once', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.held = '2026-10-18T12:00Z mem 0.6 GB free (below 1 GB)'
+  w.machine = kv(50 * GB, Math.round(0.6 * GB), ['HOLD=-']).replace(/MEM_FREE=\d+\n/, '')
+  await start($, clock)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)       // memory unknown: kept
+  w.machine = GREEN_KV
+  const out = (await $.command.run({ command: 'ops', args: 'resume', ...RUN })).text
+  expect(out).toBe(`watchdog: released - the reading is not red\nran: /bin/sh ${RELAY} watchdog release`)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(1)
+  expect(w.held).toBeNull()
+  await clock.advance(60_000)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(1)       // nothing held: not asked again
+})
 
 // Review fix: while red, every poll checks the hold (HOLD= from pending --machine) and
 // holds again when it is not set - a failed hold is retried, an outside release re-held;

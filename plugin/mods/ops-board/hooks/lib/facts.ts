@@ -107,6 +107,11 @@ export function classify(m: Machine): Watch {
   return amber.length ? { level: 'amber', reasons: amber } : { level: 'green', reasons: [] }
 }
 
+// B45: a hold is released by the first fresh reading that is not red, both figures known
+// (an unknown one is never red, so it never releases either).
+export const releaseDue = (m: Machine, w: Watch) => m.hold !== null && w.level !== 'red'
+  && figure(m.diskFree, DISK).level !== null && figure(m.memFree, MEM).level !== null
+
 // F87: /ops resume force mutes memory red until memory reads green once (or /ops watchdog
 // on). The mute lives beside relay-morpheus's watchdog.hold, in the main checkout, so the
 // pane and the ops app (two processes) both read it; "<since> mem <figure> free", blank =

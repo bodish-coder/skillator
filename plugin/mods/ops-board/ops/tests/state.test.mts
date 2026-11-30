@@ -259,6 +259,26 @@ test('red machine facts hold through relay once; R resumes only on a fresh green
   assert.match(settle(rel.then({ code: 1, out: '', err: 'nope', argv: ['sh'] })(green.state)).state.toast ?? '', /^release failed \(exit 1\): nope/)
 })
 
+// B45: a hold clears itself on a fresh reading that is not red - R on it releases once, not twice.
+test('B45: a held, not-red reading releases the hold; red or an unknown figure keeps it; watchdog off never holds', () => {
+  const HELD_GREEN = GREEN.replace('HOLD=-', 'HOLD=2026-10-20T03:29Z disk')
+  const g = onMachine(s0, HELD_GREEN, 0)
+  const rel = g.effects.find(e => e.kind === 'run' && e.call === 'relay-release')
+  assert.ok(rel && rel.kind === 'run')
+  const freed = settle(rel.then(ok('watchdog: released'))(g.state)).state
+  assert.equal(freed.machine?.hold, null); assert.equal(freed.watch.level, 'green')
+  assert.equal(freed.toast, 'watchdog: released\nran: sh x')
+  const quiet = settle(rel.then({ code: 1, out: '', err: 'nope', argv: ['sh'] })(g.state)).state
+  assert.equal(quiet.toast, g.state.toast); assert.notEqual(quiet.machine?.hold, null)   // no toast each poll
+  assert.equal(onMachine(s0, RED_HELD, 0).effects.length, 0)
+  assert.equal(onMachine(s0, HELD_GREEN.replace('MEM_FREE=9000000000\n', ''), 0).effects.length, 0)
+  const off = onMachine(s0, HELD_GREEN + 'WATCHDOG_OFF=1\n', 0)
+  assert.ok(off.effects.some(e => e.kind === 'run' && e.call === 'relay-release'))
+  const rr = reduce(s0, key('R'))
+  const r2 = settle(rr.effects[0]!.then(ok(HELD_GREEN))(rr.state))
+  assert.equal(r2.effects.filter(e => e.kind === 'run' && e.call === 'relay-release').length, 1)
+})
+
 test('R: the fresh reading is stamped with the clock when it lands, not the launch time', () => {
   const launched = initial(80, 24, 1000)
   const rr = reduce(launched, key('R'))

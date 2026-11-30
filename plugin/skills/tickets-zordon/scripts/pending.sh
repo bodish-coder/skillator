@@ -357,7 +357,8 @@ board_kv() {
 # its content - an empty or blank one reads `? -` (HOLD=- is only "no file").
 hold_kv() {
   if [ -n "${RELAY_DIR:-}" ]; then _hf="$RELAY_DIR/watchdog.hold"; else _hf="$MAIN/.skillator/watchdog.hold"; fi
-  if [ -f "${_hf%.hold}.off" ]; then
+  if [ -f "${_hf%.hold}.off" ]; then   # B45: while off a hold never holds - a stale one is removed
+    rm -f "$_hf"
     printf "HOLD=-\nWATCHDOG_OFF=1\n"
   elif [ -f "$_hf" ]; then
     _hl=$(awk 'NR == 1 { gsub(/\r/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); i = index($0, " ")
@@ -728,6 +729,13 @@ NEXT      test F4: live check
   eq "held, blank file, kv" "$(run --kv | awk '/^WATCHDOG=/')" "WATCHDOG=red"
   rm -f .skillator/watchdog.hold
   eq "not held" "$(run --machine | awk '/^HOLD=/')" "HOLD=-"
+  # B45: watchdog off - a hold file left behind is never held, and is removed.
+  : > .skillator/watchdog.off
+  eq "watchdog off" "$(run --machine | awk '/^(HOLD|WATCHDOG_OFF)=/' | paste -sd '|' -)" "HOLD=-|WATCHDOG_OFF=1"
+  printf '2026-01-01T11:00Z disk low\n' > .skillator/watchdog.hold
+  eq "watchdog off, held" "$(run --machine | awk '/^(HOLD|WATCHDOG_OFF)=/' | paste -sd '|' -)" "HOLD=-|WATCHDOG_OFF=1"
+  [ ! -e .skillator/watchdog.hold ] || { echo "FAIL: watchdog off left the hold file"; fail=1; }
+  rm -f .skillator/watchdog.off .skillator/watchdog.hold
   # R2b: one rule for the hold's place - RELAY_DIR; else in git the main
   # checkout (common dir's parent, or the toplevel when the git dir lives
   # elsewhere); outside git ./.skillator of the cwd.

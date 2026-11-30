@@ -4,7 +4,7 @@ import type { Board, Machine, Member, Usage, Watch } from '../types'
 import { listView, parseBoard, withWorkingStates } from './lib/board'
 import { meOf, parseGitConfigEmail, parseTeam, sessionTag } from './lib/team'
 import { clean } from './lib/bandlines'
-import { classify, levelLine, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
+import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
 import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
 import { continuePrompt } from './lib/runlines'
@@ -214,7 +214,8 @@ function lockNote(m: Machine): string {
 // when it is not set, holds through relay-morpheus - so a failed hold is tried again
 // and a release from outside is held again. A toast says why and how to clear it only
 // when the outcome changes. Stale locks are listed in a note, never deleted.
-async function applyMachine($: EngineInterface, m: Machine) {
+// B45: held and not red (releaseDue) - released; the answer is returned for the caller to show.
+async function applyMachine($: EngineInterface, m: Machine): Promise<string | null> {
   if (unmuteDue(m)) {
     try {
       await writeMute($, '')
@@ -226,10 +227,16 @@ async function applyMachine($: EngineInterface, m: Machine) {
   const w = classify(m)
   await update($, machineA, () => m)
   await update($, watchA, () => w)
-  if (w.level !== 'red') holdOutcome = null
-  else if (m.hold === null) {
+  let released: string | null = null
+  if (w.level !== 'red') {
+    holdOutcome = null
+    if (releaseDue(m, w)) {
+      const said = await release($, ' - the reading is not red')
+      released = (await read($, machineA))?.hold ? null : said   // a failure stays quiet: still "held", /ops resume says why
+    }
+  } else if (m.hold === null) {
     const r = await runCall($, 'relay-hold', [w.reasons.join('; ')])
-    if (r.code === 0 && r.out.trim() === 'watchdog: off') return
+    if (r.code === 0 && r.out.trim() === 'watchdog: off') return null
     const ran = r.argv.length ? `\nran: ${r.argv.join(' ')}` : ''
     const why = r.code === 0 ? '' : r.err.trim() || r.out.trim() || `exit ${r.code}`
     if (why !== holdOutcome) {
@@ -247,6 +254,7 @@ async function applyMachine($: EngineInterface, m: Machine) {
     lockSig = sig
     await addNotes($, m.locks.length ? [lockNote(m)] : [], isLockNote)
   }
+  return released
 }
 
 // F87: the mute file beside the hold - repo.root is the main checkout's for a worktree.
@@ -264,7 +272,11 @@ async function writeMute($: EngineInterface, text: string) {
 
 async function pollMachine($: EngineInterface) {
   const r = await runCall($, 'pending-machine', [])
-  if (r.code === 0 && r.out.trim()) return applyMachine($, parseMachine(r.out + await readMute($), await $.clock.now()))
+  if (r.code === 0 && r.out.trim()) {
+    const released = await applyMachine($, parseMachine(r.out + await readMute($), await $.clock.now()))
+    if (released) say($, released)
+    return
+  }
   // Failed: the last facts stay (the band shows their age).
   if (r.err === NO_SCRIPTS && !scriptsNoted) {
     scriptsNoted = true
@@ -332,10 +344,10 @@ async function resume($: EngineInterface): Promise<string> {
   const r = await runCall($, 'pending-machine', [])
   if (r.code !== 0 || !r.out.trim()) return 'could not read the machine facts - not released'
   const m = parseMachine(r.out + await readMute($), await $.clock.now())
-  await applyMachine($, m)
+  const released = await applyMachine($, m)     // B45: held and not red - released there
   const w = await read($, watchA)          // as applied: an unmute there counts
   if (w.level === 'red') return `still red: ${w.reasons.join('; ')} - not released`
-  return release($)
+  return released ?? release($)
 }
 
 // relay-morpheus releases the hold; the answer shows what it said and the command that ran.
