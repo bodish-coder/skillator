@@ -132,9 +132,9 @@ test('A178 mod integration: serialized inbox record flows through pollInbox to b
   )(read, 'board', 'messages', 'msgRead', 'team', 'usage', 'me', pendingHandoffOf, statusText, countsOf)
 
   const runRenderBand = new Function(
-    'read', 'narrowA', 'NARROW_COLUMNS', 'messagesA', 'msgReadA', 'teamA', 'watchA', 'machineA', 'usageA', 'relayA', 'boardA', 'meA', 'sessionA', 'yodaA', 'pendingHandoffOf', 'countsOf', 'bandLines',
+    'read', 'narrowA', 'NARROW_COLUMNS', 'messagesA', 'msgReadA', 'teamA', 'watchA', 'machineA', 'usageA', 'relayA', 'boardA', 'meA', 'sessionA', 'yodaA', 'modelA', 'pendingHandoffOf', 'countsOf', 'bandLines',
     renderBandInputJs + '\nreturn renderBand',
-  )(read, 'narrow', NARROW_COLUMNS, 'messages', 'msgRead', 'team', 'watch', 'machine', 'usage', 'relay', 'board', 'me', 'session', 'yoda', pendingHandoffOf, countsOf, bandLines)
+  )(read, 'narrow', NARROW_COLUMNS, 'messages', 'msgRead', 'team', 'watch', 'machine', 'usage', 'relay', 'board', 'me', 'session', 'yoda', 'model', pendingHandoffOf, countsOf, bandLines)
 
   // 1. Unread handoff to @VIDUL resolves to canonical @vidul in both status and band
   await poll(host)

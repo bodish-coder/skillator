@@ -18,6 +18,7 @@ export type BandInput = {
   session?: string | null           // F109: this session's sid (team.ts sessionTag), none null
   handoff?: string | null           // F130: pending handoff recipient handle (e.g. '@vidul'), none null
   yoda?: Yoda | null                // F219: code-yoda's level (yodaOf), not a repo null
+  model?: string | null             // F222: the session's model id ($.session.model), none null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
 export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; drop?: 1 | 2 | 3 }
@@ -46,6 +47,12 @@ const YODA: Record<Yoda, Seg> = {
   unknown: { text: 'yoda ?', color: 'warning' },
 }
 export const yodaSeg = (y: Yoda): Seg => YODA[y]
+
+// F222: claude-opus-5-5[1m] -> `Opus 5.5 1M`, a date tail dropped; an id it cannot read shows as given.
+export function modelName(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(?:\[([^\]]+)\])?$/i.exec(id)
+  return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}.${m[3]}${m[4] ? ' ' + m[4].toUpperCase() : ''}` : clean(id)
+}
 
 const LEVEL_COLOR: Record<Level, Color> = { green: 'success', amber: 'warning', red: 'error' }
 const GLYPH: Record<Level, string> = { green: '●', amber: '▲', red: '■' }
@@ -122,7 +129,7 @@ export function bandSegs(v: BandInput): Seg[][] {
   const held = (u?.decision ?? '').startsWith('HOLD')
   const held7 = held && / 7d$/.test(u?.decision ?? '')
   const lead: Seg[] = [{ text: GLYPH[w.level], color: LEVEL_COLOR[w.level] }, { text: ' ops' + (v.me ? ' ' + v.me : '') + (v.session ? ' ' + v.session : '') }]
-  const yoda: Seg[][] = v.yoda ? [[yodaSeg(v.yoda)]] : []
+  const yoda: Seg[][] = [...(v.yoda ? [[yodaSeg(v.yoda)]] : []), ...(v.model ? [[{ text: modelName(v.model) }]] : [])]
   const disk = figSegs('disk', m?.diskFree, DISK), mem = figSegs('mem', m?.memFree, MEM)
   const five = windowSegs('5h', u?.five ?? null, now, held && !held7)
   const seven = windowSegs('7d', u?.seven ?? null, now, held7)
