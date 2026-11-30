@@ -318,14 +318,15 @@ case "\$1 \$2" in
   "latest pbakaus/impeccable") echo 71a3341289b86b7b628dd40d5d69c1e686a181b0 ;;
   "latest nextlevelbuilder/ui-ux-pro-max-skill") echo dcc40ff5133ef78276117db0cc34e7b83cc8aeba ;;
   "latest Jakeschincariol/replica-skill") echo 77c9436fb3d18c3d58169efb8caf4fe906b0dc51 ;;
+  "latest anthropics/knowledge-work-plugins") echo 2574e29377c7173d0cecffef29a6ecbd7f8ccb5d ;;
   *) exit 2 ;;
 esac
 RSTUB
   export UPSTREAM_CHECK_FETCH="sh $st/real-stub.sh"
   out=$(sh "$me" check 2>&1); rc=$?
   assert_ok "$([ $rc = 0 ] && echo 0 || echo 1)" "real manifests sweep exits 0 under matching stub, got $rc: $out"
-  echo "$out" | grep -q "^summary: 6 unchanged, 0 changed, 0 error$"
-  assert_ok $? "real manifests sweep checks all 6 upstream rows across code-yoda, design-arwen, clone-odo: $out"
+  echo "$out" | grep -q "^summary: 16 unchanged, 0 changed, 0 error$"
+  assert_ok $? "real manifests sweep checks all 16 upstream rows across the tracked manifests: $out"
 
   [ $fail_cnt -eq 0 ] || exit 1
   echo "ok - skillator-sync.sh selftest ($pass/$pass passed)"

@@ -46,7 +46,8 @@
 #   ticket-meta.sh claim <ID>...        F80: [owner: <me>], the box kept (plan / dispatch)
 #   ticket-meta.sh pick [--priority P1[,P2|-P3]]... [--owner @handle]... [ID...]   F80/F212: `you: ..`, then `pick <ID>` / `pick <ID> owner <owner>` / `skip <ID> <why>`
 #   ticket-meta.sh reconcile [ID...]    F81: read-only, `ID [now] -> [proposed]  reason` per open row
-#   ticket-meta.sh unblock <ID>         F81: [!] -> [ ], the (blocked: ..) note dropped
+#   ticket-meta.sh unblock <ID>         F81: [!] -> [ ], the (blocked: ..) note dropped; F217: then queue-jarvis
+#                                       `auto pending <ID>` (as `status <ID> pending` does), its ASK lines after the row
 #   ticket-meta.sh start <ID>           F81: [ ] -> [~]
 #   ticket-meta.sh selftest             fixture repo, every subcommand, prints ok
 #
@@ -1597,6 +1598,19 @@ selftest() {
   run status F92 blocked "$snap" 'new reason' > /dev/null
   cmp -s TICKETS.md "$T/f116-before" || { echo "FAIL: F116 noop changed bytes"; fail=1; }
 
+  # F217: unblock and un-defer run queue-jarvis `auto pending <ID>` (a stub node on PATH)
+  # and pass its lines through after the row; fail moves never call it; no queue.mjs: unchanged.
+  mkdir -p "$T/f217" "$T/f217q" && cd "$T/f217" && git init -q .
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\necho "ASK $4 P4 -> P1 rule 1"\n' "$T/f217" > "$T/f217q/node"; chmod +x "$T/f217q/node"
+  printf -- "- [!] F1 %s One [priority: P4] (blocked: F9)\n- [>] F2 %s Two (deferred: q4)\n- [c] F3 %s Three [priority: P4]\n- [%%] F4 %s Four [priority: P4]\n- [!] F5 %s Five\n" "$D" "$D" "$D" "$D" "$D" > TICKETS.md
+  eq "F217 unblock passes ASK through" "$(PATH="$T/f217q:$PATH"; run unblock F1)" "- [ ] F1 $D One [priority: P4] ASK F1 P4 -> P1 rule 1"
+  eq "F217 un-defer passes ASK through" "$(PATH="$T/f217q:$PATH"; run status F2 pending "[>] F2 $D Two (deferred: q4)")" "- [ ] F2 $D Two ASK F2 P4 -> P1 rule 1"
+  (PATH="$T/f217q:$PATH"; run verify F3 fail red; run tested F4 fail) > /dev/null
+  eq "F217 auto runs on unblock and un-defer only" "$(tr '\n' ' ' < calls | sed 's/ $//' | sed 's#[^ ]*queue\.mjs#queue.mjs#g')" "queue.mjs auto pending F1 queue.mjs auto pending F2"
+  mkdir -p "$T/f217-solo"; cp "$self" "$T/f217-solo/ticket-meta.sh"
+  eq "F217 no queue.mjs: the row alone" "$(PATH="$T/f217q:$PATH"; sh "$T/f217-solo/ticket-meta.sh" unblock F5 2>/dev/null | tr -d '\r')" "- [ ] F5 $D Five"
+  cd "$T"
+
   # --- monorepo fixture: three app roots, a package.json workspace, a pnpm one
   M="$T/mono"
   mkdir -p "$M" && cd "$M" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
@@ -1963,7 +1977,7 @@ selftest() {
     printf -- '- [ ] F321 %s Block and defer from pending\n' "$D"
     printf -- '- [c] F322 %s Coded stays\n' "$D"
     printf -- '- [~] F323 %s Assign keeps (@cc-dddddd)\n' "$D"
-    printf -- '- [x] F324 %s Assign reopens\n' "$D"
+    printf -- '- [x] F324 %s Assign refused on done\n' "$D"
     printf -- '- [~] F325 %s Assign keeps worker [working: cc-aaaa] (@cc-aaaa)\n' "$D"
     printf -- '- [?] F326 %s Decided stamps [decide: @asha] (@cc-aaaa)\n' "$D"
     printf -- '- [~] F327 %s Defer from progress (@cc-eeeeee)\n' "$D"
@@ -2704,6 +2718,23 @@ teams_post() {
   return 0
 }
 
+# F217: a ticket back to pending (unblock, un-defer) is re-ranked by the priority rules -
+# queue-jarvis `auto pending <ID>` beside the skills; its lines (ASK ...) follow the row and a
+# board it changed is committed. No node or no queue.mjs: skipped; a failure never fails the move.
+auto_pending() {
+  _q="$(dirname -- "$0")/../../queue-jarvis/scripts/queue.mjs"
+  [ -f "$_q" ] || return 0
+  find_ticket_node
+  [ -n "$_n" ] || return 0
+  if _o=$("$_n" "$_q" auto pending "$1"); then
+    [ -z "$_o" ] || printf '%s\n' "$_o" | tr -d '\r'
+    board_lock "$MAIN/TICKETS.md.lock"; board_commit "$MAIN/TICKETS.md" "board: auto priority $1"; board_unlock
+  else
+    echo "ticket-meta: auto priority for $1 failed (the move stands)" >&2
+  fi
+  return 0
+}
+
 [ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|flow|selftest"
 c=$1; shift
 SUB=$c
@@ -2742,8 +2773,8 @@ case $c in
   claim) cmd_claim "$@" ;;
   pick) cmd_pick "$@" ;;
   reconcile) cmd_reconcile "$@" ;;
-  status) cmd_status "$@" ;;
-  unblock) cmd_unblock "$@" ;;
+  status) cmd_status "$@" && { [ "${2:-}" != pending ] || auto_pending "$ID"; } ;;
+  unblock) cmd_unblock "$@" && auto_pending "$ID" ;;
   start) cmd_start "$@" ;;
   handoff) cmd_handoff "$@" ;;
   takeover) cmd_takeover "$@" ;;

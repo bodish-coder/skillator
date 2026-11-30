@@ -1185,8 +1185,8 @@ cmd_away() {
 # memory below 1 GB): one file (where: R2b below),
 # "<since> <reason>", written under its own lock. While it exists every new
 # `chain dispatch` and every GREEN baseline-harness `run` is refused, exit 2.
-# Released only on purpose (`watchdog release`, the mod's /ops resume) - never
-# by a reading that looks better.
+# Released by `watchdog release`, the mod's /ops resume, and (B45) the mod's
+# next green reading; `status` removes it while watchdog.off exists.
 # R2b: one file per clone, by one rule shared with baseline-harness
 # watchdog_refuse and pending: RELAY_DIR if set; else in git <main>/.skillator/watchdog.hold, main = the
 # common dir's parent when it ends in /.git, else the toplevel (a git dir
@@ -1231,8 +1231,11 @@ wd_off_() {
   rm -f "$1" || return 1
   echo "watchdog: off"
 }
-wd_on_() {
-  rm -f "${1%.hold}.off" || return 1
+wd_dropoff_() {   # <file>: B45 - a stale hold under watchdog off goes, .off re-checked under the lock
+  [ ! -f "${1%.hold}.off" ] || rm -f "$1"
+}
+wd_on_() {   # a hold left from before off is stale - on starts clear; a hold made while on stays
+  if [ -f "${1%.hold}.off" ]; then rm -f "${1%.hold}.off" "$1" || return 1; fi
   echo "watchdog: on"
 }
 wd_locked() {   # <fn> <args...>: fn with the hold file appended, under its lock
@@ -1255,7 +1258,8 @@ cmd_watchdog() {
     release) wd_locked wd_release_ ;;
     off) wd_locked wd_off_ ;;
     on) wd_locked wd_on_ ;;
-    status) if [ -f "$(wd_path | sed 's/\.hold$/.off/')" ]; then echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
+    status) _wsf=$(wd_path)   # B45: while off a hold never holds - a stale one is removed
+      if [ -f "${_wsf%.hold}.off" ]; then [ ! -f "$_wsf" ] || wd_locked wd_dropoff_; echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
     *) die 'usage: relay-morpheus.sh watchdog hold "<reason>" | release | on | off | status' ;;
   esac
 }
@@ -3041,6 +3045,17 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   [ "$(cmd_watchdog release)" = "watchdog: released" ] && [ ! -e "$wdf" ] || die "F48: watchdog release did not remove the hold"
   [ "$(cmd_watchdog release)" = "watchdog: not held" ] || die "F48: a second release did not say not held"
   [ "$(cmd_watchdog status)" = CLEAR ] || die "F48: status after release: $(cmd_watchdog status)"
+  # B45: watchdog off - a hold file left behind never shows as held; status removes it.
+  : > "${wdf%.hold}.off"; printf '2026-01-01T00:00Z disk 0.5 GB free\n' > "$wdf"
+  [ "$(cmd_watchdog status)" = OFF ] && [ ! -e "$wdf" ] || die "B45: watchdog off left the hold file behind"
+  # review 2: watchdog on never resurrects a hold left from before off
+  printf '2026-01-01T00:00Z disk 0.5 GB free
+' > "$wdf"
+  [ "$(cmd_watchdog on)" = 'watchdog: on' ] && [ "$(cmd_watchdog status)" = CLEAR ] && [ ! -e "$wdf" ] || die "review 2: watchdog on kept a stale hold"
+  # review 3: watchdog on while already on keeps a hold made while on
+  cmd_watchdog hold "deploy freeze" >/dev/null
+  [ "$(cmd_watchdog on)" = 'watchdog: on' ] && [ -e "$wdf" ] && case "$(cmd_watchdog status)" in HELD*) true ;; *) false ;; esac || die "review 3: watchdog on dropped a live hold"
+  cmd_watchdog release >/dev/null
   if (cmd_watchdog bogus >/dev/null 2>&1); then die "F48: watchdog took an unknown action"; fi
   # R2: one hold file per clone - <main checkout>/.skillator/watchdog.hold
   # whatever the cwd. Held from a subdir, it shows from the root and the

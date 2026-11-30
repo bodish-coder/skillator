@@ -417,6 +417,15 @@ test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; 
   await pane.unmount()
 })
 
+test('A259 status on an in-progress ticket with only a [session:] tag warns to tell that session', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD.replace('- [~] F8 — sync worker', '- [~] F8 — sync worker [session: cc-1ir0]') })
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:status' })
+  await typeId(pane, 'F8')
+  expect((await pane.find({ key: 'status:warn' }))?.text).toBe('! F8 is in progress under cc-1ir0 - tell that session')
+  await pane.unmount()
+})
+
 test('F216 status on an in-progress ticket held by a session warns to tell that session; one with no session does not', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   const pane = await start($, clock, 'terminal')

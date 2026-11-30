@@ -720,11 +720,16 @@ if [ "$mode" = level ]; then
       [ "$4" != "-" ] && mx=$4
       [ -n "$5" ] && note_tag=" note=$5"
     elif [ -n "${SKILLATOR_CLI:-}" ] && [ -n "${SKILLATOR_PROFILE_DIR:-}" ] && [ -z "$source_error$codex_session${CLAUDE_CODE_SESSION_ID:-}" ]; then
+      refresh_cli=""
       case $selected_host in
-        claude-code) start_quota_refresh claude "$selected_profile" ;;
-        codex) [ ! -f "$selected_profile/auth.json" ] || start_quota_refresh codex "$selected_profile" ;;
-        agy|muse) start_quota_refresh "$selected_host" "$selected_profile" ;;
+        claude-code) refresh_cli=claude ;;
+        codex) [ ! -f "$selected_profile/auth.json" ] || refresh_cli=codex ;;
+        agy|muse) refresh_cli=$selected_host ;;
       esac
+      # F94: plain `ops --status` is read-only - no lock, no cache, no CLI call.
+      if [ -z "$refresh_cli" ]; then :
+      elif [ "${SKILLATOR_NO_REFRESH:-}" = 1 ]; then note_tag=" note=no_cached_quota"
+      else start_quota_refresh "$refresh_cli" "$selected_profile"; fi
     fi
   fi
   [ -z "$source_error" ] || note_tag=" note=$source_error"

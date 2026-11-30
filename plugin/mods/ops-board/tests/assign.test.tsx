@@ -278,11 +278,12 @@ for (const surface of SURFACES) {
     expect(await pane.find({ key: 'change' })).toBeUndefined()
     expect((await pane.find({ key: 'noreopen' }))?.text).toBe('! F1 is done - a failure after done is a new ticket with [src: F1]; assign reopens only a cancelled ticket')
     expect(await pane.find({ key: 'go' })).toBeUndefined()
-    expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @vidul')
+    expect(await pane.find({ key: 'runs' })).toBeUndefined()   // A259: nothing runs under a refusal
     expect(await pane.find({ key: 'cancel' })).toBeDefined()
 
     await pane.press({ key: 'who:@asha' })
-    expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @asha')
+    expect((await pane.find({ key: 'who:@asha' }))?.text).toMatch(/^› @asha +Asha/)
+    expect(await pane.find({ key: 'runs' })).toBeUndefined()
     await pane.press({ key: 'kind:decision' })
     expect((await pane.find({ key: 'kind:decision' }))?.text).toBe('(•) decision')
     expect(await title(pane)).toBe('Assign F1 for a decision  Esc cancels')
@@ -351,6 +352,17 @@ for (const surface of SURFACES) {
     await pane.unmount()
   })
 
+  test(`${surface}: A259 a [session:] tag alone warns to tell that session on an in-progress row`, WITH, async ($, on) => {
+    const board = BOARD.replace('(@cc-4ae496)', '[session: cc-1ir0]')
+    const [, clock] = world(on, { '/r/TICKETS.md': board, '/r/.skillator/team.md': TEAM })
+    await start($, clock)
+    const pane = await mountPane($, surface)
+    await pane.press({ key: 'key:assign' })
+    await pane.press({ key: 'kind:implementation' })
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under cc-1ir0 - the owner changes, the box stays; tell that session')
+    await pane.unmount()
+  })
+
   test(`${surface}: a decision is drawn only from [ ], [~], [?] - [c] and [-] are refused up front`, WITH, async ($, on) => {
     const board = BOARD.replace('## Closed\n', '- [c] F5 — coded thing\n\n## Closed\n\n- [-] F6 — cancelled thing\n')
     const [w, clock] = world(on, { '/r/TICKETS.md': board, '/r/.skillator/team.md': TEAM })
@@ -361,8 +373,9 @@ for (const surface of SURFACES) {
     await pane.press({ key: 'kind:decision' })
     for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
       await pane.input({ key: 'ticket', text: id!, kind: 'change' })
-      expect((await pane.find({ key: 'noreopen' }))?.text).toBe(`! ${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`)
+      expect((await pane.find({ key: 'noreopen' }))?.text).toBe(`! ${id} is [${box}] ${name} - decide is allowed from: [ ] pending, [~] in progress, [?] decide`)
       expect(await pane.find({ key: 'go' })).toBeUndefined()
+      expect(await pane.find({ key: 'runs' })).toBeUndefined()   // A259: nothing runs under a refusal
     }
     for (const id of ['B1', 'F2']) {
       await pane.input({ key: 'ticket', text: id, kind: 'change' })

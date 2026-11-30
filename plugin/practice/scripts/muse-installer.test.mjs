@@ -54,8 +54,9 @@ for (const host of ['ps1', 'sh']) {
     const cli=join(dir,host==='ps1'?'muse.ps1':'muse');
     writeFileSync(cli,host==='ps1'?`& ${psq(process.execPath)} ${psq(stub)} @args\nexit $LASTEXITCODE\n`:`#!/bin/sh\nexec ${q(process.execPath.replaceAll('\\','/'))} ${q(stub.replaceAll('\\','/'))} "$@"\n`);chmodSync(cli,0o755);
     const source=readFileSync(join(root,`install.${host}`),'utf8');
-    const body=host==='ps1'?source.slice(source.indexOf('function Write-Muse {'),source.indexOf('# Write-AgyExt')):source.slice(source.indexOf('put_muse() {'),source.indexOf('\n# put_agy_ext'));
-    assert(body.includes(host==='ps1'?'function Write-Muse':'put_muse()'));
+    // A231 hoisted the path/JSON helpers above the entry point; the slice starts at them
+    const body=host==='ps1'?source.slice(source.indexOf('# Normalize-MusePath:'),source.indexOf('# Write-AgyExt')):source.slice(source.indexOf('# muse_json:'),source.indexOf('\n# put_agy_ext'));
+    assert(body.includes(host==='ps1'?'function Write-Muse':'put_muse()') && body.includes(host==='ps1'?'function Normalize-MusePath':'muse_json()'));
     const runner=join(selected,`runner.${host}`);
     const shellRoot=selected.replaceAll('\\','/').replace(/^([A-Za-z]):/,(_,drive)=>'/'+drive.toLowerCase());
     writeFileSync(runner,host==='ps1'?`$ErrorActionPreference='Stop'\n$DryRun=$${scenario==='dry'}\n${body}\ntry { Write-Muse } finally { if ($env:MUSE_NO_AUTO_UPDATE -ne 'original') { throw 'environment leaked' } }\n`:`set -eu\nroot=${q(shellRoot)}\ndry=${q(scenario==='dry'?'1':'')}\n${body}\nput_muse\n[ "$MUSE_NO_AUTO_UPDATE" = original ]\n`,'utf8');
@@ -67,7 +68,8 @@ for (const host of ['ps1', 'sh']) {
     else if (scenario === 'empty') env.SKILLATOR_MUSE = '';
     else if (scenario === 'path-discovery') delete env.SKILLATOR_MUSE;
     else env.SKILLATOR_MUSE = cli;
-    const result=spawnSync(host==='ps1'?powershell:shell,host==='ps1'?['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',runner]:[runner],{env,encoding:'utf8',timeout:15000});
+    // put_muse spawns node ~10 times; Git sh on a loaded Windows box costs seconds per spawn
+    const result=spawnSync(host==='ps1'?powershell:shell,host==='ps1'?['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',runner]:[runner],{env,encoding:'utf8',timeout:120000});
     const out=result.stdout+result.stderr, end=JSON.parse(readFileSync(state)), ops=end.calls.map(a=>a[1]);
     if(['dry','absent','empty'].includes(scenario)) {assert.equal(result.status,0,out);assert.deepEqual(ops,[]);return;}
     if(scenario==='no-node') { assert.notEqual(result.status,0,out); assert.match(out,/Node is required/); assert.deepEqual(ops,[]); return; }

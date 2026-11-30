@@ -517,3 +517,42 @@ test('F176: a reading a forced read got from one tiny turn says so on its row', 
   const rows = await profileRows(discover(h)[0]!, said('src=claude-code 5h=23.0 7d=5.0 ctx=- max=23.0\n'), {}, false, false)
   assert.deepEqual(rows, [['claude-t', '23%', '5%', 'via one turn']])
 })
+
+// F94 verify: plain `ops --status` is read-only on every other profile - the real
+// usage-watch reader, a stub `claude` on PATH that logs each call, a fake HOME.
+const tree = (d: string): string[] => fs.readdirSync(d, { recursive: true }).map(String).sort()
+test('F94: plain --status writes nothing into an uncached profile and spawns no claude; --refresh still does', async () => {
+  const h = home()
+  const c = dir(h, '.claude-cold', '.credentials.json')
+  const bin = dir(h, 'bin'), log = `${h}/claude-calls.log`
+  writeFileSync(join(bin, 'claude.cmd'), `@echo %*>>"${log}"\r\n`)
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 })
+  const env: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(process.env)) if (!/^(path|skillator_root)$/i.test(k)) env[k] = v
+  Object.assign(env, { HOME: h, USERPROFILE: h, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? process.env.Path}` })
+  const appDir = fileURLToPath(new URL('../', import.meta.url))
+  const before = tree(c)
+  const plain = await status(env, appDir, false)
+  await new Promise(r => setTimeout(r, 1500))   // a background refresh would have logged by now
+  assert.deepEqual(tree(c), before, 'no lock or cache written under the profile')
+  assert.equal(fs.existsSync(log), false, 'no claude spawned')
+  assert.match(plain, /claude-cold +- +- +no cached quota - p on Health or ops --status --refresh reads it/)
+  await status(env, appDir, true)
+  assert.ok(fs.existsSync(log), '--refresh still reads live')
+})
+
+test('review 2: an inherited SKILLATOR_NO_REFRESH=1 does not disable --refresh', async () => {
+  const h = home()
+  dir(h, '.claude-cold', '.credentials.json')
+  const bin = dir(h, 'bin'), log = `${h}/claude-calls.log`
+  writeFileSync(join(bin, 'claude.cmd'), `@echo %*>>"${log}"
+`)
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+echo "$@" >> '${log}'
+`, { mode: 0o755 })
+  const env: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(process.env)) if (!/^(path|skillator_root)$/i.test(k)) env[k] = v
+  Object.assign(env, { HOME: h, USERPROFILE: h, SKILLATOR_NO_REFRESH: '1', PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? process.env.Path}` })
+  await status(env, fileURLToPath(new URL('../', import.meta.url)), true)
+  assert.ok(fs.existsSync(log), 'the stub claude is called')
+})

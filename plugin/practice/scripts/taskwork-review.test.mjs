@@ -211,7 +211,10 @@ test('valid refs agree across shell and PowerShell when sh is available', (t) =>
 
   const resSh = runSh(ctx, ['review', shDesign, ctx.baseSha, ctx.headSha]);
   assert.equal(resSh.status, 0, `Sh failed: ${resSh.stderr}`);
-  const shPacket = resSh.stdout.trim();
+  // Git sh on Windows prints an MSYS path (/tmp/...); node needs the native one
+  const shPacket = process.platform === 'win32'
+    ? spawnSync('cygpath', ['-w', resSh.stdout.trim()], { encoding: 'utf8' }).stdout.trim()
+    : resSh.stdout.trim();
 
   const psBytes = readFileSync(psPacket);
   const shBytes = readFileSync(shPacket);

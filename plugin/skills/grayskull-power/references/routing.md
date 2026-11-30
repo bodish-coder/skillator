@@ -108,6 +108,8 @@ re-check anything an agent asserts without evidence.
 | What a feature must do exists only in a conversation — a spoken brief, a chat thread, a ticket body, a handover — and the work outlives the session | `spec-watson` |
 | "clone this app", "build my own version of X", "reverse engineer X", "map X's screens", "how close is my clone", "parity check", "what do X's users hate", "rebrand the clone", "lint the store listing", "is anything of the original left" - cloning an existing product, any step of it | `clone-odo` (the recon map, the F tickets for its must-haves and the guard; the screens then go to `build-jarvis` / `design-arwen`, the deploy to `deploy-merlin` behind its preflight) |
 | "check screenshot", or verify a change in a running app visually | `screenshot-argus` |
+| App Store / Google Play listing images - plan, design, export or review a store screenshot set or gallery variants, never publishing | `launch-hermes` |
+| An interactive product tutorial or onboarding practice lesson - learners try one real workflow and get feedback | `tutorial-merlin` |
 | Ready to merge a branch | `mergeprep-oracle`, then `merge-smith` |
 | Ship to a VPS / set up deployment | `deploy-merlin`, then `deploy-niyoj` |
 | "Help me, Obi-Wan", "help me obiwan", "help me obi wan kenobi" - alone, with RUN-n or a ticket - or a run, its parked decisions, a plan or a design wanted as a diagram, several owner decisions to answer at once (the decision wizard), **even when a relay run is parked** - output as an Artifact, an HTML file, Markdown+Mermaid or SVG, named or asked once | `holo-r2d2` (draws the page; relay-morpheus keeps the questions and writes the answers) |

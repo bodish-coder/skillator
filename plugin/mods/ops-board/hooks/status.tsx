@@ -184,7 +184,7 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {d.mode === 'status' && eligible(t) && !d.busy && <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {statusTargets(t).map(target => <Button key={'status:' + target} plain hotkey={armed ? target[0] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{`${d.target === target ? '(*)' : '( )'} ${target}`}</Button>)}
     </Box>}
-    {d.mode === 'status' && t?.box === '~' && t.session && <Box key="status:warn"><Text color="warning" wrap="wrap">{`! ${t.id} is in progress under ${t.session} - tell that session`}</Text></Box>}
+    {d.mode === 'status' && t?.box === '~' && (t.session || t.assignedSession) && <Box key="status:warn"><Text color="warning" wrap="wrap">{`! ${t.id} is in progress under ${t.session ?? t.assignedSession} - tell that session`}</Text></Box>}
     {d.mode === 'status' && t && !d.busy && closeChoices(t).length > 0 && <Box flexDirection="column">
       {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{`${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`}</Button>)}
     </Box>}

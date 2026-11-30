@@ -273,6 +273,15 @@ test('A253: an expanded Tickets row shows rule:N only when its priority carries 
   assert.match(text(reduce({ ...ms, selected: 'B4' }, key('return')).state), /app:web +rule:2/)
 })
 
+test('F217 review: the rule chip reads critical and depends-on markers; an empty or garbled one is hand-set', () => {
+  const board = parseBoard('- [ ] B1 — Crit [app: web] [priority: P1] [priority-rule: critical]\n- [ ] B2 — Dep [app: web] [priority: P2] [priority-rule: Depends-On]\n- [ ] B3 — Empty [app: web] [priority: P2] [priority-rule: ]\n- [ ] B4 — Garbled [app: web] [priority: P2] [priority-rule: x7]\n', 'T', 1, 1)
+  assert.deepEqual(board.tickets.map(t => t.rule), ['critical', 'depends-on', undefined, undefined])
+  const st = { ...onBoard(initial(80, 24, 0), board, [], null), open: [' '] as State['open'] }
+  assert.match(text(reduce({ ...st, selected: 'B1' }, key('return')).state), /app:web +rule:critical/)
+  assert.match(text(reduce({ ...st, selected: 'B2' }, key('return')).state), /app:web +rule:depends-on/)
+  assert.doesNotMatch(text(reduce({ ...st, selected: 'B3' }, key('return')).state), /app:web +rule:/)
+})
+
 test('A253: the rule form and the preview never draw more rows than the room', () => {
   const apps = Array.from({ length: 12 }, (_, i) => 'application-' + i)
   const form: State = { ...loaded, cols: 40, ruleEdit: { n: null, level: 'P2', values: { app: apps, type: ['bug'] }, row: 0 } }

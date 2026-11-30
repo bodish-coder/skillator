@@ -1,6 +1,7 @@
 // F94: `ops --status` - one row per CLI profile: name, 5-hour and 7-day % used, or why it
 // cannot be read. It starts watch-cortana's `level` reader, at most 15 s each (B32: a read takes 3-7 s),
-// one after another; missing/stale profile caches request asynchronous refresh. No
+// one after another. Plain, it is read-only: SKILLATOR_NO_REFRESH=1 keeps usage-watch from
+// starting a refresh or writing into any profile; only --refresh reads live. No
 // credential file is ever opened (its existence is the login check). Sources and rulings:
 // docs/plans/PLAN-ops-status.md.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
@@ -89,6 +90,7 @@ function readerEnv(p: Profile, base: Env): Env {
   delete e.CODEX_THREAD_ID
   delete e.CODEX_SESSION_ID
   delete e.SKILLATOR_QUOTA_REFRESH_WAIT
+  delete e.SKILLATOR_NO_REFRESH   // an inherited one would silently disable --refresh
   e.SKILLATOR_CLI = p.cli
   e.SKILLATOR_PROFILE_DIR = p.dir
   const none = `${p.dir}/.ops-status-none`
@@ -276,7 +278,7 @@ export function recordCursorRun(targetPathOrDir: string, runOrOutput: any): Curs
 }
 
 // darwin: Claude keeps its login in the Keychain there, so a missing file proves nothing.
-export async function row(p: Profile, read: Reader, base: Env, darwin: boolean): Promise<Row> {
+export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, plain = false): Promise<Row> {
   const r = (note: string, five = '-', seven = '-'): Row => [p.name, five, seven, note]
   if (p.cli === 'cursor') {
     const ledger = loadCursorLedger(p.dir, base)
@@ -290,7 +292,7 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean):
     return r('no quota source: cursor-agent has no usage command')
   }
   if (p.cli !== 'claude' && p.cli !== 'codex' && p.cli !== 'agy' && p.cli !== 'muse') return r(`profiles file: unknown cli ${p.cli}`)
-  const res = await read(readerEnv(p, base), MS)
+  const res = await read(plain ? { ...readerEnv(p, base), SKILLATOR_NO_REFRESH: '1' } : readerEnv(p, base), MS)
   if (res.err.startsWith('timed out')) return r(res.err.trim())
   const kv = new Map(res.out.trim().split(/\s+/).map(w => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] as const))
   if (!kv.has('src')) return r(`unreadable: ${(res.err || res.out).trim().split(/\r?\n/)[0] || `exit ${res.code}`}`)
@@ -298,8 +300,9 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean):
   if (kv.get('src') !== 'none' && (five !== '-' || seven !== '-')) return r('', five, seven)
   const note = kv.get('note')
   // A completed foreground attempt can still emit this tag. profileRows checks the lock.
-  if (note && note !== 'refresh_pending') return r(note.replace(/_/g, ' '))
+  if (note && note !== 'refresh_pending' && note !== 'no_cached_quota') return r(note.replace(/_/g, ' '))
   if (!loggedIn(p, darwin)) return r('not logged in')
+  if (note === 'no_cached_quota') return r('no cached quota - p on Health or ops --status --refresh reads it')
   return r('no quota source: no reading in the last 3 h')
 }
 
@@ -445,7 +448,7 @@ export async function profileRows(p: Profile, read: Reader, base: Env, darwin: b
       else await read({ ...readerEnv(p, base), SKILLATOR_QUOTA_REFRESH_WAIT: '1' }, REFRESH_MS)
     }
   }
-  let main = await row(p, read, base, darwin)
+  let main = await row(p, read, base, darwin, !refresh)
   cache = loadCache(p)   // after row() and any forced read: via and models as they are now
   const pending = FORCED.has(p.cli) && refreshPending(p)
   if (pending) {

@@ -19,7 +19,7 @@ import { assignRefusal, PRIORITIES, STATE_NAME, printedBox, priorityFilterOption
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
-import { classify, levelLine, MUTE_FILE, MUTED_HOW, mutedWords, muteText, parseMachine, unmuteDue, usageFromLevel } from '../hooks/lib/facts'
+import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, mutedWords, muteText, parseMachine, unmuteDue, usageFromLevel } from '../hooks/lib/facts'
 import { parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
@@ -397,15 +397,16 @@ export function dialogLines(s: State): string[] {
       out.push(`  Change  [${from}] ${STATE_NAME[from]} → [${to}] ${STATE_NAME[to]}, ${d.kind === 'decide' ? 'decide' : 'owner'} ${d.handle ?? '(pick someone)'}`)
     }
   }
+  const held = tk?.session ?? tk?.assignedSession
   if (tk?.box === '~' && d.kind === 'decide') {
-    out.push(tk.session
-      ? `  ! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
+    out.push(held
+      ? `  ! ${tk.id} is in progress under ${held} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
       : `  ! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
-  } else if (tk?.box === '~' && d.kind === 'owner' && tk.session) {
-    out.push(`  ! ${tk.id} is in progress under ${tk.session} - the owner changes, the box stays; tell that session`)
+  } else if (tk?.box === '~' && d.kind === 'owner' && held) {
+    out.push(`  ! ${tk.id} is in progress under ${held} - the owner changes, the box stays; tell that session`)
   }
   const metaCmd = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'live' ? 'live' : d.kind === 'session' ? 'assign-session' : 'assign'
-  out.push(`  Runs    ticket-meta ${metaCmd} ${tk?.id ?? '<ID>'} ${d.kind === 'session' ? sessionOf(s) ?? '?' : d.handle ?? '@?'}`)
+  if (!noReopen) out.push(`  Runs    ticket-meta ${metaCmd} ${tk?.id ?? '<ID>'} ${d.kind === 'session' ? sessionOf(s) ?? '?' : d.handle ?? '@?'}`)
   if (d.result) out.push(`  ${d.result}`)
   out.push('  Enter confirm · Esc cancel')
   return out
@@ -982,6 +983,7 @@ function lockNote(m: Machine): string {
 // New facts (register.tsx applyMachine): classify; while red and not held, hold through
 // relay-morpheus - every reading, so a failed hold is tried again and a release from
 // outside is held again; the toast only when the outcome changes. Locks: one note.
+// B45: held and green (releaseDue) - released through relay-morpheus.
 // F87: memory read green while muted - the mute file is emptied and the mute ends here.
 export function onMachine(s: State, kv: string, now: number): Step {
   const m = parseMachine(kv, now)
@@ -996,8 +998,13 @@ export function onMachine(s: State, kv: string, now: number): Step {
   }
   const w = classify(m)
   let state: State = { ...s, machine: m, watch: w }
-  if (w.level !== 'red') state.holdOutcome = null
-  else if (m.hold === null) {
+  if (w.level !== 'red') {
+    state.holdOutcome = null
+    // a failure stays quiet (no toast each poll): still "held", R says why
+    // "watchdog: not held" frees the reading quietly too
+    if (releaseDue(m, w)) effects.push(run('relay-release', [], r => x => (r.code === 0 && r.argv.length
+      ? { ...released(r)(x), ...(r.out.trim() === 'watchdog: not held' ? { toast: x.toast } : {}) } : x)))
+  } else if (m.hold === null) {
     effects.push(run('relay-hold', [w.reasons.join('; ')], r => x => {
       if (r.code === 0 && r.out.trim() === 'watchdog: off') return x
       const tail = r.argv.length ? `\nran: ${r.argv.join(' ')}` : ''
@@ -1014,23 +1021,26 @@ export function onMachine(s: State, kv: string, now: number): Step {
   return { state, effects }
 }
 
+// relay-morpheus's release answer: the toast says what it said and the command that ran.
+const released: Then = r => x => {
+  if (!r.argv.length) return toast(x, r.err || NO_SCRIPTS)
+  const said = r.out.trim() || r.err.trim()
+  const line = `ran: ${r.argv.join(' ')}`
+  if (r.code !== 0) return toast(x, `release failed (exit ${r.code}): ${said || 'no output'}\n${line}`)
+  const freed = x.machine ? { ...x.machine, hold: null } : null
+  return { ...x, toast: `${said}\n${line}`, machine: freed, watch: freed ? classify(freed) : x.watch }
+}
+
 // R (as /ops resume): a fresh reading; only one that is not red releases, through
-// relay-morpheus; the toast says what it said and the command that ran.
+// relay-morpheus - in place of onMachine's quiet one (B45), so a failure is said.
 function resume(s: State): Step {
-  const release: Then = r => x => {
-    if (!r.argv.length) return toast(x, r.err || NO_SCRIPTS)
-    const said = r.out.trim() || r.err.trim()
-    const line = `ran: ${r.argv.join(' ')}`
-    if (r.code !== 0) return toast(x, `release failed (exit ${r.code}): ${said || 'no output'}\n${line}`)
-    const freed = x.machine ? { ...x.machine, hold: null } : null
-    return { ...x, toast: `${said}\n${line}`, machine: freed, watch: freed ? classify(freed) : x.watch }
-  }
   const read: Then = r => x => {
     if (r.code !== 0 || !r.out.trim()) return toast(x, 'could not read the machine facts - not released')
     const m = onMachine(x, r.out, x.now)
     const w = m.state.watch
     if (w.level === 'red') return { state: toast(m.state, `still red: ${w.reasons.join('; ')} - not released`), effects: m.effects }
-    return { state: m.state, effects: [...m.effects, run('relay-release', [], release)] }
+    const others = m.effects.filter(e => !(e.kind === 'run' && e.call === 'relay-release'))
+    return { state: m.state, effects: [...others, run('relay-release', [], released)] }
   }
   return { state: s, effects: [run('pending-machine', [], read)] }
 }
@@ -2311,6 +2321,28 @@ export const SKILLS: SkillGuide[] = [
     ]
   },
   {
+    "id": "launch-hermes",
+    "name": "launch-hermes",
+    "category": "Product & Market",
+    "aliases": [
+      "hermes",
+      "store-screenshots"
+    ],
+    "summary": "App Store and Google Play listing screenshot sets from real captures, exported per store, never published",
+    "triggers": [
+      "store screenshots",
+      "App Store screenshot set",
+      "Google Play listing images",
+      "store gallery variants",
+      "check listing images before upload"
+    ],
+    "usage": "Plan, design, export or review App Store and Google Play listing screenshots. Use for screenshot sets, store gallery variants, or checking listing images before upload. Not for product UI redesign, website hero mockups, or publishing.",
+    "examples": [
+      "/skillator:launch-hermes",
+      "/skillator:hermes"
+    ]
+  },
+  {
     "id": "live-friday",
     "name": "live-friday",
     "category": "UI & Live Preview",
@@ -2656,6 +2688,28 @@ export const SKILLS: SkillGuide[] = [
     "examples": [
       "/skillator:tui-tron",
       "/skillator:tron"
+    ]
+  },
+  {
+    "id": "tutorial-merlin",
+    "name": "tutorial-merlin",
+    "category": "Product & Market",
+    "aliases": [
+      "tutorial",
+      "onboarding"
+    ],
+    "summary": "One interactive product tutorial or onboarding practice lesson with guided and uncoached checks",
+    "triggers": [
+      "build an interactive tutorial",
+      "onboarding practice lesson",
+      "let learners try the task",
+      "teach this workflow",
+      "practice task with feedback"
+    ],
+    "usage": "Design or build a short interactive product tutorial or onboarding practice lesson for one real workflow. Use when learners should try a task and get feedback. Not for static help articles, a general course, or routine UI review.",
+    "examples": [
+      "/skillator:tutorial-merlin",
+      "/skillator:tutorial"
     ]
   },
   {

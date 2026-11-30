@@ -36,3 +36,32 @@ The root is the main checkout by default, or the current worktree when `--curren
 - `rules add <P1–P5> <field=value[,value...]>...`, `rules edit <n> <P1–P5> <conditions...> --rev <revision>` and `rules remove <n> --rev <revision>` change one rule. For a plain-language request ("make bugs in apps a, b and c P1", "drop the severity rule"), run `rules list`, then the matching command, and report the rule as written. Editing the file by hand is equally valid; run `rules list` afterwards to check for invalid lines.
 - `rules preview` shows every ticket the rules would change as `from -> to` with the rule number; it overrides an existing priority on a matching ticket. After the user explicitly approves that preview, run `rules apply <preview-token>`. If the board or the rules changed, show a fresh preview and ask again.
 - The rule-set marker: `rules apply` writes `[priority-rule: N]` right after each `[priority: Pn]` it sets, N the winning rule's number at apply time. A priority with no marker counts as hand-set: `apply` (by hand) removes the marker, and `auto-apply` writes none. When the rules would lower a hand-set priority, `rules preview` adds one line, `Warning: 1 ticket goes down from a priority set by hand: F150 P1 -> P4 (rule 6).` - show it to the user before asking to apply. The ops board shows the marker as a `rule:N` chip on the ticket's row. `rules remove` and `rules edit` do not touch `TICKETS.md`, so N can go stale (name another rule, or none) until an apply changes that ticket's priority; only the marker's presence decides rule-set versus hand-set.
+
+## Severity rules (F217)
+
+The same file holds the repo's severity rules, one per line: `- severity critical: app=payments type=bug`. Levels are `critical`, `high`, `medium`, `low`; conditions are the priority rules' grammar plus `words=data loss,crash` (any of those words in the ticket's row text, any case). When the owner says in plain words what makes a ticket critical (or high, ...) in this repo, run `rules list`, then `rules add severity <level> <conditions...>` (`rules add severity critical "words=data loss,crash"`), and report the rule as written. `rules list` shows them as `S1  severity ...` under an `M severity rule(s).` line after the numbered priority rules (`rules edit` refuses them); change or drop one by editing the file (then `rules list` to check). `rules preview` and `rules apply` ignore them.
+
+## Automatic prioritisation (F217)
+
+`auto <log|pick|pending> [IDs...]` applies the rules with no preview - the owner ruled these moments automatic. `log` and `pending` take the ticket IDs; `pick` takes IDs or, with none, every `[ ]`, `[~]` and `[!]` ticket. It:
+
+1. sets `[severity:]` from the severity rules where a ticket has none (the highest level wins; a written severity is never changed);
+2. applies the priority rules; a critical severity keeps the ticket at P1 on every trigger (marker `[priority-rule: critical]`; the rules never lower it, and `rules preview`/`apply` keep the same floor);
+3. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`).
+
+A ticket with no priority or a rule-set one (marker `N`, `critical` or `depends-on`; an empty or garbled marker is hand-set) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
+
+Output lines, stable and parseable, nothing when nothing changes:
+
+| Line | Means |
+|---|---|
+| `SEVERITY <ID> <level>` | severity written from a severity rule |
+| `PRIORITY <ID> <from\|unranked> -> <to> rule <N\|critical\|depends-on>` | priority written |
+| `ASK <ID> <from> -> <to> rule <N\|critical\|depends-on>` | a hand-set priority the rules would change - not written; ask the owner |
+| `KEPT <ID> <from> critical, hand-set` | `pick` only: a critical ticket hand-set below P1 - kept, not asked again (`log` and `pending` print it as `ASK`) |
+| `ORDER <ID> <Pn\|unranked>` | `pick` only: the pick order - priority, then board order; unranked last |
+| `UNRANKED <ID>` | `pick` only: a ticket with no priority - ask the owner in the end batch |
+
+Who calls it: tickets-zordon after logging (`auto log <ID>`); ticket-meta `unblock` and `status <ID> pending` (`auto pending <ID>`, its lines after the row); `/gauntlet-plan` and `/pending-sentinel` before choosing (`auto pick`). A fail (`tested fail`, `verify fail`) never calls it: the ticket keeps its priority.
+
+`aging` lists the open P3-P5 tickets whose first `YYYY-MM-DD` on the row is over 30 days old: `AGING <ID> <Pn> <date> <days>d`. Read-only - tickets-zordon's board review shows them; nothing is ever bumped automatically.

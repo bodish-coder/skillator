@@ -260,6 +260,9 @@ const PEEK: Plugin = {
   },
 }
 const WITH = { plugins: [PEEK] }
+// A258: each simulated minute is 30 board polls of engine calls (~0.45 s alone, 2-3x under the
+// full suite's parallel files); tests that step several minutes outgrow the kit's 5 s default
+const SLOW = { ...WITH, timeoutMs: 15_000 }
 
 async function start($: Engine, clock: MockClock) {
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
@@ -291,7 +294,7 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`${surface}: red holds once through relay-morpheus and says why; resume refuses while red, releases after`, WITH, async ($, on) => {
+  test(`${surface}: red holds once through relay-morpheus and says why; resume refuses while red, releases after`, SLOW, async ($, on) => {
     const [w, clock] = world(on)
     w.machine = RED_KV
     await start($, clock)
@@ -309,22 +312,44 @@ for (const surface of SURFACES) {
     expect((await resume()).text).toBe('still red: disk 0.8 GB free (below 1 GB) - not released')
     expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)
 
-    w.machine = kv(Math.round(4.12 * GB), 3435973836, ['HOLD=2026-10-18T12:00Z disk 0.8 GB free (below 1 GB)'])
+    // B45: an amber reading keeps the hold (no flapping near the line); the next green one releases it
+    w.machine = kv(Math.round(4.12 * GB), 3435973836, ['HOLD=-'])
     await clock.advance(60_000)
-    expect((await ui.find({ key: 'line:0' }))?.text).toContain('held - /ops resume to release')
-    const out = (await resume()).text ?? ''
+    expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)
+    expect(w.held).not.toBeNull()
+    w.machine = GREEN_KV
+    await clock.advance(60_000)
     expect(w.runs.filter(a => a[3] === 'release').map(a => a.slice(2))).toEqual([['watchdog', 'release']])
-    expect(out).toBe(`watchdog: released\nran: /bin/sh ${RELAY} watchdog release`)
+    expect(w.held).toBeNull()
+    expect(w.toasts.at(-1)).toBe(`watchdog: released - the reading is green\nran: /bin/sh ${RELAY} watchdog release`)
     expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('held')
     expect(holds(w)).toHaveLength(1)
     await ui.unmount()
   })
 }
 
+// B45: a hold clears itself on the first fresh green reading (held by an earlier
+// session or another process included); an unknown figure keeps it; /ops resume on such a
+// reading releases once and reports it.
+test('B45: a held, green reading releases the hold; an unknown figure keeps it; resume says so once', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.held = '2026-10-18T12:00Z mem 0.6 GB free (below 1 GB)'
+  w.machine = kv(50 * GB, Math.round(0.6 * GB), ['HOLD=-']).replace(/MEM_FREE=\d+\n/, '')
+  await start($, clock)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)       // memory unknown: kept
+  w.machine = GREEN_KV
+  const out = (await $.command.run({ command: 'ops', args: 'resume', ...RUN })).text
+  expect(out).toBe(`watchdog: released - the reading is green\nran: /bin/sh ${RELAY} watchdog release`)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(1)
+  expect(w.held).toBeNull()
+  await clock.advance(60_000)
+  expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(1)       // nothing held: not asked again
+})
+
 // Review fix: while red, every poll checks the hold (HOLD= from pending --machine) and
 // holds again when it is not set - a failed hold is retried, an outside release re-held;
 // a toast only when the outcome changes.
-test('red: a failed hold is retried next poll, an outside release is held again; toasts only on a change', WITH, async ($, on) => {
+test('red: a failed hold is retried next poll, an outside release is held again; toasts only on a change', SLOW, async ($, on) => {
   const [w, clock] = world(on)
   w.machine = RED_KV
   w.holdFails = true
@@ -396,7 +421,7 @@ test('F87: plain /ops resume still refuses on memory red; force releases, writes
   await ui.unmount()
 })
 
-test('F87: while muted a memory-red poll does not hold again, disk red does', WITH, async ($, on) => {
+test('F87: while muted a memory-red poll does not hold again, disk red does', SLOW, async ($, on) => {
   const [w, clock] = world(on)
   w.machine = MEM_RED_KV
   await start($, clock)
@@ -597,14 +622,14 @@ test('A178: serialized inbox handoff flows through pollInbox to AbovePrompt band
 
   const ui = await mountBand($, 'terminal')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
+    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
 
   // Marking m1 read clears → @vidul from both status line and AbovePrompt band
   w.files['/r/.git/skillator/team-inbox.read'] = 'm1\n'
   await clock.advance(2000)
   expect(w.statuses.at(-1)).toBe('ops @vidul 2 pending | 1 in progress | 5 total · 5h 41%')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
+    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
 
   // Unknown team member (@ghost) and malicious/invalid `to` values are ignored safely
   w.files['/r/.git/skillator/team-inbox.jsonl'] += [

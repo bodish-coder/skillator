@@ -17,7 +17,7 @@ $flag = Join-Path $liveW $sid
 $noCodexHome = Join-Path $tmp 'no-codex-home'
 $shExe = (Get-Command sh -ErrorAction SilentlyContinue)
 # Every inherited selector/path is isolated and restored, including Codex's session id.
-$envNames = @('HOME','USERPROFILE','CODEX_HOME','CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDE_CODE_SESSION_ID','CLAUDE_CONFIG_DIR','CLAUDE_USAGE_WATCH_DIR','SKILLATOR_CLI','SKILLATOR_PROFILE_DIR','AGY_CONFIG_DIR','MUSE_CONFIG_DIR','ANTIGRAVITY_APP_DATA_DIR','CURSOR_LEDGER_PATH','SKILLATOR_CONFIG_DIR','CLAUDE_USAGE_HANDOFF_PCT','CLAUDE_USAGE_HANDOFF_WEEKLY_PCT')
+$envNames = @('HOME','USERPROFILE','CODEX_HOME','CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDE_CODE_SESSION_ID','CLAUDE_CONFIG_DIR','CLAUDE_USAGE_WATCH_DIR','SKILLATOR_CLI','SKILLATOR_PROFILE_DIR','AGY_CONFIG_DIR','MUSE_CONFIG_DIR','ANTIGRAVITY_APP_DATA_DIR','CURSOR_LEDGER_PATH','SKILLATOR_CONFIG_DIR','CLAUDE_USAGE_HANDOFF_PCT','CLAUDE_USAGE_HANDOFF_WEEKLY_PCT','SKILLATOR_NO_REFRESH')
 $savedEnv = @{}
 foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
 $env:HOME = $tmp; $env:USERPROFILE = $tmp
@@ -671,6 +671,27 @@ try {
     PutFlag $w7 'live-sess' '44'
     $l = RunA130 $tw 'level' $hm $cfg 'live-sess' $w7 $null
     if ($l -ne 'src=claude-code 5h=- 7d=- ctx=- max=44') { throw "$tw level a130: CLAUDE_USAGE_WATCH_DIR did not win, got '$l'" }
+  }
+
+  # --- F94: SKILLATOR_NO_REFRESH=1 (plain ops --status) never starts a refresh --
+  # A copy whose refresh stub leaves a mark, so a skipped call is visible.
+  $ps94 = Join-Path $tmp 'f94-usage-watch.ps1'; $sh94 = Join-Path $tmp 'f94-usage-watch.sh'
+  [IO.File]::WriteAllText($ps94, $psSource.Replace('# level (F31)', "function Start-QuotaRefresh { `$script:noteTag = ' note=refresh_called' }`n# level (F31)"), (New-Object Text.UTF8Encoding $false))
+  [IO.File]::WriteAllText($sh94, $shSource.Replace('# level (F31)', "start_quota_refresh() { note_tag=' note=refresh_called'; }`n# level (F31)"), (New-Object Text.UTF8Encoding $false))
+  foreach ($tw in $twins) {
+    $pd = Join-Path $tmp "f94-cold-$tw"
+    $oCli = $env:SKILLATOR_CLI; $oPd = $env:SKILLATOR_PROFILE_DIR; $oH = $env:HOME; $oNr = $env:SKILLATOR_NO_REFRESH
+    $env:SKILLATOR_CLI = 'claude'; $env:SKILLATOR_PROFILE_DIR = $pd.Replace('\', '/')
+    try {
+      foreach ($nr in @($null, '1')) {
+        $env:SKILLATOR_NO_REFRESH = $nr
+        if ($tw -eq 'sh') { $env:HOME = $tmp.Replace('\', '/'); $l = (& $shExe.Source $sh94 level) -join "`n" }
+        else { $l = (& powershell -NoProfile -ExecutionPolicy Bypass -File $ps94 -Mode level) -join "`n" }
+        $want = if ($nr) { 'src=none 5h=- 7d=- ctx=- max=- note=no_cached_quota' } else { 'src=none 5h=- 7d=- ctx=- max=- note=refresh_called' }
+        if ($l -ne $want) { throw "$tw level f94 (no-refresh '$nr'): got '$l'" }
+      }
+      if (Test-Path $pd) { throw "$tw level f94: wrote into the profile" }
+    } finally { $env:SKILLATOR_NO_REFRESH = $oNr; $env:SKILLATOR_CLI = $oCli; $env:SKILLATOR_PROFILE_DIR = $oPd; $env:HOME = $oH }
   }
 
   'ok'

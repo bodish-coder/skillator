@@ -312,6 +312,7 @@ switch ("`$op `$repo") {
   'latest pbakaus/impeccable'                   { Write-Output '71a3341289b86b7b628dd40d5d69c1e686a181b0'; exit 0 }
   'latest nextlevelbuilder/ui-ux-pro-max-skill' { Write-Output 'dcc40ff5133ef78276117db0cc34e7b83cc8aeba'; exit 0 }
   'latest Jakeschincariol/replica-skill'        { Write-Output '77c9436fb3d18c3d58169efb8caf4fe906b0dc51'; exit 0 }
+  'latest anthropics/knowledge-work-plugins'   { Write-Output '2574e29377c7173d0cecffef29a6ecbd7f8ccb5d'; exit 0 }
 }
 exit 2
 "@
@@ -320,7 +321,7 @@ exit 2
     $env:UPSTREAM_CHECK_FETCH = $realStubPath
     $r = Run-Sync @('check')
     Assert-Ok ($r.Rc -eq 0) "real manifests sweep exits 0 under matching stub, got $($r.Rc): $($r.Out)"
-    Assert-Ok ($r.Out -match '(?m)^summary: 6 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 6 upstream rows across code-yoda, design-arwen, clone-odo: $($r.Out)"
+    Assert-Ok ($r.Out -match '(?m)^summary: 16 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 16 upstream rows across the tracked manifests: $($r.Out)"
 
     if ($script:failCnt -gt 0) { exit 1 }
     Write-Output "ok - skillator-sync.ps1 selftest ($($script:pass)/$($script:pass) passed)"

@@ -29,6 +29,8 @@ type World = {
   rate: Rate[]
   cost: number | null
   runs: (readonly string[])[]
+  relayList: string                          // B48: relay-morpheus list's reply
+  toasts: string[]                           // B48 review: every toast said
   status?: () => Promise<ProcessRunResult>   // F176: ops --status --refresh
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
@@ -38,7 +40,7 @@ const WATCH = '/h/.claude/handoff-watch'
 function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   const w: World = {
     files: { '/r/TICKETS.md': BOARD, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n' },
-    flags: [], machine: GREEN_KV, decide: 'RELEASE 41\n', cost: null, runs: [],
+    flags: [], machine: GREEN_KV, decide: 'RELEASE 41\n', cost: null, runs: [], relayList: RELAY_LIST, toasts: [],
     rate: [{ kind: 'five_hour', percentUsed: 41, resetsAt: FIVE_RESET }, { kind: 'seven_day', percentUsed: 55, resetsAt: SEVEN_RESET }],
   }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
@@ -71,12 +73,12 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     if (a.includes('--status') && w.status) return { value: await w.status() }
     if (a.includes('--machine')) return { value: ran(w.machine) }
     if (a.includes('decide')) return { value: ran(w.decide) }
-    if (a.includes('list')) return { value: ran(RELAY_LIST) }
+    if (a.includes('list')) return { value: ran(w.relayList) }
     if (a.includes('hold')) return { value: ran('watchdog: held\n') }
     return { value: ran('', 1, 'not in this test') }
   })
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   return [w, clock]
 }
@@ -320,7 +322,7 @@ test('F172: an unreadable profile shows its reason, never a guessed figure', asy
 
 test('Health tab exposes refresh, resume, resume-cli and force buttons with hotkeys', async ($, on) => {
   const [, clock] = world(on)
-  on('prompt.submit', () => ({ value: undefined }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
   await start($, clock)
   const ui = await health($, 'terminal')
 
@@ -342,6 +344,55 @@ test('Health tab exposes refresh, resume, resume-cli and force buttons with hotk
 
   await ui.press({ key: 'key:health-refresh' })
   await ui.press({ key: 'key:resume-cli' })
+  await ui.unmount()
+})
+
+// B48: resume-cli with an open run submits its plain 'continue RUN-n' prompt; with none,
+// the slash fallback runs through command.run - the host refuses a slash prompt.
+test('B48: resume-cli with an open run submits continue RUN-n as a prompt', async ($, on) => {
+  const [, clock] = world(on)
+  const submits: string[] = [], commands: string[] = []
+  on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+  on('command.run', { command: 'skillator:relay-morpheus' }, ($, e) => { commands.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  expect(submits.length).toBe(1)
+  expect(submits[0]).toContain('continue RUN-0012')
+  expect(commands).toEqual([])
+  await ui.unmount()
+})
+
+test('B48: resume-cli with no open run runs /skillator:relay-morpheus resume through command.run', async ($, on) => {
+  const [w, clock] = world(on)
+  w.relayList = ''
+  const submits: string[] = [], commands: string[] = []
+  on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+  on('command.run', { command: 'skillator:relay-morpheus' }, ($, e) => { commands.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  expect(commands).toEqual(['/skillator:relay-morpheus resume'])
+  expect(submits).toEqual([])
+  await new Promise(r => setTimeout(r, 0))   // the sent toast follows the host's acceptance
+  expect(w.toasts.some(t => t.startsWith('✓ Resume sent to CLI: /skillator:relay-morpheus resume'))).toBe(true)
+  await ui.unmount()
+})
+
+test('B48 review: a refused relay-morpheus resume is toasted as a failure, never as sent', async ($, on) => {
+  const [w, clock] = world(on)
+  w.relayList = ''
+  const { toasts } = w
+  on('command.run', { command: 'skillator:relay-morpheus' }, () => { throw new Error('host refused') })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  await new Promise(r => setTimeout(r, 0))   // flush the fire-and-forget command's rejection
+  expect(toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(false)
+  expect(toasts.at(-1)).toContain('■ Resume not sent: /skillator:relay-morpheus resume')
   await ui.unmount()
 })
 
