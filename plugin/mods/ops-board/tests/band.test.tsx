@@ -260,6 +260,9 @@ const PEEK: Plugin = {
   },
 }
 const WITH = { plugins: [PEEK] }
+// A258: each simulated minute is 30 board polls of engine calls (~0.45 s alone, 2-3x under the
+// full suite's parallel files); tests that step several minutes outgrow the kit's 5 s default
+const SLOW = { ...WITH, timeoutMs: 15_000 }
 
 async function start($: Engine, clock: MockClock) {
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
@@ -291,7 +294,7 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`${surface}: red holds once through relay-morpheus and says why; resume refuses while red, releases after`, WITH, async ($, on) => {
+  test(`${surface}: red holds once through relay-morpheus and says why; resume refuses while red, releases after`, SLOW, async ($, on) => {
     const [w, clock] = world(on)
     w.machine = RED_KV
     await start($, clock)
@@ -342,7 +345,7 @@ test('B45: a held, not-red reading releases the hold; an unknown figure keeps it
 // Review fix: while red, every poll checks the hold (HOLD= from pending --machine) and
 // holds again when it is not set - a failed hold is retried, an outside release re-held;
 // a toast only when the outcome changes.
-test('red: a failed hold is retried next poll, an outside release is held again; toasts only on a change', WITH, async ($, on) => {
+test('red: a failed hold is retried next poll, an outside release is held again; toasts only on a change', SLOW, async ($, on) => {
   const [w, clock] = world(on)
   w.machine = RED_KV
   w.holdFails = true
@@ -414,7 +417,7 @@ test('F87: plain /ops resume still refuses on memory red; force releases, writes
   await ui.unmount()
 })
 
-test('F87: while muted a memory-red poll does not hold again, disk red does', WITH, async ($, on) => {
+test('F87: while muted a memory-red poll does not hold again, disk red does', SLOW, async ($, on) => {
   const [w, clock] = world(on)
   w.machine = MEM_RED_KV
   await start($, clock)
@@ -615,14 +618,14 @@ test('A178: serialized inbox handoff flows through pollInbox to AbovePrompt band
 
   const ui = await mountBand($, 'terminal')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
+    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
 
   // Marking m1 read clears → @vidul from both status line and AbovePrompt band
   w.files['/r/.git/skillator/team-inbox.read'] = 'm1\n'
   await clock.advance(2000)
   expect(w.statuses.at(-1)).toBe('ops @vidul 2 pending | 1 in progress | 5 total · 5h 41%')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
+    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
 
   // Unknown team member (@ghost) and malicious/invalid `to` values are ignored safely
   w.files['/r/.git/skillator/team-inbox.jsonl'] += [
