@@ -48,6 +48,7 @@ option and stop.
    (exit 3 = conflict: the stage is `!`, a retry stage is planned on the merged branch). Then
    `stage <n> x <sha>` and flip its ticket with `ticket-meta coded <ID>` (tickets-zordon; it edits
    the main checkout's board from any worktree). A failed stage: `!`, its In-flight block kept with the failure.
+   A ticket filed for a finding while landing: run queue-jarvis `auto log <ID>` right after logging it (F221).
 5. **Finish**: merge the run branch into main from the main checkout, remove the run worktree and
    branch, bump the version where the repo's rule says so, then ask before the push - never push
    unasked. Headless or no answer: stop there and say `push: waiting for the owner`.

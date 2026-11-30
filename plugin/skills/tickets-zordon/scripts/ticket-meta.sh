@@ -51,7 +51,7 @@
 #   ticket-meta.sh reconcile [ID...]    F81: read-only, `ID [now] -> [proposed]  reason` per open row
 #   ticket-meta.sh unblock <ID>         F81: [!] -> [ ], the (blocked: ..) note dropped; F217: then queue-jarvis
 #                                       `auto pending <ID>` (as `status <ID> pending` does), its ASK lines after the row
-#   ticket-meta.sh start <ID>           F81: [ ] -> [~]
+#   ticket-meta.sh start <ID>           F81: [ ] -> [~]; F221: then queue-jarvis `auto start <ID>`, its lines after the row
 #   ticket-meta.sh selftest             fixture repo, every subcommand, prints ok
 #
 # F80 claims: a ticket owned by someone else is reassigned (assign, claim) only by
@@ -1589,6 +1589,14 @@ selftest() {
   eq() { [ "$2" = "$3" ] || { echo "FAIL: $1: expected [$3] got [$2]"; fail=1; }; }
   run() { sh "$self" "$@" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/ $//'; }
   mkdir -p "$T/hooks"
+  # F221: auto start/pending would rank every fixture row P3 default - a node first on PATH
+  # skips queue.mjs and runs the rest; only the F217/F221 checks reach the real one
+  realnode=$(command -v node 2>/dev/null || :)
+  if [ -n "$realnode" ]; then
+    mkdir -p "$T/noauto"
+    printf '#!/bin/sh\ncase $1 in *queue.mjs) exit 0 ;; esac\nexec "%s" "$@"\n' "$realnode" > "$T/noauto/node"; chmod +x "$T/noauto/node"
+    PATH="$T/noauto:$PATH"
+  fi
   commit() {
     em=$1; msg=$2; shift 2
     for p in "$@"; do mkdir -p "$(dirname -- "$p")"; echo "$msg" >> "$p"; done
@@ -1627,6 +1635,20 @@ selftest() {
   eq "F217 auto runs on unblock and un-defer only" "$(tr '\n' ' ' < calls | sed 's/ $//' | sed 's#[^ ]*queue\.mjs#queue.mjs#g')" "queue.mjs auto pending F1 queue.mjs auto pending F2"
   mkdir -p "$T/f217-solo"; cp "$self" "$T/f217-solo/ticket-meta.sh"
   eq "F217 no queue.mjs: the row alone" "$(PATH="$T/f217q:$PATH"; sh "$T/f217-solo/ticket-meta.sh" unblock F5 2>/dev/null | tr -d '\r')" "- [ ] F5 $D Five"
+  # F221: start runs queue-jarvis `auto start <ID>` after the move (stub node, then the real one)
+  : > calls; printf -- "- [ ] F6 %s Six\n" "$D" >> TICKETS.md
+  eq "F221 start passes auto lines through" "$(PATH="$T/f217q:$PATH"; run start F6)" "- [~] F6 $D Six ASK F6 P4 -> P1 rule 1"
+  eq "F221 start runs auto start" "$(sed 's#[^ ]*queue\.mjs#queue.mjs#' calls)" "queue.mjs auto start F6"
+  if [ -n "$realnode" ]; then
+    mkdir -p "$T/f221" && cd "$T/f221" && git init -q .
+    printf -- "- [ ] F1 %s Loose [app: a]\n- [ ] F2 %s Hand [app: a] [priority: P4]\n- [ ] F3 %s Ruled [app: b]\n" "$D" "$D" "$D" > TICKETS.md
+    rn=$(dirname -- "$realnode")
+    eq "F221 start, unranked: P3 default" "$(PATH="$rn:$PATH"; run start F1)" "- [~] F1 $D Loose [app: a] PRIORITY F1 unranked -> P3 rule default"
+    grep -q "F1 $D Loose \[app: a\] \[priority: P3\] \[priority-rule: default\]" TICKETS.md || { echo "FAIL: F221 default not written"; fail=1; }
+    eq "F221 start, hand-set: untouched" "$(PATH="$rn:$PATH"; run start F2)" "- [~] F2 $D Hand [app: a] [priority: P4]"
+    mkdir -p .skillator && printf -- '- P2: app=b\n' > .skillator/priority-rules.md
+    eq "F221 start, a rule matches: the rule" "$(PATH="$rn:$PATH"; run start F3)" "- [~] F3 $D Ruled [app: b] PRIORITY F3 unranked -> P2 rule 1"
+  fi
   cd "$T"
 
   # --- monorepo fixture: three app roots, a package.json workspace, a pnpm one
@@ -2796,18 +2818,19 @@ cmd_migrate_verified() {
 }
 
 # F217: a ticket back to pending (unblock, un-defer) is re-ranked by the priority rules -
-# queue-jarvis `auto pending <ID>` beside the skills; its lines (ASK ...) follow the row and a
-# board it changed is committed. No node or no queue.mjs: skipped; a failure never fails the move.
-auto_pending() {
+# queue-jarvis `auto pending <ID>` beside the skills; F221: `start` runs `auto start <ID>`. Its
+# lines (ASK ...) follow the row and a board it changed is committed. No node or no queue.mjs:
+# skipped; a failure never fails the move. $1 = the auto mode, $2 = the ID.
+auto_priority() {
   _q="$(dirname -- "$0")/../../queue-jarvis/scripts/queue.mjs"
   [ -f "$_q" ] || return 0
   find_ticket_node
   [ -n "$_n" ] || return 0
-  if _o=$("$_n" "$_q" auto pending "$1"); then
+  if _o=$("$_n" "$_q" auto "$1" "$2"); then
     [ -z "$_o" ] || printf '%s\n' "$_o" | tr -d '\r'
-    board_lock "$MAIN/TICKETS.md.lock"; board_commit "$MAIN/TICKETS.md" "board: auto priority $1"; board_unlock
+    board_lock "$MAIN/TICKETS.md.lock"; board_commit "$MAIN/TICKETS.md" "board: auto priority $2"; board_unlock
   else
-    echo "ticket-meta: auto priority for $1 failed (the move stands)" >&2
+    echo "ticket-meta: auto priority for $2 failed (the move stands)" >&2
   fi
   return 0
 }
@@ -2850,9 +2873,9 @@ case $c in
   claim) cmd_claim "$@" ;;
   pick) cmd_pick "$@" ;;
   reconcile) cmd_reconcile "$@" ;;
-  status) cmd_status "$@" && { [ "${2:-}" != pending ] || auto_pending "$ID"; } ;;
-  unblock) cmd_unblock "$@" && auto_pending "$ID" ;;
-  start) cmd_start "$@" ;;
+  status) cmd_status "$@" && { [ "${2:-}" != pending ] || auto_priority pending "$ID"; } ;;
+  unblock) cmd_unblock "$@" && auto_priority pending "$ID" ;;
+  start) cmd_start "$@" && auto_priority start "$ID" ;;
   handoff) cmd_handoff "$@" ;;
   takeover) cmd_takeover "$@" ;;
   migrate-verified) cmd_migrate_verified "$@" ;;

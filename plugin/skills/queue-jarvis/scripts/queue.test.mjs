@@ -451,11 +451,12 @@ test('F217: auto log sets severity from rules, keeps a hand-written one, critica
   const board = '# TICKETS\n\n- [ ] B1 — Data loss on save [app: pay]\n- [ ] B2 — Crash [app: pay] [severity: low]\n- [ ] F3 — Slow page [app: web]\n';
   const { cwd, board: path } = autoFixture(t, board, '- severity critical: words=data loss,crash\n- severity medium: app=web\n');
   assert.deepEqual(auto(cwd, 'log', 'B1'), ['SEVERITY B1 critical', 'PRIORITY B1 unranked -> P1 rule critical']);
-  assert.deepEqual(auto(cwd, 'log', 'B2'), []);
-  assert.deepEqual(auto(cwd, 'log', 'F3'), ['SEVERITY F3 medium']);
+  assert.deepEqual(auto(cwd, 'log', 'B2'), ['PRIORITY B2 unranked -> P3 rule default']);
+  assert.deepEqual(auto(cwd, 'log', 'F3'), ['SEVERITY F3 medium', 'PRIORITY F3 unranked -> P3 rule default']);
   assert.equal(readFileSync(path, 'utf8'), board
     .replace('[app: pay]\n', '[app: pay] [priority: P1] [priority-rule: critical] [severity: critical]\n')
-    .replace('[app: web]', '[app: web] [severity: medium]'));
+    .replace('[severity: low]', '[priority: P3] [priority-rule: default] [severity: low]')
+    .replace('[app: web]', '[app: web] [priority: P3] [priority-rule: default] [severity: medium]'));
   assert.equal(existsSync(`${path}.lock`), false);
 });
 
@@ -594,4 +595,22 @@ test('review 3: rules preview applies the critical floor with no matching rule',
   const preview = run(cwd, 'rules', 'preview');
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /B2/);
+});
+
+test('F221: auto log|pending|start gives an unranked ticket P3 default; a later rule wins; hand-set untouched; pick still UNRANKED', t => {
+  const board = '# TICKETS\n\n- [ ] F1 — Loose [app: a]\n- [ ] F2 — Hand [app: a] [priority: P4]\n- [~] F3 — Started [app: a]\n- [ ] F4 — Picked [app: a]\n';
+  const { cwd, board: path } = autoFixture(t, board, '');
+  rmSync(rulesFile(cwd));
+  assert.deepEqual(auto(cwd, 'log', 'F1'), ['PRIORITY F1 unranked -> P3 rule default']);
+  assert.deepEqual(auto(cwd, 'log', 'F1'), []);
+  assert.deepEqual(auto(cwd, 'pending', 'F2'), []);
+  assert.deepEqual(auto(cwd, 'start', 'F3'), ['PRIORITY F3 unranked -> P3 rule default']);
+  assert.deepEqual(auto(cwd, 'pick', 'F4'), ['ORDER F4 unranked', 'UNRANKED F4']);
+  assert.notEqual(run(cwd, 'auto', 'start').status, 0);
+  const text = readFileSync(path, 'utf8');
+  assert.match(text, /F1 — Loose \[app: a\] \[priority: P3\] \[priority-rule: default\]\n/);
+  assert.match(text, /F2 — Hand \[app: a\] \[priority: P4\]\n/);
+  assert.match(text, /F4 — Picked \[app: a\]\n/);
+  writeFileSync(rulesFile(cwd), '- P2: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'F1'), ['PRIORITY F1 P3 -> P2 rule 1']);
 });

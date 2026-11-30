@@ -133,7 +133,8 @@ Every tag is optional and lines without them stay valid; never add an empty one.
   the grammar, `words=` included) and report the line as written; priority rules the same
   way with `rules add P1 ...`. They then run on their own (queue-jarvis `auto`): at logging
   (below), before a run picks (`/gauntlet-plan`, `/pending-sentinel`) and when a ticket
-  returns to pending (`unblock`, `status <ID> pending` run `auto pending <ID>` themselves).
+  returns to pending (`unblock`, `status <ID> pending` run `auto pending <ID>` themselves)
+  and when it starts (`start` runs `auto start <ID>`, F221).
   A hand-set priority is never overwritten: each `ASK <ID> <from> -> <to> rule <N>` line is
   a question for the owner - keep it, or take the rule (`queue.mjs preview`/`apply`).
 
@@ -173,7 +174,7 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh claim F12       # F80: [owner:
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh team lead @asha # F80: set / hand over the lead
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh reconcile       # F81: read-only, `ID [now] -> [proposed]  reason`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh unblock F12     # F81: [!] -> [ ], the blocked note dropped
-sh <skills>/tickets-zordon/scripts/ticket-meta.sh start F12       # F81: [ ] -> [~]; F106: claims an unowned ticket to me, says when another owns it
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh start F12       # F81: [ ] -> [~]; F106: claims an unowned ticket to me, says when another owns it; F221: then `auto start F12`
 ```
 
 The team file is kept with `ticket-meta team add @h "Name" email[,email]`,
@@ -354,6 +355,9 @@ sets the severity from the repo's severity rules (a hand-written `[severity:]` s
 critical one to P1, the priority rules, and raises what the new ticket `[depends-on:]` to at
 least its priority. Say its `SEVERITY`/`PRIORITY` lines; ask each `ASK` line (`from -> to`,
 keep or take the rule) - in a run, in the end batch. No Node: skip it and say so.
+F221: write `[priority: Pn]` on the row by judgment when you can; a ticket still unranked
+after the rules gets `[priority: P3] [priority-rule: default]`. Run `auto log` after every
+logged ticket, Agent-found ones filed mid-run (verifiers, run agents) included.
 
 ### The gate — a ticket names a change, not a finding
 
