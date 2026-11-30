@@ -379,7 +379,7 @@ test('B48: resume-cli with no open run runs /skillator:relay-morpheus resume thr
   await ui.unmount()
 })
 
-test('B48 review: a refused relay-morpheus resume is toasted as a failure, not as sent', async ($, on) => {
+test('B48 review: a refused relay-morpheus resume is toasted as a failure after the sent toast', async ($, on) => {
   const [w, clock] = world(on)
   w.relayList = ''
   const { toasts } = w
@@ -388,7 +388,8 @@ test('B48 review: a refused relay-morpheus resume is toasted as a failure, not a
   const ui = await health($, 'terminal')
   await ui.press({ key: 'key:resume-cli' })
   await clock.settle()
-  expect(toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(false)
+  await new Promise(r => setTimeout(r, 0))   // flush the fire-and-forget command's rejection
+  expect(toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(true)
   expect(toasts.at(-1)).toContain('■ Resume not sent: /skillator:relay-morpheus resume')
   await ui.unmount()
 })

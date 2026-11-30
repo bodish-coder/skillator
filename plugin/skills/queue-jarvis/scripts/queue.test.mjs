@@ -491,6 +491,24 @@ test('F217 review: a lower-case ID suffix (F12a) finds its row', t => {
   assert.match(readFileSync(path, 'utf8'), /F12a — Child \[app: a\] \[priority: P2\] \[priority-rule: 1\]/);
 });
 
+test('review 2: rules preview keeps the critical P1 floor', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] B1 — Crit [app: a] [severity: critical] [priority: P1]\n', '- P3: app=a\n');
+  const preview = run(cwd, 'rules', 'preview');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /0 ticket\(s\) would change/);
+});
+
+test('review 2: an upper-case ID suffix (F12A) finds F12a', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] F12a — Child [app: a]\n', '- P2: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'F12A'), ['PRIORITY F12a unranked -> P2 rule 1']);
+});
+
+test('review 2: a hand-set critical below P1 is ASK on pending, KEPT once on pick', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] B1 — Crit [app: a] [severity: critical] [priority: P3]\n', '- P3: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'B1'), ['ASK B1 P3 -> P1 rule critical']);
+  assert.deepEqual(auto(cwd, 'pick'), ['KEPT B1 P3 critical, hand-set', 'ORDER B1 P3']);
+});
+
 test('F217 review: rules edit refuses a severity level', t => {
   const { cwd } = autoFixture(t, '# TICKETS\n', '- P1: type=bug\n');
   const edited = run(cwd, 'rules', 'edit', '1', 'severity', 'critical', 'app=a');

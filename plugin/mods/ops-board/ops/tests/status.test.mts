@@ -536,7 +536,23 @@ test('F94: plain --status writes nothing into an uncached profile and spawns no 
   await new Promise(r => setTimeout(r, 1500))   // a background refresh would have logged by now
   assert.deepEqual(tree(c), before, 'no lock or cache written under the profile')
   assert.equal(fs.existsSync(log), false, 'no claude spawned')
-  assert.match(plain, /claude-cold +- +- +no cached quota - ops --status --refresh reads it/)
+  assert.match(plain, /claude-cold +- +- +no cached quota - p on Health or ops --status --refresh reads it/)
   await status(env, appDir, true)
   assert.ok(fs.existsSync(log), '--refresh still reads live')
+})
+
+test('review 2: an inherited SKILLATOR_NO_REFRESH=1 does not disable --refresh', async () => {
+  const h = home()
+  dir(h, '.claude-cold', '.credentials.json')
+  const bin = dir(h, 'bin'), log = `${h}/claude-calls.log`
+  writeFileSync(join(bin, 'claude.cmd'), `@echo %*>>"${log}"
+`)
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+echo "$@" >> '${log}'
+`, { mode: 0o755 })
+  const env: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(process.env)) if (!/^(path|skillator_root)$/i.test(k)) env[k] = v
+  Object.assign(env, { HOME: h, USERPROFILE: h, SKILLATOR_NO_REFRESH: '1', PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? process.env.Path}` })
+  await status(env, fileURLToPath(new URL('../', import.meta.url)), true)
+  assert.ok(fs.existsSync(log), 'the stub claude is called')
 })

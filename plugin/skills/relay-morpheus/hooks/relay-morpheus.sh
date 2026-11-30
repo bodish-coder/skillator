@@ -1234,8 +1234,8 @@ wd_off_() {
 wd_dropoff_() {   # <file>: B45 - a stale hold under watchdog off goes, .off re-checked under the lock
   [ ! -f "${1%.hold}.off" ] || rm -f "$1"
 }
-wd_on_() {
-  rm -f "${1%.hold}.off" || return 1
+wd_on_() {   # a hold left from before off is stale - on starts clear
+  rm -f "${1%.hold}.off" "$1" || return 1
   echo "watchdog: on"
 }
 wd_locked() {   # <fn> <args...>: fn with the hold file appended, under its lock
@@ -3048,7 +3048,10 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   # B45: watchdog off - a hold file left behind never shows as held; status removes it.
   : > "${wdf%.hold}.off"; printf '2026-01-01T00:00Z disk 0.5 GB free\n' > "$wdf"
   [ "$(cmd_watchdog status)" = OFF ] && [ ! -e "$wdf" ] || die "B45: watchdog off left the hold file behind"
-  rm -f "${wdf%.hold}.off"
+  # review 2: watchdog on never resurrects a hold left from before off
+  printf '2026-01-01T00:00Z disk 0.5 GB free
+' > "$wdf"
+  [ "$(cmd_watchdog on)" = 'watchdog: on' ] && [ "$(cmd_watchdog status)" = CLEAR ] && [ ! -e "$wdf" ] || die "review 2: watchdog on kept a stale hold"
   if (cmd_watchdog bogus >/dev/null 2>&1); then die "F48: watchdog took an unknown action"; fi
   # R2: one hold file per clone - <main checkout>/.skillator/watchdog.hold
   # whatever the cwd. Held from a subdir, it shows from the root and the

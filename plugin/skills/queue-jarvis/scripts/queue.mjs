@@ -424,6 +424,8 @@ function ruleFieldMatches(attributes, key, value) {
   return (attributes.get(key) ?? '').split(',').some(item => item.trim().toLowerCase() === value);
 }
 
+// a critical severity never drops below P1, in auto and in rules preview/apply alike
+const criticalFloor = (ticket, rule) => ticket.attributes.get('severity') === 'critical' && (!rule || rule.level !== 'P1') ? { level: 'P1', n: 'critical' } : rule;
 function ruleChanges(tickets, rules) {
   const hits = tickets.flatMap(ticket => {
     const { attributes } = ticket;
@@ -431,7 +433,8 @@ function ruleChanges(tickets, rules) {
       (conditions.some(([key]) => key === 'status') || open.has(attributes.get('status')))
       && conditions.every(([key, values]) => values.some(value => ruleFieldMatches(attributes, key, value))))
       .sort((a, b) => a.level.localeCompare(b.level) || a.n - b.n)[0];
-    return rule ? [{ ticket, level: rule.level, rule }] : [];
+    const best = rule && criticalFloor(ticket, rule);
+    return best ? [{ ticket, level: best.level, rule: best }] : [];
   });
   validateMatches(tickets, hits.map(hit => hit.ticket));
   return hits.filter(({ ticket, level }) => ticket.priority !== level);
@@ -451,7 +454,7 @@ function autoCommand(root, [trigger, ...ids]) {
   withLock(board, 'TICKETS.md is locked by another board edit. Retry after it finishes.', () => {
     const { lines, mode } = boardSnapshot(board);
     const tickets = ticketRows(lines);
-    const wanted = new Set(ids.map(id => id.replace(/^[a-z]+/i, prefix => prefix.toUpperCase())));
+    const wanted = new Set(ids.map(id => id.replace(/^([a-z]{1,3})(\d+)([a-z]?)$/i, (_, prefix, n, suffix) => prefix.toUpperCase() + n + suffix.toLowerCase())));
     for (const id of wanted) if (!tickets.some(ticket => ticket.id === id)) throw new Error(`No ticket ${clean(id)} on the board.`);
     const scope = tickets.filter(ticket => wanted.size ? wanted.has(ticket.id) : pickable.has(ticket.attributes.get('status')));
     validateMatches(tickets, scope);
@@ -463,7 +466,8 @@ function autoCommand(root, [trigger, ...ids]) {
       : values.some(value => ruleFieldMatches(ticket.attributes, key, value)));
     const propose = (ticket, level, n) => {
       if (ticket.priority && !ruleSet(ticket)) {
-        const ask = `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
+        // a hand-set critical is asked when logged or back to pending, not on every pick
+        const ask = trigger === 'pick' && n === 'critical' ? `KEPT ${ticket.id} ${ticket.priority} critical, hand-set` : `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
         if (ticket.priority !== level && !asks.includes(ask)) asks.push(ask);
         return false;
       }
@@ -480,7 +484,7 @@ function autoCommand(root, [trigger, ...ids]) {
     for (const ticket of live) {
       const rule = rules.filter(({ conditions }) => (conditions.some(([key]) => key === 'status') || open.has(ticket.attributes.get('status'))) && hits(ticket, conditions))
         .sort((a, b) => a.level.localeCompare(b.level) || a.n - b.n)[0];
-      const best = ticket.attributes.get('severity') === 'critical' && (!rule || rule.level !== 'P1') ? { level: 'P1', n: 'critical' } : rule;
+      const best = criticalFloor(ticket, rule);
       if (best) propose(ticket, best.level, best.n);
     }
     // a blocker takes at least the highest priority of the open tickets it blocks, until nothing moves
