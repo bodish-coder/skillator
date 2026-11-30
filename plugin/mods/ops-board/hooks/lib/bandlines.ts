@@ -55,7 +55,7 @@ export function countsOf(board: Board | null): Counts | null {
 const STATUS_MAX = 60
 export function statusText(c: Counts | null, u: Usage | null, now: number, me: string | null, handoff?: string | null): string {
   const counts = !c ? '-'
-    : `${c.open - c.progress - c.testing - (c.live ?? 0) - c.blocked - c.decision} pending | ${c.progress} in progress | ${c.open} total`
+    : `${c.open - c.progress - (c.coded ?? 0) - c.testing - (c.live ?? 0) - c.blocked - c.decision} pending | ${c.progress} in progress | ${c.open} total`
   const part = (label: string, w: Window | null | undefined) => (w ? ` · ${label} ${w.pct}%${isStale(w, now) ? ' (stale)' : ''}` : '')
   const five = part('5h', u?.five), seven = part('7d', u?.seven)
   const head = (who: string | null) => `ops ${who ? who + ' ' : ''}${counts}`

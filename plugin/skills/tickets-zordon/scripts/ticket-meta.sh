@@ -461,6 +461,29 @@ flow_allowed() {
   printf '%s\n' "$fa_out"
 }
 
+# settag - awk shared by edit_line and migrate-verified (F218).
+SETTAG_AWK='
+    function find(line, key) { return match(line, "[ \t]*\\[" key ":[ \t]*[^]]*\\]") }
+    # A tag goes where it is, else before the next tag in ORD,
+    # else before the trailing (..) groups and a bare "Plan: S<n>" before them
+    # (check-tickets must still see that pointer as bare).
+    function settag(line, key, val,    i, pos, head) {
+      if (find(line, key))
+        return substr(line, 1, RSTART - 1) " [" key ": " val "]" substr(line, RSTART + RLENGTH)
+      pos = 0
+      for (i = 1; i <= ord_count; i++) if (ORD[i] == key) break
+      for (i = i + 1; i <= ord_count; i++)
+        if (find(line, ORD[i]) && (pos == 0 || RSTART < pos)) pos = RSTART
+      if (pos == 0) {
+        pos = length(line) + 1
+        if (match(line, /([ \t]*\([^()]*\))+[ \t]*$/)) pos = RSTART
+        head = substr(line, 1, pos - 1)
+        if (match(head, /[ \t]*Plan: S[0-9]+\.?$/)) pos = RSTART
+      }
+      return substr(line, 1, pos - 1) " [" key ": " val "]" substr(line, pos)
+    }
+'
+
 # Rewrite the one line of $ID in the board, under the board lock. SET_APP /
 # SET_DECIDE / SET_OWNER / SET_BY from the environment; an empty one leaves that
 # tag as is. SET_MARK sets the box; NEED_MARK refuses a line whose box is not
@@ -479,7 +502,8 @@ edit_line() {
   cur=$(RE=$re awk '$0 ~ ENVIRON["RE"]' "$f" | tr -d '\r')
   mk=$(printf '%s\n' "$cur" | awk '{ match($0, /- \[/); print substr($0, RSTART + 3, 1) }')
   WAS_MARK=$mk   # A255: the box before this edit, for the Teams post
-  [ "$mk" != v ] || mk='%'   # F218: a legacy [v] row moves as [%] testing
+  # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
+  if [ "$mk" = v ]; then mk='%'; [ -n "${SET_MARK:-}" ] || { SET_MARK='%'; export SET_MARK; }; fi
   if [ -n "${WORKING:-}" ]; then
     old_worker=$(printf '%s\n' "$cur" | sed -n 's/.*\[working: \([a-z0-9_]*-[a-z0-9_-]*\)\].*/\1/p')
     if [ -n "${EXPECTED_WORKER:-}" ] && [ "$old_worker" != "$EXPECTED_WORKER" ]; then
@@ -539,7 +563,7 @@ edit_line() {
   esac
   # F62/F64: the same note on a line already in that box is a no-op, like a
   # same-handle assignment. NOTE_KEY + NOTE_VAL is ` (<key>: <val>)`.
-  if [ -z "$GUARDED_STATUS" ] && [ -n "${NOTE_VAL:-}" ] && [ "$mk" = "${SET_MARK:-}" ]; then
+  if [ "$WAS_MARK" != v ] && [ -z "$GUARDED_STATUS" ] && [ -n "${NOTE_VAL:-}" ] && [ "$mk" = "${SET_MARK:-}" ]; then
     v=$(printf '%s\n' "$cur" | K=$NOTE_KEY awk '{ k = ENVIRON["K"]; if (match($0, "\\(" k ":[^()]*\\)")) {
           v = substr($0, RSTART + length(k) + 2, RLENGTH - length(k) - 3); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
     if [ "$v" = "$NOTE_VAL" ]; then
@@ -549,14 +573,14 @@ edit_line() {
       return 0
     fi
   fi
-  if [ -n "$GUARDED_STATUS" ] && [ -n "${NOTE_VAL:-}" ] && [ "$mk" = "$SET_MARK" ] && [ "$(managed_wait_notes "$cur")" = "($NOTE_KEY: $NOTE_VAL)" ]; then
+  if [ "$WAS_MARK" != v ] && [ -n "$GUARDED_STATUS" ] && [ -n "${NOTE_VAL:-}" ] && [ "$mk" = "$SET_MARK" ] && [ "$(managed_wait_notes "$cur")" = "($NOTE_KEY: $NOTE_VAL)" ]; then
     board_unlock; printf '%s\n' "$cur"; echo "no change: $ID is already [$mk] ($NOTE_KEY: $NOTE_VAL)"; return 0
   fi
   if [ -n "${SAME_KEY:-}" ]; then
     v=$(printf '%s\n' "$cur" | K=$SAME_KEY awk '{ if (match($0, "\\[" ENVIRON["K"] ":[ \t]*[^]]*\\]")) {
           v = substr($0, RSTART, RLENGTH); sub(/^\[[^:]*:[ \t]*/, "", v); sub(/[ \t]*\]$/, "", v); print v } }')
     # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
-    if [ "$v" = "$SAME_VAL" ] && { [ "$mk" = "${SET_MARK:-}" ] || [ -z "${SET_MARK:-}" ]; }; then
+    if [ "$WAS_MARK" != v ] && [ "$v" = "$SAME_VAL" ] && { [ "$mk" = "${SET_MARK:-}" ] || [ -z "${SET_MARK:-}" ]; }; then
       board_unlock
       printf '%s\n' "$cur"
       if [ -n "$SAME_VAL" ]; then echo "no change: $ID already has [$SAME_KEY: $SAME_VAL]"; else echo "no change: $ID has no [$SAME_KEY:]"; fi
@@ -611,7 +635,7 @@ edit_line() {
   tmp="$f.ticket-meta.$$"
   # BINMODE=3: Windows gawk would otherwise drop each line's \r on the way in
   # (B3); elsewhere it is ignored and the \r arrives in $0 as is.
-  RE=$re EOL=$eol awk -v BINMODE=3 '
+  RE=$re EOL=$eol awk -v BINMODE=3 "$SETTAG_AWK"'
     function dropwait(line,    i,depth,rest,c,out) {
       depth=0; out=""
       for(i=1;i<=length(line);i++) {
@@ -620,25 +644,6 @@ edit_line() {
         else { c=substr(line,i,1); out=out c; if(c=="(") depth++; else if(c==")" && depth>0) depth-- }
       }
       return out
-    }
-    function find(line, key) { return match(line, "[ \t]*\\[" key ":[ \t]*[^]]*\\]") }
-    # A tag goes where it is, else before the next tag in ORD,
-    # else before the trailing (..) groups and a bare "Plan: S<n>" before them
-    # (check-tickets must still see that pointer as bare).
-    function settag(line, key, val,    i, pos, head) {
-      if (find(line, key))
-        return substr(line, 1, RSTART - 1) " [" key ": " val "]" substr(line, RSTART + RLENGTH)
-      pos = 0
-      for (i = 1; i <= ord_count; i++) if (ORD[i] == key) break
-      for (i = i + 1; i <= ord_count; i++)
-        if (find(line, ORD[i]) && (pos == 0 || RSTART < pos)) pos = RSTART
-      if (pos == 0) {
-        pos = length(line) + 1
-        if (match(line, /([ \t]*\([^()]*\))+[ \t]*$/)) pos = RSTART
-        head = substr(line, 1, pos - 1)
-        if (match(head, /[ \t]*Plan: S[0-9]+\.?$/)) pos = RSTART
-      }
-      return substr(line, 1, pos - 1) " [" key ": " val "]" substr(line, pos)
     }
     # F62/F64: a note replaces the one matching pat, else goes before a trailing
     # (@agent-id) session tag, else at the end of the line.
@@ -1003,11 +1008,11 @@ cmd_pick() {
       if (match($0, /\[owner:[ \t]*[^]]*\]/)) { o = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", o) }
       if (match(tolower($0), /\[priority:[ \t]*p[1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
       else if (match($0, /\. P[1-5][;,.]/)) p = substr($0, RSTART + 2, 2)
-      print id "\t" mk "\t" o "\t" p }')
+      print id "\t" mk "\t" o "\t" p "\t" ($0 ~ /\[verified:[ \t]*PASS/ ? "v" : "") }')
   echo "you: $you"
   ROWS=$rows IDS=$ids ME=$ME TEAM=$team PRI=$PRI OWN=$OWN PERMIT=$PERMIT awk 'BEGIN {
     n = split(ENVIRON["ROWS"], R, "\n")
-    for (i = 1; i <= n; i++) { split(R[i], c, "\t"); if (c[1] != "" && !(c[1] in mk)) { mk[c[1]] = c[2]; ow[c[1]] = c[3]; pr[c[1]] = c[4]; ord[++no] = c[1] } }
+    for (i = 1; i <= n; i++) { split(R[i], c, "\t"); if (c[1] != "" && !(c[1] in mk)) { mk[c[1]] = c[2]; ow[c[1]] = c[3]; pr[c[1]] = c[4]; vf[c[1]] = c[5]; ord[++no] = c[1] } }
     me = tolower(ENVIRON["ME"]); m = split(ENVIRON["IDS"], L, " "); given = m
     np = split(ENVIRON["PRI"], w, " "); for (i = 1; i <= np; i++) wantp[w[i]] = 1
     nw = split(tolower(ENVIRON["OWN"]), w, " "); for (i = 1; i <= nw; i++) wanto[w[i]] = 1
@@ -1016,6 +1021,7 @@ cmd_pick() {
     for (i = 1; i <= m; i++) { b = L[i]; sub(/[a-z]$/, "", b)
       if (!(L[i] in mk) && b != L[i]) { o = ow[b]; p = pr[b] } else { o = ow[L[i]]; p = pr[L[i]] }   # a sub-part with no row takes its parent owner and priority (tested before mk[L[i]] is read: reading creates it)
       if (mk[L[i]] == "c") { print "skip " L[i] " coded"; continue }
+      if (mk[L[i]] == "v" || vf[L[i]] == "v") { print "skip " L[i] " verified"; continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
       if (mk[L[i]] == "^") { print "skip " L[i] " live"; continue }
       if (np && !(p in wantp)) { if (given) print "skip " L[i] " " (p == "" ? "unranked" : p); continue }
       if (nw && !(tolower(o) in wanto)) { if (given) print "skip " L[i] " " (o == "" ? "unowned" : o); continue }
@@ -1988,6 +1994,8 @@ selftest() {
     printf -- '- [c] F328 %s Verify fail keeps worker (@cc-aaaa)\n' "$D"
     printf -- '- [~] F329 %s Status defer from progress (@cc-ffffff)\n' "$D"
     printf -- '- [~] F330 %s Status block from progress (@cc-gggggg)\n' "$D"
+    printf -- '- [v] F331 %s Same note (testing: unit run)\n' "$D"
+    printf -- '- [v] F332 %s Same owner [owner: @vidul]\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   cp TICKETS.md "$T/f216a.md"
@@ -2031,6 +2039,9 @@ selftest() {
   eq "F216: verify owner" "$(run verify F304 owner visual check)" "- [%] F304 $D Landed owner [verified: OWNER $V] (verified OWNER $V: visual check)"
   eq "F216: a failed verify lands again" "$(run coded F303)" "- [c] F303 $D Landed fail [verified: FAIL $V] (verified FAIL $V: export test red)"
   eq "F218: testing from legacy [v]" "$(run testing F305 dev team run)" "- [%] F305 $D Verified to testing (verified PASS 2026-01-01: ok) (testing: dev team run)"
+  eq "F218: same note on a legacy [v] still moves the box" "$(run testing F331 unit run)" "- [%] F331 $D Same note (testing: unit run)"
+  o=$(SKILLATOR_ME=@vidul run assign F332 @vidul)
+  case $o in "- [%] F332 $D Same owner [owner: @vidul]"*) ;; *) echo "FAIL: F218: same owner on a legacy [v] still moves the box: [$o]"; fail=1 ;; esac
   eq "F218: live from legacy [v]" "$(run live F306 @asha)" "- [^] F306 $D Verified to live [live-tester: @asha] (verified PASS 2026-01-01: ok)"
   eq "F216: live from [%]" "$(run live F307 @asha)" "- [^] F307 $D Testing to live [live-tester: @asha] (testing: unit run)"
   eq "F216: close from [%]" "$(run tested F308 pass --no-live system-test)" "- [x] F308 $D Testing closes (testing: unit run) (no live test: planned for system test)"
@@ -2183,8 +2194,8 @@ selftest() {
   eq "owner check moves [c] to [%]" "$(run verify F64 owner needs device)" "- [%] F64 $D Owner [verified: OWNER $TODAY] (testing: unit run) (verified OWNER $TODAY: needs device)"
   run tested F64 fail > /dev/null; run coded F64 > /dev/null
   eq "pass replaces owner check" "$(run verify F64 pass device checked)" "- [%] F64 $D Owner [verified: PASS $TODAY] (testing: unit run) (verified PASS $TODAY: device checked)"
-  eq "F218: explicit pick takes a [%] ticket" "$(run pick F60)" "you: - (no .skillator/team.md: every ticket) pick F60"
-  eq "F218: explicit pick takes a legacy [v] as [%]" "$(run pick F65)" "you: - (no .skillator/team.md: every ticket) pick F65"
+  eq "explicit pick skips verified" "$(run pick F60)" "you: - (no .skillator/team.md: every ticket) skip F60 verified"
+  eq "explicit pick skips a legacy [v]" "$(run pick F65)" "you: - (no .skillator/team.md: every ticket) skip F65 verified"
   eq "F218: re-verify fail on [%] goes to [~], tag replaced" "$(run verify F60 fail regression)" "- [~] F60 $D Built [verified: FAIL $TODAY] (testing: unit run) (verified FAIL $TODAY: regression) (@cc-gggggg)"
   run coded F61 > /dev/null
   cp TICKETS.md "$T/f72a.md"
@@ -2209,13 +2220,16 @@ selftest() {
     printf -- '- [x] F72 %s Closed (verified OWNER 2026-01-03: looked)\n' "$D"
     printf -- '- [%%] F73 %s Tagged [verified: PASS 2026-01-05] (verified PASS 2026-01-05: ok)\n' "$D"
     printf -- '- [ ] F74 %s Plain\n' "$D"
+    printf -- '- [v] F75 %s Planned Plan: S2\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
-  eq "F218: migrate-verified" "$(run migrate-verified)" "- [%] F70 $D Old pass [verified: PASS 2026-01-02] (verified PASS 2026-01-02: ok) (@cc-aaaa) - [%] F71 $D No note [verified: PASS $TODAY] - [x] F72 $D Closed [verified: OWNER 2026-01-03] (verified OWNER 2026-01-03: looked) migrated: 3"
+  eq "F218: migrate-verified" "$(run migrate-verified)" "- [%] F70 $D Old pass [verified: PASS 2026-01-02] (verified PASS 2026-01-02: ok) (@cc-aaaa) - [%] F71 $D No note [verified: PASS $TODAY] - [x] F72 $D Closed [verified: OWNER 2026-01-03] (verified OWNER 2026-01-03: looked) - [%] F75 $D Planned [verified: PASS $TODAY] Plan: S2 migrated: 4"
   grep -q '^- \[v\]' TICKETS.md && { echo "FAIL: F218: migrate-verified left a [v] row"; fail=1; }
   cp TICKETS.md "$T/f218a.md"
+  touch -t 200001010000 TICKETS.md; touch -t 200001010001 "$T/f218a.md"
   eq "F218: migrate-verified again changes nothing" "$(run migrate-verified)" "migrated: 0"
   cmp -s TICKETS.md "$T/f218a.md" || { echo "FAIL: F218: a second migrate-verified changed the board"; diff "$T/f218a.md" TICKETS.md; fail=1; }
+  [ -z "$(find TICKETS.md -newer "$T/f218a.md")" ] || { echo "FAIL: F218: migrate-verified rewrote an unchanged board"; fail=1; }
 
   # --- team add / remove / list: .skillator/team.md written under the board lock
   G="$T/team"
@@ -2754,7 +2768,7 @@ cmd_migrate_verified() {
   [ "$(tail -c 1 "$f" | od -An -tx1 | tr -d ' \n')" = 0a ] && eol=1
   tmp="$f.ticket-meta.$$"
   : > "$tmp"
-  TODAY=$(date -u +%Y-%m-%d) EOL=$eol OUT=$tmp awk -v BINMODE=3 '
+  out=$(TODAY=$(date -u +%Y-%m-%d) EOL=$eol OUT=$tmp awk -v BINMODE=3 "$SETTAG_AWK"'
     { line = $0; cr = ""
       if (sub(/\r$/, "", line)) cr = "\r"
       if (match(line, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/)) {
@@ -2767,18 +2781,15 @@ cmd_migrate_verified() {
         } else if (line !~ /\[verified:/ && match(line, "\\(verified (PASS|FAIL|OWNER) " dp ":"))
           tag = substr(line, RSTART + 10, RLENGTH - 11)
         if (tag != "") {
-          if (match(line, /[ \t]*\[verified:[ \t]*[^]]*\]/)) line = substr(line, 1, RSTART - 1) " [verified: " tag "]" substr(line, RSTART + RLENGTH)
-          else {
-            pos = length(line) + 1
-            if (match(line, /([ \t]*\([^()]*\))+[ \t]*$/)) pos = RSTART
-            line = substr(line, 1, pos - 1) " [verified: " tag "]" substr(line, pos)
-          }
+          line = settag(line, "verified", tag)   # ord_count 0: verified is last in ORD, so only the (..) / Plan: S<n> rule applies
           print line; n++
         }
       }
       if (NR > 1) printf "\n" > ENVIRON["OUT"]
       printf "%s%s", line, cr > ENVIRON["OUT"] }
-    END { if (NR && ENVIRON["EOL"] == "1") printf "\n" > ENVIRON["OUT"]; print "migrated: " n + 0 }' "$f" || { rm -f "$tmp"; die "write failed"; }
+    END { if (NR && ENVIRON["EOL"] == "1") printf "\n" > ENVIRON["OUT"]; print "migrated: " n + 0 }' "$f") || { rm -f "$tmp"; die "write failed"; }
+  printf '%s\n' "$out"
+  case $out in *'migrated: 0') rm -f "$tmp"; board_unlock; return 0 ;; esac
   mv -f "$tmp" "$f" || { rm -f "$tmp"; die "cannot replace $f"; }
   board_commit "$f" "board: migrate-verified"
   board_unlock

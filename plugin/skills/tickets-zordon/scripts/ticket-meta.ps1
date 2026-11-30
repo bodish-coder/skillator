@@ -477,7 +477,8 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $b = $line.IndexOf('- [') + 3
     $mk = $line.Substring($b, 1)
     $script:WasMark = $mk   # A255: the box before this edit, for the Teams post
-    if ($mk -ceq 'v') { $mk = '%' }   # F218: a legacy [v] row moves as [%] testing
+    # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
+    if ($mk -ceq 'v') { $mk = '%'; if (-not $o.mark) { $o.mark = '%' } }
     if ($o.guarded) {
       $body = [regex]::Replace($line, '^[ \t]*- \[.\][ \t]+', '')
       if (-not [string]::Equals("[$mk] $body", [string]$o.expected, [StringComparison]::Ordinal)) { Fail "${id}: board changed since displayed; reopen status and reselect the change" }
@@ -524,7 +525,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     }
     # F62/F64: the same note on a line already in that box is a no-op, like a
     # same-handle assignment. notekey + noteval is ` (<key>: <val>)`.
-    if (-not $o.guarded -and $o.noteval -and $mk -ceq $o.mark) {
+    if ($script:WasMark -cne 'v' -and -not $o.guarded -and $o.noteval -and $mk -ceq $o.mark) {
       $m = [regex]::Match($line, '\(' + $o.notekey + ':([^()]*)\)')
       if ($m.Success -and $m.Groups[1].Value.Trim() -ceq $o.noteval) {
         return @($line, "no change: $id is already [$mk] ($($o.notekey): $($o.noteval))")
@@ -532,18 +533,18 @@ function Edit-Line([string]$id, [hashtable]$o) {
     }
     if ($o.guarded) {
       $waits = @(Get-WaitMatches $line)
-      if ($o.noteval -and $mk -ceq $o.mark -and $waits.Count -eq 1 -and [string]::Equals($waits[0].Value.TrimStart(' ', "`t"), "($($o.notekey): $($o.noteval))", [StringComparison]::Ordinal)) {
+      if ($script:WasMark -cne 'v' -and $o.noteval -and $mk -ceq $o.mark -and $waits.Count -eq 1 -and [string]::Equals($waits[0].Value.TrimStart(' ', "`t"), "($($o.notekey): $($o.noteval))", [StringComparison]::Ordinal)) {
         return @($line, "no change: $id is already [$mk] ($($o.notekey): $($o.noteval))")
       }
     }
     if ($o.samekey) {
       $m = [regex]::Match($line, '\[' + $o.samekey + ':[ \t]*([^\]]*?)[ \t]*\]')
       # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
-      if ($m.Success -and $m.Groups[1].Value -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
+      if ($script:WasMark -cne 'v' -and $m.Success -and $m.Groups[1].Value -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
         return @($line, "no change: $id already has [$($o.samekey): $($o.sameval)]")
       }
     }
-    if ($o.dropsession -and -not (Find-Tag $line 'session').Success) { return @($line, "no change: $id has no [session:]") }
+    if ($script:WasMark -cne 'v' -and $o.dropsession -and -not (Find-Tag $line 'session').Success) { return @($line, "no change: $id has no [session:]") }
     # F80: a ticket owned by someone else moves only by its owner's or the lead's
     # hand ($o.me, $o.lead from the caller). A team convention, not security.
     # F131: once a lead is assigned, only the lead can change the assignment.
@@ -974,7 +975,7 @@ function Do-Pick([string[]]$a) {
     $you = $me
     if (-not $me) { $you = "- ($($m.why))" }
   } else { $you = '- (no .skillator/team.md: every ticket)' }
-  $mk = @{}; $ow = @{}; $pr = @{}; $ord = New-Object System.Collections.ArrayList
+  $mk = @{}; $ow = @{}; $pr = @{}; $vf = @{}; $ord = New-Object System.Collections.ArrayList
   if ($hasBoard) {
     foreach ($bl in ([System.IO.File]::ReadAllText($bf, $Utf8).Replace("`r", '').Split([char]10))) {
       $m = [regex]::Match($bl, '^[ \t]*- \[(.)\][ \t]+([A-Z]+[0-9]+[a-z]?)')
@@ -989,6 +990,7 @@ function Do-Pick([string[]]$a) {
       if (-not $pm.Success) { $pm = [regex]::Match($bl, '\. P([1-5])[;,.]') }
       $pr[$id] = ''
       if ($pm.Success) { $pr[$id] = 'P' + $pm.Groups[1].Value }
+      $vf[$id] = $bl -cmatch '\[verified:[ \t]*PASS'
       [void]$ord.Add($id)
     }
   }
@@ -998,6 +1000,7 @@ function Do-Pick([string[]]$a) {
   [void]$res.Add("you: $you")
   foreach ($id in $ids) {
     if ($mk[$id] -ceq 'c') { [void]$res.Add("skip $id coded"); continue }
+    if ($mk[$id] -ceq 'v' -or $vf[$id]) { [void]$res.Add("skip $id verified"); continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
     if ($mk[$id] -ceq '^') { [void]$res.Add("skip $id live"); continue }
     $o = ''; $p = ''
     if ($ow.ContainsKey($id)) { $o = $ow[$id]; $p = $pr[$id] }
@@ -1182,14 +1185,7 @@ function Do-MigrateVerified([string[]]$a) {
         if ($m.Success) { $tag = $m.Groups[1].Value }
       }
       if ($tag -eq '') { continue }
-      $m = [regex]::Match($line, '[ \t]*\[verified:[ \t]*[^\]]*\]')
-      if ($m.Success) { $line = $line.Substring(0, $m.Index) + " [verified: $tag]" + $line.Substring($m.Index + $m.Length) }
-      else {
-        $pos = $line.Length
-        $m = [regex]::Match($line, '([ \t]*\([^()]*\))+[ \t]*$')
-        if ($m.Success) { $pos = $m.Index }
-        $line = $line.Substring(0, $pos) + " [verified: $tag]" + $line.Substring($pos)
-      }
+      $line = Set-Tag $line 'verified' $tag
       $lines[$i] = $line + $cr
       [void]$out.Add($line)
     }
@@ -2238,7 +2234,8 @@ function Invoke-Selftest {
       "- [x] F324 $dash Assign refused on done`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
       "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n- [~] F327 $dash Defer from progress (@cc-eeeeee)`n" +
       "- [c] F328 $dash Verify fail keeps worker (@cc-aaaa)`n- [~] F329 $dash Status defer from progress (@cc-ffffff)`n" +
-      "- [~] F330 $dash Status block from progress (@cc-gggggg)`n")
+      "- [~] F330 $dash Status block from progress (@cc-gggggg)`n" +
+      "- [v] F331 $dash Same note (testing: unit run)`n- [v] F332 $dash Same owner [owner: @vidul]`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$R216/TICKETS.md"
     $f216a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
@@ -2283,6 +2280,9 @@ function Invoke-Selftest {
     Eq 'F216: verify owner' (Run verify F304 owner visual check) "- [%] F304 $dash Landed owner [verified: OWNER ${V216}] (verified OWNER ${V216}: visual check)"
     Eq 'F216: a failed verify lands again' (Run coded F303) "- [c] F303 $dash Landed fail [verified: FAIL ${V216}] (verified FAIL ${V216}: export test red)"
     Eq 'F218: testing from legacy [v]' (Run testing F305 dev team run) "- [%] F305 $dash Verified to testing (verified PASS 2026-01-01: ok) (testing: dev team run)"
+    Eq 'F218: same note on a legacy [v] still moves the box' (Run testing F331 unit run) "- [%] F331 $dash Same note (testing: unit run)"
+    $env:SKILLATOR_ME = '@vidul'; $o = [string]::Join(' ', @(Run assign F332 '@vidul')); $env:SKILLATOR_ME = $null
+    if (-not $o.StartsWith("- [%] F332 $dash Same owner [owner: @vidul]", [StringComparison]::Ordinal)) { Write-Output "FAIL: F218: same owner on a legacy [v] still moves the box: [$o]"; $script:fail = 1 }
     Eq 'F218: live from legacy [v]' (Run live F306 '@asha') "- [^] F306 $dash Verified to live [live-tester: @asha] (verified PASS 2026-01-01: ok)"
     Eq 'F216: live from [%]' (Run live F307 '@asha') "- [^] F307 $dash Testing to live [live-tester: @asha] (testing: unit run)"
     Eq 'F216: close from [%]' (Run tested F308 pass '--no-live' system-test) "- [x] F308 $dash Testing closes (testing: unit run) (no live test: planned for system test)"
@@ -2410,8 +2410,8 @@ function Invoke-Selftest {
     Eq 'owner check moves [c] to [%]' (Run verify F64 owner 'needs device') "- [%] F64 $dash Owner [verified: OWNER ${today}] (testing: unit run) (verified OWNER ${today}: needs device)"
     Run tested F64 fail | Out-Null; Run coded F64 | Out-Null
     Eq 'pass replaces owner check' (Run verify F64 pass 'device checked') "- [%] F64 $dash Owner [verified: PASS ${today}] (testing: unit run) (verified PASS ${today}: device checked)"
-    Eq 'F218: explicit pick takes a [%] ticket' (Run pick F60) 'you: - (no .skillator/team.md: every ticket) pick F60'
-    Eq 'F218: explicit pick takes a legacy [v] as [%]' (Run pick F65) 'you: - (no .skillator/team.md: every ticket) pick F65'
+    Eq 'explicit pick skips verified' (Run pick F60) 'you: - (no .skillator/team.md: every ticket) skip F60 verified'
+    Eq 'explicit pick skips a legacy [v]' (Run pick F65) 'you: - (no .skillator/team.md: every ticket) skip F65 verified'
     Eq 'F218: re-verify fail on [%] goes to [~], tag replaced' (Run verify F60 fail 'regression') "- [~] F60 $dash Built [verified: FAIL ${today}] (testing: unit run) (verified FAIL ${today}: regression) (@cc-gggggg)"
     Run coded F61 | Out-Null
     $f72a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
@@ -2430,14 +2430,17 @@ function Invoke-Selftest {
     $M = "$T/f218"
     Init-Repo $M
     W "$M/TICKETS.md" ("# TICKETS`n`n- [v] F70 $dash Old pass (verified PASS 2026-01-02: ok) (@cc-aaaa)`n- [v] F71 $dash No note`n" +
-      "- [x] F72 $dash Closed (verified OWNER 2026-01-03: looked)`n- [%] F73 $dash Tagged [verified: PASS 2026-01-05] (verified PASS 2026-01-05: ok)`n- [ ] F74 $dash Plain`n")
+      "- [x] F72 $dash Closed (verified OWNER 2026-01-03: looked)`n- [%] F73 $dash Tagged [verified: PASS 2026-01-05] (verified PASS 2026-01-05: ok)`n- [ ] F74 $dash Plain`n" +
+      "- [v] F75 $dash Planned Plan: S2`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     $board = "$M/TICKETS.md"
-    Eq 'F218: migrate-verified' (Run migrate-verified) "- [%] F70 $dash Old pass [verified: PASS 2026-01-02] (verified PASS 2026-01-02: ok) (@cc-aaaa) - [%] F71 $dash No note [verified: PASS ${today}] - [x] F72 $dash Closed [verified: OWNER 2026-01-03] (verified OWNER 2026-01-03: looked) migrated: 3"
+    Eq 'F218: migrate-verified' (Run migrate-verified) "- [%] F70 $dash Old pass [verified: PASS 2026-01-02] (verified PASS 2026-01-02: ok) (@cc-aaaa) - [%] F71 $dash No note [verified: PASS ${today}] - [x] F72 $dash Closed [verified: OWNER 2026-01-03] (verified OWNER 2026-01-03: looked) - [%] F75 $dash Planned [verified: PASS ${today}] Plan: S2 migrated: 4"
     $f218a = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
     if ($f218a -cmatch '(?m)^- \[v\]') { Write-Output 'FAIL: F218: migrate-verified left a [v] row'; $script:fail = 1 }
+    [System.IO.File]::SetLastWriteTimeUtc($board, [DateTime]::new(2000, 1, 1))
     Eq 'F218: migrate-verified again changes nothing' (Run migrate-verified) 'migrated: 0'
     if (-not (& $same $f218a)) { Write-Output 'FAIL: F218: a second migrate-verified changed the board'; $script:fail = 1 }
+    if ([System.IO.File]::GetLastWriteTimeUtc($board).Year -ne 2000) { Write-Output 'FAIL: F218: migrate-verified rewrote an unchanged board'; $script:fail = 1 }
 
     # --- team add / remove / list: .skillator/team.md written under the board lock
     $G = "$T/team"

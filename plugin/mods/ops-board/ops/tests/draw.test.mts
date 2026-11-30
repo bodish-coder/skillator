@@ -252,6 +252,7 @@ test('F218 a legacy [v] counts as testing, no verified status anywhere, the veri
   assert.match(listView(b, 'status'), /Testing\n  \[%\] F2 [^\n]*\n  \[%\] F3 — legacy/)
   assert.doesNotMatch(listView(b, 'status'), /Verified|\[v\]/)
   assert.equal(statusText(countsOf(b), null, 0, null), 'ops 1 pending | 0 in progress | 3 total')
+  assert.equal(statusText(countsOf(parseBoard('- [c] F1 — a', 'T', 1, 1)), null, 0, null), 'ops 0 pending | 0 in progress | 1 total')   // coded is not pending
   assert.deepEqual(eligibleRunTickets(b).map(t => t.id), ['F1'])
 })
 
