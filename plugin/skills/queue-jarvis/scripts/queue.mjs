@@ -20,10 +20,13 @@ const usage = `Queue Jarvis
   auto-apply <preview-token> [selector ...]
   rules list
   rules add P1|P2|P3|P4|P5 field=value[,value...] ...
+  rules add severity critical|high|medium|low field=value[,value...]|words=a,b ...
   rules edit <n> P1|P2|P3|P4|P5 field=value[,value...] ... [--rev <revision>]
   rules remove <n> [--rev <revision>]
   rules preview
   rules apply <preview-token>
+  auto log|pending <ID>...   auto pick [ID...]
+  aging
   Selectors: ${fields.map(field => `${field}=value`).join(' ')}`;
 
 const clean = value => value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
@@ -113,10 +116,16 @@ function updateLine(ticket, priority, rule) {
     const leading = current[0].match(/^[ \t]*/)[0];
     return prefix + body.slice(0, current.index) + leading + set + body.slice(current.index + current[0].length);
   }
+  return prefix + insertTag(body, set);
+}
+
+// A new tag goes after [app:]/[src:], else before the first tag or the trailing notes.
+function insertTag(body, set) {
+  const tags = [...body.matchAll(metadata)];
   const anchor = tags.filter(tag => ['app', 'src'].includes(tag[1].toLowerCase())).at(-1);
   const trailingNote = /(?:[ \t]+\([^()]*\))+[ \t]*$/.exec(body);
   const end = anchor ? anchor.index + anchor[0].length : tags[0]?.index ?? trailingNote?.index ?? body.trimEnd().length;
-  return prefix + body.slice(0, end) + ' ' + set + body.slice(end);
+  return body.slice(0, end) + ' ' + set + body.slice(end);
 }
 
 function replaceBoard(path, contents, mode) {
@@ -224,6 +233,9 @@ function automaticPreview(path, selectors) {
 }
 
 const ruleLine = /^[-*][ \t]+(P[1-5])[ \t]*:[ \t]*(\S.*)$/i;
+// F217: a severity rule - same file and grammar, plus words= (any of those words in the row text)
+const severityLine = /^(?:[-*][ \t]+)?severity[ \t]+(critical|high|medium|low)[ \t]*:[ \t]*(\S.*)$/i;
+const severities = ['critical', 'high', 'medium', 'low'];
 const rulesHeader = [
   '# Priority rules',
   '# One rule per line:  - P1: type=bug app=a,b,c',
@@ -231,13 +243,13 @@ const rulesHeader = [
   '# A ticket matching several levels gets the highest. Apply with: queue.mjs rules preview',
 ];
 
-function parseConditions(parts) {
+function parseConditions(parts, severity) {
   const seen = new Set();
   return parts.map(part => {
     const match = /^([a-z-]+)=(.*)$/i.exec(part.trim());
     if (!match || /[\p{Cc}\p{Cf}]/u.test(part)) throw new Error(`Expected field=value: ${clean(part)}`);
     const key = match[1].toLowerCase();
-    if (!fields.includes(key)) throw new Error(`Unknown field ${key}. Choose from ${fields.join(', ')}.`);
+    if (!fields.includes(key) && !(severity && key === 'words')) throw new Error(`Unknown field ${key}. Choose from ${fields.join(', ')}${severity ? ', words' : ''}.`);
     if (seen.has(key)) throw new Error(`Field ${key} is repeated. Put its values in one comma list.`);
     seen.add(key);
     const values = [...new Set(match[2].split(',').map(value => value.trim().toLowerCase()).filter(Boolean))];
@@ -250,7 +262,7 @@ function parseConditions(parts) {
   });
 }
 
-const ruleText = ({ level, conditions }) => `${level}: ${conditions.map(([key, values]) => `${key}=${values.join(',')}`).join(' ')}`;
+const ruleText = ({ level, conditions }) => `${severities.includes(level) ? 'severity ' : ''}${level}: ${conditions.map(([key, values]) => `${key}=${values.join(',')}`).join(' ')}`;
 const ruleIdentity = ({ level, conditions }) => JSON.stringify([level, conditions.map(([key, values]) => [key, [...values].sort()]).sort()]);
 
 function rulesSnapshot(path) {
@@ -269,28 +281,36 @@ const revisionOf = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // lines: the split-with-separators array; even indexes are lines.
 function parseRules(lines) {
-  const rules = [], invalid = [];
+  const rules = [], invalid = [], severityRules = [];
   lines.forEach((raw, index) => {
     if (index % 2) return;
     const text = raw.replace(/^﻿/, '').trim();
     if (!text || text.startsWith('#')) return;
     try {
+      const severity = severityLine.exec(text);
+      if (severity) {
+        const conditions = parseConditions(severity[2].trim().split(/[ \t]+(?=[a-z-]+=)/i), true);
+        return severityRules.push({ n: `S${severityRules.length + 1}`, index, level: severity[1].toLowerCase(), conditions });
+      }
       const match = ruleLine.exec(text);
       if (!match) throw new Error('Expected "- P1: field=value ..."');
       const conditions = parseConditions(match[2].trim().split(/[ \t]+(?=[a-z-]+=)/i));
       rules.push({ n: rules.length + 1, index, level: match[1].toUpperCase(), conditions });
     } catch (error) { invalid.push({ line: index / 2 + 1, reason: clean(error.message), text: clean(text) }); }
   });
-  return { rules, invalid };
+  return { rules, invalid, severityRules };
 }
 
 function parseRuleArgs(args) {
-  const level = args[0]?.toUpperCase();
-  if (!levels.includes(level) || args.length < 2) throw new Error('A rule needs P1–P5 and at least one field=value condition.');
+  const severity = args[0]?.toLowerCase() === 'severity';
+  if (severity) args = args.slice(1);
+  const level = severity ? args[0]?.toLowerCase() : args[0]?.toUpperCase();
+  if (severity && (!severities.includes(level) || args.length < 2)) throw new Error('A severity rule needs critical, high, medium or low and at least one condition.');
+  if (!severity && (!levels.includes(level) || args.length < 2)) throw new Error('A rule needs P1–P5 and at least one field=value condition.');
   // The file splits a rule at whitespace before word=, so such a value would not read back as written.
   const split = args.slice(1).find(part => /[ \t]+[a-z-]+=/i.test(part.trim()));
   if (split !== undefined) throw new Error(`A value cannot contain whitespace followed by word=: ${clean(split)}. Pass each condition as its own argument.`);
-  return { level, conditions: parseConditions(args.slice(1)) };
+  return { level, conditions: parseConditions(args.slice(1), severity) };
 }
 
 function editRules(path, rev, change) {
@@ -299,10 +319,10 @@ function editRules(path, rev, change) {
   return withLock(path, 'priority-rules.md is locked by another edit. Retry after it finishes.', () => {
     const snapshot = rulesSnapshot(path);
     if (rev && rev !== revisionOf(snapshot.bytes)) throw new Error('The rules changed. Reload them and try again.');
-    const { rules } = parseRules(snapshot.lines);
+    const { rules, severityRules } = parseRules(snapshot.lines);
     const lines = [...snapshot.lines];
     const eol = lines[1] ?? '\n';
-    const result = change({ rules, lines, eol, missing: snapshot.missing });
+    const result = change({ rules, severityRules, lines, eol, missing: snapshot.missing });
     const contents = lines.join('');
     if (snapshot.missing) writeFileSync(path, contents, { mode: snapshot.mode, flag: 'wx' });
     else replaceBoard(path, contents, snapshot.mode);
@@ -329,20 +349,21 @@ function rulesCommand(root, args) {
   if (action === 'list') {
     if (rest.length) throw new Error('Rules list takes no arguments.');
     const { bytes, lines } = rulesSnapshot(path);
-    const { rules, invalid } = parseRules(lines);
+    const { rules, invalid, severityRules } = parseRules(lines);
     console.log(`${heading('Priority rules')}\n${rules.length} rule(s).`);
-    for (const rule of rules) console.log(numbered(rule));
+    for (const rule of [...rules, ...severityRules]) console.log(numbered(rule));
     for (const { line, reason, text } of invalid) console.log(`Invalid line ${line}: ${reason} | ${text}`);
     return console.log(`Rules revision: ${revisionOf(bytes)}`);
   }
   if (action === 'add') {
     const next = parseRuleArgs(rest);
-    const { n, revision } = editRules(path, rev, ({ rules, lines, eol, missing }) => {
-      unique(rules, next);
+    const { n, revision } = editRules(path, rev, ({ rules, severityRules, lines, eol, missing }) => {
+      const kin = severities.includes(next.level) ? severityRules : rules;
+      unique(kin, next);
       if (missing || !lines.join('')) lines.splice(0, lines.length, rulesHeader.join(eol) + eol);
       else if (!/\n$/.test(lines.join(''))) lines.push(eol);
       lines.push(`- ${ruleText(next)}${eol}`);
-      return { n: rules.length + 1 };
+      return { n: kin === rules ? rules.length + 1 : `S${kin.length + 1}` };
     });
     return console.log(`${heading('Rule added')}\n${n}  ${ruleText(next)}\nRules revision: ${revision}`);
   }
@@ -388,7 +409,7 @@ function rulesCommand(root, args) {
     console.log(`${ticket.id.padEnd(8)} ${(ticket.priority ?? 'Unranked').padEnd(8)} -> ${level}   rule ${winner.n}   ${ticket.label}`);
   }
   // A253: a priority without the [priority-rule:] marker was set by hand
-  const lowered = changes.filter(({ ticket, level }) => ticket.priority && !/^\d+$/.test(String(ticket.attributes.get('priority-rule') ?? '').trim()) && level > ticket.priority);
+  const lowered = changes.filter(({ ticket, level }) => ticket.priority && !ticket.attributes.has('priority-rule') && level > ticket.priority);
   if (lowered.length) {
     const list = lowered.map(({ ticket, level, rule: winner }) => `${ticket.id} ${ticket.priority} -> ${level} (rule ${winner.n})`).join(', ');
     console.log(`Warning: ${lowered.length} ticket${lowered.length > 1 ? 's go' : ' goes'} down from a priority set by hand: ${list}.`);
@@ -413,12 +434,104 @@ function ruleChanges(tickets, rules) {
   return hits.filter(({ ticket, level }) => ticket.priority !== level);
 }
 
+// F217: the rules run on their own - a ticket logged, a run picking, a ticket back to pending.
+// A priority without a [priority-rule:] marker is hand-set: a change to it is printed ASK, never written.
+const pickable = new Set(['pending', 'in-progress', 'blocked']);
+function autoCommand(root, [trigger, ...ids]) {
+  if (!['log', 'pick', 'pending'].includes(trigger)) throw new Error('Auto needs log, pick or pending.');
+  if (trigger !== 'pick' && !ids.length) throw new Error(`Auto ${trigger} needs a ticket ID.`);
+  const { rules, invalid, severityRules } = parseRules(rulesSnapshot(rulesPath(root)).lines);
+  if (invalid.length) throw new Error(`Fix line ${invalid[0].line} of ${join('.skillator', 'priority-rules.md')} first: ${invalid[0].reason}`);
+  const board = join(root, 'TICKETS.md');
+  withLock(board, 'TICKETS.md is locked by another board edit. Retry after it finishes.', () => {
+    const { lines, mode } = boardSnapshot(board);
+    const tickets = ticketRows(lines);
+    const wanted = new Set(ids.map(id => id.toUpperCase()));
+    for (const id of wanted) if (!tickets.some(ticket => ticket.id === id)) throw new Error(`No ticket ${clean(id)} on the board.`);
+    const scope = tickets.filter(ticket => wanted.size ? wanted.has(ticket.id) : pickable.has(ticket.attributes.get('status')));
+    validateMatches(tickets, scope);
+    const live = scope.filter(({ attributes }) => open.has(attributes.get('status')));
+    const was = new Map(tickets.map(ticket => [ticket, [ticket.priority, ticket.attributes.get('priority-rule')]]));
+    const severitySet = new Map(), asks = [];
+    const hits = (ticket, conditions) => conditions.every(([key, values]) => key === 'words'
+      ? values.some(word => ticket.body.replace(metadata, ' ').toLowerCase().includes(word))
+      : values.some(value => ruleFieldMatches(ticket.attributes, key, value)));
+    const propose = (ticket, level, n) => {
+      if (ticket.priority && !ticket.attributes.has('priority-rule')) {
+        const ask = `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
+        if (ticket.priority !== level && !asks.includes(ask)) asks.push(ask);
+        return false;
+      }
+      if (ticket.priority === level && ticket.attributes.get('priority-rule') === String(n)) return false;
+      ticket.priority = level;
+      ticket.attributes.set('priority-rule', String(n));
+      return true;
+    };
+    for (const ticket of live) {
+      if (ticket.attributes.has('severity')) continue;
+      const level = severities.find(level => severityRules.some(rule => rule.level === level && hits(ticket, rule.conditions)));
+      if (level) { ticket.attributes.set('severity', level); severitySet.set(ticket, level); }
+    }
+    for (const ticket of live) {
+      const rule = rules.filter(({ conditions }) => (conditions.some(([key]) => key === 'status') || open.has(ticket.attributes.get('status'))) && hits(ticket, conditions))
+        .sort((a, b) => a.level.localeCompare(b.level) || a.n - b.n)[0];
+      const best = trigger === 'log' && ticket.attributes.get('severity') === 'critical' && (!rule || rule.level !== 'P1') ? { level: 'P1', n: 'critical' } : rule;
+      if (best) propose(ticket, best.level, best.n);
+    }
+    // a blocker takes at least the highest priority of the open tickets it blocks, until nothing moves
+    const blocks = ticket => tickets.filter(other => open.has(other.attributes.get('status'))
+      && (other.attributes.get('depends-on') ?? '').split(',').some(id => id.trim() === ticket.id.toLowerCase()));
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const ticket of tickets) {
+        if (!open.has(ticket.attributes.get('status'))) continue;
+        const blocked = blocks(ticket);
+        if (wanted.size && !scope.includes(ticket) && !blocked.some(other => scope.includes(other))) continue;
+        const top = blocked.map(other => other.priority).filter(Boolean).sort()[0];
+        if (top && (!ticket.priority || ticket.priority > top) && propose(ticket, top, 'depends-on')) moved = true;
+      }
+    }
+    const out = [];
+    const changed = tickets.filter(ticket => severitySet.has(ticket) || was.get(ticket)[0] !== ticket.priority || was.get(ticket)[1] !== ticket.attributes.get('priority-rule'));
+    for (const ticket of changed) {
+      let body = ticket.body;
+      if (severitySet.has(ticket)) { body = insertTag(body, `[severity: ${severitySet.get(ticket)}]`); out.push(`SEVERITY ${ticket.id} ${severitySet.get(ticket)}`); }
+      if (was.get(ticket)[0] !== ticket.priority || was.get(ticket)[1] !== ticket.attributes.get('priority-rule')) {
+        body = updateLine({ prefix: '', body }, ticket.priority, ticket.attributes.get('priority-rule'));
+        out.push(`PRIORITY ${ticket.id} ${was.get(ticket)[0] ?? 'unranked'} -> ${ticket.priority} rule ${ticket.attributes.get('priority-rule')}`);
+      }
+      lines[ticket.index] = ticket.prefix + body;
+    }
+    if (changed.length) replaceBoard(board, lines.join(''), mode);
+    out.push(...asks);
+    if (trigger === 'pick') {
+      const order = scope.filter(({ attributes }) => open.has(attributes.get('status'))).sort((a, b) => (a.priority ?? 'P6').localeCompare(b.priority ?? 'P6'));
+      out.push(...order.map(ticket => `ORDER ${ticket.id} ${ticket.priority ?? 'unranked'}`));
+      out.push(...order.filter(ticket => !ticket.priority).map(ticket => `UNRANKED ${ticket.id}`));
+    }
+    if (out.length) console.log(out.join('\n'));
+  });
+}
+
+// F217: open P3-P5 tickets whose first row date is over 30 days old; read-only, never bumped.
+function agingCommand(path) {
+  const day = 86400000;
+  for (const ticket of ticketRows(boardSnapshot(path).lines)) {
+    const date = /\b(\d{4}-\d{2}-\d{2})\b/.exec(ticket.body)?.[1];
+    if (!open.has(ticket.attributes.get('status')) || !['P3', 'P4', 'P5'].includes(ticket.priority) || !date) continue;
+    const days = Math.floor((Date.now() - Date.parse(date)) / day);
+    if (days > 30) console.log(`AGING ${ticket.id} ${ticket.priority} ${date} ${days}d`);
+  }
+}
+
 function main(args) {
   const currentWorktree = args[0] === '--current-worktree';
   if (currentWorktree) args.shift();
   const [mode, ...rest] = args;
   if (!mode || mode === '--help' || mode === '-h') return console.log(usage);
   if (mode === 'rules') return rulesCommand(repoRoot(currentWorktree), rest);
+  if (mode === 'auto') return autoCommand(repoRoot(currentWorktree), rest);
+  if (mode === 'aging') return agingCommand(boardPath(currentWorktree));
   if (mode === 'auto-preview') {
     return automaticPreview(boardPath(currentWorktree), parseSelectors(rest));
   }

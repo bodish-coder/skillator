@@ -415,3 +415,117 @@ test('F216: [c] is the open status coded; [decide-from:] is metadata, not title'
   assert.match(all.stdout, /F9/);
   assert.doesNotMatch(all.stdout, /B8/);
 });
+
+// F217: automatic prioritisation - one entry point, three triggers, hand-set priorities asked
+function autoFixture(t, board, rules) {
+  const { cwd, board: path } = fixture(t);
+  writeFileSync(path, board);
+  mkdirSync(join(cwd, '.skillator'), { recursive: true });
+  writeFileSync(rulesFile(cwd), rules);
+  return { cwd, board: path };
+}
+const auto = (cwd, ...args) => {
+  const result = run(cwd, 'auto', ...args);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trimEnd().split(/\r?\n/).filter(Boolean);
+};
+
+test('F217: rules add takes a severity line; rules list shows it apart from the numbered rules', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n', '');
+  assert.equal(run(cwd, 'rules', 'add', 'P1', 'type=bug').status, 0);
+  const added = run(cwd, 'rules', 'add', 'severity', 'critical', 'words=data loss,crash', 'app=pay');
+  assert.equal(added.status, 0, added.stderr);
+  assert.match(added.stdout, /^S1  severity critical: words=data loss,crash app=pay$/m);
+  assert.match(readFileSync(rulesFile(cwd), 'utf8'), /^- severity critical: words=data loss,crash app=pay$/m);
+  assert.notEqual(run(cwd, 'rules', 'add', 'severity', 'urgent', 'app=x').status, 0);
+  assert.notEqual(run(cwd, 'rules', 'add', 'P2', 'words=x').status, 0);
+  const listed = run(cwd, 'rules', 'list');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /^1 rule\(s\)\.$/m);
+  assert.match(listed.stdout, /^1  P1: type=bug$/m);
+  assert.match(listed.stdout, /^S1  severity critical: words=data loss,crash app=pay$/m);
+  assert.doesNotMatch(listed.stdout, /Invalid line/);
+});
+
+test('F217: auto log sets severity from rules, keeps a hand-written one, critical -> P1', t => {
+  const board = '# TICKETS\n\n- [ ] B1 — Data loss on save [app: pay]\n- [ ] B2 — Crash [app: pay] [severity: low]\n- [ ] F3 — Slow page [app: web]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- severity critical: words=data loss,crash\n- severity medium: app=web\n');
+  assert.deepEqual(auto(cwd, 'log', 'B1'), ['SEVERITY B1 critical', 'PRIORITY B1 unranked -> P1 rule critical']);
+  assert.deepEqual(auto(cwd, 'log', 'B2'), []);
+  assert.deepEqual(auto(cwd, 'log', 'F3'), ['SEVERITY F3 medium']);
+  assert.equal(readFileSync(path, 'utf8'), board
+    .replace('[app: pay]\n', '[app: pay] [priority: P1] [priority-rule: critical] [severity: critical]\n')
+    .replace('[app: web]', '[app: web] [severity: medium]'));
+  assert.equal(existsSync(`${path}.lock`), false);
+});
+
+test('F217: a hand-set priority the rules would change is asked, never written; rule-set ones are retagged', t => {
+  const board = '# TICKETS\n\n- [ ] B1 — Hand [app: a] [priority: P4]\n- [ ] B2 — Ruled [app: a] [priority: P3] [priority-rule: 7]\n- [ ] B3 — Same hand [app: a] [priority: P2]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P2: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'B1', 'B2', 'B3'), ['PRIORITY B2 P3 -> P2 rule 1', 'ASK B1 P4 -> P2 rule 1']);
+  assert.equal(readFileSync(path, 'utf8'), board.replace('[priority: P3] [priority-rule: 7]', '[priority: P2] [priority-rule: 1]'));
+});
+
+test('F217: auto pending ranks only the ticket given; critical -> P1 is a log rule', t => {
+  const board = '# TICKETS\n\n- [ ] B1 — One [app: a] [severity: critical]\n- [ ] B2 — Two [app: a]\n';
+  const { cwd } = autoFixture(t, board, '- P3: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'B1'), ['PRIORITY B1 unranked -> P3 rule 1']);
+  assert.notEqual(run(cwd, 'auto', 'pending').status, 0);
+  assert.notEqual(run(cwd, 'auto', 'later', 'B1').status, 0);
+  assert.notEqual(run(cwd, 'auto', 'pending', 'B9').status, 0);
+});
+
+test('F217: a [depends-on:] blocker is raised to the highest priority of what it blocks', t => {
+  const board = '# TICKETS\n\n- [ ] F1 — Base\n- [ ] F2 — Mid [depends-on: F1]\n- [ ] F3 — Top [priority: P1] [depends-on: F2]\n- [ ] F4 — Hand [priority: P5]\n- [ ] F5 — Needs F4 [priority: P2] [depends-on: F4]\n';
+  const { cwd, board: path } = autoFixture(t, board, '');
+  assert.deepEqual(auto(cwd, 'pick'), [
+    'PRIORITY F1 unranked -> P1 rule depends-on', 'PRIORITY F2 unranked -> P1 rule depends-on', 'ASK F4 P5 -> P2 rule depends-on',
+    'ORDER F1 P1', 'ORDER F2 P1', 'ORDER F3 P1', 'ORDER F5 P2', 'ORDER F4 P5']);
+  assert.match(readFileSync(path, 'utf8'), /F1 — Base \[priority: P1\] \[priority-rule: depends-on\]/);
+  assert.match(readFileSync(path, 'utf8'), /F4 — Hand \[priority: P5\]\n/);
+});
+
+test('F217: auto pick applies the rules, orders by priority then board order, unranked last and listed', t => {
+  const board = '# TICKETS\n\n- [ ] F1 — Loose\n- [~] B2 — Bug [app: a]\n- [!] F3 — Waiting [priority: P2]\n- [c] F4 — Coded [app: a]\n- [ ] F5 — Also loose\n- [x] B6 — Done [app: a]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P1: type=bug\n');
+  assert.deepEqual(auto(cwd, 'pick'), ['PRIORITY B2 unranked -> P1 rule 1', 'ORDER B2 P1', 'ORDER F3 P2', 'ORDER F1 unranked', 'ORDER F5 unranked', 'UNRANKED F1', 'UNRANKED F5']);
+  assert.equal(readFileSync(path, 'utf8'), board.replace('[app: a]\n- [!]', '[app: a] [priority: P1] [priority-rule: 1]\n- [!]'));
+  assert.deepEqual(auto(cwd, 'pick', 'F5', 'F3'), ['ORDER F3 P2', 'ORDER F5 unranked', 'UNRANKED F5']);
+});
+
+test('F217: rules preview counts a critical or depends-on marker as rule-set, not hand-set', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] F1 — Raised [app: a] [priority: P1] [priority-rule: depends-on]\n', '- P3: app=a\n');
+  const preview = run(cwd, 'rules', 'preview');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /F1 .*P1 .*-> P3/);
+  assert.doesNotMatch(preview.stdout, /Warning/);
+});
+
+test('F217: a fail move keeps its priority (ticket-meta never calls auto on a fail)', t => {
+  const board = '# TICKETS\n\n- [c] B1 — Coded [app: a] [priority: P4]\n- [%] B2 — Testing [app: a] [priority: P4]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P1: app=a\n');
+  const meta = fileURLToPath(new URL('../../tickets-zordon/scripts/ticket-meta.sh', import.meta.url));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(cwd, '.gitconfig'), EMAIL: 'q@selftest.invalid' };
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n[safe]\n\tdirectory = *\n');
+  for (const args of [['verify', 'B1', 'fail', 'red'], ['tested', 'B2', 'fail']]) {
+    const result = spawnSync('sh', [meta, ...args], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /PRIORITY|ASK/);
+  }
+  const text = readFileSync(path, 'utf8');
+  assert.match(text, /- \[~\] B1 — Coded \[app: a\] \[priority: P4\]/);
+  assert.match(text, /- \[~\] B2 — Testing \[app: a\] \[priority: P4\]/);
+});
+
+test('F217: aging lists open P3+ tickets older than 30 days by their row date, read-only', t => {
+  const today = new Date().toISOString().slice(0, 10);
+  const board = `# TICKETS\n\n- [ ] F1 — Old 2000-01-01 [priority: P3]\n- [ ] F2 — Old high 2000-01-01 [priority: P2]\n- [ ] F3 — New ${today} [priority: P5]\n- [ ] F4 — No date [priority: P4]\n- [x] F5 — Done 2000-01-01 [priority: P4]\n- [!] F6 — Old low (2000-02-01) [priority: P5]\n`;
+  const { cwd, board: path } = autoFixture(t, board, '');
+  const result = run(cwd, 'aging');
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.trimEnd().split(/\r?\n/);
+  assert.equal(lines.length, 2, result.stdout);
+  assert.match(lines[0], /^AGING F1 P3 2000-01-01 \d+d$/);
+  assert.match(lines[1], /^AGING F6 P5 2000-02-01 \d+d$/);
+  assert.equal(readFileSync(path, 'utf8'), board);
+});
