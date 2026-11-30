@@ -124,7 +124,9 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     while (stack.length && stack[stack.length - 1]!.indent >= indent) stack.pop()
     const priority = tag(body, 'priority')?.toUpperCase()
     const ranked = !!priority && Object.hasOwn(PRIORITIES, priority)
-    const rule = Number(/\[priority-rule:\s*(\d+)\s*\]/i.exec(body)?.[1] ?? 0)   // A253: only beside a priority; any case, as queue.mjs reads it
+    // A253/F217: only beside a priority; any case; N, critical or depends-on - the markers queue.mjs writes
+    const mark = /\[priority-rule:\s*(\d+|critical|depends-on)\s*\]/i.exec(body)?.[1]?.toLowerCase()
+    const rule = mark && /^\d+$/.test(mark) ? Number(mark) : mark as 'critical' | 'depends-on' | undefined
     const t: Ticket = {
       ...(ranked ? { priority: priority as Priority } : {}),
       ...(ranked && rule ? { rule } : {}),

@@ -4,7 +4,7 @@ export type Ticket = {
   id: string; box: Box; title: string; line: string      // line = exact text after "- [b] "
   parent: string | null; indent: number; section: string // heading it sits under
   priority?: Priority
-  rule?: number                                          // A253: [priority-rule: N] beside the priority - rules apply set it
+  rule?: number | 'critical' | 'depends-on'              // A253/F217: [priority-rule: N|critical|depends-on] beside the priority
   apps: string[]; decide: string | null; owner: string | null; tester: string | null; by: string[]
   liveTester?: string | null                             // F207: [live-tester: @h] - who rules a [^] ticket
   session: string | null                                 // "(@cc-4ae496)" or F109 "(@cc-k7q2:asha:run)" tag, without parens

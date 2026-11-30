@@ -443,7 +443,7 @@ test('F217: rules add takes a severity line; rules list shows it apart from the 
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /^1 rule\(s\)\.$/m);
   assert.match(listed.stdout, /^1  P1: type=bug$/m);
-  assert.match(listed.stdout, /^S1  severity critical: words=data loss,crash app=pay$/m);
+  assert.match(listed.stdout, /^1 rule\(s\)\.\n1  P1: type=bug\n1 severity rule\(s\)\.\nS1  severity critical: words=data loss,crash app=pay$/m);
   assert.doesNotMatch(listed.stdout, /Invalid line/);
 });
 
@@ -466,13 +466,47 @@ test('F217: a hand-set priority the rules would change is asked, never written; 
   assert.equal(readFileSync(path, 'utf8'), board.replace('[priority: P3] [priority-rule: 7]', '[priority: P2] [priority-rule: 1]'));
 });
 
-test('F217: auto pending ranks only the ticket given; critical -> P1 is a log rule', t => {
+test('F217: auto pending ranks only the ticket given; critical keeps its P1 floor on every trigger', t => {
   const board = '# TICKETS\n\n- [ ] B1 — One [app: a] [severity: critical]\n- [ ] B2 — Two [app: a]\n';
   const { cwd } = autoFixture(t, board, '- P3: app=a\n');
-  assert.deepEqual(auto(cwd, 'pending', 'B1'), ['PRIORITY B1 unranked -> P3 rule 1']);
+  assert.deepEqual(auto(cwd, 'pending', 'B1'), ['PRIORITY B1 unranked -> P1 rule critical']);
   assert.notEqual(run(cwd, 'auto', 'pending').status, 0);
   assert.notEqual(run(cwd, 'auto', 'later', 'B1').status, 0);
   assert.notEqual(run(cwd, 'auto', 'pending', 'B9').status, 0);
+});
+
+test('F217 review: a critical ticket logged P1 stays P1 on a later pick or pending', t => {
+  const board = '# TICKETS\n\n- [ ] B9 — Data loss [app: a] [severity: critical]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P3: app=a\n');
+  assert.deepEqual(auto(cwd, 'log', 'B9'), ['PRIORITY B9 unranked -> P1 rule critical']);
+  assert.deepEqual(auto(cwd, 'pick'), ['ORDER B9 P1']);
+  assert.deepEqual(auto(cwd, 'pending', 'B9'), []);
+  assert.match(readFileSync(path, 'utf8'), /B9 — Data loss \[app: a\] \[priority: P1\] \[priority-rule: critical\] \[severity: critical\]/);
+});
+
+test('F217 review: a lower-case ID suffix (F12a) finds its row', t => {
+  const { cwd, board: path } = autoFixture(t, '# TICKETS\n\n- [ ] F12a — Child [app: a]\n', '- P2: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'F12a'), ['PRIORITY F12a unranked -> P2 rule 1']);
+  assert.deepEqual(auto(cwd, 'pending', 'f12a'), []);
+  assert.match(readFileSync(path, 'utf8'), /F12a — Child \[app: a\] \[priority: P2\] \[priority-rule: 1\]/);
+});
+
+test('F217 review: rules edit refuses a severity level', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n', '- P1: type=bug\n');
+  const edited = run(cwd, 'rules', 'edit', '1', 'severity', 'critical', 'app=a');
+  assert.notEqual(edited.status, 0);
+  assert.match(edited.stderr, /edit a severity rule by hand or remove and add/);
+  assert.equal(readFileSync(rulesFile(cwd), 'utf8'), '- P1: type=bug\n');
+});
+
+test('F217 review: only N, critical or depends-on markers are rule-set; an empty or garbled one is hand-set', t => {
+  const board = '# TICKETS\n\n- [ ] B1 — Empty [app: a] [priority: P4] [priority-rule: ]\n- [ ] B2 — Garbled [app: a] [priority: P4] [priority-rule: x7]\n- [ ] B3 — Ruled [app: a] [priority: P4] [priority-rule: critical]\n';
+  const { cwd } = autoFixture(t, board, '- P5: app=a\n');
+  const lowered = run(cwd, 'rules', 'preview');
+  assert.equal(lowered.status, 0, lowered.stderr);
+  assert.match(lowered.stdout, /Warning: 2 tickets go down from a priority set by hand: B1 P4 -> P5 \(rule 1\), B2 P4 -> P5 \(rule 1\)\./);
+  writeFileSync(rulesFile(cwd), '- P2: app=a\n');
+  assert.deepEqual(auto(cwd, 'pending', 'B1', 'B2', 'B3'), ['PRIORITY B3 P4 -> P2 rule 1', 'ASK B1 P4 -> P2 rule 1', 'ASK B2 P4 -> P2 rule 1']);
 });
 
 test('F217: a [depends-on:] blocker is raised to the highest priority of what it blocks', t => {

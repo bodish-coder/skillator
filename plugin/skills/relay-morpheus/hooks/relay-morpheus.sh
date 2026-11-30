@@ -1186,7 +1186,7 @@ cmd_away() {
 # "<since> <reason>", written under its own lock. While it exists every new
 # `chain dispatch` and every GREEN baseline-harness `run` is refused, exit 2.
 # Released by `watchdog release`, the mod's /ops resume, and (B45) the mod's
-# next reading that is not red; `status` removes it while watchdog.off exists.
+# next green reading; `status` removes it while watchdog.off exists.
 # R2b: one file per clone, by one rule shared with baseline-harness
 # watchdog_refuse and pending: RELAY_DIR if set; else in git <main>/.skillator/watchdog.hold, main = the
 # common dir's parent when it ends in /.git, else the toplevel (a git dir
@@ -1231,6 +1231,9 @@ wd_off_() {
   rm -f "$1" || return 1
   echo "watchdog: off"
 }
+wd_dropoff_() {   # <file>: B45 - a stale hold under watchdog off goes, .off re-checked under the lock
+  [ ! -f "${1%.hold}.off" ] || rm -f "$1"
+}
 wd_on_() {
   rm -f "${1%.hold}.off" || return 1
   echo "watchdog: on"
@@ -1256,7 +1259,7 @@ cmd_watchdog() {
     off) wd_locked wd_off_ ;;
     on) wd_locked wd_on_ ;;
     status) _wsf=$(wd_path)   # B45: while off a hold never holds - a stale one is removed
-      if [ -f "${_wsf%.hold}.off" ]; then rm -f "$_wsf"; echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
+      if [ -f "${_wsf%.hold}.off" ]; then [ ! -f "$_wsf" ] || wd_locked wd_dropoff_; echo OFF; elif wd_read; then echo "HELD $WD_SINCE $WD_WHY"; else echo CLEAR; fi ;;
     *) die 'usage: relay-morpheus.sh watchdog hold "<reason>" | release | on | off | status' ;;
   esac
 }

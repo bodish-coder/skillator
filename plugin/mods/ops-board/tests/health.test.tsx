@@ -30,6 +30,7 @@ type World = {
   cost: number | null
   runs: (readonly string[])[]
   relayList: string                          // B48: relay-morpheus list's reply
+  toasts: string[]                           // B48 review: every toast said
   status?: () => Promise<ProcessRunResult>   // F176: ops --status --refresh
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
@@ -39,7 +40,7 @@ const WATCH = '/h/.claude/handoff-watch'
 function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   const w: World = {
     files: { '/r/TICKETS.md': BOARD, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n' },
-    flags: [], machine: GREEN_KV, decide: 'RELEASE 41\n', cost: null, runs: [], relayList: RELAY_LIST,
+    flags: [], machine: GREEN_KV, decide: 'RELEASE 41\n', cost: null, runs: [], relayList: RELAY_LIST, toasts: [],
     rate: [{ kind: 'five_hour', percentUsed: 41, resetsAt: FIVE_RESET }, { kind: 'seven_day', percentUsed: 55, resetsAt: SEVEN_RESET }],
   }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
@@ -77,7 +78,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     return { value: ran('', 1, 'not in this test') }
   })
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   return [w, clock]
 }
@@ -375,6 +376,20 @@ test('B48: resume-cli with no open run runs /skillator:relay-morpheus resume thr
   await clock.settle()
   expect(commands).toEqual(['/skillator:relay-morpheus resume'])
   expect(submits).toEqual([])
+  await ui.unmount()
+})
+
+test('B48 review: a refused relay-morpheus resume is toasted as a failure, not as sent', async ($, on) => {
+  const [w, clock] = world(on)
+  w.relayList = ''
+  const { toasts } = w
+  on('command.run', { command: 'skillator:relay-morpheus' }, () => { throw new Error('host refused') })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  expect(toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(false)
+  expect(toasts.at(-1)).toContain('■ Resume not sent: /skillator:relay-morpheus resume')
   await ui.unmount()
 })
 

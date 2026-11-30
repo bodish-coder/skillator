@@ -351,7 +351,9 @@ function rulesCommand(root, args) {
     const { bytes, lines } = rulesSnapshot(path);
     const { rules, invalid, severityRules } = parseRules(lines);
     console.log(`${heading('Priority rules')}\n${rules.length} rule(s).`);
-    for (const rule of [...rules, ...severityRules]) console.log(numbered(rule));
+    for (const rule of rules) console.log(numbered(rule));
+    if (severityRules.length) console.log(`${severityRules.length} severity rule(s).`);
+    for (const rule of severityRules) console.log(numbered(rule));
     for (const { line, reason, text } of invalid) console.log(`Invalid line ${line}: ${reason} | ${text}`);
     return console.log(`Rules revision: ${revisionOf(bytes)}`);
   }
@@ -369,6 +371,7 @@ function rulesCommand(root, args) {
   }
   if (action === 'edit') {
     const next = parseRuleArgs(rest.slice(1));
+    if (severities.includes(next.level)) throw new Error('Rules edit takes P1-P5 only: edit a severity rule by hand or remove and add.');
     const { n, revision } = editRules(path, rev, ({ rules, lines }) => {
       const rule = pick(rules, rest[0]);
       unique(rules, next, rule);
@@ -409,7 +412,7 @@ function rulesCommand(root, args) {
     console.log(`${ticket.id.padEnd(8)} ${(ticket.priority ?? 'Unranked').padEnd(8)} -> ${level}   rule ${winner.n}   ${ticket.label}`);
   }
   // A253: a priority without the [priority-rule:] marker was set by hand
-  const lowered = changes.filter(({ ticket, level }) => ticket.priority && !ticket.attributes.has('priority-rule') && level > ticket.priority);
+  const lowered = changes.filter(({ ticket, level }) => ticket.priority && !ruleSet(ticket) && level > ticket.priority);
   if (lowered.length) {
     const list = lowered.map(({ ticket, level, rule: winner }) => `${ticket.id} ${ticket.priority} -> ${level} (rule ${winner.n})`).join(', ');
     console.log(`Warning: ${lowered.length} ticket${lowered.length > 1 ? 's go' : ' goes'} down from a priority set by hand: ${list}.`);
@@ -437,6 +440,8 @@ function ruleChanges(tickets, rules) {
 // F217: the rules run on their own - a ticket logged, a run picking, a ticket back to pending.
 // A priority without a [priority-rule:] marker is hand-set: a change to it is printed ASK, never written.
 const pickable = new Set(['pending', 'in-progress', 'blocked']);
+// only a marker the rules write counts; an empty or garbled one leaves the priority hand-set
+const ruleSet = ticket => /^(\d+|critical|depends-on)$/.test(ticket.attributes.get('priority-rule') ?? '');
 function autoCommand(root, [trigger, ...ids]) {
   if (!['log', 'pick', 'pending'].includes(trigger)) throw new Error('Auto needs log, pick or pending.');
   if (trigger !== 'pick' && !ids.length) throw new Error(`Auto ${trigger} needs a ticket ID.`);
@@ -446,7 +451,7 @@ function autoCommand(root, [trigger, ...ids]) {
   withLock(board, 'TICKETS.md is locked by another board edit. Retry after it finishes.', () => {
     const { lines, mode } = boardSnapshot(board);
     const tickets = ticketRows(lines);
-    const wanted = new Set(ids.map(id => id.toUpperCase()));
+    const wanted = new Set(ids.map(id => id.replace(/^[a-z]+/i, prefix => prefix.toUpperCase())));
     for (const id of wanted) if (!tickets.some(ticket => ticket.id === id)) throw new Error(`No ticket ${clean(id)} on the board.`);
     const scope = tickets.filter(ticket => wanted.size ? wanted.has(ticket.id) : pickable.has(ticket.attributes.get('status')));
     validateMatches(tickets, scope);
@@ -457,7 +462,7 @@ function autoCommand(root, [trigger, ...ids]) {
       ? values.some(word => ticket.body.replace(metadata, ' ').toLowerCase().includes(word))
       : values.some(value => ruleFieldMatches(ticket.attributes, key, value)));
     const propose = (ticket, level, n) => {
-      if (ticket.priority && !ticket.attributes.has('priority-rule')) {
+      if (ticket.priority && !ruleSet(ticket)) {
         const ask = `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
         if (ticket.priority !== level && !asks.includes(ask)) asks.push(ask);
         return false;
@@ -475,7 +480,7 @@ function autoCommand(root, [trigger, ...ids]) {
     for (const ticket of live) {
       const rule = rules.filter(({ conditions }) => (conditions.some(([key]) => key === 'status') || open.has(ticket.attributes.get('status'))) && hits(ticket, conditions))
         .sort((a, b) => a.level.localeCompare(b.level) || a.n - b.n)[0];
-      const best = trigger === 'log' && ticket.attributes.get('severity') === 'critical' && (!rule || rule.level !== 'P1') ? { level: 'P1', n: 'critical' } : rule;
+      const best = ticket.attributes.get('severity') === 'critical' && (!rule || rule.level !== 'P1') ? { level: 'P1', n: 'critical' } : rule;
       if (best) propose(ticket, best.level, best.n);
     }
     // a blocker takes at least the highest priority of the open tickets it blocks, until nothing moves

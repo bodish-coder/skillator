@@ -312,22 +312,26 @@ for (const surface of SURFACES) {
     expect((await resume()).text).toBe('still red: disk 0.8 GB free (below 1 GB) - not released')
     expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)
 
-    // B45: the next reading that is not red releases the hold itself
+    // B45: an amber reading keeps the hold (no flapping near the line); the next green one releases it
     w.machine = kv(Math.round(4.12 * GB), 3435973836, ['HOLD=-'])
+    await clock.advance(60_000)
+    expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)
+    expect(w.held).not.toBeNull()
+    w.machine = GREEN_KV
     await clock.advance(60_000)
     expect(w.runs.filter(a => a[3] === 'release').map(a => a.slice(2))).toEqual([['watchdog', 'release']])
     expect(w.held).toBeNull()
-    expect(w.toasts.at(-1)).toBe(`watchdog: released - the reading is not red\nran: /bin/sh ${RELAY} watchdog release`)
+    expect(w.toasts.at(-1)).toBe(`watchdog: released - the reading is green\nran: /bin/sh ${RELAY} watchdog release`)
     expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('held')
     expect(holds(w)).toHaveLength(1)
     await ui.unmount()
   })
 }
 
-// B45: a hold clears itself on the first fresh reading that is not red (held by an earlier
+// B45: a hold clears itself on the first fresh green reading (held by an earlier
 // session or another process included); an unknown figure keeps it; /ops resume on such a
 // reading releases once and reports it.
-test('B45: a held, not-red reading releases the hold; an unknown figure keeps it; resume says so once', WITH, async ($, on) => {
+test('B45: a held, green reading releases the hold; an unknown figure keeps it; resume says so once', WITH, async ($, on) => {
   const [w, clock] = world(on)
   w.held = '2026-10-18T12:00Z mem 0.6 GB free (below 1 GB)'
   w.machine = kv(50 * GB, Math.round(0.6 * GB), ['HOLD=-']).replace(/MEM_FREE=\d+\n/, '')
@@ -335,7 +339,7 @@ test('B45: a held, not-red reading releases the hold; an unknown figure keeps it
   expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(0)       // memory unknown: kept
   w.machine = GREEN_KV
   const out = (await $.command.run({ command: 'ops', args: 'resume', ...RUN })).text
-  expect(out).toBe(`watchdog: released - the reading is not red\nran: /bin/sh ${RELAY} watchdog release`)
+  expect(out).toBe(`watchdog: released - the reading is green\nran: /bin/sh ${RELAY} watchdog release`)
   expect(w.runs.filter(a => a[3] === 'release')).toHaveLength(1)
   expect(w.held).toBeNull()
   await clock.advance(60_000)

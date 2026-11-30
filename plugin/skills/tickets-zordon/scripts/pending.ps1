@@ -387,11 +387,8 @@ function First-Line($xs) {
 function Get-HoldKv {
   $hf = "$script:Main/.skillator/watchdog.hold"
   if ($env:RELAY_DIR) { $hf = Join-Path $env:RELAY_DIR 'watchdog.hold' }
-  # B45: while off a hold never holds - a stale one is removed.
-  if (Test-Path -LiteralPath ($hf -replace '\.hold$', '.off') -PathType Leaf) {
-    Remove-Item -LiteralPath $hf -Force -ErrorAction SilentlyContinue
-    return @('HOLD=-', 'WATCHDOG_OFF=1')
-  }
+  # B45: while off a hold never holds (relay-morpheus status removes it, under its lock).
+  if (Test-Path -LiteralPath ($hf -replace '\.hold$', '.off') -PathType Leaf) { return @('HOLD=-', 'WATCHDOG_OFF=1') }
   if (-not (Test-Path -LiteralPath $hf -PathType Leaf)) { return 'HOLD=-' }
   # R6: a file that exists is held whatever its content - an empty or blank
   # one (or one that cannot be read) is `? -`; HOLD=- is only "no file".
@@ -948,10 +945,9 @@ function Invoke-Selftest {
     # line the ops board reads as a hold whose reason is "- WATCHDOG_OFF=1".
     W "$R/.skillator/watchdog.off" ''
     Eq 'watchdog off' ((@(Run --machine) | Where-Object { $_ -cmatch '^(HOLD|WATCHDOG_OFF)=' }) -join '|') 'HOLD=-|WATCHDOG_OFF=1'
-    # B45: watchdog off - a hold file left behind is never held, and is removed.
+    # B45: watchdog off - a hold file left behind is never held (relay-morpheus status removes it).
     W "$R/.skillator/watchdog.hold" "2026-01-01T11:00Z disk low`n"
     Eq 'watchdog off, held' ((@(Run --machine) | Where-Object { $_ -cmatch '^(HOLD|WATCHDOG_OFF)=' }) -join '|') 'HOLD=-|WATCHDOG_OFF=1'
-    if (Test-Path -LiteralPath "$R/.skillator/watchdog.hold") { Write-Output 'FAIL: watchdog off left the hold file'; $script:fail = 1 }
     Remove-Item -LiteralPath "$R/.skillator/watchdog.off", "$R/.skillator/watchdog.hold" -Force -ErrorAction SilentlyContinue
     # R2b: one rule for the hold's place - RELAY_DIR; else in git the main
     # checkout (common dir's parent, or the toplevel when the git dir lives

@@ -214,7 +214,7 @@ function lockNote(m: Machine): string {
 // when it is not set, holds through relay-morpheus - so a failed hold is tried again
 // and a release from outside is held again. A toast says why and how to clear it only
 // when the outcome changes. Stale locks are listed in a note, never deleted.
-// B45: held and not red (releaseDue) - released; the answer is returned for the caller to show.
+// B45: held and green (releaseDue) - released; the answer is returned for the caller to show.
 async function applyMachine($: EngineInterface, m: Machine): Promise<string | null> {
   if (unmuteDue(m)) {
     try {
@@ -231,8 +231,9 @@ async function applyMachine($: EngineInterface, m: Machine): Promise<string | nu
   if (w.level !== 'red') {
     holdOutcome = null
     if (releaseDue(m, w)) {
-      const said = await release($, ' - the reading is not red')
-      released = (await read($, machineA))?.hold ? null : said   // a failure stays quiet: still "held", /ops resume says why
+      const said = await release($, ' - the reading is green')
+      // a failure stays quiet: still "held", /ops resume says why; "not held" has nothing to say
+      released = (await read($, machineA))?.hold || said.startsWith('watchdog: not held') ? null : said
     }
   } else if (m.hold === null) {
     const r = await runCall($, 'relay-hold', [w.reasons.join('; ')])
@@ -790,7 +791,12 @@ export const register: Register = on => {
     }
     // B48: the slash fallback is run as a command, as engageGo does - the host refuses it as a prompt
     if (runId) void $.prompt.submit({ text: cmd })
-    else void $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
+    else {
+      try { await $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' }) } catch (err) {
+        say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`)
+        return { element: e.element }
+      }
+    }
     const redNote = m?.hold && w.level === 'red' ? ` (still red: ${w.reasons.join('; ')} - not released)` : ''
     say($, `✓ Resume sent to CLI: ${cmd}${redNote}`)
     return { element: e.element }

@@ -983,7 +983,7 @@ function lockNote(m: Machine): string {
 // New facts (register.tsx applyMachine): classify; while red and not held, hold through
 // relay-morpheus - every reading, so a failed hold is tried again and a release from
 // outside is held again; the toast only when the outcome changes. Locks: one note.
-// B45: held and not red (releaseDue) - released through relay-morpheus.
+// B45: held and green (releaseDue) - released through relay-morpheus.
 // F87: memory read green while muted - the mute file is emptied and the mute ends here.
 export function onMachine(s: State, kv: string, now: number): Step {
   const m = parseMachine(kv, now)
@@ -1001,7 +1001,9 @@ export function onMachine(s: State, kv: string, now: number): Step {
   if (w.level !== 'red') {
     state.holdOutcome = null
     // a failure stays quiet (no toast each poll): still "held", R says why
-    if (releaseDue(m, w)) effects.push(run('relay-release', [], r => x => (r.code === 0 && r.argv.length ? released(r)(x) : x)))
+    // "watchdog: not held" frees the reading quietly too
+    if (releaseDue(m, w)) effects.push(run('relay-release', [], r => x => (r.code === 0 && r.argv.length
+      ? { ...released(r)(x), ...(r.out.trim() === 'watchdog: not held' ? { toast: x.toast } : {}) } : x)))
   } else if (m.hold === null) {
     effects.push(run('relay-hold', [w.reasons.join('; ')], r => x => {
       if (r.code === 0 && r.out.trim() === 'watchdog: off') return x

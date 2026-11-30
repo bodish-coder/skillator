@@ -39,17 +39,17 @@ The root is the main checkout by default, or the current worktree when `--curren
 
 ## Severity rules (F217)
 
-The same file holds the repo's severity rules, one per line: `- severity critical: app=payments type=bug`. Levels are `critical`, `high`, `medium`, `low`; conditions are the priority rules' grammar plus `words=data loss,crash` (any of those words in the ticket's row text, any case). When the owner says in plain words what makes a ticket critical (or high, ...) in this repo, run `rules list`, then `rules add severity <level> <conditions...>` (`rules add severity critical "words=data loss,crash"`), and report the rule as written. `rules list` shows them as `S1  severity ...` after the numbered priority rules; change or drop one by editing the file (then `rules list` to check). `rules preview` and `rules apply` ignore them.
+The same file holds the repo's severity rules, one per line: `- severity critical: app=payments type=bug`. Levels are `critical`, `high`, `medium`, `low`; conditions are the priority rules' grammar plus `words=data loss,crash` (any of those words in the ticket's row text, any case). When the owner says in plain words what makes a ticket critical (or high, ...) in this repo, run `rules list`, then `rules add severity <level> <conditions...>` (`rules add severity critical "words=data loss,crash"`), and report the rule as written. `rules list` shows them as `S1  severity ...` under an `M severity rule(s).` line after the numbered priority rules (`rules edit` refuses them); change or drop one by editing the file (then `rules list` to check). `rules preview` and `rules apply` ignore them.
 
 ## Automatic prioritisation (F217)
 
 `auto <log|pick|pending> [IDs...]` applies the rules with no preview - the owner ruled these moments automatic. `log` and `pending` take the ticket IDs; `pick` takes IDs or, with none, every `[ ]`, `[~]` and `[!]` ticket. It:
 
 1. sets `[severity:]` from the severity rules where a ticket has none (the highest level wins; a written severity is never changed);
-2. applies the priority rules; at `log`, a critical severity makes the ticket P1 (marker `[priority-rule: critical]`);
+2. applies the priority rules; a critical severity keeps the ticket at P1 on every trigger (marker `[priority-rule: critical]`; the rules never lower it);
 3. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`).
 
-A ticket with no priority or a rule-set one (any `[priority-rule:]` marker) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
+A ticket with no priority or a rule-set one (marker `N`, `critical` or `depends-on`; an empty or garbled marker is hand-set) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
 
 Output lines, stable and parseable, nothing when nothing changes:
 

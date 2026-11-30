@@ -1597,7 +1597,7 @@ function DoAway {
 # "<since> <reason>", written under its own lock. While it exists every new
 # `chain dispatch` and every GREEN baseline-harness `run` is refused, exit 2.
 # Released by -Action release, the mod's /ops resume, and (B45) the mod's next
-# reading that is not red; -Action status removes it while watchdog.off exists.
+# green reading; -Action status removes it while watchdog.off exists.
 # Same file and words as relay-morpheus.sh.
 # R2b: one file per clone, by one rule shared with baseline-harness
 # watchdog_refuse and pending: RELAY_DIR if set; else in git
@@ -1633,8 +1633,15 @@ function DoWatchdog {
   $f = WdPath
   $off = $f -replace '\.hold$', '.off'
   if ($Action -ceq 'status') {
-    # B45: while off a hold never holds - a stale one is removed
-    if (Test-Path -LiteralPath $off -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; return 'OFF' }
+    # B45: while off a hold never holds - a stale one is removed, under the hold's lock with .off re-checked
+    if (Test-Path -LiteralPath $off -PathType Leaf) {
+      if (Test-Path -LiteralPath $f -PathType Leaf) {
+        $sv = $script:Lock; $script:Lock = $null
+        Lock "$f.lock"
+        try { if (Test-Path -LiteralPath $off -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } finally { Unlock; $script:Lock = $sv }
+      }
+      return 'OFF'
+    }
     $wdCur = WdRead
     if ($wdCur) { return "HELD $($wdCur.since) $($wdCur.why)" }
     return 'CLEAR'
