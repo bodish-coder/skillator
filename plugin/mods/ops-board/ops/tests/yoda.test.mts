@@ -55,6 +55,7 @@ const MODELS: [string, string][] = [
   ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-fable-5-2', 'Fable 5.2'],
   ['claude-haiku-5-5-20261001', 'Haiku 5.5'], ['claude-opus-5-5[1m]', 'Opus 5.5 1M'],
   ['gpt-5', 'gpt-5'], ['opus', 'opus'],
+  ['claude-sonnet-4-20250514', 'Sonnet 4'], ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
   ['claude-opus-5-5[[31m]', 'claude-opus-5-5[[31m]'],   // a control char in the suffix never reaches the band
 ]
 for (const [id, short] of MODELS) {

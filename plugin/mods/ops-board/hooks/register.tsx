@@ -125,7 +125,7 @@ async function mainRoot($: EngineInterface, root: string): Promise<string> {
 // force (F78's `r`): both re-read whatever their stat says.
 async function poll($: EngineInterface, force = false) {
   // F222: the band's model segment follows a /model switch on the next poll; a failed read keeps the last
-  try { const model = (await $.session.model()) || null; if (model !== await read($, modelA)) await update($, modelA, () => model) } catch { /* keep */ }
+  try { const raw: unknown = await $.session.model(); const model = typeof raw === 'string' && raw ? raw : null; if (model !== await read($, modelA)) await update($, modelA, () => model) } catch { /* keep */ }
   const repo = await $.session.repo()
   if (!repo) {
     yodaSeen = ''
