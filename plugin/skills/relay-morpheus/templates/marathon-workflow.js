@@ -20,7 +20,7 @@
 // The agents never touch the board: each ticket is [~] and claimed before its phase runs - chain dispatch
 // claims it (F80), and RM board <ID> '~' claims an unowned one again on the flip, as ticket-meta start does (F106).
 // A landed ticket goes to Coded [c] with ticket-meta coded <ID> (SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off) - never done x: the closing verify-shifu
-// pass selects it; PASS moves it to Verified [v], FAIL back to In progress [~], OWNER to Testing [%]; done stays a separate close (live test or --no-live, F207).
+// pass selects it; PASS and OWNER move it to Testing [%] with a [verified:] tag, FAIL back to In progress [~]; done stays a separate close (live test or --no-live, F207).
 // Hosts with no Workflow tool read meta and PLAN as data and never execute this file -
 // relay-morpheus references/marathon.md, "Run without the Workflow tool".
 

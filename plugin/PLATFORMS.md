@@ -400,9 +400,9 @@ file-disjoint tickets at once in their own stage worktrees (`chain next --all`,
 
 `/verify-shifu` (F72, `tickets-zordon`) re-checks every `[c]` ticket (or the IDs
 given) with one fresh read-and-run-only agent each and records the verdict with
-`ticket-meta verify <ID> pass|fail|owner <evidence>` (F216): PASS `[v]`, FAIL `[~]`,
+`ticket-meta verify <ID> pass|fail|owner <evidence>` (F216/F218): PASS `[%]`, FAIL `[~]`,
 OWNER `[%]` (the Done line needs the owner's own eyes), each with a
-` (verified PASS|FAIL|OWNER <date>: ..)` note. A host with no subagents runs the
+`[verified: PASS|FAIL|OWNER <date>]` tag and a ` (verified PASS|FAIL|OWNER <date>: ..)` note. A host with no subagents runs the
 checks itself, one at a time.
 
 `/gauntlet-run [sequential|parallel] [N|max] [IDs]` (F112) plans and runs a marathon in one go,

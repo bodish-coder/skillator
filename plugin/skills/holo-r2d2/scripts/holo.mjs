@@ -1082,7 +1082,7 @@ export function ticketModel(md, id) {
   });
   const hits = rows.filter(t => t.id === id);
   if (hits.length !== 1) throw new Error(`${id}: ${hits.length} matching rows; need exactly one`);
-  const t = hits[0], names = { ' ': 'Pending', '!': 'Blocked', '>': 'Deferred', '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Verified', '?': 'Decision', x: 'Done', '-': 'Cancelled' };
+  const t = hits[0], names = { ' ': 'Pending', '!': 'Blocked', '>': 'Deferred', '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Testing', '?': 'Decision', x: 'Done', '-': 'Cancelled' };
   const notes = [...t.title.matchAll(/\((blocked|deferred|testing): ([^()]*)\)/g)].map(m => m[0]);
   const linked = [...new Set(notes.flatMap(ids))].filter(x => x !== id).map(x => {
     const hits = rows.filter(r => r.id === x);

@@ -23,7 +23,7 @@ function git(repo, ...args) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-test('select: verify takes no Testing or Verified row (F216: Coded only); analyse takes both', () => {
+test('select: verify takes no untagged Testing row, legacy [v] included (F216/F218); analyse takes both', () => {
   assert.deepEqual(selectTickets(board, 'verify').eligible, []);
   assert.deepEqual(selectTickets(board, 'verify').tickets, []);
   assert.deepEqual(selectTickets(board, 'analyse').eligible, ['F190', 'F191']);
@@ -42,7 +42,7 @@ test('Pi completions show flags and live eligible IDs and omit supplied IDs', t 
   const values = (input, rows = coded) => shifuSuggestions(input, rows)?.items.map(item => item.value);
   assert.equal(values('/something-else '), undefined);
   assert.deepEqual(values('/verify-shifu --d'), ['--deep']);
-  // F216: verify completes Coded rows only; analyse completes Coded, Testing and Verified
+  // F216/F218: verify completes Coded (and verified Testing) rows; analyse completes Coded and Testing
   assert.deepEqual(values('/verify-shifu F'), ['F193']);
   assert.equal(values('/verify-shifu F', board), undefined);
   assert.deepEqual(values('/analyse-shifu F'), ['F190', 'F191', 'F193']);
@@ -120,10 +120,10 @@ test('deep cache ignores board status and verdict edits and invalidates criteria
   assert.equal(combine(repo, { id: 'F190', apps: [app, notApplicable] }).verdict, 'PASS');
   assert.equal(combine(repo, { id: 'F190', apps: [app] }).verdict, 'FAIL');
   assert.equal(combine(repo, { id: 'F190', apps: [app, notApplicable], owner: 'Owner checks hardware' }).verdict, 'OWNER');
-  // F216: a [c] -> [v] move (verify PASS) keeps the deep cache
+  // F216/F218: a [c] -> [%] verify PASS (tag and note) keeps the deep cache
   writeFileSync(join(repo, 'TICKETS.md'), board.replace('[%]', '[c]'));
   assert.equal(snapshot(repo, 'F190').identity, base.identity);
-  writeFileSync(join(repo, 'TICKETS.md'), board.replace('[%]', '[v]').replace('run checks.', 'run checks. (verified PASS 2026-01-01: Reviewed)'));
+  writeFileSync(join(repo, 'TICKETS.md'), board.replace('run checks.', 'run checks. [verified: PASS 2026-01-01] (verified PASS 2026-01-01: Reviewed)'));
   assert.equal(snapshot(repo, 'F190').cached.verdict, 'PASS');
   report(repo, { results: [] });
   assert.equal(snapshot(repo, 'F190').identity, base.identity);
@@ -143,20 +143,20 @@ test('deep cache ignores board status and verdict edits and invalidates criteria
 test('HTML escapes evidence, reads back state, and provides offline filters and details', t => {
   const repo = project(t);
   const results = [
-    { id: 'F190', verdict: 'FAIL', previous: 'Testing', state: 'Verified', evidence: '</script><img src=x>', checks: ['a & b'] },
-    { id: 'F191', verdict: 'PASS', previous: 'Testing', evidence: 'browser passed' },
+    { id: 'F190', verdict: 'FAIL', previous: 'Testing', state: 'Testing', evidence: '</script><img src=x>', checks: ['a & b'] },
+    { id: 'F191', verdict: 'PASS', previous: 'Coded', evidence: 'browser passed' },
   ];
   const output = readFileSync(report(repo, { deep: true, results }), 'utf8');
   assert.match(output, /2 selected · 1 PASS · 1 FAIL · 0 OWNER/);
   assert.match(output, /<details data-verdict="FAIL" data-state="Testing">/);
-  assert.match(output, /Testing → Verified/);
+  assert.match(output, /Coded → Testing/);   // F218: a legacy [v] row reads as Testing
   assert.match(output, /&lt;\/script&gt;&lt;img src=x&gt;/);
   assert.match(output, /a &amp; b/);
   assert.doesNotMatch(output, /<img|<script src=/);
   const controls = Object.fromEntries(['search', 'verdict', 'state', 'visible'].map(id => [id, {
     value: '', addEventListener(_event, callback) { this.input = callback; },
   }]));
-  const rows = results.map((row, index) => ({ dataset: { verdict: row.verdict, state: index === 0 ? 'Testing' : 'Verified' }, textContent: `${row.id} ${row.evidence}` }));
+  const rows = results.map((row, index) => ({ dataset: { verdict: row.verdict, state: index === 0 ? 'Testing' : 'Coded' }, textContent: `${row.id} ${row.evidence}` }));
   runInNewContext(output.match(/<script>([\s\S]+)<\/script>/)[1], { document: {
     getElementById: id => controls[id], querySelectorAll: () => rows,
   } });
@@ -190,11 +190,12 @@ test('F216: a report names a [^] row Live testing, not missing from the board', 
   assert.match(output, /Testing → Live testing/);
 });
 
-test('F216: select verify takes coded rows; analyse also takes testing and verified', () => {
-  const board = '- [c] F1 - coded\n- [%] F2 - testing\n- [v] F3 - verified\n- [~] F4 - wip\n';
+test('F216/F218: select verify takes coded rows, and a verified testing row when named; analyse also takes testing', () => {
+  const board = '- [c] F1 - coded\n- [%] F2 - testing\n- [v] F3 - legacy verified\n- [~] F4 - wip\n- [%] F5 - re-verify [verified: PASS 2026-01-01]\n';
   assert.deepEqual(selectTickets(board, 'verify').tickets.map(t => [t.id, t.state]), [['F1', 'Coded']]);
-  const picked = selectTickets(board, 'verify', ['F1', 'F2', 'F3']);
-  assert.deepEqual(picked.tickets.map(t => t.id), ['F1']);
+  assert.deepEqual(selectTickets(board, 'verify').eligible, ['F1', 'F5']);
+  const picked = selectTickets(board, 'verify', ['F1', 'F2', 'F3', 'F5']);
+  assert.deepEqual(picked.tickets.map(t => t.id), ['F1', 'F5']);
   assert.deepEqual(picked.unavailable, ['F2', 'F3']);
-  assert.deepEqual(selectTickets(board, 'analyse').tickets.map(t => t.id), ['F1', 'F2', 'F3']);
+  assert.deepEqual(selectTickets(board, 'analyse').tickets.map(t => [t.id, t.state]), [['F1', 'Coded'], ['F2', 'Testing'], ['F3', 'Testing'], ['F5', 'Testing']]);
 });

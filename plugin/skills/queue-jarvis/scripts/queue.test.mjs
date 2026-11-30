@@ -89,7 +89,7 @@ test('automatic priorities preview matching unranked open tickets and save the s
     '- [ ] B2 — Untriaged bug [app: installer] [src: tester] [owner: @sher]',
     '- [~] F3 — Active feature [app: installer] [src: tester] [owner: @sher]',
     '- [ ] A4 — Follow-up [app: installer] [src: tester] [owner: @sher]',
-    '- [v] B5 — Verified [app: installer] [src: tester] [owner: @sher]',
+    '- [%] B5 — Verified [app: installer] [src: tester] [owner: @sher] [verified: PASS 2026-01-01]',
     '- [ ] B6 — Already ranked [app: installer] [src: tester] [owner: @sher] [priority: P4]',
     '- [x] B7 — Closed [app: installer] [src: tester] [owner: @sher]',
     '- [>] B8 — Deferred [app: installer] [src: tester] [owner: @sher]',

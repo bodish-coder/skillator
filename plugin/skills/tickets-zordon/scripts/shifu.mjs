@@ -10,7 +10,8 @@ const adapterId = /^[a-z][a-z0-9-]*$/;
 const ticketId = /^[A-Z]{1,3}\d+[a-z]?$/;
 const normalizeId = id => typeof id === 'string' ? id.replace(/^[a-z]+/i, prefix => prefix.toUpperCase()) : '';
 const verdicts = ['PASS', 'FAIL', 'OWNER'];
-const ticketStates = { c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Verified', x: 'Done', '-': 'Dropped', '~': 'In progress', '!': 'Blocked', '>': 'Deferred', '?': 'Decide', ' ': 'Pending' };
+// F218: no Verified state - a legacy [v] row reads as Testing; a verdict is the row's [verified: ..] tag
+const ticketStates = { c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Testing', x: 'Done', '-': 'Dropped', '~': 'In progress', '!': 'Blocked', '>': 'Deferred', '?': 'Decide', ' ': 'Pending' };
 const usage = `Shifu commands
 /verify-shifu | /verify-shifu F191 | /verify-shifu F190 F191
 /verify-shifu --deep F190 F191 | /verify-shifu --deep
@@ -46,9 +47,9 @@ export function selectTickets(board, mode, ids = []) {
   if (!['verify', 'analyse'].includes(mode)) throw new Error(`Unknown ticket selection mode: ${mode}`);
   const requested = [...new Set(ids.map(normalizeId))];
   if (requested.some(id => !ticketId.test(id))) throw new Error('Ticket IDs must look like F191 or F191a');
-  const open = mode === 'verify' ? ['Coded'] : ['Coded', 'Testing', 'Verified'];
-  const eligible = boardRows(board).filter(row => open.includes(row.state));
-  const tickets = requested.length ? eligible.filter(row => requested.includes(row.id)) : eligible;
+  // analyse: Coded and Testing; verify: Coded by default, and a Testing row already verified when named (F218 re-verify)
+  const eligible = boardRows(board).filter(row => row.state === 'Coded' || (row.state === 'Testing' && (mode === 'analyse' || row.line.includes('[verified:'))));
+  const tickets = requested.length ? eligible.filter(row => requested.includes(row.id)) : eligible.filter(row => mode === 'analyse' || row.state === 'Coded');
   return {
     eligible: eligible.map(row => row.id),
     tickets,
@@ -162,7 +163,8 @@ export function snapshot(repo, id) {
   // Retain the full ticket's authored text, including its acceptance criteria.
   const criteria = tickets[0].line
     .replace(/^\s*- \[[c%v]\]\s+/, '')
-    .replace(/\s+\((?:verified (?:PASS|FAIL|OWNER) |verify-failed\b)[^)]*\)(?=\s|$)/gi, '');
+    .replace(/\s+\((?:verified (?:PASS|FAIL|OWNER) |verify-failed\b)[^)]*\)(?=\s|$)/gi, '')
+    .replace(/\s+\[verified:[^\]]*\]/gi, '');
   const hash = createHash('sha256');
   const add = value => { hash.update(`${Buffer.byteLength(value)}:`); hash.update(value); };
   add('shifu-deep-v1');
@@ -222,7 +224,7 @@ const html = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&
 export function report(repo, { command = 'verify-shifu', deep = false, results, unavailable = [] }) {
   if (!['verify-shifu', 'analyse-shifu'].includes(command) || !Array.isArray(results) || !Array.isArray(unavailable)) throw new Error('Invalid Shifu report');
   const counts = { PASS: 0, FAIL: 0, OWNER: 0 };
-  const states = new Set(['Coded', 'Testing', 'Verified', 'In progress']);
+  const states = new Set(['Coded', 'Testing', 'In progress']);
   const current = new Map(boardRows(readFileSync(join(repo, 'TICKETS.md'), 'utf8')).map(row => [row.id, row.state]));
   const rows = results.map(({ id, verdict, previous, evidence, checks = [] }) => {
     if (!ticketId.test(id) || !verdicts.includes(verdict) || !Array.isArray(checks)) throw new Error(`Invalid report row: ${id}`);

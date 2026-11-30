@@ -43,10 +43,10 @@ function drawn(f) {
 
 test('F216: status-flow.json carries the drawn edges', () => {
   assert.ok(Array.isArray(flow.edges) && flow.edges.length > 0, 'docs/status-flow.json has no edges');
-  assert.equal(flow.nodes.length, 13);
+  assert.equal(flow.nodes.length, 12);   // F218: no [v] verified node
 });
 
-// 35 status rows (DESIGN section 1) + 10 assign rows (owner ruling Q2: the box is kept, [-] reopens to [ ];
+// 36 status rows (DESIGN section 1; F218: verify also on a verified [%], no [v] rows) + 9 assign rows (owner ruling Q2: the box is kept, [-] reopens to [ ];
 // O6: no assign row from [x]) + defer and status deferred from [~] (owner ruling O2) + status blocked from [~] (block draws it).
 test('F216: ticket-meta.sh flow prints 48 rows, key TAB [from] TAB [to]', () => {
   const rows = sh();
@@ -59,6 +59,7 @@ test('F216: ticket-meta.sh flow prints 48 rows, key TAB [from] TAB [to]', () => 
   assert.ok(rows.includes('defer\t[~]\t[>]') && rows.includes('status deferred\t[~]\t[>]'), 'defer from [~] (O2)');
   assert.ok(rows.includes('status blocked\t[~]\t[!]'), 'status blocked from [~], as block');
   assert.equal(rows[47], 'hand cancel\t[ ]\t[-]');
+  assert.ok(!rows.some(l => l.includes('[v]')), 'F218: no [v] row');
 });
 
 test('F216: every move ticket-meta allows is drawn, and every drawn move is allowed', () => {
