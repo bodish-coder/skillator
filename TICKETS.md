@@ -246,7 +246,7 @@ their section.
 
 - [~] F214 — Add UX animation recipes to Design Arwen (was F207). Scope: its SKILL.md, improve reference and new ux-animation reference. Done = motion-specific build, improve and critique route to the guide, routine work is unchanged, a representative interaction is verified in a browser, and a fresh agent retrieval trial passes. Local routing and Chromium fixture passed; independent baseline/staged retrieval review passed after clarifying motion-only routing. Pending integration. [app: skillator]
 - [c] F208 — Add opt-in measured color critique to Design Arwen. Done = route visibly from critique/improve, report real sampled roles and contrast pairs with evidence limits. Pending integration. [app: skillator] (@cc-36c6:sher:direct)
-- [~] F209 — Add Launch Hermes for store screenshot sets. Done = real-capture provenance, target-specific export requirements, no publishing, and verified skill discovery. Pending integration. [app: skillator]
+- [c] F209 — Add Launch Hermes for store screenshot sets. Done = real-capture provenance, target-specific export requirements, no publishing, and verified skill discovery. Pending integration. [app: skillator] (@cc-36c6:sher:direct)
 - [~] F210 — Add Tutorial Merlin for one product onboarding practice task. Done = guided and uncoached checks, wrong-attempt and reset paths, safe fixtures, and verified skill discovery. Pending integration. [app: skillator]
 - [~] F211 — Add marketing hero composition to Arwen’s canvas. Done = optional concept route with mobile crop, clear offer and editable copy; no new workflow. Pending integration. [app: skillator]
 
