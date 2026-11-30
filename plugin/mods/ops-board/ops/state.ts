@@ -2319,6 +2319,28 @@ export const SKILLS: SkillGuide[] = [
     ]
   },
   {
+    "id": "launch-hermes",
+    "name": "launch-hermes",
+    "category": "Product & Market",
+    "aliases": [
+      "hermes",
+      "store-screenshots"
+    ],
+    "summary": "App Store and Google Play listing screenshot sets from real captures, exported per store, never published",
+    "triggers": [
+      "store screenshots",
+      "App Store screenshot set",
+      "Google Play listing images",
+      "store gallery variants",
+      "check listing images before upload"
+    ],
+    "usage": "Plan, design, export or review App Store and Google Play listing screenshots. Use for screenshot sets, store gallery variants, or checking listing images before upload. Not for product UI redesign, website hero mockups, or publishing.",
+    "examples": [
+      "/skillator:launch-hermes",
+      "/skillator:hermes"
+    ]
+  },
+  {
     "id": "live-friday",
     "name": "live-friday",
     "category": "UI & Live Preview",
@@ -2664,6 +2686,28 @@ export const SKILLS: SkillGuide[] = [
     "examples": [
       "/skillator:tui-tron",
       "/skillator:tron"
+    ]
+  },
+  {
+    "id": "tutorial-merlin",
+    "name": "tutorial-merlin",
+    "category": "Product & Market",
+    "aliases": [
+      "tutorial",
+      "onboarding"
+    ],
+    "summary": "One interactive product tutorial or onboarding practice lesson with guided and uncoached checks",
+    "triggers": [
+      "build an interactive tutorial",
+      "onboarding practice lesson",
+      "let learners try the task",
+      "teach this workflow",
+      "practice task with feedback"
+    ],
+    "usage": "Design or build a short interactive product tutorial or onboarding practice lesson for one real workflow. Use when learners should try a task and get feedback. Not for static help articles, a general course, or routine UI review.",
+    "examples": [
+      "/skillator:tutorial-merlin",
+      "/skillator:tutorial"
     ]
   },
   {
