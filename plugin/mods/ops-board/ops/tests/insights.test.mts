@@ -58,15 +58,16 @@ test('F215 model: no board and a board error give null; an empty board gives zer
   assert.deepEqual(insightLinks(empty), [])
 })
 
-test('F215 model: owners and apps past the cap are counted as more, most tickets first', () => {
+test('F215 model: owners past the cap are counted as more; B47: every app is listed, most tickets first', () => {
   const text = Array.from({ length: 8 }, (_, i) => `- [ ] F${i + 1} — t [app: app${i}] [owner: @o${i}]`).join('\n')
     + '\n- [ ] F9 — t [app: app7] [owner: @o7]\n'
   const many = parseBoard(text, 'T', 1, 1)
   const [, , owner, app] = ticketInsights(many)!.sections
   assert.deepEqual(owner!.rows.map(r => [r.label, r.count]), [['@o7', 2], ['@o0', 1], ['@o1', 1], ['@o2', 1], ['@o3', 1]])
   assert.equal(owner!.more, 3)
-  assert.deepEqual(app!.rows.map(r => r.label), ['app7', 'app0', 'app1', 'app2', 'app3'])
-  assert.equal(app!.more, 3)
+  assert.deepEqual(app!.rows.map(r => r.label), ['app7', 'app0', 'app1', 'app2', 'app3', 'app4', 'app5', 'app6'])
+  assert.equal(app!.more, 0)
+  assert.equal(ticketInsights(many, 2)!.sections[3]!.rows.length, 8)
   assert.deepEqual(ticketInsights(many, 2)!.sections[2]!.rows.map(r => r.label), ['@o7', '@o0'])
   assert.equal(ticketInsights(many, 2)!.sections[2]!.more, 6)
 })

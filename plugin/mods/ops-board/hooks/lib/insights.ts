@@ -13,7 +13,7 @@ export type InsightRow = { key: string; label: string; count: number; color?: Co
 export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; rows: InsightRow[]; more: number }
 export type Insights = { totals: InsightRow[]; sections: InsightSection[] }
 
-export const INSIGHT_CAP = 5                                          // named owners / apps drawn; the rest are "+n more"
+export const INSIGHT_CAP = 5                                          // named owners drawn; the rest are "+n more" (B47: every app is drawn)
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -28,13 +28,13 @@ export function insightLabel(key: string): string {
   return capital(kind)   // open, deferred, closed, total
 }
 
-export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights | null {
+export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Insights | null {
   if (!board || board.error) return null
   const tickets = board.tickets
   const row = (key: string, color?: Color): InsightRow =>
     ({ key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length, ...(color ? { color } : {}) })
   // a tag's named values over open tickets, most tickets first then by name; the unset row after them
-  const ranked = (kind: 'owner' | 'app', values: string[]) => {
+  const ranked = (kind: 'owner' | 'app', values: string[], cap = Infinity) => {
     const named = [...new Set(values)].map(v => row(kind + ':' + v)).filter(r => r.count > 0)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, undefined, { numeric: true }))
     const unset = row(kind + ':', kind === 'owner' ? 'warning' : undefined)
@@ -46,7 +46,7 @@ export function ticketInsights(board: Board | null, cap = INSIGHT_CAP): Insights
       { id: 'status', title: 'Status', rows: GROUPS.map(g => row('box:' + g.box, paint(g.box))).filter(r => r.count > 0), more: 0 },
       { id: 'priority', title: 'Priority (open)', more: 0,
         rows: [...(Object.keys(PRIORITIES) as Priority[]).map(p => row('priority:' + p, PRIORITIES[p].color)), row('priority:')] },
-      { id: 'owner', title: 'Owner (open)', ...ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : []))) },
+      { id: 'owner', title: 'Owner (open)', ...ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])), ownerCap) },
       { id: 'app', title: 'App (open)', ...ranked('app', tickets.flatMap(t => t.apps)) },
     ],
   }
