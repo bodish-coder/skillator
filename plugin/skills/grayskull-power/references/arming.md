@@ -23,8 +23,11 @@ is the first thing you say) · `rules-orko` (rules read, clashes asked) · `tier
   (`archive-tickets.sh`; moved rows → commit board + archive together), then
   report the open set: `B` bugs, `F` features, `A` agent-found.
 - **`code-yoda`** — load it (an arm, not a direct invoke: no code-yoda banner); its core is the session's restraint level
-  (`full` unless the user set another) and governs *what* gets built from here
-  on. If `PONYTAIL MODE ACTIVE` is already in context, the external ponytail
+  — the `code-yoda: <ultra|full|lite|off>` line of `.skillator/grayskull.md`,
+  `full` when the line is missing — and governs *what* gets built from here
+  on. When the user changes it ("code-yoda ultra", "stop code-yoda" → `off`),
+  rewrite that line (add it if missing); the ops-board band reads it (F219:
+  `yoda strong` pink, `yoda wise` green, `yoda bright` yellow, `yoda sad` red). If `PONYTAIL MODE ACTIVE` is already in context, the external ponytail
   plugin has injected that same core and shows the level in its statusline
   badge: code-yoda's own §0 guard then skips the core, and only its three modes
   (review · audit · debt) are new. Report the level either way. A suggestion
@@ -190,6 +193,8 @@ persisted: skip this whole step silently.
 ```markdown
 # grayskull-power is ON for this project
 
+code-yoda: full
+
 Load and follow `skillator:grayskull-power` for all work here, before
 anything else. Claude Code: `Skill` tool; Antigravity: `/grayskull-power`;
 Pi: `/skill:grayskull-power`; Codex/Cursor: read that skill's `SKILL.md`.
@@ -220,7 +225,8 @@ Standing rules:
 
 Write that block **verbatim**, with exactly one substitution — `<SKILL_DIR>`,
 which occurs twice (once for `.sh`, once for `.ps1`). Nothing else in the block
-varies per repo.
+varies per repo, except that the `code-yoda:` line later follows the level the
+user sets (the code-yoda arm above).
 
 `<SKILL_DIR>` is the directory that contains grayskull-power's own `SKILL.md`:
 

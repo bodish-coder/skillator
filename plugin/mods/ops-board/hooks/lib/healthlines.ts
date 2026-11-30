@@ -1,13 +1,14 @@
 import type { Color } from 'claude-code'
 import type { Level, Machine, Usage, Window } from '../../types'
-import type { Seg } from './bandlines'
+import { yodaSeg } from './bandlines'
+import type { Seg, Yoda } from './bandlines'
 import { ageText, DISK, figure, gb, GiB, holdWords, isStale, levelLine, MEM, MUTED_HOW, mutedWords } from './facts'
 import type { Limits } from './facts'
 
 // F49, design §8: the Health tab's lines (mocks m-health, m-health-hold). Pure;
 // health.tsx draws them.
 
-export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean } }
+export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean }; yoda?: Yoda | null }
 export type Line = { key: string; segs: Seg[] }
 
 // Relay's own thresholds (relay-morpheus chain decide): the 5-hour hold and the
@@ -173,6 +174,7 @@ export function healthLines(v: HealthView): Line[] {
   const u = v.usage
   const lines: Line[] = [{ key: 'h:usage', segs: [{ text: 'USAGE', bold: true }] }]
   lines.push(profileLine(v))
+  if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] })   // F219: as the band
   lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT))
   lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT))
   lines.push(...relayLines(u ?? { five: null, seven: null, spendLimitPct: null, costUsd: null, decision: null }, v))
