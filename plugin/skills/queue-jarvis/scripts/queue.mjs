@@ -433,7 +433,7 @@ function ruleChanges(tickets, rules) {
       (conditions.some(([key]) => key === 'status') || open.has(attributes.get('status')))
       && conditions.every(([key, values]) => values.some(value => ruleFieldMatches(attributes, key, value))))
       .sort((a, b) => a.level.localeCompare(b.level) || a.n - b.n)[0];
-    const best = rule && criticalFloor(ticket, rule);
+    const best = criticalFloor(ticket, rule);
     return best ? [{ ticket, level: best.level, rule: best }] : [];
   });
   validateMatches(tickets, hits.map(hit => hit.ticket));
@@ -466,8 +466,8 @@ function autoCommand(root, [trigger, ...ids]) {
       : values.some(value => ruleFieldMatches(ticket.attributes, key, value)));
     const propose = (ticket, level, n) => {
       if (ticket.priority && !ruleSet(ticket)) {
-        // a hand-set critical is asked when logged or back to pending, not on every pick
-        const ask = trigger === 'pick' && n === 'critical' ? `KEPT ${ticket.id} ${ticket.priority} critical, hand-set` : `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
+        // a hand-set critical is asked when logged or back to pending, not on every pick - unless this run just made it critical
+        const ask = trigger === 'pick' && n === 'critical' && !severitySet.has(ticket) ? `KEPT ${ticket.id} ${ticket.priority} critical, hand-set` : `ASK ${ticket.id} ${ticket.priority} -> ${level} rule ${n}`;
         if (ticket.priority !== level && !asks.includes(ask)) asks.push(ask);
         return false;
       }

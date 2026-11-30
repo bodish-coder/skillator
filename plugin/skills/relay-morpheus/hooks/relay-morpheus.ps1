@@ -1663,8 +1663,10 @@ function DoWatchdog {
       if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force }
       $wdMsg = 'watchdog: off'
     } elseif ($Action -ceq 'on') {
-      # a hold left from before off is stale - on starts clear
-      foreach ($wdP in @($off, $f)) { if (Test-Path -LiteralPath $wdP -PathType Leaf) { Remove-Item -LiteralPath $wdP -Force } }
+      # a hold left from before off is stale - on starts clear; a hold made while on stays
+      if (Test-Path -LiteralPath $off -PathType Leaf) {
+        foreach ($wdP in @($off, $f)) { if (Test-Path -LiteralPath $wdP -PathType Leaf) { Remove-Item -LiteralPath $wdP -Force } }
+      }
       $wdMsg = 'watchdog: on'
     } elseif ($Action -ceq 'hold') {
       if (Test-Path -LiteralPath $off -PathType Leaf) { return 'watchdog: off' }
@@ -2667,6 +2669,10 @@ function ChainSelftest($d) {
   # review 2: watchdog on never resurrects a hold left from before off
   [IO.File]::WriteAllText($wdFile, "2026-01-01T00:00Z disk 0.5 GB free`n")
   if ((Wd 'on') -cne 'watchdog: on' -or (Wd 'status') -cne 'CLEAR' -or (Test-Path -LiteralPath $wdFile)) { Die "review 2: watchdog on kept a stale hold" }
+  # review 3: watchdog on while already on keeps a hold made while on
+  [void](Wd 'hold' 'deploy freeze')
+  if ((Wd 'on') -cne 'watchdog: on' -or -not (Test-Path -LiteralPath $wdFile) -or -not ((Wd 'status') -clike 'HELD*')) { Die "review 3: watchdog on dropped a live hold" }
+  [void](Wd 'release')
   ShouldFail 'usage: -Mode watchdog' { Wd 'plan' }
   # R2: one hold file per clone - <main checkout>/.skillator/watchdog.hold
   # whatever the location. Held from a subdir, it shows from the root and the

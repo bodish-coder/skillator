@@ -581,3 +581,17 @@ test('F217: aging lists open P3+ tickets older than 30 days by their row date, r
   assert.match(lines[1], /^AGING F6 P5 2000-02-01 \d+d$/);
   assert.equal(readFileSync(path, 'utf8'), board);
 });
+
+test('review 3: a pick that just made a ticket critical asks, never KEPT', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] B7 — Crash on save [app: a] [priority: P3]\n', '- severity critical: words=crash\n');
+  const out = auto(cwd, 'pick');
+  assert.ok(out.includes('ASK B7 P3 -> P1 rule critical'), out.join('\n'));
+  assert.ok(!out.some(line => line.startsWith('KEPT')), out.join('\n'));
+});
+
+test('review 3: rules preview applies the critical floor with no matching rule', t => {
+  const { cwd } = autoFixture(t, '# TICKETS\n\n- [ ] B2 — Crit [app: b] [severity: critical]\n', '- P2: app=a\n');
+  const preview = run(cwd, 'rules', 'preview');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /B2/);
+});

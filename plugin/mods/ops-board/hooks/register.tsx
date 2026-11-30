@@ -790,11 +790,12 @@ export const register: Register = on => {
       await runCall($, 'relay-queue-add', [runId]).catch(() => {})
     }
     const redNote = m?.hold && w.level === 'red' ? ` (still red: ${w.reasons.join('; ')} - not released)` : ''
-    say($, `✓ Resume sent to CLI: ${cmd}${redNote}`)
-    // B48: the slash fallback is run as a command, fire-and-forget as engageGo does - the host refuses it as a prompt
-    if (runId) void $.prompt.submit({ text: cmd })
-    else void $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
-      .catch(err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
+    // B48: the slash fallback is run as a command (the host refuses it as a prompt); neither is awaited,
+    // as engageGo does - the sent toast follows the host's acceptance, a refusal says so instead
+    const sent = runId ? $.prompt.submit({ text: cmd }) : $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
+    void Promise.resolve(sent).then(
+      () => { say($, `✓ Resume sent to CLI: ${cmd}${redNote}`) },
+      err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
     return { element: e.element }
   })
 
