@@ -44,7 +44,7 @@ export function ruleReads(level: Priority, values: Record<string, string[]>): st
 }
 // The same match as queue-jarvis `rules preview`: open tickets unless a status is named; every
 // chosen field matches when any of its values equals any comma part of the ticket's value.
-const STATUS: Record<Box, string> = { ' ': 'pending', '~': 'in-progress', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'verified', '>': 'deferred', x: 'done', '-': 'cancelled' }
+const STATUS: Record<Box, string> = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'verified', '>': 'deferred', x: 'done', '-': 'cancelled' }
 const TYPE: Record<string, string> = { B: 'bug', F: 'feature', A: 'agent-found' }
 function fieldOf(t: Ticket, key: string): string {
   if (key === 'id') return t.id

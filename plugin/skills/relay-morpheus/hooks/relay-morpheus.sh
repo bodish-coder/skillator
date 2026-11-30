@@ -17,7 +17,8 @@
 #   relay-morpheus.sh status
 #   relay-morpheus.sh orphans [minutes]                default 20
 #   relay-morpheus.sh board <ID> <mark>               flip a ticket's box in the main checkout's
-#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ x ! ? % > -);
+#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c v % ^ ! ? > x -);
+#                                                      F216: only a move `ticket-meta flow` draws under a box-only key (else exit 1);
 #                                                      F82: board-fresh first (a stale board: exit 2),
 #                                                      the flip committed at once (`board: <ID> [<mark>]`)
 #   relay-morpheus.sh [<id>] owner @handle | -        F44: the run's owner, an @handle from
@@ -876,11 +877,11 @@ lease_foreign_() {   # <run> <registry>: other runs' live leases
 # lock - one board, however many run worktrees there are.
 cmd_board() {
   bid=${1:-}; mk=${2-}
-  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ x ! ? % > -)"
+  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ c v % ^ ! ? > x -)"
   printf '%s' "$bid" | grep -Eqx '[A-Z]{1,3}[0-9]+[a-z]?' || die "board: '$bid' is not a ticket id"
   # F45: '?' is decide (tickets-zordon), an open state like '!'.
-  # F62: '%' is testing (tickets-zordon), open too.
-  case "$mk" in ' '|'~'|x|'!'|'?'|'%'|'>'|'-') ;; *) die "board: mark is one of ' ' ~ x ! ? % > -" ;; esac
+  # F62: '%' is testing (tickets-zordon), open too. F216: every box; the flow says which moves.
+  case "$mk" in ' '|'~'|c|v|'%'|'^'|'!'|'?'|'>'|x|'-') ;; *) die "board: mark is one of ' ' ~ c v % ^ ! ? > x -" ;; esac
   _bm=$(main_of) || _bm=$(pwd); _bf="$_bm/TICKETS.md"
   [ -f "$_bf" ] || die "board: no $_bf"
   _bsv=$LOCK; LOCK=; lock "$_bf.lock"
@@ -897,7 +898,31 @@ cmd_board() {
   fi
   # F109: the box before the flip - a move out of [~] keeps the worker's session tag (A143)
   _bo=$(awk -v id="$bid" 'substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { print substr($0, 4, 1); exit }' "$_bf")
-  if awk -v id="$bid" -v mk="$mk" '!f && substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { $0 = "- [" mk substr($0, 5); f = 1 } { print } END { exit !f }' "$_bf" > "$_bf.tmp.$$"; then
+  # F216: only a move `ticket-meta flow` draws (from the box now, to the mark) under a box-only key - a move
+  # whose key writes notes or tags is ticket-meta's; no flow, [ ] -> [~] only
+  if [ -n "$_bo" ] && [ "$_bo" != "$mk" ]; then
+    _bnf=; _bfl=$(tmeta_at "$_bm" flow 2>/dev/null) || _bfl=
+    _bfl=$(printf '%s' "$_bfl" | tr -d '\r')
+    [ -n "$_bfl" ] || { _bnf=1; _bfl="start$TAB[ ]$TAB[~]"; }
+    _brf=$(printf '%s\n' "$_bfl" | awk -F "$TAB" -v id="$bid" -v f="[$_bo]" -v t="[$mk]" '
+      BEGIN { split("[ ]=pending|[~]=in progress|[c]=coded|[v]=verified|[%]=testing|[^]=live testing|[!]=blocked|[?]=decide|[>]=deferred|[x]=done|[-]=cancelled", a, "|")
+              for (i in a) n[substr(a[i], 1, 3)] = substr(a[i], 5)
+              split("start|coded|unblock|hand cancel", b, "|")
+              for (i in b) bo[b[i]] = 1 }
+      $2 == f && $3 == t { if ($1 in bo) ok = 1; else if (k == "") k = $1 }
+      $2 == f && $3 != f && !($3 in s) { s[$3] = 1; l = l (l == "" ? "" : ", ") $3 " " n[$3] }
+      END { if (ok) exit
+            if (k != "") printf "%s is %s %s - board %s is drawn only as ticket-meta %s; run that\n", id, f, n[f], t, k
+            else printf "%s is %s %s - board %s is not drawn; from %s the flow allows: %s\n", id, f, n[f], t, f, (l == "" ? "nothing" : l) }')
+    if [ -n "$_brf" ]; then
+      unlock; LOCK=$_bsv
+      [ -z "$_bnf" ] || echo "note: no ticket-meta flow (missing or failed) - board allows only [ ] -> [~]" >&2
+      printf '%s\n' "$_brf" >&2
+      exit 1
+    fi
+  fi
+  # P4: [!] -> [ ] drops the (blocked: ..) note, as ticket-meta unblock does
+  if awk -v id="$bid" -v mk="$mk" -v o="$_bo" '!f && substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { $0 = "- [" mk substr($0, 5); if (o == "!" && mk == " ") gsub(/[ \t]+\(blocked:[^()]*\)/, ""); f = 1 } { print } END { exit !f }' "$_bf" > "$_bf.tmp.$$"; then
     mv "$_bf.tmp.$$" "$_bf"
     if git -C "$_bm" ls-files --error-unmatch -- "$_bf" > /dev/null 2>&1 && ! git -C "$_bm" diff --quiet HEAD -- "$_bf" 2> /dev/null &&
        ! git -C "$_bm" commit -q -m "board: $bid [$mk]" -- "$_bf" > /dev/null 2>&1; then
@@ -915,7 +940,7 @@ cmd_board() {
     ( SKILLATOR_MODE=$_md; export SKILLATOR_MODE; tmeta_at "$_bm" claim "$bid" ) >/dev/null 2>"$_bf.claim.$$" || sed 's/^/note: claim refused - /' "$_bf.claim.$$" >&2
     rm -f "$_bf.claim.$$"
   fi
-  case "$_bo$mk" in '~~'|'~%'|[!~]?)
+  case "$_bo$mk" in '~~'|'~c'|[!~]?)
     ( SKILLATOR_MODE=$_md; export SKILLATOR_MODE; tmeta_at "$_bm" stamp "$bid" ) >/dev/null 2>"$_bf.stamp.$$" ||
       sed 's/^/note: stamp failed - /' "$_bf.stamp.$$" >&2
     rm -f "$_bf.stamp.$$" ;;
@@ -2773,14 +2798,31 @@ f80_selftest() {
   grep -q "^- \[~\] F3 $em theirs \[owner: @vidul\]\$" "$d8/TICKETS.md" || die "F106: board ~ took another's ticket"
   grep -q 'note: claim refused' "$d8/berr" || die "F106: board ~ on another's ticket did not note the refusal"
   # F109: a board flip stamps (@sid:owner:mode) - mode run, or workflow when this run's chain header says so
-  ( cd "$d8" && RUN= && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F4 '%' >/dev/null 2>&1 ) || die "F109: board % failed"
-  grep -q "^- \[%\] F4 $em unowned \[owner: @asha\] (@cc-o0kb:asha:run)\$" "$d8/TICKETS.md" || die "F109: board flip not stamped: $(grep F4 "$d8/TICKETS.md")"
+  # F216: box-only moves are start, coded, unblock and hand cancel; block / defer / status write or drop notes
+  d8_refused() {   # <id> <mark> <want>
+    cp "$d8/TICKETS.md" "$d8/keep.md"
+    set +e; out=$( (cd "$d8" && RUN= && SKILLATOR_ME=@asha cmd_board "$1" "$2") 2>&1 >/dev/null ); rc=$?; set -e
+    [ "$rc" != 0 ] && [ "$out" = "$3" ] && cmp -s "$d8/TICKETS.md" "$d8/keep.md" || die "F216: board $1 '$2': want the refusal, got rc $rc: $out"
+  }
+  d8_refused F4 '!' "F4 is [~] in progress - board [!] is drawn only as ticket-meta block; run that"
+  # F216: [~] -> c is stamped run, as ticket-meta coded stamps
+  ( cd "$d8" && RUN= && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F4 c >/dev/null 2>"$d8/berr" ) || die "F216: board [~] -> c refused: $(cat "$d8/berr")"
+  grep -q "^- \[c\] F4 $em unowned \[owner: @asha\] (@cc-o0kb:asha:run)\$" "$d8/TICKETS.md" || die "F216: board [~] -> c not stamped: $(grep F4 "$d8/TICKETS.md")"
   [ "$(hdr_mode)" = workflow ] || die "F109: the f80 chain header is not mode: workflow"
-  ( cd "$d8" && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F4 '!' >/dev/null 2>&1 ) || die "F109: board ! failed"
-  grep -q "^- \[!\] F4 $em unowned \[owner: @asha\] (@cc-o0kb:asha:workflow)\$" "$d8/TICKETS.md" || die "F109: workflow flip not stamped: $(grep F4 "$d8/TICKETS.md")"
+  printf -- '%s\n' "- [!] F76 $em held [owner: @asha]" >> "$d8/TICKETS.md"
+  ( cd "$d8" && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F76 ' ' >/dev/null 2>&1 ) || die "F109: board [!] -> ' ' failed"
+  grep -q "^- \[ \] F76 $em held \[owner: @asha\] (@cc-o0kb:asha:workflow)\$" "$d8/TICKETS.md" || die "F109: workflow flip not stamped: $(grep F76 "$d8/TICKETS.md")"
   printf -- '%s\n' "- [~] F5 $em worked (@cc-zzzzzz)" >> "$d8/TICKETS.md"
-  ( cd "$d8" && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F5 '!' >/dev/null 2>&1 ) || die "F109: board ! of a [~] failed"
-  grep -q "^- \[!\] F5 $em worked (@cc-zzzzzz)\$" "$d8/TICKETS.md" || die "F109: a flip out of [~] replaced the worker's tag (A143): $(grep F5 "$d8/TICKETS.md")"
+  d8_refused F5 '!' "F5 is [~] in progress - board [!] is drawn only as ticket-meta block; run that"
+  # O2: [~] -> > (defer) is drawn, but defer writes the (deferred: ..) note - ticket-meta's
+  printf -- '%s\n' "- [~] F77 $em parked (@cc-yyyyyy)" >> "$d8/TICKETS.md"
+  d8_refused F77 '>' "F77 is [~] in progress - board [>] is drawn only as ticket-meta defer; run that"
+  printf -- '%s\n' "- [>] F75 $em later (deferred: q4)" >> "$d8/TICKETS.md"
+  d8_refused F75 ' ' "F75 is [>] deferred - board [ ] is drawn only as ticket-meta status pending; run that"
+  # P4: [!] -> ' ' drops the (blocked: ..) note, as ticket-meta unblock does
+  printf -- '%s\n' "- [!] F78 $em waits (blocked: F1)" >> "$d8/TICKETS.md"
+  ( cd "$d8" && SKILLATOR_ME=@asha cmd_board F78 ' ' >/dev/null 2>"$d8/berr" ) || die "P4: board [!] -> ' ' refused: $(cat "$d8/berr")"
+  grep "F78 $em" "$d8/TICKETS.md" | grep -q "^- \[ \] F78 $em waits\( (@[^)]*)\)\{0,1\}\$" || die "P4: board [!] -> ' ' kept the blocked note: $(grep F78 "$d8/TICKETS.md")"
   # F109 review: board ~ on a committed board is two commits - the flip, then the claim carrying
   # the run-mode stamp; the stamp after it is a no-op, never a third commit rewriting direct -> run
   d9="$d/f109"; mkdir -p "$d9/.skillator"; git init -q "$d9"; git -C "$d9" config user.name t; git -C "$d9" config user.email asha@x.com
@@ -2789,6 +2831,18 @@ f80_selftest() {
   ( cd "$d9" && RUN= && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F6 '~' >/dev/null 2>&1 ) || die "F109: board ~ on a committed board failed"
   grep -q "^- \[~\] F6 $em fresh \[owner: @asha\] (@cc-o0kb:asha:run)\$" "$d9/TICKETS.md" || die "F109: board ~ not stamped run: $(grep F6 "$d9/TICKETS.md")"
   [ "$(git -C "$d9" rev-list --count HEAD)" = 3 ] || die "F109: board ~ is not flip + claim (2 commits): $(git -C "$d9" log --format=%s)"
+  # F216: an undrawn move is refused naming where the box may go; a move drawn only under a key that writes
+  # notes or tags names that ticket-meta command; either way no byte, no commit. [~] -> c (coded) is board's.
+  f216_refused() {   # <mark> <want>
+    cp "$d9/TICKETS.md" "$d9/keep.md"; n9=$(git -C "$d9" rev-list --count HEAD)
+    set +e; out=$( (cd "$d9" && cmd_board F6 "$1") 2>&1 >/dev/null ); rc=$?; set -e
+    [ "$rc" != 0 ] && [ "$out" = "$2" ] || die "F216: board F6 '$1': want the refusal, got rc $rc: $out"
+    cmp -s "$d9/TICKETS.md" "$d9/keep.md" && [ "$(git -C "$d9" rev-list --count HEAD)" = "$n9" ] || die "F216: a refused board move '$1' touched the board"
+  }
+  f216_refused x "F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked, [>] deferred"
+  f216_refused '?' "F6 is [~] in progress - board [?] is drawn only as ticket-meta decide; run that"
+  ( cd "$d9" && cmd_board F6 c >/dev/null 2>"$d9/berr" ) || die "F216: board [~] -> c refused: $(cat "$d9/berr")"
+  f216_refused v "F6 is [c] coded - board [v] is drawn only as ticket-meta verify pass; run that"
   grep -q 'F3 is owned by @vidul' "$d8/err" || die "F80: chain plan of another's ticket did not say so: $(cat "$d8/err")"
   out=$(RELAY_CHAIN_PARALLEL=3 chain_next --all)
   printf '%s\n' "$out" | grep -qx "NEXT $t1 $(code_of "$t1")" && printf '%s\n' "$out" | grep -qx "NEXT $t2 $(code_of "$t2")" ||
@@ -3310,15 +3364,25 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   RUN=$ra; ( RELAY_LEVEL_CMD=$lv RELAY_LEASE_STALE=-1 chain_dispatch "$sa2" --driver @a >/dev/null ) || die "F36: a stale lease was not taken"
   grep -q "lease on src from RUN-$(id_of "$rb") stage $sb was .* stale" "$RUN" || die "F36: taking a stale lease left no ruling"
   em=$(printf '\342\200\224')   # the board's dash, kept out of this ASCII file
-  printf '%s\n' '# board' "- [ ] F9 $em lease me" "- [ ] F90 $em not me" > "$d6/TICKETS.md"
-  ( cd "$d6" && cmd_board F9 '~' >/dev/null ) || die "F36: board failed"
+  printf '%s\n' '# board' "- [ ] F9 $em lease me" "- [ ] F90 $em not me" "- [v] F92 $em verified" > "$d6/TICKETS.md"
+  # F216: no ticket-meta here (RELAY_TICKET_META points nowhere) - [ ] -> ~ only; any other move refused with a note
+  ( cd "$d6" && RELAY_TICKET_META="$d/nope.sh" cmd_board F9 '~' >/dev/null ) || die "F36: board failed"
   grep -q "^- \\[~\\] F9 $em lease me\$" "$d6/TICKETS.md" && grep -q "^- \\[ \\] F90 $em not me\$" "$d6/TICKETS.md" || die "F36: board flipped the wrong line: $(cat "$d6/TICKETS.md")"
-  # F45: '?' (decide) is a mark like the others.
-  ( cd "$d6" && cmd_board F9 '?' >/dev/null ) || die "F45: board refused mark '?'"
-  grep -q "^- \\[?\\] F9 $em lease me\$" "$d6/TICKETS.md" && grep -q "^- \\[ \\] F90 $em not me\$" "$d6/TICKETS.md" || die "F45: board did not set [?]: $(cat "$d6/TICKETS.md")"
-  # F62: '%' (testing) is a mark like the others.
-  ( cd "$d6" && cmd_board F9 '%' >/dev/null ) || die "F62: board refused mark '%'"
-  grep -q "^- \\[%\\] F9 $em lease me\$" "$d6/TICKETS.md" && grep -q "^- \\[ \\] F90 $em not me\$" "$d6/TICKETS.md" || die "F62: board did not set [%]: $(cat "$d6/TICKETS.md")"
+  cp "$d6/TICKETS.md" "$d6/keep.md"
+  set +e; out=$( (cd "$d6" && RELAY_TICKET_META="$d/nope.sh" cmd_board F9 '?') 2>&1 >/dev/null ); rc=$?; set -e
+  [ "$rc" != 0 ] && [ "$out" = "note: no ticket-meta flow (missing or failed) - board allows only [ ] -> [~]
+F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothing" ] && cmp -s "$d6/TICKETS.md" "$d6/keep.md" ||
+    die "F216: no ticket-meta, board [~] -> ? not refused with a note (rc $rc): $out"
+  tm6="$HERE/../../tickets-zordon/scripts/ticket-meta.sh"
+  # F45/F216: '!' (block) writes the (blocked: ..) note - ticket-meta block's, refused here, the board as it was
+  set +e; out=$( (cd "$d6" && RELAY_TICKET_META=$tm6 cmd_board F9 '!') 2>&1 >/dev/null ); rc=$?; set -e
+  [ "$rc" != 0 ] && [ "$out" = "F9 is [~] in progress - board [!] is drawn only as ticket-meta block; run that" ] && cmp -s "$d6/TICKETS.md" "$d6/keep.md" ||
+    die "F216: board [~] -> ! not refused naming ticket-meta block (rc $rc): $out"
+  # F62/F216: '%' (testing) writes a note - ticket-meta testing's, refused here, the board as it was
+  cp "$d6/TICKETS.md" "$d6/keep.md"
+  set +e; out=$( (cd "$d6" && RELAY_TICKET_META=$tm6 cmd_board F92 '%') 2>&1 >/dev/null ); rc=$?; set -e
+  [ "$rc" != 0 ] && [ "$out" = "F92 is [v] verified - board [%] is drawn only as ticket-meta testing; run that" ] && cmp -s "$d6/TICKETS.md" "$d6/keep.md" ||
+    die "F62: board [v] -> % not refused naming ticket-meta testing (rc $rc): $out"
   if ( cd "$d6" && cmd_board F91 x >/dev/null 2>&1 ); then die "F36: board accepted a missing ticket"; fi
   [ ! -e "$d6/TICKETS.md.lock" ] && [ ! -e "$reg.lock" ] || die "F36: a lock was left behind"
   # F82: a flip is committed at once; behind the upstream with local work it is

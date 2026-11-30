@@ -14,7 +14,7 @@ const BOARD = `# Tickets
 - [~] F3 — cart drawer keeps items on reload [owner: @vidul] (@cc-4ae496)
 - [!] B2 — /orders 500s past page 3 (blocked: F1)
 - [ ] B1 — button focus ring missing
-- [ ] B7 — pairing screen, needs an owner live look
+- [~] B7 — pairing screen, needs an owner live look
 - [~] F8 — sync worker
 - [!] B9 — vendor SDK (blocked: the vendor fix)
 
@@ -24,7 +24,7 @@ const BOARD = `# Tickets
 `
 const PROPOSALS = `B2 [!] -> [ ]  blocked on F1, now done
 B1 [ ] -> [~]  2 commits name it, newest abc1234
-B7 [ ] -> [%]  code landed in abc1235; the owner must confirm: a live check
+B7 [~] -> [c]  code landed in abc1235
 F8 [~] -> [!]  RUN-0001 stage 1 failed
 B9 [!] -> [!]  evidence unclear: blocked on 'the vendor fix', no ticket to check
 `
@@ -174,7 +174,7 @@ for (const surface of SURFACES) {
         w.files['/r/TICKETS.md'] = w.files['/r/TICKETS.md']!.replace('- [!] B2 — /orders 500s past page 3 (blocked: F1)', '- [ ] B2 — /orders 500s past page 3')
         return ran('- [ ] B2 — /orders 500s past page 3\n')
       }
-      return ['start', 'testing', 'block'].includes(a[0]!) ? ran('- [x] ok\n') : null
+      return ['start', 'coded', 'block'].includes(a[0]!) ? ran('- [x] ok\n') : null
     }
     const pane = await start($, clock, surface)
     expect((await pane.find({ key: 'key:reconcile' }))?.props.hotkey).toBe('c')
@@ -200,8 +200,8 @@ for (const surface of SURFACES) {
     await pane.press({ key: 'reconcile:all' })
     await clock.settle()
     expect(w.runs.slice(1)).toEqual([sh('unblock', 'B2'), sh('start', 'B1'),
-      sh('testing', 'B7', 'code landed in abc1235; the owner must confirm: a live check'), sh('block', 'F8', 'RUN-0001 stage 1 failed')])
-    expect(w.toasts.at(-1)).toBe(['✓ reconcile: 4 of 4 applied', '✓ B2 now pending', '✓ B1 now in progress', '✓ B7 now testing', '✓ F8 now blocked'].join('\n'))
+      sh('coded', 'B7'), sh('block', 'F8', 'RUN-0001 stage 1 failed')])
+    expect(w.toasts.at(-1)).toBe(['✓ reconcile: 4 of 4 applied', '✓ B2 now pending', '✓ B1 now in progress', '✓ B7 now coded', '✓ F8 now blocked'].join('\n'))
     expect(await form($)).toBeNull()
     expect(await pane.find({ key: 'form:title' })).toBeUndefined()
     expect(w.closes).toEqual([])
@@ -214,7 +214,7 @@ for (const surface of SURFACES) {
   test(`${surface}: F81 pick applies only the rows picked; a refusal goes in the toast`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
     w.answer = argv => argv[2] === 'reconcile' ? ran(PROPOSALS)
-      : argv[2] === 'block' ? ran('', 1, 'ticket-meta: F8 is [x] (closed) - reopen it first (assign), then block\n') : null
+      : argv[2] === 'block' ? ran('', 1, 'ticket-meta: F8 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked\n') : null
     const pane = await start($, clock, surface)
     await pane.press({ key: 'key:reconcile' })
     await pane.press({ key: 'rec:F8' })
@@ -226,7 +226,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'reconcile:picked' }))?.text).toBe('Apply picked (1)')
     await pane.press({ key: 'reconcile:picked' })
     expect(w.runs.slice(1)).toEqual([sh('block', 'F8', 'RUN-0001 stage 1 failed')])
-    expect(w.toasts.at(-1)).toBe('✗ reconcile: 0 of 1 applied\n✗ F8 refused: ticket-meta: F8 is [x] (closed) - reopen it first (assign), then block')
+    expect(w.toasts.at(-1)).toBe('✗ reconcile: 0 of 1 applied\n✗ F8 refused: ticket-meta: F8 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked')
     expect(await form($)).toBeNull()
     expect(w.writes).toEqual([])
     await pane.unmount()

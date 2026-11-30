@@ -67,7 +67,7 @@ export function userHeadText(g: UserGroup, glyphs: Glyphs, _ascii = false): stri
 // boxes of the open groups (empty: every group collapsed). The cursor walks `items`:
 // each header ('head:<box>') and the rows of open groups (their ticket ids).
 
-const OPEN_STATES: State[] = ['~', '%', '^', 'v', '!', '?', ' ', '>']
+const OPEN_STATES: State[] = ['~', 'c', '%', '^', 'v', '!', '?', ' ', '>']
 
 // F201: a priority group carries its own key (P1..P5, unranked) and colour; a state group neither
 export type Group = { box: State; title: string; tickets: Ticket[]; open: boolean; key?: string; color?: Color }
@@ -101,7 +101,7 @@ export type Glyphs = { open: string; closed: string; rail: string; railDim: stri
   more: string; down: string; up: string; move: string; sep: string; active: string; cut: string }
 export const UNI: Glyphs = { open: '▾', closed: '▸', rail: '▌ ', railDim: '▏ ', dot: '●', more: '…', down: '↓', up: '↑', move: '↑↓', sep: '·', active: '● ', cut: '…' }
 export const ASCII: Glyphs = { open: 'v', closed: '>', rail: '| ', railDim: ': ', dot: '*', more: '...', down: 'v', up: '^', move: '^v', sep: '-', active: '', cut: '...' }
-export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', '%': 'test', '^': 'live', v: 'vrfd', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
+export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', c: 'code', '%': 'test', '^': 'live', v: 'vrfd', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
 export const PANE_TABS = [
   { id: 'dashboard', label: 'Dashboard' }, { id: 'tickets', label: 'Tickets' },
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
@@ -266,7 +266,7 @@ export function buildModel(v: View): Model {
   const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine || v.filter.only)
   const all = v.board?.tickets ?? []
   const pool = v.board ? visible(v.board, { ...v.filter, showDone: true }, v.me) : []
-  // Open = [ ] [~] [%] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
+  // Open = [ ] [~] [c] [%] [^] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
   // its own dot after the open ones. "hidden by filter" is the open ones the filter
   // leaves out, deferred not among them, so match + hidden = the unfiltered "n open".
   const openT = pool.filter(isOpen)
@@ -302,12 +302,12 @@ export function parseReconcile(out: string): Proposal[] {
   return rows
 }
 // Only a box applyOf has a writer for; any other (a [x], a [>]) is shown, never applied.
-export const canApply = (p: Proposal) => p.to !== p.from && ' ~%!'.includes(p.to)
+export const canApply = (p: Proposal) => p.to !== p.from && ' ~c!'.includes(p.to)
 // The ticket-meta subcommand that writes a proposal - the mod writes no file.
 export const applyOf = (p: Proposal): { call: Call; args: string[] } =>
   p.to === ' ' ? { call: 'meta-unblock', args: [p.id] }
     : p.to === '~' ? { call: 'meta-start', args: [p.id] }
-    : p.to === '%' ? { call: 'meta-testing', args: [p.id, p.why] }
+    : p.to === 'c' ? { call: 'meta-coded', args: [p.id] }
     : { call: 'meta-block', args: [p.id, p.why] }
 // The apply toast's lines, the pane's and the ops app's: one per row (err null: written), the head over them.
 export const appliedLine = (p: Proposal, err: string | null) => err === null ? `✓ ${p.id} now ${STATE_NAME[p.to]}` : `✗ ${p.id} refused: ${err}`
@@ -330,11 +330,17 @@ export function offsetFor(m: Model, item: string, top: number, bodyRows: number)
   return null
 }
 
-// F207: the status dialog's Close. A [%] or [v] ticket the dev team closes must say why there was
+// F216: the status dialog's targets the flow draws from this box (ticket-meta's `status ..` rows).
+const STATUS_FROM = { pending: '!>', blocked: ' ~!', deferred: ' ~>' } as const
+export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
+  !t ? [] : (['pending', 'blocked', 'deferred'] as const).filter(x => STATUS_FROM[x].includes(t.box))
+
+// F207: the status dialog's Close. A [%] ticket the dev team closes must say why there was
 // no live test (owner P2) - or it fails; a [^] ticket closes or fails on the live tester's word.
+// F216: a [v] ticket goes to testing or live first - no Close.
 // Each is one `ticket-meta tested` argv; nothing is typed.
 export const closeChoices = (t: Ticket | null): CloseChoice[] =>
-  !t ? [] : t.box === '%' || t.box === 'v' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
+  !t ? [] : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
 export const closeLabel = (t: Ticket, c: CloseChoice): string =>
   c === 'close' ? (t.box === '^' ? 'Close: live test passed' : 'Close: tested')
     : c === 'close-system-test' ? 'Close: no live test - planned for system test'

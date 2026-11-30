@@ -25,7 +25,7 @@ option and stop.
 
 1. **Pick.** First `ticket-meta pick [--priority <word>]... [--owner <word>]... [IDs]` (tickets-zordon, F80, F212): only its `pick` lines run - unassigned
    tickets, yours, and a named owner's (`pick <ID> owner <@handle>`); each `skip <ID> <owner>` is listed as skipped with its owner, never run.
-   Then skip `[%]` (owner checks), `[>]` deferred, `[x]` and `[-]`; say which were skipped
+   Then skip `[c]` (coded: `/verify-shifu` next), `[%]` (owner checks), `[>]` deferred, `[x]` and `[-]`; say which were skipped
    and why. Nothing left → say so and stop.
 2. **Plan** (relay-morpheus, its chain reference): `init` one run over TICKETS.md - one stage per
    ticket, then the main session's final verify-review-bump-commit-push stage. `chain plan` each
@@ -45,8 +45,8 @@ option and stop.
 4. **Land** each stage when its own agent returns: read the diff, regression sweep, a code review of the staged diff (`/code-review` where the host has it);
    fix findings through a new implementer. A stage in its own worktree: `chain merge <n>` first
    (exit 3 = conflict: the stage is `!`, a retry stage is planned on the merged branch). Then
-   `stage <n> x <sha>` and flip its ticket with tickets-zordon's ticket-meta (`board <ID> <mark>`
-   from a worktree). A failed stage: `!`, its In-flight block kept with the failure.
+   `stage <n> x <sha>` and flip its ticket with `ticket-meta coded <ID>` (tickets-zordon; it edits
+   the main checkout's board from any worktree). A failed stage: `!`, its In-flight block kept with the failure.
 5. **Finish**: merge the run branch into main from the main checkout, remove the run worktree and
    branch, bump the version where the repo's rule says so, then ask before the push - never push
    unasked. Headless or no answer: stop there and say `push: waiting for the owner`.

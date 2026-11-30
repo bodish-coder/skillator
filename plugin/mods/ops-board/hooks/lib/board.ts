@@ -12,16 +12,16 @@ export const PRIORITIES: Record<Priority, { color: Color; label: string }> = {
 export type StateColor = 'amber' | 'cyan' | 'red' | 'pink' | 'orange' | 'dim' | 'green' | 'purple'
 // The pane shows state by colour; listView() keeps the bracket codes.
 export const STATE_COLOR: Record<Box, StateColor> = {
-  '~': 'amber', '%': 'cyan', '^': 'cyan', v: 'purple', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
+  '~': 'amber', c: 'amber', '%': 'cyan', '^': 'cyan', v: 'purple', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
 }
 // Theme keys follow the person's theme on every surface; dim states are drawn dim.
 export const PAINT: Record<StateColor, Color> = {
   amber: 'warning', cyan: 'suggestion', red: 'error', pink: 'autoAccept', orange: 'claude', dim: 'inactive', green: 'success', purple: 'permission',
 }
 export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
-// Open = [ ] [~] [%] [^] [v] [!] [?] (tickets-zordon, pending); deferred and closed are not.
-// F62: [%] is testing - built, waiting on a test result. F207: [^] is live testing - with a live tester.
-const OPEN: Box[] = [' ', '~', '%', '^', 'v', '!', '?']
+// Open = [ ] [~] [c] [%] [^] [v] [!] [?] (tickets-zordon, pending); deferred and closed are not.
+// F62: [%] is testing - built, waiting on a test result. F207: [^] is live testing - with a live tester. F216: [c] is coded - landed, not yet verified.
+const OPEN: Box[] = [' ', '~', 'c', '%', '^', 'v', '!', '?']
 export const isOpen = (t: Ticket) => OPEN.includes(t.box)
 
 export const PRIORITY_FILTERS = [
@@ -39,7 +39,7 @@ export const PRIORITY_FILTERS = [
 // F203: with `ranked` true every open ticket is eligible (the rules editor), not only the unprioritized ones.
 export function priorityFilterOptions(board: Board | null, ranked = false): { key: string; label: string; values: string[] }[] {
   const eligible = (board?.tickets ?? []).filter(ticket => isOpen(ticket) && (ranked || !/\[priority:/i.test(ticket.line)))
-  const status = ['pending', 'in-progress', 'testing', 'live', 'verified', 'blocked', 'decide']
+  const status = ['pending', 'in-progress', 'coded', 'testing', 'live', 'verified', 'blocked', 'decide']
   const types = ['bug', 'feature', 'agent-found']
   const severities = ['critical', 'high', 'medium', 'low', 'trivial']
   return PRIORITY_FILTERS.map(({ key, label }) => {
@@ -73,16 +73,27 @@ export function ticketById(tickets: readonly Ticket[] | undefined, text: string)
   return id ? tickets?.find(t => t.id.toUpperCase() === id) ?? null : null
 }
 export const STATE_NAME: Record<Box, string> = {
-  '~': 'in progress', '%': 'testing', '^': 'live testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
+  '~': 'in progress', c: 'coded', '%': 'testing', '^': 'live testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
 }
+// F216: the boxes ticket-meta's `decide` flow rows start from.
+const DECIDE_FROM = ' ~?'
+// Why the assign dialog refuses up front, or null. O6 (owner ruling): an owner assignment does not reopen
+// a done [x] ticket; F216: a decision only from a box the flow draws it from.
+export const assignRefusal = (t: Ticket | null, kind: string): string | null =>
+  !t ? null
+    : t.box === 'x' && (kind === 'owner' || kind === 'decide') ? `${t.id} is done - a failure after done is a new ticket with [src: ${t.id}]; ${kind === 'decide' ? 'decide does not reopen it' : 'assign reopens only a cancelled ticket'}`
+    : kind === 'decide' && !DECIDE_FROM.includes(t.box) ? `${t.id} is [${t.box}] ${STATE_NAME[t.box]} - a decision is drawn only from [ ], [~], [?]`
+    : null
+// The box on the first line ticket-meta prints back (the edited ticket line); null when there is none.
+export const printedBox = (out: string): Box | null => (/^\s*- \[([ ~c%v^!?>x-])\]/.exec(out.split(/\r?\n/)[0] ?? '')?.[1] as Box | undefined) ?? null
 export const GROUPS: { box: Box; title: string }[] = [
-  { box: '~', title: 'IN PROGRESS' }, { box: '%', title: 'TESTING' }, { box: '^', title: 'LIVE TESTING' }, { box: 'v', title: 'VERIFIED' }, { box: '!', title: 'BLOCKED' }, { box: '?', title: 'DECIDE' },
+  { box: '~', title: 'IN PROGRESS' }, { box: 'c', title: 'CODED' }, { box: '%', title: 'TESTING' }, { box: '^', title: 'LIVE TESTING' }, { box: 'v', title: 'VERIFIED' }, { box: '!', title: 'BLOCKED' }, { box: '?', title: 'DECIDE' },
   { box: ' ', title: 'PENDING' }, { box: '>', title: 'DEFERRED' }, { box: 'x', title: 'DONE' }, { box: '-', title: 'CANCELLED' },
 ]
 
 // A ticket line as ticket-meta and pending read it: `- [b]`, blanks, the id
 // ([A-Z]{1,3}[0-9]+[a-z]?), optional historical alias `(was <ID>)`, then an em dash, an en dash or a plain `-`.
-const TICKET = /^([ \t]*)- \[([ ~%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)))?[ \t]*(?:—|–|-)[ \t]*(.*)$/
+const TICKET = /^([ \t]*)- \[([ ~c%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)))?[ \t]*(?:—|–|-)[ \t]*(.*)$/
 // Anchored on the id, so `F3—re-run the GREEN` keeps "re-run the GREEN".
 const ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
 const HIST_ALIAS = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))/
@@ -106,7 +117,7 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     let session: string | null = null
     const s = SESSION_TAIL.exec(body)
     if (s) { session = s[1]!; body = body.slice(0, s.index) }
-    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|owner|session|working|work-history|tester|live-tester|by):/)
+    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|working|work-history|tester|live-tester|by):/)
     if (cut < 0) cut = body.search(/ \([^()]*\)\s*$/)
     const baseTitle = (cut < 0 ? body : body.slice(0, cut)).trim()
     const title = al ? `${al} ${baseTitle}` : baseTitle
@@ -213,15 +224,15 @@ export function countLine(ts: Ticket[]): string {
   const n = (b: Box) => ts.filter(t => t.box === b).length
   const open = ts.filter(isOpen).length
   const closed = n('x') + n('-')
-  return `${open} open (${n(' ')} pending · ${n('~')} in-progress · ${n('%')} testing${n('^') ? ` · ${n('^')} live` : ''}${n('v') ? ` · ${n('v')} verified` : ''} · ${n('!')} blocked · ${n('?')} decide)` +
+  return `${open} open (${n(' ')} pending · ${n('~')} in-progress${n('c') ? ` · ${n('c')} coded` : ''} · ${n('%')} testing${n('^') ? ` · ${n('^')} live` : ''}${n('v') ? ` · ${n('v')} verified` : ''} · ${n('!')} blocked · ${n('?')} decide)` +
     ` · ${n('>')} deferred · ${closed} closed (${n('x')} done · ${n('-')} cancelled) · ${ts.length} total`
 }
 
 const TYPE_NAME: Record<string, string> = { B: 'Bugs', F: 'Features', A: 'Agent-found' }
 const TYPE_ORDER = ['B', 'F', 'A']
-const STATUS_RANK: Box[] = ['~', '%', '^', 'v', '!', '?', '>', ' ']
+const STATUS_RANK: Box[] = ['~', 'c', '%', '^', 'v', '!', '?', '>', ' ']
 const STATUS_VIEW: { box: Box; title: string }[] = [
-  { box: '~', title: 'In progress' }, { box: '%', title: 'Testing' }, { box: '^', title: 'Live testing' }, { box: 'v', title: 'Verified' }, { box: '!', title: 'Blocked' }, { box: '?', title: 'Decide' },
+  { box: '~', title: 'In progress' }, { box: 'c', title: 'Coded' }, { box: '%', title: 'Testing' }, { box: '^', title: 'Live testing' }, { box: 'v', title: 'Verified' }, { box: '!', title: 'Blocked' }, { box: '?', title: 'Decide' },
   { box: '>', title: 'Deferred' }, { box: ' ', title: 'Pending' }, { box: 'x', title: 'Done' }, { box: '-', title: 'Cancelled' },
 ]
 const prefixOf = (id: string) => (/^[A-Za-z]+/.exec(id)?.[0] ?? id).toUpperCase()

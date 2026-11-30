@@ -137,12 +137,12 @@ for (const surface of SURFACES) {
     w.answer = () => ran('', 1, 'ticket-meta: owned by another person')
     const pane = await start($, clock, surface)
     await pane.press({key:'key:status'}); await typeId(pane)
-    await pane.press({key:'status:blocked'})
+    await pane.press({key:'status:deferred'})
     const reason = String.raw`waiting "quoted" C:\new\test --flag`
     await pane.input({key:'status:reason', text:reason, kind:'change'})
     await pane.press({key:'status:apply'})
-    expect(w.runs).toEqual([sh('status','F91','blocked',ROW,reason)])
-    expect(await form($)).toMatchObject({reason, target:'blocked', busy:false})
+    expect(w.runs).toEqual([sh('status','F91','deferred',ROW,reason)])
+    expect(await form($)).toMatchObject({reason, target:'deferred', busy:false})
     expect((await pane.find({key:'status:result'}))?.text).toContain('owned by another person')
     expect(await pane.find({key:'status:apply'})).not.toBeUndefined()
     await pane.unmount()
@@ -169,9 +169,9 @@ for (const cols of [40,60,80,120]) test(`F116 focus and mounted status frames ${
   await focus($,'status:ticket'); await typeId(pane,'pbdcsh')
   expect((await pane.findAll({type:'Button'})).filter(b=>b.props.hotkey)).toEqual([])
   expect(await form($)).toMatchObject({id:'pbdcsh'})
-  await typeId(pane); await focus($,'status:blocked'); await pane.press({key:'status:blocked'})
+  await typeId(pane); await focus($,'status:deferred'); await pane.press({key:'status:deferred'})
   expect((await pane.find({key:'status:pending'}))?.props.hotkey).toBe('p')
-  expect((await pane.find({key:'status:blocked'}))?.props.hotkey).toBe('b')
+  expect(await pane.find({key:'status:blocked'})).toBeUndefined()   // M7: [>] -> [!] is not drawn
   expect((await pane.find({key:'status:deferred'}))?.props.hotkey).toBe('d')
   await focus($,'status:reason'); await pane.input({key:'status:reason',text:'pbdcsh',kind:'change'})
   expect((await pane.findAll({type:'Button'})).filter(b=>b.props.hotkey)).toEqual([])
@@ -373,9 +373,9 @@ for (const surface of SURFACES) {
 }
 
 
-// F207: Close in the status dialog - a [%] or [v] ticket closes only with the reason there was no live
+// F207: Close in the status dialog - a [%] ticket (F216: not [v]) closes only with the reason there was no live
 // test (owner P2: required), or fails; a [^] ticket closes or fails on the live tester's word. One argv each.
-const LIVE_BOARD = '# Tickets\n\n- [%] F91 - Built [tester: @vidul] (testing: unit run)\n- [^] F92 - In live test [live-tester: @vidul]\n- [~] F93 - Working\n'
+const LIVE_BOARD = '# Tickets\n\n- [%] F91 - Built [tester: @vidul] (testing: unit run)\n- [^] F92 - In live test [live-tester: @vidul]\n- [~] F93 - Working\n- [v] F94 - Verified\n'
 test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned for system test" runs tested --no-live system-test', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
   w.answer = argv => {
@@ -398,13 +398,15 @@ test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned 
   expect(w.writes).toEqual([])
   await pane.unmount()
 })
-test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress ticket offers none', WITH, async ($, on) => {
+test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress or (F216) verified ticket offers none', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
   w.answer = argv => (argv[2] === 'tested' ? ran('- [~] F92 - In live test [live-tester: @vidul]') : null)
   const pane = await start($, clock, 'terminal')
   await pane.press({ key: 'key:status' })
   await typeId(pane, 'F93')
   for (const k of ['status:close', 'status:fail', 'status:apply']) expect(await pane.find({ key: k })).toBeUndefined()
+  await typeId(pane, 'F94')
+  for (const k of ['status:close', 'status:close-system-test', 'status:close-not-possible', 'status:fail', 'status:apply']) expect(await pane.find({ key: k })).toBeUndefined()
   await typeId(pane, 'F92')
   expect(await pane.find({ key: 'status:close' })).toBeDefined()
   expect(await pane.find({ key: 'status:close-system-test' })).toBeUndefined()
@@ -412,5 +414,16 @@ test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; 
   await pane.press({ key: 'status:fail' })
   await pane.press({ key: 'status:apply' })
   expect(w.runs).toEqual([sh('tested', 'F92', 'fail')])
+  await pane.unmount()
+})
+
+test('F216 status on an in-progress ticket held by a session warns to tell that session; one with no session does not', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:status' })
+  await typeId(pane, 'F3')
+  expect((await pane.find({ key: 'status:warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - tell that session')
+  await typeId(pane, 'F8')
+  expect(await pane.find({ key: 'status:warn' })).toBeUndefined()
   await pane.unmount()
 })

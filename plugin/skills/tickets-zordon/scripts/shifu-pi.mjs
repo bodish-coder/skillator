@@ -26,7 +26,7 @@ export function shifuSuggestions(beforeCursor, board) {
     : [['--configure', 'Change testing apps for this repo'], ['--help', 'Show slash-command examples']];
   const items = [
     ...options,
-    ...selectTickets(board, 'analyse').tickets.map(row => [row.id, row.state]),
+    ...selectTickets(board, mode).tickets.map(row => [row.id, row.state]),
   ].filter(([value]) => !words.some(word => word.toLowerCase() === value.toLowerCase()) && value.toLowerCase().startsWith(prefix.toLowerCase()))
     .map(([value, description]) => ({ value, label: value, description }));
   return items.length ? { prefix, items } : null;

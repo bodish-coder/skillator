@@ -152,17 +152,26 @@ test('status line & band: F130 pending handoff to teammate ends with → @handle
 })
 
 test('countsOf: open excludes deferred and closed', () => {
-  expect(COUNTS).toEqual({ open: 5, progress: 1, testing: 0, live: 0, verified: 0, blocked: 1, decision: 1 })
+  expect(COUNTS).toEqual({ open: 5, progress: 1, coded: 0, testing: 0, live: 0, verified: 0, blocked: 1, decision: 1 })
   expect(countsOf(null)).toBeNull()
 })
 
 // F62: [%] testing is open; on the narrow band its dot sits after in progress, before blocked.
 test('countsOf: [%] testing counts as open; the narrow band dots it after in progress', () => {
   const c = countsOf(parseBoard('- [~] F1 — a\n- [%] F2 — b (testing: x)\n- [%] F3 — c\n- [!] F4 — d\n- [>] F5 — e\n', 'T', 0, 0))
-  expect(c).toEqual({ open: 4, progress: 1, testing: 2, live: 0, verified: 0, blocked: 1, decision: 0 })
+  expect(c).toEqual({ open: 4, progress: 1, coded: 0, testing: 2, live: 0, verified: 0, blocked: 1, decision: 0 })
   const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
   const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
   expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●2', 'suggestion'], ['●1', 'error']])
+})
+
+// F216: [c] coded is open; the narrow band dots it right after in progress, in its colour.
+test('F216 countsOf: [c] coded counts as open; the narrow band shows its count after in progress', () => {
+  const c = countsOf(parseBoard('- [~] F1 — a\n- [c] F2 — b\n- [!] F4 — d\n', 'T', 0, 0))
+  expect(c).toMatchObject({ open: 3, progress: 1, coded: 1, blocked: 1 })
+  const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
+  const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
+  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●1', 'warning'], ['●1', 'error']])
 })
 
 // ---- the engine: polls, hold, resume, status line, restore ----

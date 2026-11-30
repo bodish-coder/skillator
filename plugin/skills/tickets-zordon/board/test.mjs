@@ -8,7 +8,7 @@ import vm from "node:vm";
 const here = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(here, "index.html");
 
-function loadBoardRuntime() {
+function loadBoardRuntime(hash = "") {
   const html = readFileSync(htmlPath, "utf8");
   const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
   assert.ok(scripts.length >= 2, "index.html must contain the app script block");
@@ -49,8 +49,8 @@ function loadBoardRuntime() {
     setTimeout,
     clearTimeout,
     localStorage: { getItem: () => null, setItem() {} },
-    location: { hash: "", pathname: "/index.html" },
-    history: { replaceState() {} },
+    location: { hash, pathname: "/index.html" },
+    history: { replaceState(_s, _t, url) { sandbox.lastUrl = url; } },
     addEventListener() {},
     window: {
       matchMedia: () => ({ matches: false, addEventListener() {} }),
@@ -68,12 +68,12 @@ function loadBoardRuntime() {
   };
 
   vm.runInNewContext(
-    `${code}\n;globalThis.__board = { parse, tally, tallyLine, visible, grouped, setPlain, rowHTML, load, app };`,
+    `${code}\n;globalThis.__board = { parse, tally, tallyLine, visible, grouped, setPlain, rowHTML, load, app, toHash };`,
     sandbox,
     { filename: "index.html" }
   );
 
-  return { ...sandbox.__board, elements, getEl };
+  return { ...sandbox.__board, elements, getEl, sandbox };
 }
 
 test("source metadata is separate from the title", () => {
@@ -239,5 +239,42 @@ test("F207: [^] live testing parses, counts as open, sits after testing", () => 
   const c = tally(tickets);
   assert.equal(c.live, 1);
   assert.equal(c.open, 3);
-  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 0 coded · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+});
+
+test("F216: [c] coded parses, counts as open, [decide-from:] is a tag", () => {
+  const { parse, tally } = loadBoardRuntime();
+  const { tickets, errs } = parse("## Features\n- [%] F40 — Built\n- [c] F45 — Coded thing [decide-from: ~]\n- [~] F41 — Going\n- [x] F42 — Done\n");
+  assert.equal(errs.length, 0);
+  assert.deepEqual(Array.from(tickets, t => t.st), ["%", "c", "~", "x"]);   // a host array: the runtime lives in a vm context
+  const coded = tickets.find(t => t.id === "F45");
+  assert.equal(coded.title, "Coded thing");
+  assert.equal(coded.tags.map(([k, v]) => `${k}=${v}`).join(","), "decide-from=~");
+  const c = tally(tickets);
+  assert.equal(c.coded, 1);
+  assert.equal(c.open, 3);
+});
+
+test("F216: an old saved s= with in-progress or testing but no coded still shows [c] rows", () => {
+  const old = loadBoardRuntime("#s=pending,inprogress,testing");
+  assert.ok(old.app.states.has("c"));
+  assert.ok(old.app.states.has("~") && old.app.states.has("%") && old.app.states.has(" "));
+  // a list with neither keeps its choice: no coded added
+  assert.ok(!loadBoardRuntime("#s=pending,blocked").app.states.has("c"));
+});
+
+test("F216: an unversioned s= gains coded only; a hidden live or verified stays hidden", () => {
+  const old = loadBoardRuntime("#s=inprogress");
+  for (const k of ["~", "c"]) assert.ok(old.app.states.has(k), k);
+  for (const k of ["^", "v"]) assert.ok(!old.app.states.has(k), k);
+});
+
+test("F216: an f=2 hash keeps a hidden coded hidden, and toHash -> fromHash round-trips it", () => {
+  assert.ok(!loadBoardRuntime("#f=2&s=inprogress").app.states.has("c"));
+  const b = loadBoardRuntime("#f=2&s=pending,inprogress,testing");
+  b.toHash();
+  assert.match(b.sandbox.lastUrl, /f=2/);
+  const again = loadBoardRuntime(b.sandbox.lastUrl);
+  assert.ok(!again.app.states.has("c"));
+  assert.ok(again.app.states.has("~") && again.app.states.has("%"));
 });

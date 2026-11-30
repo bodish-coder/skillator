@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { parseBoard, listView, countLine, visible, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint } from '../hooks/lib/board'
+import { parseBoard, listView, countLine, visible, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions } from '../hooks/lib/board'
 import { parseTeam, meOf } from '../hooks/lib/team'
 import { BOARD, BY_TYPE, BY_STATUS } from './fixtures'
 
@@ -24,7 +24,7 @@ test('[%] testing parses, is open, groups and lists between in progress and bloc
   expect(STATE_NAME['%']).toBe('testing')
   expect(STATE_COLOR['%']).toBe('cyan')
   expect(paint('%')).toBe('suggestion')
-  expect(GROUPS.map(g => g.box).slice(0, 4)).toEqual(['~', '%', '^', 'v'])
+  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', 'v'])
   expect(GROUPS.find(g => g.box === '%')!.title).toBe('TESTING')
   expect(countLine(b.tickets)).toBe('4 open (1 pending · 1 in-progress · 1 testing · 1 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 4 total')
   expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 4)).toEqual(['In progress', 'Testing', 'Blocked', 'Pending'])
@@ -41,12 +41,26 @@ test('F207 [^] live testing parses, is open, groups after testing, carries its l
   expect(STATE_NAME['^']).toBe('live testing')
   expect(STATE_COLOR['^']).toBe('cyan')
   expect(paint('^')).toBe('suggestion')
-  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', '%', '^', 'v', '!'])
+  expect(GROUPS.map(g => g.box).slice(0, 6)).toEqual(['~', 'c', '%', '^', 'v', '!'])
   expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')
   expect(countLine(b.tickets)).toBe('3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 3 total')
   expect(countLine([])).toBe('0 open (0 pending · 0 in-progress · 0 testing · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total')
   expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 3)).toEqual(['Testing', 'Live testing', 'Verified'])
   expect(visible(b, { ...NOFILTER, who: '@asha' }, null).map(x => x.id)).toEqual(['F8'])
+})
+// F216: [c] coded - landed, waiting on verify. Open; its own group right after In progress; the
+// count line names it only when there is one; a [decide-from: ~] tag stays off the title.
+test('F216 [c] coded parses, is open, groups after in progress, counted when present', () => {
+  const b = parseBoard('- [c] F1 - coded [decide-from: ~]\n', 'T', 0, 0)
+  expect(b.tickets.length).toBe(1)
+  const t = b.tickets[0]!
+  expect([t.box, t.title]).toEqual(['c', 'coded'])
+  expect(isOpen(t)).toBe(true)
+  expect(STATE_NAME.c).toBe('coded')
+  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', 'v'])
+  expect(countLine(b.tickets)).toContain('1 coded')
+  expect(countLine([])).not.toContain('coded')
+  expect(priorityFilterOptions(b).find(f => f.key === 'status')!.values.slice(1, 3)).toEqual(['in-progress', 'coded'])
 })
 test('tags parsed, title kept', () => {
   const t = parseBoard('- [?] F3 — Pick the chart library [app: web, api] [decide: @asha] (@cc-a4f1c9)\n', 'T', 0, 0).tickets[0]!

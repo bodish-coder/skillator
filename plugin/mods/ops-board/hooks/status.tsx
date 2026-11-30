@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { CloseChoice, StatusDraft, Ticket } from '../types'
 import { STATE_NAME } from './lib/board'
 import { decideQuestionsPrompt, holoTicketCmd } from './lib/calls'
-import { closeArgs, closeChoices, closeLabel, CLOSE_KEYS } from './lib/ticketsmodel'
+import { closeArgs, closeChoices, closeLabel, CLOSE_KEYS, statusTargets } from './lib/ticketsmodel'
 import { runCall } from './lib/host'
 import { openAssign } from './assign'
 import { say } from './logtab'
@@ -17,8 +17,8 @@ const personA = atom({ plugin: 'ops-board', key: 'person' } as const, null)
 const reconcileA = atom({ plugin: 'ops-board', key: 'reconcile' } as const, null)
 let generation = 0
 const snapshot = (t: Ticket | null) => t ? `[${t.box}] ${t.line}` : null
-const eligible = (t: Ticket | null) => !!t && [' ', '!', '>'].includes(t.box)
-// F207: a Close choice - the test result on a [%] / [v] / [^] ticket, one `ticket-meta tested` argv
+const eligible = (t: Ticket | null) => statusTargets(t).length > 0
+// F207: a Close choice - the test result on a [%] / [^] ticket (F216: not [v]), one `ticket-meta tested` argv
 const isClose = (x: StatusDraft['target']): x is CloseChoice => x === 'close' || x === 'close-system-test' || x === 'close-not-possible' || x === 'fail'
 async function resolveTicket($: EngineInterface, id: string): Promise<Ticket | null> {
   const matches = (await read($, boardA))?.tickets.filter(t => t.id.toUpperCase() === id.trim().toUpperCase()) ?? []
@@ -72,9 +72,9 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
   const d = await claim($)
   if (!d) return false
   const t = await resolveTicket($, d.id)
-  // F207: Close - a [%] / [v] / [^] ticket's test result, one ticket-meta tested argv, the same snapshot guard
+  // F207: Close - a [%] / [^] ticket's test result, one ticket-meta tested argv, the same snapshot guard
   if (isClose(d.target)) {
-    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket in testing, verified or live testing and a result.'); return false }
+    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket in testing or live testing and a result.'); return false }
     if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
     try {
       const r = await runCall($, 'meta-tested', closeArgs(t.id, d.target))
@@ -87,11 +87,10 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
       return true
     } catch (err) { await finish($, d, `${String(err)}\nCheck the board before retrying.`); return false }
   }
-  if (!t || !eligible(t) || !d.target || !d.expectedRow) {
-    await finish($, d, 'Choose a Pending, Blocked or Deferred ticket and a target.'); return false
+  if (!t || !d.target || !statusTargets(t).some(x => x === d.target) || !d.expectedRow) {
+    await finish($, d, 'Choose a Pending, In progress, Blocked or Deferred ticket and a target.'); return false
   }
   if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
-  if (d.target === 'pending' && t.box === ' ') { await finish($, d, 'Already Pending; no change.'); return false }
   if (d.target !== 'pending' && (!d.reason.trim() || /[\r\n()]/.test(d.reason))) {
     await finish($, d, 'Reason must be nonempty, one line, without parentheses.'); return false
   }
@@ -183,8 +182,9 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {Input && !d.busy ? <Input key="status:ticket" label="Ticket " value={d.id} onInput={v => { void setId(v) }} onSubmit={v => { void setId(v) }} /> : <Text wrap="wrap">{'Ticket: ' + (d.id || '(select a ticket first)')}</Text>}
     <Text key="status:current" wrap="wrap">{t ? `${t.id}: ${STATE_NAME[t.box]} - ${t.title}\n${t.line}` : 'Type a unique ticket ID.'}</Text>
     {d.mode === 'status' && eligible(t) && !d.busy && <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {(['pending', 'blocked', 'deferred'] as const).map((target, i) => <Button key={'status:' + target} plain hotkey={armed ? ['p', 'b', 'd'][i] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{`${d.target === target ? '(*)' : '( )'} ${target}`}</Button>)}
+      {statusTargets(t).map(target => <Button key={'status:' + target} plain hotkey={armed ? target[0] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{`${d.target === target ? '(*)' : '( )'} ${target}`}</Button>)}
     </Box>}
+    {d.mode === 'status' && t?.box === '~' && t.session && <Box key="status:warn"><Text color="warning" wrap="wrap">{`! ${t.id} is in progress under ${t.session} - tell that session`}</Text></Box>}
     {d.mode === 'status' && t && !d.busy && closeChoices(t).length > 0 && <Box flexDirection="column">
       {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{`${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`}</Button>)}
     </Box>}
@@ -197,7 +197,7 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {d.mode === 'help' && <Text wrap="wrap">{`Read-only. Fallback: node <skills>/holo-r2d2/scripts/holo.mjs --ticket ${t?.id ?? '<ID>'} --html`}</Text>}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {d.mode === 'status' && d.target && (isClose(d.target) ? !!t && closeChoices(t).includes(d.target) : eligible(t) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
+      {d.mode === 'status' && d.target && (isClose(d.target) ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
       {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>Help</Button>}
       <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>Cancel</Button>
       </Box>}

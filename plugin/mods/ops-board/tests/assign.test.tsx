@@ -251,7 +251,7 @@ test('B33 Auto-assign on a board of 70 open tickets draws; Ticket ID pages', WIT
 for (const surface of SURFACES) {
   test(`${surface}: a on a done ticket opens the form in the pane; who and kind change the preview; Assign runs ticket-meta`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
-    w.answer = argv => argv.at(-3) === 'decide' ? ran('- [?] F1 — product grid on the home page [app: web, ui] [decide: @asha] [by: @vidul, @asha]\n') : null
+    w.answer = argv => argv.at(-3) === 'decide' ? ran('- [?] B1 — button focus ring missing [app: ui] [decide: @asha]\n') : null
     await start($, clock)
     const pane = await mountPane($, surface)
     expect((await pane.find({ key: 'key:assign' }))?.props.hotkey).toBe('a')
@@ -274,34 +274,43 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'who:@vidul' }))?.text).toMatch(/^› @vidul +Vidul/)
     expect((await pane.find({ key: 'who:@asha' }))?.text).toMatch(/^ {2}@asha +Asha/)
     expect((await pane.find({ key: 'who:+add' }))?.text).toBe('  + add person')
-    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● done -> ● pending  owner @vidul')
+    // O6 (owner ruling): an owner assignment does not reopen a done [x] ticket - no Change line, no Assign
+    expect(await pane.find({ key: 'change' })).toBeUndefined()
+    expect((await pane.find({ key: 'noreopen' }))?.text).toBe('! F1 is done - a failure after done is a new ticket with [src: F1]; assign reopens only a cancelled ticket')
+    expect(await pane.find({ key: 'go' })).toBeUndefined()
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @vidul')
-    expect((await pane.find({ key: 'go' }))?.props.variant).toBe('primary')
     expect(await pane.find({ key: 'cancel' })).toBeDefined()
-    // State is colour in the Change line: the two dots differ.
-    const dots = (await pane.find({ key: 'change' }))!.children
-      .filter(c => typeof (c as { children?: unknown[] }).children?.[0] === 'string' && ((c as { children: string[] }).children[0]!).startsWith('●'))
-      .map(c => (c as { props: { color?: string } }).props.color)
-    expect(dots).toHaveLength(2)
-    expect(dots[0]).not.toBe(dots[1])
 
     await pane.press({ key: 'who:@asha' })
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta assign F1 @asha')
     await pane.press({ key: 'kind:decision' })
     expect((await pane.find({ key: 'kind:decision' }))?.text).toBe('(•) decision')
     expect(await title(pane)).toBe('Assign F1 for a decision  Esc cancels')
-    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● done -> ● decide  decide @asha')
-    expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta decide F1 @asha')
+    // ticket-meta refuses decide from [x] too: no Change line, no Assign (A259)
+    expect((await pane.find({ key: 'noreopen' }))?.text).toBe('! F1 is done - a failure after done is a new ticket with [src: F1]; decide does not reopen it')
+    expect(await pane.find({ key: 'change' })).toBeUndefined()
+    expect(await pane.find({ key: 'go' })).toBeUndefined()
+    await pane.input({ key: 'ticket', text: 'B1', kind: 'change' })
+    expect(await pane.find({ key: 'noreopen' })).toBeUndefined()
+    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● pending -> ● decide  decide @asha')
+    expect((await pane.find({ key: 'go' }))?.props.variant).toBe('primary')
+    // State is colour in the Change line: the two dots differ.
+    const dots = (await pane.find({ key: 'change' }))!.children
+      .filter(c => typeof (c as { children?: unknown[] }).children?.[0] === 'string' && ((c as { children: string[] }).children[0]!).startsWith('●'))
+      .map(c => (c as { props: { color?: string } }).props.color)
+    expect(dots).toHaveLength(2)
+    expect(dots[0]).not.toBe(dots[1])
+    expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta decide B1 @asha')
 
     await pane.press({ key: 'go' })
     // runCall, end to end: the engine sees the sh argv, run in the main checkout.
     expect(w.runs).toHaveLength(1)
-    expect(w.runs[0]!.argv).toEqual(['/bin/sh', META + '.sh', 'decide', 'F1', '@asha'])
+    expect(w.runs[0]!.argv).toEqual(['/bin/sh', META + '.sh', 'decide', 'B1', '@asha'])
     expect(w.runs[0]!.init?.cwd?.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')).toBe('/r')
     expect(w.runs[0]!.init?.timeoutMs).toBe(30000)
     expect(w.toasts).toHaveLength(1)
-    expect(w.toasts[0]).toContain('✓ F1 reopened as decide, for @asha to decide: product grid on the home page')
-    expect(w.toasts[0]).toContain(`ran: /bin/sh ${META}.sh decide F1 @asha`)
+    expect(w.toasts[0]).toContain('✓ B1 now decide, for @asha to decide: button focus ring missing')
+    expect(w.toasts[0]).toContain(`ran: /bin/sh ${META}.sh decide B1 @asha`)
     // back on the Tickets view, the board never closed
     expect(w.closes).toEqual([])
     formClosed(w)
@@ -315,7 +324,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: d on an in-progress ticket warns first; the ps1 form on Windows; its warning reaches the toast`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM }, { OS: 'Windows_NT' })
-    w.answer = () => ran('- [ ] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n' +
+    w.answer = () => ran('- [~] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n' +
       'warning: F3 was in progress under @cc-4ae496 - its box left [~], the session tag stays; tell that session\n')
     await start($, clock)
     const pane = await mountPane($, surface)
@@ -329,15 +338,38 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - this moves it to decide; the tag stays - tell that session')
     await pane.press({ key: 'kind:implementation' })
     await pane.press({ key: 'who:@asha' })
-    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● in progress -> ● pending  owner @asha')
-    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - this moves it to pending; the tag stays - tell that session')
+    // Q2/O6: an owner assign keeps [~] - no move; a soft warning to tell the session
+    expect((await pane.find({ key: 'change' }))?.text).toBe('Change  ● in progress -> ● in progress  owner @asha')
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')
     await pane.press({ key: 'go' })
     expect(w.runs[0]!.argv).toEqual(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', META + '.ps1', 'assign', 'F3', '@asha'])
-    expect(w.toasts[0]).toContain('✓ F3 now pending, owned by @asha: cart drawer keeps items on reload')
+    expect(w.toasts[0]).toContain('✓ F3 assigned to @asha, still in progress: cart drawer keeps items on reload')
     expect(w.toasts[0]).toContain('warning: F3 was in progress under @cc-4ae496 - its box left [~], the session tag stays; tell that session')
     expect(w.toasts[0]).toContain('ran: C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File ' + META + '.ps1 assign F3 @asha')
     onlyBoard(w)
     expect(w.writes).toEqual([])
+    await pane.unmount()
+  })
+
+  test(`${surface}: a decision is drawn only from [ ], [~], [?] - [c] and [-] are refused up front`, WITH, async ($, on) => {
+    const board = BOARD.replace('## Closed\n', '- [c] F5 — coded thing\n\n## Closed\n\n- [-] F6 — cancelled thing\n')
+    const [w, clock] = world(on, { '/r/TICKETS.md': board, '/r/.skillator/team.md': TEAM })
+    await start($, clock)
+    const pane = await mountPane($, surface)
+    await select($, 'B1')
+    await pane.press({ key: 'key:assign' })
+    await pane.press({ key: 'kind:decision' })
+    for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
+      await pane.input({ key: 'ticket', text: id!, kind: 'change' })
+      expect((await pane.find({ key: 'noreopen' }))?.text).toBe(`! ${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`)
+      expect(await pane.find({ key: 'go' })).toBeUndefined()
+    }
+    for (const id of ['B1', 'F2']) {
+      await pane.input({ key: 'ticket', text: id, kind: 'change' })
+      expect(await pane.find({ key: 'noreopen' })).toBeUndefined()
+      expect(await pane.find({ key: 'go' })).toBeDefined()
+    }
+    expect(w.runs).toHaveLength(0)
     await pane.unmount()
   })
 
@@ -532,7 +564,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: F77 a changed ID moves the form to that ticket; Assign runs on the new one`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
-    w.answer = () => ran('- [ ] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n')
+    w.answer = () => ran('- [~] F3 — cart drawer keeps items on reload [app: web] [owner: @asha] (@cc-4ae496)\n')
     await start($, clock)
     const pane = await mountPane($, surface)
     await select($, 'B1')
@@ -541,11 +573,11 @@ for (const surface of SURFACES) {
     await pane.input({ key: 'ticket', text: 'f3', kind: 'change' })
     expect(await title(pane)).toBe('Assign F3  Esc cancels')
     expect((await pane.find({ key: 'title' }))?.text).toBe('● in progress  cart drawer keeps items on reload')
-    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - this moves it to pending; the tag stays - tell that session')
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')
     await pane.press({ key: 'who:@asha' })
     await pane.press({ key: 'go' })
     expect(w.runs.map(r => r.argv)).toEqual([['/bin/sh', META + '.sh', 'assign', 'F3', '@asha']])
-    expect(w.toasts[0]).toContain('✓ F3 now pending, owned by @asha: cart drawer keeps items on reload')
+    expect(w.toasts[0]).toContain('✓ F3 assigned to @asha, still in progress: cart drawer keeps items on reload')
     onlyBoard(w)
     expect(w.writes).toEqual([])
     await pane.unmount()
@@ -798,7 +830,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'kind:implementation' }))?.text).toBe('(•) implementation')
     expect((await pane.find({ key: 'kind:decision' }))?.text).toBe('( ) decision')
     expect((await pane.find({ key: 'kind:tester' }))?.text).toBe('( ) tester')
-    expect(await pane.find({ key: 'warn' })).toBeDefined()
+    expect((await pane.find({ key: 'warn' }))?.text).toBe('! F3 is in progress under @cc-4ae496 - the owner changes, the box stays; tell that session')   // Q2/O6: the box stays; a soft warning
 
     // Focus kind:tester to arm hotkeys and switch to tester mode
     await $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element: 'kind:tester', origin: { kind: 'person' } })

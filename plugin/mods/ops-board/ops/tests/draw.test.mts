@@ -109,7 +109,7 @@ test('runs and health tabs as the mock; the assign box overlays the body', () =>
   const d = text(reduce(s, { name: 'a' }).state)
   assert.match(d, /  ┌─ Assign B2 ─+┐\n  │  Ticket  B2 · \[~\] in progress · CSV export drops the last row +│\n  │  \(•\) implementation   \( \) decision   \( \) tester   \( \) live   a …│\n  │ +│/)
   assert.match(d, /  │  › @asha +│/)
-  assert.match(d, /  │  Change  \[~\] in progress → \[ \] pending, owner @asha +│/)
+  assert.match(d, /  │  Change  \[~\] in progress → \[~\] in progress, owner @asha +│/)   // Q2/O6: assign keeps the box
   assert.match(d, /  └─+┘/)
   const red = onMachine(s, 'DRIVE=C:\nDISK_FREE=1\nDISK_TOTAL=1\nMEM_FREE=1\nHOLD=-\n', 0).state
   assert.match(frame(red, P).at(-1)!, /^■ HOLD /)
@@ -1141,4 +1141,17 @@ test('F207 the count line names live only when there is one; a [^] row carries i
   assert.match(f, /F8 .*In live test.*live @asha/)
   const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
   assert.doesNotMatch(plain, / live/)
+})
+
+// F216: [c] coded - its own group after In progress, named in the count line only when present;
+// a [c] row's right tag is its session, as a [~] row's is.
+test('F216 the count line names coded only when there is one; a [c] row carries its session tag as [~] does', () => {
+  const board = parseBoard('- [~] F7 — Wip (@cc-aa11)\n- [c] F8 — Landed (@cc-bb22)\n- [ ] F9 — Later\n', 'T', 0, 0)
+  const f = text({ ...onBoard(initial(100, 24, 0), board, [], null), open: ['~', 'c'] })
+  assert.match(f, /3 open \(1 pending · 1 in progress · 1 coded · 0 blocked · 0 decide\)/)
+  assert.match(f, /Coded \(1\)/)
+  assert.match(f, /F7 .*Wip.*@cc-aa11/)
+  assert.match(f, /F8 .*Landed.*@cc-bb22/)
+  const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
+  assert.doesNotMatch(plain, /coded/)
 })

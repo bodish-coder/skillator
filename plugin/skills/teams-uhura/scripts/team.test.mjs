@@ -650,6 +650,12 @@ test('F207 parseTeam: a role: line keeps the name in either order and records th
   assert.deepEqual(t.map(m => [m.handle, m.name, m.roles]), [['@a', 'Ann A', ['live-tester', 'lead']], ['@b', 'Bo B', ['live-tester']], ['@c', 'Cy', undefined]])
 })
 
+// F216: the landing call `ticket-meta coded <ID>` posts `coded <ID>`
+test('F216 statusText: coded reads as the box it moved to', () => {
+  assert.equal(statusText('coded', ['F12'], '- [c] F12 - Thing', 'shop'), 'shop: F12 coded - Thing')
+  assert.equal(statusText('coded', ['F12'], null, 'shop'), 'shop: F12 coded')
+})
+
 test('loadConfig: ~/.skillator/teams.json, then env of the same name wins', () => {
   const d = mkdtempSync(join(tmpdir(), 'uhura-cfg-'))
   const f = join(d, 'teams.json')

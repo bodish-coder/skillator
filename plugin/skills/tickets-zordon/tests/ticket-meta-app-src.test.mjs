@@ -31,7 +31,7 @@ for (const [name, [exe, ...base]] of adapters) test(`${name}: ticket app preserv
   git('config', 'user.email', 'test@example.test');
   git('config', 'core.hooksPath', '.git/no-hooks');
   for (const path of ['apps/web/detail', 'apps/web/other', 'tools', '.skillator']) mkdirSync(join(cwd, path), { recursive: true });
-  put('TICKETS.md', '# TICKETS\n\n- [ ] F1 - Preserve [app: Hand-set] [owner: @owner]\n- [ ] F2 - Infer [owner: @owner]\n- [ ] F3 - Mapped commit\n');
+  put('TICKETS.md', '# TICKETS\n\n- [^] F1 - Preserve [app: Hand-set] [owner: @owner]\n- [ ] F2 - Infer [owner: @owner]\n- [ ] F3 - Mapped commit\n');
   put('apps/web/detail/actions.js', 'detail\n');
   put('apps/web/other/item.js', 'other\n');
   put('tools/report_daily.js', 'report\n');

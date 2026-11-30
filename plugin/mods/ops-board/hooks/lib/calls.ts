@@ -6,7 +6,7 @@
 export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' | 'meta-assign-tester' | 'meta-assign-session' | 'meta-decide' | 'meta-decided'
   | 'meta-team-add' | 'meta-team-remove' | 'meta-team-lead'
   | 'meta-intake' | 'intake-files' | 'queue-priority'
-  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-testing' | 'meta-live' | 'meta-tested' | 'meta-block'
+  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-coded' | 'meta-live' | 'meta-tested' | 'meta-block'
   | 'relay-list' | 'relay-resume' | 'relay-queue-add' | 'relay-push-pending' | 'relay-hold' | 'relay-release' | 'relay-hold-status' | 'relay-watchdog-mode' | 'relay-decide'
   | 'relay-stage-landed'
   | 'usage-level' | 'ops-status'
@@ -34,8 +34,8 @@ export const up = (p: string, n: number) => {
   return s
 }
 
-// args: meta-assign/meta-decide [id, @handle]; meta-decided / meta-unblock / meta-start [id];
-// meta-testing / meta-block [id, text]; meta-reconcile [ids...]; meta-team-add
+// args: meta-assign/meta-decide [id, @handle]; meta-decided / meta-unblock / meta-start / meta-coded [id];
+// meta-block [id, text]; meta-reconcile [ids...]; meta-team-add
 // [@handle, name, emails comma-joined]; meta-team-remove / meta-team-lead [@handle]; relay-resume and
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
@@ -56,7 +56,7 @@ const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[];
   'meta-reconcile':     { script: META, sh: a => ['reconcile', ...a], ps: a => ['reconcile', ...a] },
   'meta-unblock':       { script: META, sh: a => ['unblock', ...a], ps: a => ['unblock', ...a] },
   'meta-start':         { script: META, sh: a => ['start', ...a], ps: a => ['start', ...a] },
-  'meta-testing':       { script: META, sh: a => ['testing', ...a], ps: a => ['testing', ...a] },
+  'meta-coded':         { script: META, sh: a => ['coded', ...a], ps: a => ['coded', ...a] },     // F216 [id]
   'meta-live':          { script: META, sh: a => ['live', ...a], ps: a => ['live', ...a] },       // F207 [id, @handle]
   'meta-tested':        { script: META, sh: a => ['tested', ...a], ps: a => ['tested', ...a] },   // F207 [id, pass|fail, --no-live?, reason?]
   'meta-status':       { script: META, sh: a => ['status', ...a], ps: a => ['status', ...a] },

@@ -20,11 +20,11 @@ section. A board of 1-3 tickets is `tickets-zordon` plain dispatch, not a chain.
 ## Step 1 — plan from the board (main session, before anything is dispatched)
 
 ```sh
-grep -nE '^\s*- \[[ ~%v^!?]\]' TICKETS.md
+grep -nE '^\s*- \[[ ~c%v^!?]\]' TICKETS.md
 ```
 
 1. `[ ]` and `[~]` go in. A `[~]` stamped by another session's tag is skipped
-   with a ruling. `[%]` (waiting on a test result), `[^]` (waiting on a live tester), `[v]` (verification passed), and `[?]` (waiting on a
+   with a ruling. `[%]` (waiting on a test result), `[^]` (waiting on a live tester), `[c]` (coded, waiting on verify-shifu), `[v]` (verification passed), and `[?]` (waiting on a
    person's decision) are open but not planned — list them in the run file as
    owed, and plan one only once its result or decision is in. `[>]` is never
    planned and never re-checked.
@@ -75,7 +75,10 @@ from the main checkout, then removes the worktree and the branch. A `LEASED`
 refusal (exit 2) means another run's stage holds one of this stage's files:
 `chain next` lists it `IDLE <n> leased ...`; dispatch something else and come
 back after that run lands. Ticket boxes are flipped with `RM board <ID> <mark>`
-- the main checkout's board, under its lock.
+- the main checkout's board, under its lock - for start, coded, unblock and
+hand cancel only; block, defer and status moves go through `ticket-meta
+block|defer <ID> <why>` or `ticket-meta status <ID> pending '<current row>'`
+(blocked|deferred also take `<why>` after the row), which write the reason.
 
 `chain plan` allocates the 4-character code (`next-id.sh --runs .skillator W`),
 prefixes it to the stage cell, and appends a block under `## Chain`. It refuses
@@ -151,8 +154,9 @@ Run every line, in order, before the next dispatch:
 
 1. Read the returned array; read `<transcriptDir>/journal.jsonl` before
    believing an empty one. `null` → ticket stays `[~]`, said in the ruling.
-   `passed:false` → `[ ]` with the `why` on the line. `passed:true` → `[x]`
-   only when the evidence names a check that ran. The main session flips the
+   `passed:false` → the ticket stays `[~]`, the `why` in the run file's ruling.
+   `passed:true` → `ticket-meta coded <ID>` (`[c]`) only when the evidence
+   names a check that ran. The main session flips the
    board; no agent does. A verdict with `parked` → marathon.md (Park) first:
    `RM park` before anything else; `parked.stop` not `none` is a stop, now.
 2. Regression sweep, then `code-review:code-review` on the staged diff; fix

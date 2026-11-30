@@ -131,16 +131,17 @@ test('F213: the closing verify-shifu pass runs one fresh verifier per Testing ti
   assert.match(page, /Testing → Verified/)
 })
 
-test('F213 owner ruling: a landed gauntlet ticket goes to Testing [%] with a testing note, never done [x], so the verify-shifu pass selects it', () => {
-  const land = "ticket-meta testing <ID> 'gauntlet landed, verify-shifu next'"
+test('F216: a landed gauntlet ticket goes to Coded [c], never done [x], so the verify-shifu pass selects it', () => {
+  const land = 'ticket-meta coded <ID>'
   assert.ok(template.includes(land))
   const marathon = readFileSync(join(root, 'references/marathon.md'), 'utf8')
   assert.ok(marathon.includes('`RM stage <n> x workflow <sha>`, `' + land + '`'))
-  assert.ok(marathon.includes('ticket-meta.sh testing <ID>') && marathon.includes('ticket-meta.ps1 testing <ID>'))
+  assert.ok(marathon.includes('ticket-meta.sh coded <ID>') && marathon.includes('ticket-meta.ps1 coded <ID>'))
+  assert.ok(!marathon.includes("verify-shifu next'"))
   assert.doesNotMatch(marathon, /`RM board <ID> x`/)
   assert.doesNotMatch(marathon, /`RM board <ID> '%'`/)
   const run = readFileSync(join(root, '../../commands/gauntlet-run.md'), 'utf8')
-  assert.ok(run.includes(land))
+  assert.ok(run.includes(land) && !run.includes("verify-shifu next'"))
   assert.doesNotMatch(run, /RM board <ID> '%'/)
 })
 

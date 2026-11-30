@@ -93,7 +93,7 @@ the long tail.
   at 90% · scope breach · failed repro. Never approval between stages.
   Everything else is a `Ruling:` in `.skillator/run.md`, written **before**
   dispatch (`relay-morpheus`, `tasks-sentinels`).
-- **Ticket first, code second.** `[~]` on start, `[x]` only once verified.
+- **Ticket first, code second.** `[~]` on start, `[c]` when it lands, `[x]` only after testing.
 - **Blocked → `AskUserQuestion`**, never prose. Too big for a chip → build a
   local artifact, then ask.
 - Re-announce the state line only when it changes.

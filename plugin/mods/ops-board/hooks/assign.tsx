@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, FsEntry, RenderElement, RenderInput } from 'claude-code'
 import type { AssignDraft, AutoPriorityDraft, Box as State, LiveSession, Member, PersonDraft, Priority, PriorityDraft, Ticket } from '../types'
-import { parseBoard, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
+import { assignRefusal, parseBoard, printedBox, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
 export { isOpen } from './lib/board'
 import { runCall } from './lib/host'
 import { norm } from './lib/calls'
@@ -343,7 +343,7 @@ async function confirm($: EngineInterface) {
   const t = await findTicket($, d.id)
   if (!t) return
   if (d.kind === 'session') { await confirmSession($, t, d); return }
-  if (!d.handle) return
+  if (!d.handle || assignRefusal(t, d.kind)) return
   const call: Call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
   const r = await runCall($, call, [t.id, d.handle])
   if (r.code !== 0) {
@@ -352,20 +352,24 @@ async function confirm($: EngineInterface) {
     return
   }
   const h = d.handle.toLowerCase()
+  const closed = t.box === 'x' || t.box === '-'
+  // I5: the box ticket-meta printed back - assign keeps it unless the ticket was closed (Q2)
+  const box = printedBox(r.out) ?? (d.kind === 'decide' ? '?' : closed ? ' ' : t.box)
   await refreshBoardTicket($, t.id, tk => d.kind === 'tester'
     ? { ...tk, tester: h }
     : d.kind === 'live'
       ? { ...tk, box: '^', liveTester: h }
     : d.kind === 'decide'
-      ? { ...tk, box: '?', decide: h }
-      : { ...tk, box: ' ', owner: h })
-  const closed = t.box === 'x' || t.box === '-'
-  const state = d.kind === 'decide' ? 'decide' : 'pending'
+      ? { ...tk, box, decide: h }
+      : { ...tk, box, owner: h })
+  const state = STATE_NAME[box]
   const role = d.kind === 'decide' ? `for ${d.handle} to decide` : d.kind === 'tester' ? `tester ${d.handle}` : d.kind === 'live' ? `live tester ${d.handle}` : `owned by ${d.handle}`
   const head = d.kind === 'live'
     ? `✓ ${t.id} now live testing, ${role}: ${t.title}`
     : d.kind === 'tester'
     ? `✓ ${t.id} tester assigned ${role}: ${t.title}`
+    : d.kind === 'owner' && !closed && box === t.box
+    ? `✓ ${t.id} assigned to ${d.handle}, still ${state}: ${t.title}`
     : `✓ ${t.id} ${closed ? 'reopened as' : 'now'} ${state}, ${role}: ${t.title}`
   say($, [head, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
   await closeForm($)
@@ -385,7 +389,7 @@ async function confirmSession($: EngineInterface, t: Ticket, d: AssignDraft) {
   await closeForm($)
 }
 
-// The Decided button: ticket-meta decided <ID> ([?] -> [ ], the [decide:] tag cleared).
+// The Decided button: ticket-meta decided <ID> ([?] -> back where it came from, [ ] or [~]; the [decide:] tag cleared).
 export async function runDecided($: EngineInterface, id: string) {
   const t = await findTicket($, id)
   const r = await runCall($, 'meta-decided', [id])
@@ -393,8 +397,9 @@ export async function runDecided($: EngineInterface, id: string) {
     say($, [`✗ ticket-meta decided ${id} refused: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`, ran(r.argv)].join('\n'), { timeoutMs: 8000 })
     return
   }
-  await refreshBoardTicket($, id, tk => ({ ...tk, box: ' ' }))
-  say($, [`✓ ${id} decided, now pending${t ? ': ' + t.title : ''}`, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
+  const box = printedBox(r.out) ?? ' '
+  await refreshBoardTicket($, id, tk => ({ ...tk, box }))
+  say($, [`✓ ${id} decided, now ${STATE_NAME[box]}${t ? ': ' + t.title : ''}`, ...notes(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
 }
 
 // --- team: Add person (a form in the pane) and remove (from the Team view) ---
@@ -554,11 +559,13 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const sessions = [...(d.sessions ?? [])]
   if (current && !sessions.some(x => x.code === current)) sessions.push({ code: current, owner: null })
   if (current) sessions.push({ code: '-', owner: null })
-  const canGo = !!tk && (isSession ? !!d.session && d.session !== (current ?? '-') : !!d.handle && (!isLive || people.some(m => m.handle === d.handle)))
+  const noReopen = assignRefusal(tk, d.kind)
+  const canGo = !!tk && !noReopen && (isSession ? !!d.session && d.session !== (current ?? '-') : !!d.handle && (!isLive || people.some(m => m.handle === d.handle)))
   const armed = !!focus && (['kind:implementation', 'kind:decision', 'kind:tester', 'kind:live', 'kind:session', 'who:+add', 'cancel', ...(canGo ? ['go'] : [])].includes(focus)
     || people.some(m => focus === 'who:' + m.handle) || sessions.some(x => focus === 'ses:' + x.code))
   const from: State = tk?.box ?? ' '
-  const to: State = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : ' '
+  // Q2/O6: an owner assign keeps the box; it reopens to pending only from cancelled
+  const to: State = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : from === '-' ? ' ' : from
   const set = (fn: (x: AssignDraft) => AssignDraft) => { void update($, assignA, x => (x ? fn({ ...x, result: null }) : x)) }
   const radioKey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'kind:implementation' : kind === 'decide' ? 'kind:decision' : kind === 'session' ? 'kind:session' : kind === 'live' ? 'kind:live' : 'kind:tester')
   const radioHotkey = (kind: AssignDraft['kind']) => (kind === 'owner' ? 'a' : kind === 'decide' ? 'd' : kind === 'session' ? 'e' : kind === 'live' ? 'l' : 't')
@@ -612,11 +619,13 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text dimColor wrap="truncate-end">{'  ' + cut(tk.title, Math.max(4, cols - STATE_NAME[tk.box].length - 4))}</Text>
       </Box>
     : <Box key="title">{typed ? <Text color="error">no such ticket</Text> : <Text dimColor>type a ticket ID, e.g. F12</Text>}</Box>
-  const warn = tk?.box === '~' && d.kind !== 'tester' && !isLive && !isSession
+  const warn = tk?.box === '~' && d.kind === 'decide'
     ? (tk.session
         ? `! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
         : `! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
-    : null
+    : tk?.box === '~' && d.kind === 'owner' && tk.session
+      ? `! ${tk.id} is in progress under ${tk.session} - the owner changes, the box stays; tell that session`
+      : null
   const isGood = !!d.result?.startsWith('✓')
   return (
     <Box flexDirection="column">
@@ -641,7 +650,8 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Button key="who:+add" hotkey={armed ? 'n' : undefined} plain dimColor onPress={() => { void openAddPerson($, 'assign') }}>{'  + add person'}</Button>
         </Box>
       </Box>}
-      {tk && (isSession
+      {noReopen && <Box key="noreopen"><Text color="warning" wrap="wrap">{'! ' + noReopen}</Text></Box>}
+      {tk && !noReopen && (isSession
         ? <Box key="change" flexDirection="row" flexWrap="wrap">
             <Text dimColor>Change  </Text>
             <Text>{`session ${d.session ?? '(pick one)'} (keeps state, owner & the rest)`}</Text>

@@ -5,7 +5,7 @@ import type { State } from '../state'
 import type { Box } from '../../types'
 import { parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
 import { decideQuestionsPrompt, holoTicketCmd } from '../../hooks/lib/calls'
-import { buildModel, isUserSectionOpen, sessionTickets } from '../../hooks/lib/ticketsmodel'
+import { buildModel, isUserSectionOpen, sessionTickets, statusTargets } from '../../hooks/lib/ticketsmodel'
 import { continuePrompt } from '../../hooks/lib/runlines'
 
 // The board's groups run IN PROGRESS, BLOCKED, DECIDE, PENDING (buildModel):
@@ -80,7 +80,10 @@ test('a opens the assign dialog on the selected row, starts on the owner, Enter 
   assert.deepEqual([r.effects[0]!.call, r.effects[0]!.args], ['meta-assign', ['F1', '@vidul']])
   const after = settle(r.effects[0]!.then(ok('- [ ] F1 — Dark mode [owner: @vidul]\nwarning: x\n', ['sh', 'a b']))(r.state)).state
   assert.equal(after.dialog, null)
-  assert.equal(after.toast, '✓ F1 now pending, owned by @vidul: Dark mode\nwarning: x\nran: sh "a b"')
+  // I5: the toast names the box ticket-meta printed back - assign keeps it (owner ruling Q2)
+  assert.equal(after.toast, '✓ F1 assigned to @vidul, still pending: Dark mode\nwarning: x\nran: sh "a b"')
+  const moved2 = settle(r.effects[0]!.then(ok('- [~] F1 — Dark mode [owner: @vidul]\n'))(r.state)).state
+  assert.match(moved2.toast ?? '', /^✓ F1 now in progress, owned by @vidul: Dark mode/)
   const refused = settle(r.effects[0]!.then({ code: 1, out: '', err: 'not on the team\n', argv: [] })(r.state)).state
   assert.equal(refused.dialog?.result, 'not on the team')
   const slow = settle(r.effects[0]!.then({ code: -1, out: '', err: 'timed out after 30 s', argv: ['sh'] })(r.state)).state
@@ -123,6 +126,8 @@ test('d on a row opens the Decide chooser; a opens the decision dialog; a / d in
   const dr = reduce(dd, key('D'))
   assert.deepEqual([dr.effects[0]!.call, dr.effects[0]!.args], ['meta-decided', ['F3']])
   assert.equal(settle(dr.effects[0]!.then(ok(''))(dr.state)).state.toast, '✓ F3 decided, now pending: Pick chart\nran: sh x')
+  // I5: decided goes back where it came from - the toast names the box ticket-meta printed back
+  assert.equal(settle(dr.effects[0]!.then(ok('- [~] F3 — Pick chart\n'))(dr.state)).state.toast, '✓ F3 decided, now in progress: Pick chart\nran: sh x')
   assert.match(settle(dr.effects[0]!.then({ code: 2, out: '', err: 'no', argv: ['sh'] })(dr.state)).state.toast ?? '', /^✗ ticket-meta decided F3 refused: no/)
   const notDecidable = reduce(press(s0, 'down', 'down'), key('D'))   // F1 is [ ]
   assert.equal(notDecidable.effects.length, 0); assert.ok(notDecidable.state.toast)
@@ -198,10 +203,15 @@ test('a dialog on a ticket in progress warns; an empty team starts on no one and
   const b = parseBoard('- [~] F9 — Busy (@cc-1)\n', 'T', 1, 1)
   const s = reduce({ ...onBoard(initial(80, 24, 0), b, [], null), open: ['~'] as Box[], selected: 'F9' }, key('a')).state
   assert.equal(s.dialog?.handle, null)
-  assert.ok(dialogLines(s).some(l => l.includes('F9 is in progress under @cc-1')))
+  // Q2/O6: an owner assign keeps [~] - no move; a soft warning to tell the session
+  assert.ok(dialogLines(s).includes('  Change  [~] in progress → [~] in progress, owner (pick someone)'), dialogLines(s).join('\n'))
+  assert.ok(dialogLines(s).includes('  ! F9 is in progress under @cc-1 - the owner changes, the box stays; tell that session'), dialogLines(s).join('\n'))
+  // a decide still moves [~] to [?]: that warns
+  const dec = { ...s, dialog: { ...s.dialog!, kind: 'decide' as const } }
+  assert.ok(dialogLines(dec).some(l => l.includes('F9 is in progress under @cc-1 - this moves it to decide')))
   // A143: ticket-meta keeps the session tag beside the owner; the warning must not say it drops
-  assert.ok(dialogLines(s).some(l => l.includes('the tag stays - tell that session')))
-  assert.ok(!dialogLines(s).some(l => l.includes('drops that tag')))
+  assert.ok(dialogLines(dec).some(l => l.includes('the tag stays - tell that session')))
+  assert.ok(!dialogLines(dec).some(l => l.includes('drops that tag')))
   assert.ok(dialogLines(s).some(l => l.includes('no .skillator/team.md yet')))
   assert.equal(reduce(s, key('return')).effects.length, 0)
   // F77: nothing selected (no board yet) opens the dialog on an empty Ticket field, no toast
@@ -816,7 +826,7 @@ test('F77: no ticket selected - the dialog opens on an empty Ticket field; f1 re
   assert.ok(dialogLines(d).includes('  Runs    ticket-meta assign F1 @vidul'))
   const r = reduce(d, key('return'))
   assert.deepEqual([r.effects[0]!.call, r.effects[0]!.args], ['meta-assign', ['F1', '@vidul']])
-  assert.match(settle(r.effects[0]!.then(ok(''))(r.state)).state.toast ?? '', /^✓ F1 now pending, owned by @vidul: Dark mode/)
+  assert.match(settle(r.effects[0]!.then(ok(''))(r.state)).state.toast ?? '', /^✓ F1 assigned to @vidul, still pending: Dark mode/)
 })
 test('F77: an unknown ID says no such ticket and Enter runs nothing', () => {
   const c = typing(reduce({ ...s0, selected: 'head:?' }, key('d')).state, 'F99')
@@ -1768,4 +1778,48 @@ test('B44 returning to Tickets collapses every group', () => {
   assert.equal(back.expanded, null)
   const stay = point(opened, { kind: 'tab', tab: 'tickets' }).state
   assert.deepEqual(stay.open, opened.open)   // already on Tickets: nothing collapses
+})
+
+test('M7: the status dialog offers only the targets the flow draws from the box', () => {
+  const at = (box: Box) => statusTargets(parseBoard(`- [${box}] F1 — x\n`, 'T', 1, 1).tickets[0]!)
+  assert.deepEqual(at(' '), ['blocked', 'deferred'])
+  assert.deepEqual(at('~'), ['blocked', 'deferred'])   // O2: [~] -> [>]; status blocked draws [~] -> [!]
+  assert.deepEqual(at('!'), ['pending', 'blocked'])
+  assert.deepEqual(at('>'), ['pending', 'deferred'])
+  for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
+})
+
+test('F216: a decision is refused up front on a box the flow does not draw it from ([c], [-]); [ ] and [?] go', () => {
+  const b = parseBoard('- [c] F5 — Coded\n- [-] F6 — Gone\n- [ ] F1 — Open\n- [?] F3 — Pick\n', 'T', 1, 1)
+  const base = { ...onBoard(initial(80, 24, 0), b, team, '@vidul'), open: [...ALL, 'c'] as Box[] }
+  for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
+    const d = reduce(reduce({ ...base, selected: id! }, key('a')).state, key('d')).state
+    const msg = `${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`
+    assert.ok(dialogLines(d).includes('  ! ' + msg), dialogLines(d).join('\n'))
+    const r = reduce(d, key('return'))
+    assert.equal(r.effects.length, 0)
+    assert.equal(r.state.dialog?.result, msg)
+  }
+  for (const id of ['F1', 'F3']) {
+    const d = reduce(reduce({ ...base, selected: id }, key('a')).state, key('d')).state
+    assert.ok(!dialogLines(d).some(l => l.includes('is drawn only')), dialogLines(d).join('\n'))
+    assert.equal(reduce(d, key('return')).effects.length, 1)
+  }
+})
+
+test('O6: assign does not offer a done [x] row as a reopen - it says to log a new ticket and runs nothing', () => {
+  const d = reduce({ ...s0, selected: 'F4' }, key('a')).state
+  assert.equal(d.dialog?.id, 'F4')
+  const lines = dialogLines(d)
+  assert.ok(!lines.some(l => l.includes('Change  [x]')), lines.join('\n'))
+  assert.ok(lines.includes('  ! F4 is done - a failure after done is a new ticket with [src: F4]; assign reopens only a cancelled ticket'), lines.join('\n'))
+  const r = reduce(d, key('return'))
+  assert.equal(r.effects.length, 0)
+  assert.equal(r.state.dialog?.result, 'F4 is done - a failure after done is a new ticket with [src: F4]; assign reopens only a cancelled ticket')
+  // a decision on [x] is refused too (ticket-meta refuses decide from [x]); a tester assignment runs
+  const dd = reduce(d, key('d')).state
+  assert.equal(dd.dialog?.kind, 'decide')
+  assert.ok(dialogLines(dd).includes('  ! F4 is done - a failure after done is a new ticket with [src: F4]; decide does not reopen it'), dialogLines(dd).join('\n'))
+  assert.equal(reduce(dd, key('return')).effects.length, 0)
+  assert.equal(reduce(reduce(d, key('t')).state, key('return')).effects.length, 1)
 })
