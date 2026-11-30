@@ -45,7 +45,8 @@ export function commandProjection(source, dest) {
   const missing = [];
   for (const dir of readdirSync(join(source, 'host-commands/antigravity'), { withFileTypes: true }).filter(d => d.isDirectory())) {
     const template = join(source, 'host-commands/antigravity', dir.name, 'SKILL.md');
-    if (!existsSync(template)) continue;
+    // F204: the installer never overwrites a shipped skill of the same name (code-vader, skillator-sync)
+    if (!existsSync(template) || existsSync(join(source, 'skills', dir.name, 'SKILL.md'))) continue;
     const target = join(dest, dir.name, 'SKILL.md');
     const expected = readFileSync(template, 'utf8').replaceAll('\r', '').replaceAll('{{SKILLS}}', dest);
     if (!existsSync(target) || readFileSync(target, 'utf8') !== expected) missing.push(dir.name); else generated++;
@@ -100,7 +101,7 @@ export function runOffline(parent = tmpdir()) {
   const entries = [];
   const record = (id, result, command = [], evidence = {}) => entries.push({ id, ...result, command, code: result.status === 'passed' ? 0 : result.status === 'failed' ? 1 : null, evidence });
   // Known repository source only, never profiles, auth files, symlinks or dependencies.
-  for (const path of ['install.ps1', 'skills', 'host-commands', 'practice', 'references', 'mods/ops-board', 'PLATFORMS.md', 'PRACTICE.md', 'WORKFLOW.md']) {
+  for (const path of ['install.ps1', 'skills', 'commands', 'host-commands', 'practice', 'references', 'mods/ops-board', 'PLATFORMS.md', 'PRACTICE.md', 'WORKFLOW.md']) {
     cpSync(join(plugin, path), join(source, path), { recursive: true, filter: (src) => !['node_modules', '.git'].includes(basename(src)) && !lstatSync(src).isSymbolicLink() });
   }
   const ps = process.platform === 'win32' ? join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe') : 'pwsh';
