@@ -57,6 +57,7 @@ const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
+const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
 
 const MAX_READ = 4 * 1024 * 1024
 const POLL_MS = 2000
@@ -123,6 +124,8 @@ async function mainRoot($: EngineInterface, root: string): Promise<string> {
 // One poll: TICKETS.md re-read when its mtime or size moved; team.md likewise.
 // force (F78's `r`): both re-read whatever their stat says.
 async function poll($: EngineInterface, force = false) {
+  // F222: the band's model segment follows a /model switch on the next poll; a failed read keeps the last
+  try { const model = (await $.session.model()) || null; if (model !== await read($, modelA)) await update($, modelA, () => model) } catch { /* keep */ }
   const repo = await $.session.repo()
   if (!repo) {
     yodaSeen = ''
