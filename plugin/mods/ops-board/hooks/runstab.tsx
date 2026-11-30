@@ -399,7 +399,9 @@ export async function startRunGo($: EngineInterface): Promise<void> {
   }
   const cmd = startRunCmd(sr.runner, sr.mode, sr.tickets)
   try {
-    await $.prompt.submit({ text: cmd })
+    // A258: a slash command is run as one, as engageGo does - the host refuses it as a prompt
+    const [command, ...args] = cmd.slice(1).split(' ')
+    await $.command.run({ command: command!, args: args.join(' ') })
     await closeStartRun($)
     say($, `✓ Sent to session: ${cmd}`)
   } catch (err) {

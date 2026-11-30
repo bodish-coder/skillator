@@ -184,6 +184,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('prompt.submit', ($, e) => { w.submits.push(e.text); return { text: e.text } })
   // F85: a slash command goes through command.run, the way a person's /command does
   on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
+  on('command.run', { command: 'gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })   // A196 Start Run
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
@@ -774,6 +775,9 @@ test('F104 what a merge of main into the run brought (a side branch merged into 
   // the run line newest first: merge stage (p2 SHA_ST, forked off the run line), merge main (p2 SHA_T), B10: muse pane
   w.line = `${SHA_MS} ${SHA_MM} ${SHA_ST}\n${SHA_MM} ${SHA_C} ${SHA_T}\n${SHA_C} f1f1\n`
   w.stages = [SHA_ST]
+  // A258: each merge's own first-parent line since the fork, as git answers it (A160 reads these):
+  // the stage forked off the run at SHA_C, so lists it; main's line (SHA_T merged the side branch) shares nothing
+  w.lines = { [SHA_ST]: `${SHA_ST} ${SHA_C}\n${SHA_C} f1f1\n`, [SHA_T]: `${SHA_T} ${SHA_H} ${SHA_S}\n${SHA_H} f1f1\n` }
   w.under = { [SHA_T]: `${SHA_S}\x1fB10: side branch work\n${SHA_H}\x1fB10: main hotfix\n` }
   w.log = `${SHA_D}\x1fF81 reconcile\n${SHA_S}\x1fB10: side branch work\n${SHA_H}\x1fB10: main hotfix\n${SHA_C}\x1fB10: muse pane\n`
   // HEAD = main, the run not landed: main's commits are on HEAD, the run's is not
@@ -830,7 +834,7 @@ test('A160 (3) merges on kept stage branch own line hide main merges into the st
   w.reflog = `${SHA_MS}\n${SHA_C}\nf1f1\n`
   w.line = `${SHA_MS} ${SHA_C} ${SHA_ST}\n${SHA_C} f1f1\n`
   w.lines = {
-    [SHA_ST]: `${SHA_SM} ${SHA_C} ${SHA_MT}\n`,
+    [SHA_ST]: `${SHA_SM} ${SHA_C} ${SHA_MT}\n${SHA_C} f1f1\n`,   // A258: git lists SHA_C too - the stage forked off the run there
     [SHA_MT]: `${SHA_S} f0f0\n`
   }
   w.under = { [SHA_MT]: `${SHA_S}\x1fB10: main commit into stage\n` }
@@ -1004,7 +1008,6 @@ test('F104 a relay failure is shown with what ran', async ($, on) => {
 
 // F99: a finished run (done >= total) sorts after the active ones, draws dim and never engages.
 import { eligibleRunTickets, engageOf, finishedLine, isFinished, orderRuns, parseFollowupOut, stampAge, startRunCmd } from '../hooks/lib/runlines'
-import { openStartRun, pushPendingRunNative, runsKey, startRunGo } from '../hooks/runstab'
 test('F99 pure: isFinished, orderRuns, finishedLine, stampAge, engageOf refuses a finished run', () => {
   const mk = (id: string, done: number, total: number) => ({ id, title: 't ' + id, done, total, owner: null, stages: [], planned: false, decisions: [], mode: null, driver: null, flights: [], phases: null })
   const [a, b, c] = [mk('RUN-0011', 3, 3), mk('RUN-0012', 2, 4), mk('RUN-0013', 0, 0)]
@@ -1036,13 +1039,13 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   expect(await text('start:mode')).toBe('Mode: sequential')
   expect(await text('start:preview')).toBe('Command  /gauntlet-run sequential F46 F47 F48 F49 B2')
 
-  // 3. Toggle runner and mode via buttons and runsKey
+  // 3. Toggle runner and mode via buttons and their hotkeys
   await ui.press({ key: 'start:runner' })
   await ui.redraw()
   expect(await text('start:runner')).toBe('Runner: pending-sentinel')
   expect(await text('start:preview')).toBe('Command  /pending-sentinel sequential F46 F47 F48 F49 B2')
 
-  await runsKey($, 'm')
+  await ui.press({ key: 'start:mode' })
   await ui.redraw()
   expect(await text('start:mode')).toBe('Mode: parallel')
   expect(await text('start:preview')).toBe('Command  /pending-sentinel parallel F46 F47 F48 F49 B2')
@@ -1065,18 +1068,19 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   expect(await text('start:preview')).toBe(`Command  ${expectedCmd}`)
 
   // 6. Cancel via Esc / start:cancel closes form without submitting
-  await runsKey($, 'escape')
+  await ui.press({ key: 'start:cancel' })
   await ui.redraw()
   expect(await ui.find({ key: 'start:title' })).toBeUndefined()
   expect(w.submits).toEqual([])
 
-  // 7. Re-open via runsKey('s'), toggle runner/mode, and Confirm -> dispatches exact command to $.prompt.submit
-  await runsKey($, 's')
-  await runsKey($, 'm')
+  // 7. Re-open via runs:start (s), toggle runner/mode, and Confirm -> dispatches exact command to $.prompt.submit
+  await ui.press({ key: 'runs:start' })
+  await ui.press({ key: 'start:mode' })
   await ui.redraw()
   const fullCmd = startRunCmd('gauntlet-run', 'parallel', ['F46', 'F47', 'F48', 'F49', 'B2'])
   expect(await text('start:preview')).toBe(`Command  ${fullCmd}`)
-  await startRunGo($)
+  await ui.press({ key: 'start:go' })
+  await clock.settle()                     // the button's onPress submits without awaiting
   await ui.redraw()
   expect(w.submits).toEqual([fullCmd])
   expect(w.toasts.at(-1)).toBe(`✓ Sent to session: ${fullCmd}`)
@@ -1090,13 +1094,13 @@ test('A197: native RunsTab Push Pending invokes relay-push-pending and derives t
   await start($, clock)
   const ui = await runsTab($, 'terminal')
 
-  await pushPendingRunNative($, 'RUN-0014')
+  await ui.press({ key: 'push-pending:RUN-0014' })
   expect(w.runs.some(a => a[2] === 'queue-run' && a[3] === 'push-pending' && a[4] === 'RUN-0014')).toBe(true)
   expect(w.toasts.at(-1)).toBe('✓ pushed 2 pending stage(s) from RUN-0013 → RUN-0015 (sequential)')
 
   // Refusal / non-FOLLOWUP output makes no false claim
   w.queue = ran('queued: RUN-0014\n')
-  await pushPendingRunNative($, 'RUN-0014')
+  await ui.press({ key: 'push-pending:RUN-0014' })
   expect(w.toasts.at(-1)).toBe('■ push pending failed: queued: RUN-0014')
   await ui.unmount()
 })
