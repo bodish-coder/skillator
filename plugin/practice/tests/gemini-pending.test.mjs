@@ -16,10 +16,12 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Installer parse failure' }
-$fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-Cmd' }, $true)
-if (-not $fn) { throw 'Missing Write-Cmd' }
 $DryRun = $false
-. ([scriptblock]::Create($fn.Extent.Text))
+foreach ($name in 'Test-UnderLink', 'Write-Cmd') {
+  $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+  if (-not $fn) { throw "Missing $name" }
+  . ([scriptblock]::Create($fn.Extent.Text))
+}
 Write-Cmd $Tpl $SkillsDir $Target
 `, 'utf8');
   return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', driver, installerPs1, tpl, skillsDir, target], {
