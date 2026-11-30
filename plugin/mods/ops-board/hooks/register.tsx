@@ -3,7 +3,7 @@ import type { EngineInterface, Register, SiteScroll } from 'claude-code'
 import type { Board, Machine, Member, Usage, Watch } from '../types'
 import { listView, parseBoard, withWorkingStates } from './lib/board'
 import { meOf, parseGitConfigEmail, parseTeam, sessionTag } from './lib/team'
-import { clean } from './lib/bandlines'
+import { clean, yodaOf } from './lib/bandlines'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
 import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
@@ -55,6 +55,7 @@ const runsA = atom<RunView[]>({ plugin: 'ops-board', key: 'runs' } as const, [])
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
+const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 
 const MAX_READ = 4 * 1024 * 1024
 const POLL_MS = 2000
@@ -121,6 +122,11 @@ async function poll($: EngineInterface, force = false) {
       try { await setBoard($, held(await loadBoard($, path, st)), force) } catch (e) { await setBoard($, failed(path, notLoaded(e))) }
     }
   }
+  // F219: the band's yoda segment - no grayskull.md is off
+  let gs: string | null = null
+  try { gs = await $.fs.read(root + '/.skillator/grayskull.md') } catch { /* off */ }
+  const yoda = yodaOf(gs)
+  if (yoda !== await read($, yodaA)) await update($, yodaA, () => yoda)
   const teamPath = root + '/.skillator/team.md'
   let seen = 'none'
   try { const st = await $.fs.stat(teamPath); seen = `${st.mtimeMs}:${st.size}` } catch { /* no team file */ }

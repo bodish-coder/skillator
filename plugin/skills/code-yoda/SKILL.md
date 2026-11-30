@@ -126,6 +126,9 @@ short"; ultra ships nothing "until a profiler says so".
 
 Persists until changed ("code-yoda ultra") or the session ends. Off: "stop
 code-yoda" / "normal mode". Governs what gets built, not how you talk.
+Where `.skillator/grayskull.md` exists, a change also rewrites its
+`code-yoda: <level>` line (`off` when stopped) — the level then outlives the
+session and the ops-board band shows it.
 
 ## 6. Knowing when not to cut
 

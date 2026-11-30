@@ -17,12 +17,26 @@ export type BandInput = {
   me?: string | null                // F97: the session owner's @handle (team.ts meOf), none null
   session?: string | null           // F109: this session's sid (team.ts sessionTag), none null
   handoff?: string | null           // F130: pending handoff recipient handle (e.g. '@vidul'), none null
+  yoda?: Yoda | null                // F219: code-yoda's level (yodaOf), not a repo null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
 export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; drop?: 1 | 2 | 3 }
 // Control bytes out of text a file or a program supplied (a tab is a space): no ESC reaches
 // the pane or the terminal, no newline makes a row two. The pane, the ops app and git's parse.
 export const clean = (t: string) => t.replace(/\t/g, ' ').replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '')
+
+// F219: code-yoda's level from .skillator/grayskull.md's `code-yoda: <level>` line - no file
+// is off, a file without the line is full. The words carry the colour, nothing else does.
+export type Yoda = 'ultra' | 'full' | 'lite' | 'off'
+export function yodaOf(grayskull: string | null): Yoda {
+  if (grayskull === null) return 'off'
+  return (/^code-yoda:[ \t]*(ultra|full|lite|off)[ \t\r]*$/m.exec(grayskull)?.[1] as Yoda | undefined) ?? 'full'
+}
+const YODA: Record<Yoda, Seg> = {
+  ultra: { text: 'yoda strong', color: 'autoAccept' }, full: { text: 'yoda wise', color: 'success' },
+  lite: { text: 'yoda bright', color: 'warning' }, off: { text: 'yoda sad', color: 'error' },
+}
+export const yodaSeg = (y: Yoda): Seg => YODA[y]
 
 const LEVEL_COLOR: Record<Level, Color> = { green: 'success', amber: 'warning', red: 'error' }
 const GLYPH: Record<Level, string> = { green: '●', amber: '▲', red: '■' }
@@ -99,6 +113,7 @@ export function bandSegs(v: BandInput): Seg[][] {
   const held = (u?.decision ?? '').startsWith('HOLD')
   const held7 = held && / 7d$/.test(u?.decision ?? '')
   const lead: Seg[] = [{ text: GLYPH[w.level], color: LEVEL_COLOR[w.level] }, { text: ' ops' + (v.me ? ' ' + v.me : '') + (v.session ? ' ' + v.session : '') }]
+  const yoda: Seg[][] = v.yoda ? [[yodaSeg(v.yoda)]] : []
   const disk = figSegs('disk', m?.diskFree, DISK), mem = figSegs('mem', m?.memFree, MEM)
   const five = windowSegs('5h', u?.five ?? null, now, held && !held7)
   const seven = windowSegs('7d', u?.seven ?? null, now, held7)
@@ -115,7 +130,7 @@ export function bandSegs(v: BandInput): Seg[][] {
     const counts: Seg[][] = c ? [[{ text: `${c.open} open` },
       ...([['~', c.progress], ['c', c.coded ?? 0], ['%', c.testing], ['^', c.live ?? 0], ['!', c.blocked], ['?', c.decision]] as const)
         .filter(([, n]) => n > 0).flatMap(([b, n]): Seg[] => [{ text: ' ' }, { text: '●' + n, color: paint(b) }])]] : []
-    const one = join([lead, ...counts, ...(v.relay ? [[{ text: v.relay }]] : []), disk, mem])
+    const one = join([lead, ...yoda, ...counts, ...(v.relay ? [[{ text: v.relay }]] : []), disk, mem])
     const amberWords: Seg[][] = m?.locks.length ? [[{ text: 'locks ' }, { text: `${m.locks.length} stale`, color: 'warning' }]] : []
     const ho: Seg[][] = v.handoff ? [[{ text: '→ ' + v.handoff, color: 'suggestion' }]] : []
     const second = join([[{ text: "" }], five, seven, ...amberWords, ...extra, ...ho,
@@ -128,7 +143,7 @@ export function bandSegs(v: BandInput): Seg[][] {
   const sevenR: Seg[] = resets ? [...seven, { text: ' ', drop: 1 }, { text: resets, dim: true, drop: 1 }] : seven
   const relay: Seg[][] = v.relay ? [[{ text: 'relay ' + v.relay, drop: 2 }]] : []
   const ho: Seg[][] = v.handoff ? [[{ text: '→ ' + v.handoff, color: 'suggestion', drop: 3 }]] : []
-  let line = join([lead, disk, mem, five, sevenR, ...relay, locks, ...extra, ...ho])
+  let line = join([lead, ...yoda, disk, mem, five, sevenR, ...relay, locks, ...extra, ...ho])
   // Too wide: the reset time goes first, then the relay run, then handoff; past that the Text truncates.
   for (const level of [1, 2, 3] as const) {
     if (width(line) <= v.cols) break
