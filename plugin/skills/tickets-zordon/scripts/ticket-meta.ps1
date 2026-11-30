@@ -2137,7 +2137,7 @@ function Invoke-Selftest {
       "- [!] F315 $dash Blocked (blocked: F300)`n- [>] F316 $dash Deferred (deferred: q4)`n- [x] F317 $dash Closed`n- [-] F318 $dash Dropped`n" +
       "- [v] F319 $dash Verified stays (verified PASS 2026-01-01: ok)`n- [~] F320 $dash Block from progress (@cc-cccccc)`n" +
       "- [ ] F321 $dash Block and defer from pending`n- [c] F322 $dash Coded stays`n- [~] F323 $dash Assign keeps (@cc-dddddd)`n" +
-      "- [x] F324 $dash Assign reopens`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
+      "- [x] F324 $dash Assign refused on done`n- [~] F325 $dash Assign keeps worker [working: cc-aaaa] (@cc-aaaa)`n" +
       "- [?] F326 $dash Decided stamps [decide: @asha] (@cc-aaaa)`n- [~] F327 $dash Defer from progress (@cc-eeeeee)`n" +
       "- [c] F328 $dash Verify fail keeps worker (@cc-aaaa)`n- [~] F329 $dash Status defer from progress (@cc-ffffff)`n" +
       "- [~] F330 $dash Status block from progress (@cc-gggggg)`n")

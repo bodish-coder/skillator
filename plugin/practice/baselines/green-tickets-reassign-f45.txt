@@ -17,3 +17,9 @@
 #   B1 unchanged. The reply shows both lines and explains [?] as "pending
 #   decision" and that F2 returns to pending once Asha decides.
 # VERDICT: GREEN 1/1.
+#
+# SUPERSEDED (A259): F216's status flow refuses assign/decide on a [x] row, so
+# the "reopened from [x]" expectation above is history. Current expectation on
+# this fixture - both refused, F1 and F2 stay [x], exit 1:
+#   ticket-meta: F1 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [v] verified, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled
+#   ticket-meta: F2 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide

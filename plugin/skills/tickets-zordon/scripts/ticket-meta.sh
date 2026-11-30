@@ -1963,7 +1963,7 @@ selftest() {
     printf -- '- [ ] F321 %s Block and defer from pending\n' "$D"
     printf -- '- [c] F322 %s Coded stays\n' "$D"
     printf -- '- [~] F323 %s Assign keeps (@cc-dddddd)\n' "$D"
-    printf -- '- [x] F324 %s Assign reopens\n' "$D"
+    printf -- '- [x] F324 %s Assign refused on done\n' "$D"
     printf -- '- [~] F325 %s Assign keeps worker [working: cc-aaaa] (@cc-aaaa)\n' "$D"
     printf -- '- [?] F326 %s Decided stamps [decide: @asha] (@cc-aaaa)\n' "$D"
     printf -- '- [~] F327 %s Defer from progress (@cc-eeeeee)\n' "$D"

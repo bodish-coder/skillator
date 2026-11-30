@@ -75,14 +75,14 @@ export function ticketById(tickets: readonly Ticket[] | undefined, text: string)
 export const STATE_NAME: Record<Box, string> = {
   '~': 'in progress', c: 'coded', '%': 'testing', '^': 'live testing', v: 'verified', '!': 'blocked', '?': 'decide', ' ': 'pending', '>': 'deferred', 'x': 'done', '-': 'cancelled',
 }
-// F216: the boxes ticket-meta's `decide` flow rows start from.
-const DECIDE_FROM = ' ~?'
+// F216: the boxes ticket-meta's `decide` flow rows start from (pinned to FLOW_TABLE by state.test.mts).
+export const DECIDE_FROM = ' ~?'
 // Why the assign dialog refuses up front, or null. O6 (owner ruling): an owner assignment does not reopen
 // a done [x] ticket; F216: a decision only from a box the flow draws it from.
 export const assignRefusal = (t: Ticket | null, kind: string): string | null =>
   !t ? null
     : t.box === 'x' && (kind === 'owner' || kind === 'decide') ? `${t.id} is done - a failure after done is a new ticket with [src: ${t.id}]; ${kind === 'decide' ? 'decide does not reopen it' : 'assign reopens only a cancelled ticket'}`
-    : kind === 'decide' && !DECIDE_FROM.includes(t.box) ? `${t.id} is [${t.box}] ${STATE_NAME[t.box]} - a decision is drawn only from [ ], [~], [?]`
+    : kind === 'decide' && !DECIDE_FROM.includes(t.box) ? `${t.id} is [${t.box}] ${STATE_NAME[t.box]} - decide is allowed from: ${[...DECIDE_FROM].map(b => `[${b}] ${STATE_NAME[b as Box]}`).join(', ')}`
     : null
 // The box on the first line ticket-meta prints back (the edited ticket line); null when there is none.
 export const printedBox = (out: string): Box | null => (/^\s*- \[([ ~c%v^!?>x-])\]/.exec(out.split(/\r?\n/)[0] ?? '')?.[1] as Box | undefined) ?? null

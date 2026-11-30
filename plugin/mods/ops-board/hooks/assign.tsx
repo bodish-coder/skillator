@@ -619,12 +619,13 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text dimColor wrap="truncate-end">{'  ' + cut(tk.title, Math.max(4, cols - STATE_NAME[tk.box].length - 4))}</Text>
       </Box>
     : <Box key="title">{typed ? <Text color="error">no such ticket</Text> : <Text dimColor>type a ticket ID, e.g. F12</Text>}</Box>
+  const held = tk?.session ?? tk?.assignedSession
   const warn = tk?.box === '~' && d.kind === 'decide'
-    ? (tk.session
-        ? `! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
+    ? (held
+        ? `! ${tk.id} is in progress under ${held} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
         : `! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
-    : tk?.box === '~' && d.kind === 'owner' && tk.session
-      ? `! ${tk.id} is in progress under ${tk.session} - the owner changes, the box stays; tell that session`
+    : tk?.box === '~' && d.kind === 'owner' && held
+      ? `! ${tk.id} is in progress under ${held} - the owner changes, the box stays; tell that session`
       : null
   const isGood = !!d.result?.startsWith('✓')
   return (
@@ -678,7 +679,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
             <Text>{`  ${d.kind === 'decide' ? 'decide' : 'owner'} ${d.handle ?? '(pick someone)'}`}</Text>
           </Box>)}
       {warn && <Box key="warn"><Text color="warning" wrap="wrap">{warn}</Text></Box>}
-      <Box key="runs" flexDirection="row" flexWrap="wrap">{label('Runs')}<Text>{`    ticket-meta ${verb} ${tk?.id ?? '<ID>'} ${isSession ? d.session ?? '?' : d.handle ?? '@?'}`}</Text></Box>
+      {!noReopen && <Box key="runs" flexDirection="row" flexWrap="wrap">{label('Runs')}<Text>{`    ticket-meta ${verb} ${tk?.id ?? '<ID>'} ${isSession ? d.session ?? '?' : d.handle ?? '@?'}`}</Text></Box>}
       {d.result && <Box key="result"><Text color={isGood ? 'success' : 'error'} wrap="wrap">{d.result}</Text></Box>}
       <Text> </Text>
       <Box flexDirection="row" flexWrap="wrap" gap={4}>

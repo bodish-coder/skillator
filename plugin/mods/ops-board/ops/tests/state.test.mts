@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { initial, reduce, runsCursor, onBoard, onMachine, onUsage, onRuns, dialogLines, decideLines, formLines, personArgs, personError, reconcileLines, viewOf, startHandle, settle, afterRun, point, activeUser, openHelp, filteredSkills, SKILLS, COMMANDS, HELP_ITEMS, startRunCommand, openStartRun, startRunLines } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
-import { parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
+import { DECIDE_FROM, parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { decideQuestionsPrompt, holoTicketCmd } from '../../hooks/lib/calls'
 import { buildModel, isUserSectionOpen, sessionTickets, statusTargets } from '../../hooks/lib/ticketsmodel'
 import { continuePrompt } from '../../hooks/lib/runlines'
@@ -1814,17 +1816,32 @@ test('F216: a decision is refused up front on a box the flow does not draw it fr
   const base = { ...onBoard(initial(80, 24, 0), b, team, '@vidul'), open: [...ALL, 'c'] as Box[] }
   for (const [id, box, name] of [['F5', 'c', 'coded'], ['F6', '-', 'cancelled']]) {
     const d = reduce(reduce({ ...base, selected: id! }, key('a')).state, key('d')).state
-    const msg = `${id} is [${box}] ${name} - a decision is drawn only from [ ], [~], [?]`
+    const msg = `${id} is [${box}] ${name} - decide is allowed from: [ ] pending, [~] in progress, [?] decide`
     assert.ok(dialogLines(d).includes('  ! ' + msg), dialogLines(d).join('\n'))
+    assert.ok(!dialogLines(d).some(l => l.startsWith('  Runs ')), dialogLines(d).join('\n'))   // A259: nothing runs under a refusal
     const r = reduce(d, key('return'))
     assert.equal(r.effects.length, 0)
     assert.equal(r.state.dialog?.result, msg)
   }
   for (const id of ['F1', 'F3']) {
     const d = reduce(reduce({ ...base, selected: id }, key('a')).state, key('d')).state
-    assert.ok(!dialogLines(d).some(l => l.includes('is drawn only')), dialogLines(d).join('\n'))
+    assert.ok(!dialogLines(d).some(l => l.includes('decide is allowed from')), dialogLines(d).join('\n'))
     assert.equal(reduce(d, key('return')).effects.length, 1)
   }
+})
+
+// A259: DECIDE_FROM is a hand copy of ticket-meta's decide rows; this pins it to FLOW_TABLE.
+test('A259: DECIDE_FROM equals the from-boxes of ticket-meta flow\'s decide rows', () => {
+  const meta = fileURLToPath(new URL('../../../../skills/tickets-zordon/scripts/ticket-meta.sh', import.meta.url))
+  const rows = execFileSync('sh', [meta, 'flow'], { encoding: 'utf8' }).split(/\r?\n/).map(l => l.split('\t')).filter(r => r[0] === 'decide')
+  assert.ok(rows.length > 0)
+  assert.equal(rows.map(r => r[1]!.slice(1, -1)).join(''), DECIDE_FROM)
+})
+
+test('A259: a [session:] tag alone warns "tell that session" on an in-progress row', () => {
+  const b = parseBoard('- [~] F9 — Busy [session: cc-1ir0]\n', 'T', 1, 1)
+  const s = reduce({ ...onBoard(initial(80, 24, 0), b, team, null), open: ['~'] as Box[], selected: 'F9' }, key('a')).state
+  assert.ok(dialogLines(s).includes('  ! F9 is in progress under cc-1ir0 - the owner changes, the box stays; tell that session'), dialogLines(s).join('\n'))
 })
 
 test('O6: assign does not offer a done [x] row as a reopen - it says to log a new ticket and runs nothing', () => {

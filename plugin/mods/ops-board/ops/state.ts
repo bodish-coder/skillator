@@ -397,15 +397,16 @@ export function dialogLines(s: State): string[] {
       out.push(`  Change  [${from}] ${STATE_NAME[from]} → [${to}] ${STATE_NAME[to]}, ${d.kind === 'decide' ? 'decide' : 'owner'} ${d.handle ?? '(pick someone)'}`)
     }
   }
+  const held = tk?.session ?? tk?.assignedSession
   if (tk?.box === '~' && d.kind === 'decide') {
-    out.push(tk.session
-      ? `  ! ${tk.id} is in progress under ${tk.session} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
+    out.push(held
+      ? `  ! ${tk.id} is in progress under ${held} - this moves it to ${STATE_NAME[to]}; the tag stays - tell that session`
       : `  ! ${tk.id} is in progress - this moves it to ${STATE_NAME[to]}; tell whoever is working it`)
-  } else if (tk?.box === '~' && d.kind === 'owner' && tk.session) {
-    out.push(`  ! ${tk.id} is in progress under ${tk.session} - the owner changes, the box stays; tell that session`)
+  } else if (tk?.box === '~' && d.kind === 'owner' && held) {
+    out.push(`  ! ${tk.id} is in progress under ${held} - the owner changes, the box stays; tell that session`)
   }
   const metaCmd = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'live' ? 'live' : d.kind === 'session' ? 'assign-session' : 'assign'
-  out.push(`  Runs    ticket-meta ${metaCmd} ${tk?.id ?? '<ID>'} ${d.kind === 'session' ? sessionOf(s) ?? '?' : d.handle ?? '@?'}`)
+  if (!noReopen) out.push(`  Runs    ticket-meta ${metaCmd} ${tk?.id ?? '<ID>'} ${d.kind === 'session' ? sessionOf(s) ?? '?' : d.handle ?? '@?'}`)
   if (d.result) out.push(`  ${d.result}`)
   out.push('  Enter confirm · Esc cancel')
   return out
