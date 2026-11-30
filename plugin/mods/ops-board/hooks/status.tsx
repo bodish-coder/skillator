@@ -18,7 +18,7 @@ const reconcileA = atom({ plugin: 'ops-board', key: 'reconcile' } as const, null
 let generation = 0
 const snapshot = (t: Ticket | null) => t ? `[${t.box}] ${t.line}` : null
 const eligible = (t: Ticket | null) => statusTargets(t).length > 0
-// F207: a Close choice - the test result on a [%] / [^] ticket (F216: not [v]), one `ticket-meta tested` argv
+// F207: a Close choice - the test result on a [%] / [^] ticket, one `ticket-meta tested` argv
 const isClose = (x: StatusDraft['target']): x is CloseChoice => x === 'close' || x === 'close-system-test' || x === 'close-not-possible' || x === 'fail'
 async function resolveTicket($: EngineInterface, id: string): Promise<Ticket | null> {
   const matches = (await read($, boardA))?.tickets.filter(t => t.id.toUpperCase() === id.trim().toUpperCase()) ?? []

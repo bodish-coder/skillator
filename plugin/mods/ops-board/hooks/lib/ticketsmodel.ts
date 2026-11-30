@@ -67,7 +67,7 @@ export function userHeadText(g: UserGroup, glyphs: Glyphs, _ascii = false): stri
 // boxes of the open groups (empty: every group collapsed). The cursor walks `items`:
 // each header ('head:<box>') and the rows of open groups (their ticket ids).
 
-const OPEN_STATES: State[] = ['~', 'c', '%', '^', 'v', '!', '?', ' ', '>']
+const OPEN_STATES: State[] = ['~', 'c', '%', '^', '!', '?', ' ', '>']
 
 // F201: a priority group carries its own key (P1..P5, unranked) and colour; a state group neither
 export type Group = { box: State; title: string; tickets: Ticket[]; open: boolean; key?: string; color?: Color }
@@ -101,7 +101,7 @@ export type Glyphs = { open: string; closed: string; rail: string; railDim: stri
   more: string; down: string; up: string; move: string; sep: string; active: string; cut: string }
 export const UNI: Glyphs = { open: '▾', closed: '▸', rail: '▌ ', railDim: '▏ ', dot: '●', more: '…', down: '↓', up: '↑', move: '↑↓', sep: '·', active: '● ', cut: '…' }
 export const ASCII: Glyphs = { open: 'v', closed: '>', rail: '| ', railDim: ': ', dot: '*', more: '...', down: 'v', up: '^', move: '^v', sep: '-', active: '', cut: '...' }
-export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', c: 'code', '%': 'test', '^': 'live', v: 'vrfd', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
+export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', c: 'code', '%': 'test', '^': 'live', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
 export const PANE_TABS = [
   { id: 'dashboard', label: 'Dashboard' }, { id: 'tickets', label: 'Tickets' },
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
@@ -192,7 +192,7 @@ export const toggleGroup = <T>(open: readonly T[], b: T): T[] =>
   open.includes(b) ? open.filter(x => x !== b) : [...open, b]
 
 export const chipsOf = (t: Ticket) =>
-  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.liveTester || t.by.length > 0 || !!t.session || !!t.assignedSession || isDecidable(t)
+  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.liveTester || !!t.verified || t.by.length > 0 || !!t.session || !!t.assignedSession || isDecidable(t)
 export const isDecidable = (t: Ticket) => t.box === '?' && !!t.decide
 
 export function buildModel(v: View): Model {
@@ -266,7 +266,7 @@ export function buildModel(v: View): Model {
   const filterActive = !!(v.filter.app || v.filter.who || v.filter.mine || v.filter.only)
   const all = v.board?.tickets ?? []
   const pool = v.board ? visible(v.board, { ...v.filter, showDone: true }, v.me) : []
-  // Open = [ ] [~] [c] [%] [^] [v] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
+  // Open = [ ] [~] [c] [%] [^] [!] [?] (tickets-zordon, countLine, pending.sh); deferred keeps
   // its own dot after the open ones. "hidden by filter" is the open ones the filter
   // leaves out, deferred not among them, so match + hidden = the unfiltered "n open".
   const openT = pool.filter(isOpen)
@@ -337,7 +337,6 @@ export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
 
 // F207: the status dialog's Close. A [%] ticket the dev team closes must say why there was
 // no live test (owner P2) - or it fails; a [^] ticket closes or fails on the live tester's word.
-// F216: a [v] ticket goes to testing or live first - no Close.
 // Each is one `ticket-meta tested` argv; nothing is typed.
 export const closeChoices = (t: Ticket | null): CloseChoice[] =>
   !t ? [] : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []

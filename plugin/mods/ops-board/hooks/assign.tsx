@@ -663,7 +663,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
             <Text color={paint(from)}>{'● ' + STATE_NAME[from]}</Text>
             <Text>{' -> '}</Text>
             <Text color={paint('^')}>{'● ' + STATE_NAME['^']}</Text>
-            <Text>{`, live tester ${d.handle ?? '(pick someone)'} (from testing or verified; keeps owner & tester)`}</Text>
+            <Text>{`, live tester ${d.handle ?? '(pick someone)'} (from testing; keeps owner & tester)`}</Text>
           </Box>
         : d.kind === 'tester'
         ? <Box key="change" flexDirection="row" flexWrap="wrap">

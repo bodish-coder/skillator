@@ -74,7 +74,7 @@ export const INSIGHT_BOARD = `# Tickets
 - [c] F8 — import queue [app: api] [priority: P3] [owner: @vidul]
 - [%] F3 — export csv [app: api] [priority: P2] [owner: @vidul]
 - [^] F4 — live search [app: web, api] [owner: @vidul] [live-tester: @asha]
-- [v] B1 — focus ring [app: ui] [priority: P3] [owner: @asha]
+- [%] B1 — focus ring [app: ui] [priority: P3] [owner: @asha]
 - [!] B2 — upload 500s [app: api] [priority: P1]
 - [?] F5 — pick chart lib [decide: @asha]
 - [ ] F6 — dark mode [app: ui] [priority: P5]

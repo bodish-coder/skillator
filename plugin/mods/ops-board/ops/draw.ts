@@ -191,14 +191,10 @@ function countLine(s: State, m: Model): Seg[] {
   const pool = visible(s.board, { ...s.filter, showDone: true }, s.me)
   const n = (b: Box) => pool.filter(t => t.box === b).length
   const open = pool.filter(isOpen).length
-  // Name testing, live and verified only when present to conserve columns.
-  const showBlocked = !n('v') || n('!') > 0
-  const showDecide = !n('v') || n('?') > 0
+  // Name coded, testing and live only when present to conserve columns.
   const head = `${open} open (${n(' ')} pending · ${n('~')} in progress` + (n('c') ? ` · ${n('c')} coded` : '') + (n('%') ? ` · ${n('%')} testing` : '')
     + (n('^') ? ` · ${n('^')} live` : '')
-    + (n('v') ? ` · ${n('v')} verified` : '')
-    + (showBlocked ? ` · ${n('!')} blocked` : '')
-    + (showDecide ? ` · ${n('?')} decide` : '') + ')'
+    + ` · ${n('!')} blocked · ${n('?')} decide)`
     + (n('>') ? ` · ${n('>')} deferred` : '')
   // Done shown: the closed count too when it fits (the Done and Cancelled heads carry it anyway).
   const closed = ` · ${n('x') + n('-')} closed`
@@ -213,9 +209,8 @@ function countLine(s: State, m: Model): Seg[] {
   if (n('c')) segs.push(dim(' · '), { text: `${n('c')} coded`, color: paint('c') })
   if (n('%')) segs.push(dim(' · '), { text: `${n('%')} testing`, color: paint('%') })
   if (n('^')) segs.push(dim(' · '), { text: `${n('^')} live`, color: paint('^') })
-  if (n('v')) segs.push(dim(' · '), { text: `${n('v')} verified`, color: paint('v') })
-  if (showBlocked) segs.push(dim(' · '), { text: `${n('!')} blocked`, color: n('!') ? 'error' : undefined, dim: !n('!') })
-  if (showDecide) segs.push(dim(' · '), { text: `${n('?')} decide`, color: n('?') ? 'autoAccept' : undefined, dim: !n('?') })
+  segs.push(dim(' · '), { text: `${n('!')} blocked`, color: n('!') ? 'error' : undefined, dim: !n('!') })
+  segs.push(dim(' · '), { text: `${n('?')} decide`, color: n('?') ? 'autoAccept' : undefined, dim: !n('?') })
   segs.push(dim(')'))
   if (n('>')) segs.push(dim(' · '), dim(`${n('>')} deferred`))
   if (withClosed) segs.push(dim(' · '), { text: `${n('x') + n('-')} closed`, color: 'success' })
@@ -444,7 +439,7 @@ function bandSegs(s: State): Seg[][] {
 // --- the Tickets tab, as the mock ---
 
 const GROUP_WORD: Record<Box, string> = {
-  '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', v: 'Verified', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
+  '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
 }
 
 function filterLine(s: State): Seg[] {
@@ -486,6 +481,7 @@ function chipLine(t: Ticket): Seg[] {
   if (t.decide) groups.push(chip('decide', t.decide))
   if (t.tester) groups.push(chip('tester', t.tester))
   if (t.liveTester) groups.push(chip('live-tester', t.liveTester))   // F207
+  if (t.verified) groups.push(chip('verified', t.verified))   // F218
   if (t.by.length) groups.push(chip('by', t.by.join(' ')))
   if (t.rule) groups.push(chip('rule', String(t.rule)))
   if (t.session) groups.push([dim(t.session)])
@@ -1273,7 +1269,7 @@ export function helpBody(s: State, room: number): Seg[][] {
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const
 const TICKET_BAR: ReadonlyArray<readonly [Box, string]> = [
-  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['c', 'o'], ['v', '#'], ['!', '!'], ['?', '?'],
+  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['c', 'o'], ['!', '!'], ['?', '?'],
 ]
 
 function ticketStatusBar(s: State): Mono[] {

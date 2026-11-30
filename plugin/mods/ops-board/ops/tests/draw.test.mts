@@ -13,7 +13,7 @@ import { eligibleRunTickets } from '../../hooks/lib/runlines'
 // The block's excerpt, with the layout the owner approved in the mock (controller ruling
 // 2026-10-20: where the mock and the excerpt differ on what the user sees, the mock wins).
 // F61: groups start collapsed; the row tests run with every group open, the first row selected.
-const ALL: Box[] = ['~', '%', 'v', '!', '?', ' ', '>', 'x', '-']
+const ALL: Box[] = ['~', '%', '!', '?', ' ', '>', 'x', '-']
 const fresh = onBoard(initial(80, 24, 0), parseBoard(BOARD, 'T', 1, 1), [{ handle: '@asha', emails: [] }], null)
 const s: State = { ...fresh, open: ALL, selected: 'B2' }
 const opened = (x: State): State => ({ ...x, open: ALL })
@@ -237,14 +237,20 @@ test('filter row, tags, expanded chips and raw line, count line, done shown', ()
   assert.match(text(fm), /←→ field/)
   assert.match(frame(fm, { color: true, ascii: false }).find(l => l.startsWith('\x1b[2mfilter'))!, /\x1b\[1;97;44mall\x1b\[0m/)
 })
-test('[v] is open and visible in its own group and excluded from run selection', () => {
-  const b = parseBoard('- [ ] F1 - ready\n- [%] F2 - testing\n- [v] F3 - verified\n- [x] F4 - done\n', 'T', 1, 1)
+// F218: no verified status - a legacy [v] row reads as [%] testing; a [verified:] tag is a chip, not title text.
+test('F218 a legacy [v] counts as testing, no verified status anywhere, the verified tag leaves the title', () => {
+  const b = parseBoard('- [ ] F1 - ready\n- [%] F2 - built [verified: PASS 2026-11-30]\n- [v] F3 - legacy\n- [x] F4 - done\n', 'T', 1, 1)
+  assert.deepEqual(b.tickets.map(t => [t.box, t.title, t.verified]), [[' ', 'ready', null], ['%', 'built', 'PASS 2026-11-30'], ['%', 'legacy', null], ['x', 'done', null]])
   const state = opened(onBoard(initial(80, 24, 0), b, [], null))
   const rendered = text(state)
-  assert.match(rendered, /3 open \(1 pending · 0 in progress · 1 testing · 1 verified\)/)
-  assert.match(rendered, /Testing \(1\)[\s\S]*Verified \(1\)[\s\S]*F3 +verified/)
+  assert.match(rendered, /3 open \(1 pending · 0 in progress · 2 testing · 0 blocked · 0 decide\)/)
+  assert.match(rendered, /Testing \(2\)/)
+  assert.match(rendered, /● F2  built\n/)
+  assert.doesNotMatch(rendered, /verified/i)
+  assert.match(text({ ...state, expanded: 'F2' }), /verified:PASS 2026-11-30/)   // the detail view's chip
   assert.doesNotMatch(rendered, /F4 +done/)
-  assert.match(listView(b, 'status'), /Verified\n  \[v\] F3/)
+  assert.match(listView(b, 'status'), /Testing\n  \[%\] F2 [^\n]*\n  \[%\] F3 — legacy/)
+  assert.doesNotMatch(listView(b, 'status'), /Verified|\[v\]/)
   assert.equal(statusText(countsOf(b), null, 0, null), 'ops 1 pending | 0 in progress | 3 total')
   assert.deepEqual(eligibleRunTickets(b).map(t => t.id), ['F1'])
 })
@@ -845,7 +851,7 @@ test('F130 / A178: Ops band shows the addressee of a pending handoff from serial
   assert.equal(pendingHandoffOf(parseInbox(badJsonl), null, team), null)
 
   // 1. statusText ends with ' → @vidul' when pending handoff is derived from parsed inbox, unchanged when read
-  const counts = { open: 258, progress: 1, testing: 0, verified: 0, blocked: 0, decision: 0 }
+  const counts = { open: 258, progress: 1, testing: 0, blocked: 0, decision: 0 }
   const usage = {
     five: { pct: 1, resetsAt: null, source: 'host' as const, at: 0 },
     seven: { pct: 33, resetsAt: null, source: 'host' as const, at: 0 },
