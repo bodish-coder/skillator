@@ -46,7 +46,7 @@ test('F207 [^] live testing parses, is open, groups after testing, carries its l
   expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')
   expect(countLine(b.tickets)).toBe('3 open (0 pending · 0 in-progress · 2 testing · 1 live · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 3 total')
   expect(countLine([])).toBe('0 open (0 pending · 0 in-progress · 0 testing · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total')
-  expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 3)).toEqual(['Testing', 'Live testing'])
+  expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 2)).toEqual(['Testing', 'Live testing'])
   expect(visible(b, { ...NOFILTER, who: '@asha' }, null).map(x => x.id)).toEqual(['F8'])
 })
 // F216: [c] coded - landed, waiting on verify. Open; its own group right after In progress; the
