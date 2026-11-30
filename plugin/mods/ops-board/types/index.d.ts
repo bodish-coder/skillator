@@ -211,6 +211,7 @@ declare module 'claude-code' {
       board: Board | null; team: Member[]; me: string | null
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
+      model: string | null          // F222: $.session.model(), the band's model segment after yoda
       tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities'; selected: string | null; expanded: string | null
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean

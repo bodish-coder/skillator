@@ -229,6 +229,13 @@ test('startHandle: the ticket\'s own handle on the team, else me, else the first
   assert.equal(startHandle(t[1]!, 'decide', [], null), null)
 })
 
+test('B49: a row holding a lone CR still parses, its tags read', () => {
+  const t = parseBoard('- [ ] F1 — Stray\r [LANDED] [owner: @asha] [priority: P2]\n', 'T', 1, 1).tickets
+  assert.equal(t.length, 1)
+  assert.equal(t[0]!.owner, '@asha')
+  assert.equal(t[0]!.priority, 'P2')
+})
+
 test('red machine facts hold through relay once; R resumes only on a fresh green reading', () => {
   const red = onMachine(s0, RED, 0)
   assert.equal(red.state.watch.level, 'red')

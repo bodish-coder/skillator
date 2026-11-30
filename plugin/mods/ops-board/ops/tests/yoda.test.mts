@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bandSegs, yodaOf } from '../../hooks/lib/bandlines'
+import { bandSegs, modelName, yodaOf } from '../../hooks/lib/bandlines'
 import type { BandInput, Seg } from '../../hooks/lib/bandlines'
 import { healthLines } from '../../hooks/lib/healthlines'
 
@@ -48,4 +48,32 @@ for (const [name, file, text, color] of CASES) {
 
 test('F219 band: no yoda known (not a repo) shows no segment', () => {
   assert.ok(!bandSegs(input({}))[0]!.some(s => s.text.startsWith('yoda ')))
+})
+
+// F222: the session's model, short and plain, right after the yoda segment.
+const MODELS: [string, string][] = [
+  ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-fable-5-2', 'Fable 5.2'],
+  ['claude-haiku-5-5-20261001', 'Haiku 5.5'], ['claude-opus-5-5[1m]', 'Opus 5.5 1M'],
+  ['gpt-5', 'gpt-5'], ['opus', 'opus'],
+  ['claude-sonnet-4-20250514', 'Sonnet 4'], ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
+  ['claude-opus-5-5[[31m]', 'claude-opus-5-5[[31m]'],   // a control char in the suffix never reaches the band
+]
+for (const [id, short] of MODELS) {
+  test(`F222 modelName: ${id} -> ${short}`, () => assert.equal(modelName(id), short))
+}
+
+test('F222 band: the model segment follows yoda, plain text, both widths', () => {
+  for (const narrow of [false, true]) {
+    const line = bandSegs(input({ yoda: 'full', model: 'claude-opus-5-5', narrow }))[0]!.filter(s => s.text.trim())
+    const i = line.findIndex(s => s.text === 'yoda wise')
+    assert.equal(line[i + 1]?.text, 'Opus 5.5')
+    assert.equal(line[i + 1]?.color, undefined)
+  }
+})
+
+test('F222 band: no model known shows no segment', () => {
+  for (const model of [null, '']) {
+    const texts = bandSegs(input({ yoda: 'full', model }))[0]!.map(s => s.text).filter(t => t.trim())
+    assert.equal(texts[texts.indexOf('yoda wise') + 1], 'disk ')
+  }
 })
