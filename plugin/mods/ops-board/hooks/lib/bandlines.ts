@@ -50,7 +50,7 @@ export const yodaSeg = (y: Yoda): Seg => YODA[y]
 
 // F222: claude-opus-5-5[1m] -> `Opus 5.5 1M`, a date tail dropped; an id it cannot read shows as given.
 export function modelName(id: string): string {
-  const m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(?:\[([^\]]+)\])?$/i.exec(id)
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(?:\[([a-z0-9]+)\])?$/i.exec(id)
   return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}.${m[3]}${m[4] ? ' ' + m[4].toUpperCase() : ''}` : clean(id)
 }
 
