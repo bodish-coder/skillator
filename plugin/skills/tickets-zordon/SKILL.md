@@ -126,6 +126,16 @@ Every tag is optional and lines without them stay valid; never add an empty one.
 - `priority` is P1 through P5, highest first. Use `queue-jarvis` to preview bulk
   changes. Its filters also read optional `severity`, `release`, and `depends-on`
   tags. Put comma-separated ticket IDs in `[depends-on:]`.
+- **Severity and priority rules (F203, F217)** live in `.skillator/priority-rules.md`. When
+  the owner states in plain words what makes a ticket critical, high, medium or low in this
+  repo ("anything losing data is critical", "payments bugs are high"), write it as a
+  severity rule with queue-jarvis `rules add severity <level> <conditions>` (its SKILL.md has
+  the grammar, `words=` included) and report the line as written; priority rules the same
+  way with `rules add P1 ...`. They then run on their own (queue-jarvis `auto`): at logging
+  (below), before a run picks (`/gauntlet-plan`, `/pending-sentinel`) and when a ticket
+  returns to pending (`unblock`, `status <ID> pending` run `auto pending <ID>` themselves).
+  A hand-set priority is never overwritten: each `ASK <ID> <from> -> <to> rule <N>` line is
+  a question for the owner - keep it, or take the rule (`queue.mjs preview`/`apply`).
 
 `scripts/ticket-meta.sh` beside this file does all of it (Windows:
 `ticket-meta.ps1`, same arguments) and edits only the one line, every other byte
@@ -338,6 +348,12 @@ clean board is a precondition for allocating, not a nicety.
 A non-feature one-line edit the user asked for inline (typo, comment, rename,
 formatting) needs no ticket and goes direct. A feature of any size is an `F`.
 
+**After logging (F217):** `node <skills>/queue-jarvis/scripts/queue.mjs auto log <ID>` - it
+sets the severity from the repo's severity rules (a hand-written `[severity:]` stays), a
+critical one to P1, the priority rules, and raises what the new ticket `[depends-on:]` to at
+least its priority. Say its `SEVERITY`/`PRIORITY` lines; ask each `ASK` line (`from -> to`,
+keep or take the rule) - in a run, in the end batch. No Node: skip it and say so.
+
 ### The gate — a ticket names a change, not a finding
 
 A pending line is not cheap. It is a promise to whoever reads the board next,
@@ -486,6 +502,10 @@ status flip — never by deletion; the archive below moves closed rows, it never
 drops one.
 
 Report the drain as a count: `pending 12 → 5 (3 already fixed, 3 not work, 1 dup)`.
+
+In the same board review, list the aging tickets: `node <skills>/queue-jarvis/scripts/queue.mjs
+aging` prints `AGING <ID> <Pn> <date> <days>d` for each open P3-P5 ticket whose first row date
+is over 30 days old (F217). Read-only - show them to the owner; never bump one yourself.
 
 ### Archive what has stayed closed
 
@@ -1150,4 +1170,7 @@ before even a no-op. Unowned tickets remain unowned. Existing session claims sta
 Pending removes managed wait notes, while a wait target retains one current note.
 Nested/unrecognized parentheses and unrelated metadata remain. A stale snapshot
 requires rereading and explicitly choosing again. Legacy block/defer/unblock stay
-unchanged; this command posts no Teams notification.
+unchanged; this command posts no Teams notification. F217: Pending, like `unblock`, then
+runs queue-jarvis `auto pending <ID>` (Node and queue-jarvis found, else skipped) and prints
+its lines after the row - ask any `ASK` line; a fail move (`tested fail`, `verify fail`)
+never runs it, so the ticket keeps its priority.
