@@ -320,7 +320,7 @@ test('F172: an unreadable profile shows its reason, never a guessed figure', asy
 
 test('Health tab exposes refresh, resume, resume-cli and force buttons with hotkeys', async ($, on) => {
   const [, clock] = world(on)
-  on('prompt.submit', () => ({ value: undefined }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
   await start($, clock)
   const ui = await health($, 'terminal')
 
