@@ -4,11 +4,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'verified', '>': 'deferred', x: 'done', '-': 'cancelled' };
-const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'testing', 'live', 'verified']);
+const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'testing', '>': 'deferred', x: 'done', '-': 'cancelled' };
+// F218: no verified status - a legacy [v] row reads as testing; a verdict is the [verified: ..] tag
+const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'testing', 'live']);
 const types = { B: 'bug', F: 'feature', A: 'agent-found' };
 const fields = ['id', 'app', 'src', 'owner', 'type', 'status', 'severity', 'release', 'depends-on'];
-const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history):[ \t]*([^\]\r\n]*)\]/gi;
+const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history|verified):[ \t]*([^\]\r\n]*)\]/gi;
 const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^cx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -208,7 +209,7 @@ const severityPriority = new Map([
 function suggestedPriority({ attributes }) {
   const explicit = severityPriority.get(attributes.get('severity'));
   if (explicit) return explicit;
-  if (attributes.get('status') === 'verified') return 'P5';
+  if (attributes.get('verified')?.startsWith('pass')) return 'P5';
   if (attributes.get('type') === 'bug') return 'P2';
   if (attributes.get('type') === 'feature' || attributes.get('status') === 'in-progress') return 'P3';
   return 'P4';

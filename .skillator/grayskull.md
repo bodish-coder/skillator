@@ -1,5 +1,7 @@
 # grayskull-power is ON for this project
 
+code-yoda: full
+
 Load and follow `skillator:grayskull-power` for all work here, before
 anything else. Claude Code: `Skill` tool; Antigravity: `/grayskull-power`;
 Pi: `/skill:grayskull-power`; Codex/Cursor: read that skill's `SKILL.md`.

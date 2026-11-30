@@ -13,7 +13,7 @@ export type Verdict = 'finished' | 'still running' | 'stalled' | 'inconsistent'
 export type ShaState = 'head' | 'off' | 'none'
 export type Diagnosis = { verdict: Verdict; lines: string[]; closable: { n: number }[] }
 
-const BUILT = ['x', 'c', '%', '^', 'v']       // the ticket's work exists: done, coded, testing, live testing or verified
+const BUILT = ['x', 'c', '%', '^']       // the ticket's work exists: done, coded, testing or live testing
 const CLOSED = ['x', '>', 'rejected']           // a stage row no longer open (a > row names where its work went)
 const CLOSABLE = ['pending', '~', 'open']   // parked (?) and failed (!) are said, never closed
 const WORD: Record<string, string> = { '~': 'in flight', open: 'in flight', '!': 'failed', '?': 'parked' }

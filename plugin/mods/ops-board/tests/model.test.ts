@@ -153,7 +153,7 @@ test('F61: offsetFor keeps a header in view too', () => {
 })
 test('band, health, runs line builders live in lib', () => {
   expect(NARROW_COLUMNS).toBe(110)
-  expect(countsOf(board)).toEqual({ open: 7, progress: 1, coded: 0, testing: 0, live: 0, verified: 0, blocked: 1, decision: 1 })
+  expect(countsOf(board)).toEqual({ open: 7, progress: 1, coded: 0, testing: 0, live: 0, blocked: 1, decision: 1 })
   const band = bandLines({ watch: { level: 'green', reasons: [] }, machine: null, usage: null, relay: null, counts: countsOf(board), narrow: true, cols: 80, now: 0 })
   expect(band).toHaveLength(2)
   expect(healthLines({ usage: null, machine: null, relay: null, now: 0 }).map(l => l.key)).toContain('h:machine')
@@ -257,8 +257,8 @@ test('F207 groups and counts: Live testing after Testing; an open state by prior
   expect(statusText(countsOf(b), null, 0, null).startsWith('ops 1 pending | 0 in progress | 2 total')).toBe(true)
   expect(STATE_WORD['^']).toBe('live')
 })
-test('F207 close choices: [%] closes with a reason or fail; [^] passes or fails; nothing else closes here (F216: not [v])', () => {
-  const b = parseBoard('- [%] F1 — a\n- [^] F2 — b [live-tester: @asha]\n- [~] F3 — c\n- [v] F4 — d\n', 'T', 0, 0)
+test('F207 close choices: [%] closes with a reason or fail; [^] passes or fails; nothing else closes here (F216: not [c])', () => {
+  const b = parseBoard('- [%] F1 — a\n- [^] F2 — b [live-tester: @asha]\n- [~] F3 — c\n- [c] F4 — d\n', 'T', 0, 0)
   const [t1, t2, t3, t4] = b.tickets
   expect(closeChoices(t1!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
   expect(closeChoices(t4!)).toEqual([])
@@ -275,13 +275,13 @@ test('F207 close choices: [%] closes with a reason or fail; [^] passes or fails;
   expect(closeArgs('F2', 'fail')).toEqual(['F2', 'fail'])
 })
 // F216: reconcile's [~] -> [c] applies with ticket-meta coded; testing is no longer a reconcile target;
-// a [v] ticket offers no Close - it goes to testing or live first.
-test('F216 reconcile applies coded, not testing; Close: none on [v], the reasons on [%], pass or fail on [^]', () => {
+// F218: a legacy [v] ticket reads as [%] testing, so it closes as testing does.
+test('F216 reconcile applies coded, not testing; Close: the reasons on [%] (and a legacy [v]), pass or fail on [^]', () => {
   expect(canApply({ id: 'F1', from: '~', to: 'c', why: 'w' })).toBe(true)
   expect(applyOf({ id: 'F1', from: '~', to: 'c', why: 'w' })).toEqual({ call: 'meta-coded', args: ['F1'] })
   expect(canApply({ id: 'F1', from: '~', to: '%', why: 'w' })).toBe(false)
   const [v, pct, live] = parseBoard('- [v] F1 — a\n- [%] F2 — b\n- [^] F3 — c\n', 'T', 0, 0).tickets
-  expect(closeChoices(v!)).toEqual([])
+  expect(closeChoices(v!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
   expect(closeChoices(pct!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
   expect(closeChoices(live!)).toEqual(['close', 'fail'])
   expect(argvFor('meta-coded', false, '/s/skills', ['F1'], '/bin/sh')).toEqual(['/bin/sh', '/s/skills/tickets-zordon/scripts/ticket-meta.sh', 'coded', 'F1'])

@@ -26,8 +26,11 @@ grep -q 'grayskull-power is ON' "$tmp/tpl" ||
 # broke the moment `handoff-watch` was renamed, which is exactly when a
 # sync check is least useful. `[a-z0-9-]*` is the skill dir, whatever it is now.
 sub='s|[^ `"]*/\.\./\([a-z0-9-]*\)/hooks/usage-watch|<SKILL_DIR>/../\1/hooks/usage-watch|g'
-sed "$sub" "$tmp/tpl"  > "$tmp/a"
-sed "$sub" "$live"     > "$tmp/b"
+# F219: the `code-yoda: <level>` line (and the blank after it) is the repo's own restraint
+# level, set by the user - any of the four, or none (read as full), is not drift.
+yoda='skip && /^$/ { skip = 0; next } { skip = 0 } /^code-yoda:[ \t]*(ultra|full|lite|off)[ \t\r]*$/ { skip = 1; next } 1'
+sed "$sub" "$tmp/tpl" | awk "$yoda" > "$tmp/a"
+sed "$sub" "$live"    | awk "$yoda" > "$tmp/b"
 
 if ! diff -u "$tmp/a" "$tmp/b" > "$tmp/d"; then
   echo "FAIL: .skillator/grayskull.md has drifted from the arming.md template." >&2

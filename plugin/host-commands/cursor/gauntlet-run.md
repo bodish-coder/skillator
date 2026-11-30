@@ -54,7 +54,7 @@ recovery guards; it never replaces a modern `PLAN.mode` plan. Keep the
    asked the moment they are reached. Never push unasked: headless or no answer, end with
    `push: waiting for the owner`. A landed ticket goes to Coded `[c]` (ticket-meta edits the main checkout's board from any worktree):
    `ticket-meta coded <ID>` with `SKILLATOR_MODE=workflow TEAMS_STATUS_POSTS=off` for that one call (the stamp says workflow as `RM board` did, and landing posts nothing to Teams; PowerShell: set both, run, remove both in one command line) (`sh <skills>/tickets-zordon/scripts/ticket-meta.sh` / PowerShell
-   `<skills>/tickets-zordon/scripts/ticket-meta.ps1`), never done `[x]`: the closing pass below selects it; PASS moves it to Verified `[v]`, FAIL back to In progress `[~]`, OWNER to Testing `[%]`; done stays a separate close (a live test or a `--no-live` reason, F207).
+   `<skills>/tickets-zordon/scripts/ticket-meta.ps1`), never done `[x]`: the closing pass below selects it; PASS and OWNER move it to Testing `[%]` with a `[verified:]` tag, FAIL back to In progress `[~]`; done stays a separate close (a live test or a `--no-live` reason, F207).
 5. After the last phase and the final stage's landing, before the push question: marathon.md's
    **After the last phase: verify-shifu** (F213), once - one fresh verifier per ticket this run built
    and moved to Coded (read and run tests only), each verdict recorded with `ticket-meta verify`, the

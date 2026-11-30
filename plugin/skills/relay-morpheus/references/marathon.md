@@ -568,7 +568,7 @@ OWNER is reported and the push is still asked.
    owner-directed replacement stage, step 4 of the Run) is not selected: list it
    in the end report as not verified (not in plan). Verify only the selected
    `tickets` whose `state` is `Coded` - what this run built and moved to
-   Coded. List the others (already Verified, and the `unavailable` IDs) in
+   Coded. List the others (already verified Testing rows, and the `unavailable` IDs) in
    the end report as not verified, with their state. None in Coded: skip
    steps 2-3 and still write the report with `results: []`.
 2. One fresh verifier per ticket, read and run tests only - never an edit, a
@@ -587,8 +587,8 @@ OWNER is reported and the push is still asked.
    same read-only rule and say so.
 3. Record each verdict: `ticket-meta verify <ID> pass|fail|owner <evidence>` -
    one line, no parentheses or asterisks (strip any the verifier wrote). PASS
-   moves the ticket to Verified; FAIL moves it back to In progress; OWNER
-   moves it to Testing.
+   and OWNER move the ticket to Testing with a `[verified: PASS|OWNER <date>]`
+   tag; FAIL moves it back to In progress (tag `[verified: FAIL <date>]`).
 4. Read the states back (`select verify <IDs>` again), write
    `{command:"verify-shifu", deep:false, unavailable, results:[{id, verdict,
    previous:"Coded", state, evidence, checks}]}` to a JSON file in the host's
@@ -646,8 +646,8 @@ and stop; none plans every open ticket sequentially and runs.
    `sh <skills>/tickets-zordon/scripts/ticket-meta.sh coded <ID>`, PowerShell
    `<skills>/tickets-zordon/scripts/ticket-meta.ps1 coded <ID>` (it edits
    the main checkout's board from any worktree, as `RM board` does). The ticket goes to Coded `[c]`,
-   never done `[x]`: the closing verify-shifu pass selects it; PASS moves it to
-   Verified `[v]`, FAIL back to In progress `[~]`, OWNER to Testing `[%]`; done
+   never done `[x]`: the closing verify-shifu pass selects it; PASS and OWNER move it
+   to Testing `[%]` with a `[verified:]` tag, FAIL back to In progress `[~]`; done
    stays a separate close (a live test or a `--no-live` reason, F207).
 4. An owner-directed replacement stage (`RM add`, `chain plan`) gets fresh
    triage and the same build, gate and review loop. Keep the saved script intact.

@@ -98,7 +98,7 @@ test('status line: pending | in progress | total · 5h, 7d while short; stale sa
   // [%] testing is in the total only; a 244-box board's line is too long for 7d.
   const testing = countsOf(parseBoard('- [~] F1 — a\n- [%] F2 — b\n- [%] F3 — c\n- [!] F4 — d\n- [>] F5 — e\n- [x] F6 — f\n', 'T', 0, 0))
   expect(statusText(testing, null, NOW, null)).toBe('ops 0 pending | 1 in progress | 4 total')
-  expect(statusText({ open: 244, progress: 13, testing: 200, verified: 0, blocked: 2, decision: 1 }, USAGE, NOW, null))
+  expect(statusText({ open: 244, progress: 13, testing: 200, blocked: 2, decision: 1 }, USAGE, NOW, null))
     .toBe('ops 28 pending | 13 in progress | 244 total · 5h 41%')
 })
 
@@ -107,7 +107,7 @@ test('status line: F97 the session owner after ops; 7d dropped first, then the h
   expect(statusText(COUNTS, USAGE, NOW, '@sher')).toBe('ops @sher 2 pending | 1 in progress | 5 total · 5h 41%')   // 63 with 7d > 60
   expect(statusText(COUNTS, USAGE, NOW, null)).toBe('ops 2 pending | 1 in progress | 5 total · 5h 41% · 7d 55%')
   expect(statusText(null, USAGE, NOW, '@sher')).toBe('ops @sher - · 5h 41% · 7d 55%')
-  const big = { open: 244, progress: 13, testing: 200, verified: 0, blocked: 2, decision: 1 }
+  const big = { open: 244, progress: 13, testing: 200, blocked: 2, decision: 1 }
   expect(statusText(big, USAGE, NOW, '@sher')).toBe('ops @sher 28 pending | 13 in progress | 244 total · 5h 41%')     // 58
   expect(statusText(big, USAGE, NOW, '@shamsher-rao')).toBe('ops 28 pending | 13 in progress | 244 total · 5h 41%')   // 66 > 60: handle off
 })
@@ -131,7 +131,7 @@ test('band: F109 the session sid after the handle', () => {
 
 // F130: status band shows the addressee of a pending handoff
 test('status line & band: F130 pending handoff to teammate ends with → @handle', () => {
-  const big = { open: 258, progress: 1, testing: 0, verified: 0, blocked: 0, decision: 0 }
+  const big = { open: 258, progress: 1, testing: 0, blocked: 0, decision: 0 }
   const u = usageFrom([{ kind: 'five_hour', percentUsed: 1 }, { kind: 'seven_day', percentUsed: 33 }], null, NOW)
   expect(statusText(big, u, NOW, null, '@vidul')).toBe('ops 257 pending | 1 in progress | 258 total · 5h 1% · 7d 33% → @vidul')
   expect(statusText(big, u, NOW, null, null)).toBe('ops 257 pending | 1 in progress | 258 total · 5h 1% · 7d 33%')
@@ -152,14 +152,14 @@ test('status line & band: F130 pending handoff to teammate ends with → @handle
 })
 
 test('countsOf: open excludes deferred and closed', () => {
-  expect(COUNTS).toEqual({ open: 5, progress: 1, coded: 0, testing: 0, live: 0, verified: 0, blocked: 1, decision: 1 })
+  expect(COUNTS).toEqual({ open: 5, progress: 1, coded: 0, testing: 0, live: 0, blocked: 1, decision: 1 })
   expect(countsOf(null)).toBeNull()
 })
 
 // F62: [%] testing is open; on the narrow band its dot sits after in progress, before blocked.
 test('countsOf: [%] testing counts as open; the narrow band dots it after in progress', () => {
   const c = countsOf(parseBoard('- [~] F1 — a\n- [%] F2 — b (testing: x)\n- [%] F3 — c\n- [!] F4 — d\n- [>] F5 — e\n', 'T', 0, 0))
-  expect(c).toEqual({ open: 4, progress: 1, coded: 0, testing: 2, live: 0, verified: 0, blocked: 1, decision: 0 })
+  expect(c).toEqual({ open: 4, progress: 1, coded: 0, testing: 2, live: 0, blocked: 1, decision: 0 })
   const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
   const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
   expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●2', 'suggestion'], ['●1', 'error']])
@@ -190,6 +190,8 @@ type World = {
   held: string | null          // the watchdog hold file: what pending --machine says as HOLD=
   holdFails: boolean
   machineFails: boolean        // pending --machine exits 1
+  commonDir: string            // F219: what git rev-parse --git-common-dir says
+  noRepo: boolean              // F219: session.repo() says none
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -199,7 +201,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     files: { '/r/TICKETS.md': BOARD, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n' },
     machine: GREEN_KV, relay: RELAY_LIST, runs: [], toasts: [], statuses: [], logs: [],
     rate: [{ kind: 'five_hour', percentUsed: 41 }, { kind: 'seven_day', percentUsed: 55, resetsAt: TUE_9 }],
-    held: null, holdFails: false, machineFails: false,
+    held: null, holdFails: false, machineFails: false, commonDir: '/r/.git', noRepo: false,
   }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
@@ -207,7 +209,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
-  on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
+  on('session.repo', () => ({ value: w.noRepo ? null : { root: '/r', remote: null, internal: false, name: 'r' } }))
   on('session.id', () => ({ value: 'sid-1' }))
   on('session.measure', ($, e) => ({ changed: e.changed }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: w.rate } }))
@@ -226,7 +228,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('process.run', ($, e) => {
     const a = e.argv
     if (a.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
-    if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran('/r/.git\n') }
+    if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran(w.commonDir + '\n') }
     w.runs.push(a)
     if (a.includes('--machine') && w.machineFails) return { value: ran('', 1, 'pending: cannot read the disk') }
     if (a.includes('--machine')) return { value: ran(w.held ? w.machine.replace('HOLD=-', 'HOLD=' + w.held) : w.machine) }
@@ -281,7 +283,7 @@ for (const surface of SURFACES) {
     await start($, clock)
     const ui = await mountBand($, surface)
     expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-      '● ops cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
+      '● ops cc-icym  yoda sad  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
     await ui.unmount()
   })
 
@@ -289,7 +291,7 @@ for (const surface of SURFACES) {
     const [, clock] = world(on)
     await start($, clock)
     const ui = await mountBand($, surface, 100)
-    expect((await ui.find({ key: 'line:0' }))?.text).toBe('● ops cc-icym  5 open ●1 ●1 ●1  RUN-0012 2/4  disk 17 GB  mem 3.2 GB')
+    expect((await ui.find({ key: 'line:0' }))?.text).toBe('● ops cc-icym  yoda sad  5 open ●1 ●1 ●1  RUN-0012 2/4  disk 17 GB  mem 3.2 GB')
     expect((await ui.find({ key: 'line:1' }))?.text).toBe('  5h 41%  7d 55%  /pending  /list-tickets  /ops opens the pane')
     await ui.unmount()
   })
@@ -479,7 +481,7 @@ test('stale locks: listed in a note, never deleted; ok dismisses it', WITH, asyn
   w.machine = AMBER_KV
   await start($, clock)
   const ui = await mountBand($, 'terminal')
-  expect((await ui.find({ key: 'line:0' }))?.text).toBe('▲ ops cc-icym  disk 4.1 GB low  mem 3.2 GB  5h 41%  7d 55%  relay RUN-0012 2/4  locks 2 stale')
+  expect((await ui.find({ key: 'line:0' }))?.text).toBe('▲ ops cc-icym  yoda sad  disk 4.1 GB low  mem 3.2 GB  5h 41%  7d 55%  relay RUN-0012 2/4  locks 2 stale')
   const note = (await ui.find({ key: 'note:0' }))?.text ?? ''
   expect(note).toContain('▲ 2 stale locks, not deleted:')
   expect(note).toContain('.skillator/run.md.lock        34 min')
@@ -506,6 +508,48 @@ test('status line: pending | in progress | total · 5h, updated only when the te
   expect(w.statuses.at(-1)).toBe('ops 2 pending | 1 in progress | 5 total · 5h 47% · 7d 61%')
 })
 
+// F219: the yoda segment follows .skillator/grayskull.md on the 2 s poll.
+test('band: F219 yoda segment reads the code-yoda line of grayskull.md', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.files['/r/.skillator/grayskull.md'] = '# grayskull-power is ON for this project\n'
+  await start($, clock)
+  const ui = await mountBand($, 'terminal')
+  const yoda = async () => (await ui.find({ key: 'line:0' }))?.text.match(/yoda \w+/)?.[0]
+  expect(await yoda()).toBe('yoda wise')
+  w.files['/r/.skillator/grayskull.md'] += 'code-yoda: ultra\n'
+  await clock.advance(2000)
+  expect(await yoda()).toBe('yoda strong')
+  delete w.files['/r/.skillator/grayskull.md']
+  await clock.advance(2000)
+  expect(await yoda()).toBe('yoda sad')
+  await ui.unmount()
+})
+
+// F219: the level is per repo - a worktree reads its main checkout's grayskull.md.
+test('band: F219 a worktree shows the main checkout code-yoda level', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.commonDir = '/main/.git'
+  w.files['/r/.skillator/grayskull.md'] = 'code-yoda: off\n'
+  w.files['/main/.skillator/grayskull.md'] = 'code-yoda: ultra\n'
+  await start($, clock)
+  const ui = await mountBand($, 'terminal')
+  expect((await ui.find({ key: 'line:0' }))?.text.match(/yoda \w+/)?.[0]).toBe('yoda strong')
+  await ui.unmount()
+})
+
+// F219: no longer a git repo - the yoda segment goes, not the last one kept.
+test('band: F219 no git repo clears the yoda segment', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.files['/r/.skillator/grayskull.md'] = 'code-yoda: ultra\n'
+  await start($, clock)
+  const ui = await mountBand($, 'terminal')
+  expect((await ui.find({ key: 'line:0' }))?.text).toContain('yoda strong')
+  w.noRepo = true
+  await clock.advance(2000)
+  expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('yoda')
+  await ui.unmount()
+})
+
 // F97: the session owner (ticket-meta iam, written AFTER the mod armed) reaches the status
 // line and the band on the next 2 s poll; it wins over the email; gone when its file goes.
 // With a handle the line is over STATUS_MAX with 7d, so 7d is left off.
@@ -519,7 +563,7 @@ test('status line and band: F97 the session owner file is polled and wins over t
   expect(w.statuses.at(-1)).toBe('ops @sher 2 pending | 1 in progress | 5 total · 5h 41%')
   const ui = await mountBand($, 'terminal')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @sher cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
+    '● ops @sher cc-icym  yoda sad  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
   await ui.unmount()
   w.files['/r/.skillator/sessions/cc-icym.owner'] = '@ghost\r\n'          // not on the team: nobody, no fall back (8 bytes: the mock's mtime is fixed, the size must move)
   await clock.advance(2000)
@@ -622,14 +666,14 @@ test('A178: serialized inbox handoff flows through pollInbox to AbovePrompt band
 
   const ui = await mountBand($, 'terminal')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
+    '● ops @vidul cc-icym  yoda sad  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok  → @vidul')
 
   // Marking m1 read clears → @vidul from both status line and AbovePrompt band
   w.files['/r/.git/skillator/team-inbox.read'] = 'm1\n'
   await clock.advance(2000)
   expect(w.statuses.at(-1)).toBe('ops @vidul 2 pending | 1 in progress | 5 total · 5h 41%')
   expect((await ui.find({ key: 'line:0' }))?.text).toBe(
-    '● ops @vidul cc-icym  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
+    '● ops @vidul cc-icym  yoda sad  disk 17 GB  mem 3.2 GB  5h 41%  7d 55% resets Tue 09:00  relay RUN-0012 2/4  locks ok')
 
   // Unknown team member (@ghost) and malicious/invalid `to` values are ignored safely
   w.files['/r/.git/skillator/team-inbox.jsonl'] += [

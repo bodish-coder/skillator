@@ -24,16 +24,16 @@ test('[%] testing parses, is open, groups and lists between in progress and bloc
   expect(STATE_NAME['%']).toBe('testing')
   expect(STATE_COLOR['%']).toBe('cyan')
   expect(paint('%')).toBe('suggestion')
-  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', 'v'])
+  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', '!'])
   expect(GROUPS.find(g => g.box === '%')!.title).toBe('TESTING')
   expect(countLine(b.tickets)).toBe('4 open (1 pending · 1 in-progress · 1 testing · 1 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 4 total')
   expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 4)).toEqual(['In progress', 'Testing', 'Blocked', 'Pending'])
   expect(listView(b, '')).toContain('[%] F7 — built thing (testing: owner live check)')
 })
 // F207: [^] live testing - promoted from testing to a live tester. Open; its own group right after
-// Testing; the testing colour; the count line names it only when there is one (as verified).
+// Testing; the testing colour; the count line names it only when there is one. F218: a legacy [v] is testing.
 test('F207 [^] live testing parses, is open, groups after testing, carries its live tester', () => {
-  const b = parseBoard('- [%] F7 — built [tester: @vidul]\n- [^] F8 — in live test [owner: @sher] [live-tester: @Asha] (testing: unit run)\n- [v] F9 — checked\n', 'T', 0, 0)
+  const b = parseBoard('- [%] F7 — built [tester: @vidul]\n- [^] F8 — in live test [owner: @sher] [live-tester: @Asha] (testing: unit run)\n- [v] F9 — checked [verified: PASS 2026-11-30]\n', 'T', 0, 0)
   const t = b.tickets.find(x => x.id === 'F8')!
   expect([t.box, t.title, t.liveTester, t.tester]).toEqual(['^', 'in live test', '@asha', null])
   expect(b.tickets.find(x => x.id === 'F7')!.liveTester).toBe(null)
@@ -41,11 +41,12 @@ test('F207 [^] live testing parses, is open, groups after testing, carries its l
   expect(STATE_NAME['^']).toBe('live testing')
   expect(STATE_COLOR['^']).toBe('cyan')
   expect(paint('^')).toBe('suggestion')
-  expect(GROUPS.map(g => g.box).slice(0, 6)).toEqual(['~', 'c', '%', '^', 'v', '!'])
+  expect(GROUPS.map(g => g.box).slice(0, 6)).toEqual(['~', 'c', '%', '^', '!', '?'])
+  expect(b.tickets.find(x => x.id === 'F9')).toMatchObject({ box: '%', title: 'checked', verified: 'PASS 2026-11-30' })
   expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')
-  expect(countLine(b.tickets)).toBe('3 open (0 pending · 0 in-progress · 1 testing · 1 live · 1 verified · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 3 total')
+  expect(countLine(b.tickets)).toBe('3 open (0 pending · 0 in-progress · 2 testing · 1 live · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 3 total')
   expect(countLine([])).toBe('0 open (0 pending · 0 in-progress · 0 testing · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total')
-  expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 3)).toEqual(['Testing', 'Live testing', 'Verified'])
+  expect(listView(b, 'status').split('\n').filter(l => l && !l.startsWith(' ')).slice(0, 2)).toEqual(['Testing', 'Live testing'])
   expect(visible(b, { ...NOFILTER, who: '@asha' }, null).map(x => x.id)).toEqual(['F8'])
 })
 // F216: [c] coded - landed, waiting on verify. Open; its own group right after In progress; the
@@ -57,7 +58,7 @@ test('F216 [c] coded parses, is open, groups after in progress, counted when pre
   expect([t.box, t.title]).toEqual(['c', 'coded'])
   expect(isOpen(t)).toBe(true)
   expect(STATE_NAME.c).toBe('coded')
-  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', 'v'])
+  expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', '!'])
   expect(countLine(b.tickets)).toContain('1 coded')
   expect(countLine([])).not.toContain('coded')
   expect(priorityFilterOptions(b).find(f => f.key === 'status')!.values.slice(1, 3)).toEqual(['in-progress', 'coded'])

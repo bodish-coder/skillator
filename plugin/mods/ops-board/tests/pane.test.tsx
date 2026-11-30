@@ -523,17 +523,19 @@ test('open counts [ ] [~] [%] [!] [?] only; deferred keeps its own dim dot after
 })
 
 // F62: [%] testing is its own group between In progress and Blocked, open, drawn in suggestion.
-test('Testing and Verified are distinct open groups with their own colours', WITH, async ($, on) => {
-  const [, clock] = world(on, { '/r/TICKETS.md': '- [!] B1 — stuck\n- [%] F7 — built thing (testing: owner live check)\n- [~] F8 — working\n- [ ] F9 — later\n- [v] F10 — verified\n- [x] F11 — done\n' })
+// F218: no Verified group - a legacy [v] row joins Testing; its [verified:] tag stays off the title.
+test('Testing is its own open group in its colour; a legacy [v] joins it, no Verified group', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': '- [!] B1 — stuck\n- [%] F7 — built thing (testing: owner live check)\n- [~] F8 — working\n- [ ] F9 — later\n- [v] F10 — checked [verified: PASS 2026-11-30]\n- [x] F11 — done\n' })
   await start($, clock)
   const ui = await mountPane($, 'terminal')
   await openAll(ui)
-  expect(await heads(ui)).toEqual(['IN PROGRESS  1', 'TESTING  1', 'VERIFIED  1', 'BLOCKED  1', 'PENDING  1'])
+  expect(await heads(ui)).toEqual(['IN PROGRESS  1', 'TESTING  2', 'BLOCKED  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F7' }))?.text).toMatch(/^▌  F7  built thing/)
   expect(((await ui.find({ key: 'head:%' }))!.children[0] as { props: { color?: string } }).props.color).toBe('suggestion')
-  expect((await ui.find({ key: 'row:F10' }))?.text).toMatch(/^▌  F10  verified/)
-  expect(((await ui.find({ key: 'head:v' }))!.children[0] as { props: { color?: string } }).props.color).toBe('permission')
-  expect((await ui.find({ key: 'count' }))!.text).toBe('5 open●1●1●1●1●1· 1 done hidden')
+  expect((await ui.find({ key: 'row:F10' }))?.text).toMatch(/^▌  F10  checked/)
+  expect((await ui.find({ key: 'row:F10' }))?.text).not.toContain('[verified')
+  expect(await ui.find({ key: 'head:v' })).toBeUndefined()
+  expect((await ui.find({ key: 'count' }))!.text).toBe('5 open●1●2●1●1· 1 done hidden')
   await ui.unmount()
 })
 
@@ -1140,8 +1142,8 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
 // F215: the Dashboard's ticket insights - the model's numbers, each row a link into Tickets
 const INSIGHT_ROWS: [string, RegExp][] = [
   ['insight:open', /^Open 10$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 14$/],
-  ['insight:box:~', /^In progress +2$/], ['insight:box:c', /^Coded +1$/], ['insight:box:%', /^Testing +1$/], ['insight:box:^', /^Live testing +1$/],
-  ['insight:box:v', /^Verified +1$/], ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
+  ['insight:box:~', /^In progress +2$/], ['insight:box:c', /^Coded +1$/], ['insight:box:%', /^Testing +2$/], ['insight:box:^', /^Live testing +1$/],
+  ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
   ['insight:box: ', /^Pending +2$/], ['insight:box:>', /^Deferred +1$/], ['insight:box:x', /^Done +2$/], ['insight:box:-', /^Cancelled +1$/],
   ['insight:priority:P1', /^P1 +2$/], ['insight:priority:P2', /^P2 +2$/], ['insight:priority:P3', /^P3 +2$/],
   ['insight:priority:P4', /^P4 +0$/], ['insight:priority:P5', /^P5 +1$/], ['insight:priority:', /^Unranked +3$/],

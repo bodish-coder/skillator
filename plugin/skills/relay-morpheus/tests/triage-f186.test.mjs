@@ -118,17 +118,18 @@ test('F213: the closing verify-shifu pass runs one fresh verifier per Testing ti
   const repo = mkdtempSync(join(tmpdir(), 'f213 '))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   execFileSync('git', ['init', '-q', repo])
-  writeFileSync(join(repo, 'TICKETS.md'), '- [v] F1 - Built\n- [%] F2 - Built\n- [%] F3 - Built\n')
+  writeFileSync(join(repo, 'TICKETS.md'), '- [%] F1 - Built [verified: PASS 2026-01-01]\n- [%] F2 - Built\n- [~] F3 - Built\n')
   const runJson = join(repo, 'run.json')
   writeFileSync(runJson, JSON.stringify({
     command: 'verify-shifu', deep: false, unavailable: [],
-    results: rows.map(({ id, verdict, evidence, checks }) => ({ id, verdict, previous: 'Testing', evidence, checks })),
+    results: rows.map(({ id, verdict, evidence, checks }) => ({ id, verdict, previous: 'Coded', evidence, checks })),
   }))
   const report = execFileSync(process.execPath, [join(root, '../tickets-zordon/scripts/shifu.mjs'), 'report', runJson], { cwd: repo, encoding: 'utf8' }).trim()
   assert.ok(existsSync(report) && report.endsWith('.html'))
   const page = readFileSync(report, 'utf8')
   assert.match(page, /3 selected · 1 PASS · 1 FAIL · 1 OWNER/)
-  assert.match(page, /Testing → Verified/)
+  assert.match(page, /Coded → Testing/)   // F218: a PASS lands on Testing with a [verified:] tag
+  assert.match(page, /Coded → In progress/)
 })
 
 test('F216: a landed gauntlet ticket goes to Coded [c], never done [x], so the verify-shifu pass selects it', () => {

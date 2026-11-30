@@ -125,11 +125,12 @@ function Get-Board {
       $m = [regex]::Match($l, $TicketRe)
       if (-not $m.Success) { continue }
       $k = $m.Groups[1].Value
+      if ($k -ceq 'v') { $k = '%' }   # F218: a legacy [v] row reads as [%] testing
       $id = $m.Groups[2].Value
       $alias = ''
       if ($m.Groups[3].Success) { $alias = $m.Groups[3].Value }
       if ($c.ContainsKey($k)) { $c[$k] = $c[$k] + 1 } else { $c[$k] = 1 }
-      if (@(' ', '~', 'c', '!', '?', '%', '^', 'v', '>') -cnotcontains $k) { continue }
+      if (@(' ', '~', 'c', '!', '?', '%', '^', '>') -cnotcontains $k) { continue }
       if ($k -cne '>' -and $l.ToLowerInvariant() -cmatch '(^|[^a-z0-9_])owed([^a-z0-9_]|$)') { [void]$owed.Add('OWED=' + $id) }
       $dash = $m.Groups[4]
       $r = ConvertTo-Ascii $l.Substring($dash.Index + $dash.Length)
@@ -177,12 +178,12 @@ function Get-Board {
     }
   }
   $n = @{}
-  foreach ($k in @(' ', '~', 'c', '!', '?', '%', '^', 'v', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
+  foreach ($k in @(' ', '~', 'c', '!', '?', '%', '^', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
   $out = New-Object System.Collections.ArrayList
   foreach ($l in @(
-    ('OPEN=' + ($n[' '] + $n['~'] + $n['c'] + $n['!'] + $n['?'] + $n['%'] + $n['^'] + $n['v'])),
+    ('OPEN=' + ($n[' '] + $n['~'] + $n['c'] + $n['!'] + $n['?'] + $n['%'] + $n['^'])),
     ('PENDING=' + $n[' ']), ('PROGRESS=' + $n['~']), ('BLOCKED=' + $n['!']),
-    ('DECISION=' + $n['?']), ('CODED=' + $n['c']), ('TESTING=' + $n['%']), ('LIVE=' + $n['^']), ('VERIFIED=' + $n['v']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
+    ('DECISION=' + $n['?']), ('CODED=' + $n['c']), ('TESTING=' + $n['%']), ('LIVE=' + $n['^']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
   foreach ($set in @($tk, $te, $owed)) { foreach ($l in $set) { [void]$out.Add($l) } }
   return @($out)
 }
@@ -575,7 +576,7 @@ function Format-Human($facts) {
 
   $j = Get-Judge $facts
   $repo = ''; $br = ''; $up = ''; $ah = ''; $be = ''; $hasbr = $false; $no = 0; $nd = 0
-  $tix = @{}; foreach ($k in @('~', 'c', '%', '^', 'v', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
+  $tix = @{}; foreach ($k in @('~', 'c', '%', '^', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
   $tests = New-Object System.Collections.ArrayList
   $runs = New-Object System.Collections.ArrayList
   $q = New-Object System.Collections.ArrayList
@@ -636,8 +637,8 @@ function Format-Human($facts) {
   if ($h.Length -le 80) { & $add $h } else { & $wrap 'REPO      ' "$repo $bt $when" '          ' }
 
   & $add "TICKETS   $no open, $nd deferred"
-  $labels = @{ '~' = 'in progress'; 'c' = 'coded'; '%' = 'testing'; '^' = 'live testing'; 'v' = 'verified'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
-  foreach ($m in @('~', 'c', '%', '^', 'v', '!', '?', ' ')) {
+  $labels = @{ '~' = 'in progress'; 'c' = 'coded'; '%' = 'testing'; '^' = 'live testing'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
+  foreach ($m in @('~', 'c', '%', '^', '!', '?', ' ')) {
     $rows = $tix[$m]
     if ($rows.Count -eq 0) { continue }
     & $add "  $($labels[$m]) ($($rows.Count))"
@@ -859,7 +860,7 @@ function Invoke-Selftest {
     $env:RELAY_DIR = $null
 
     Eq 'kv' (Run --kv) ([string]::Join("`n", @('REPO=repo', 'BRANCH=main|base|2|0', 'UNPUSHED=2',
-      'OPEN=10', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'CODED=1', 'TESTING=2', 'LIVE=1', 'VERIFIED=0', 'DEFERRED=2',
+      'OPEN=10', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'CODED=1', 'TESTING=2', 'LIVE=1', 'DEFERRED=2',
       'TICKET=~|B1|@cc-aaaaaa|cart drawer keeps items', 'TICKET=!|B2|@vidul|orders 500 past page 3',
       'TICKET=?|F1|decide @asha|pick the chart library', 'TICKET=>|F2||later thing', 'TICKET=%|F4||built, under test',
       'TICKET= |F3||pending one', 'TICKET= |F3a||a towed car, slowed down',

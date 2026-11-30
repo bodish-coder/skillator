@@ -24,7 +24,7 @@ grep -nE '^\s*- \[[ ~c%v^!?]\]' TICKETS.md
 ```
 
 1. `[ ]` and `[~]` go in. A `[~]` stamped by another session's tag is skipped
-   with a ruling. `[%]` (waiting on a test result), `[^]` (waiting on a live tester), `[c]` (coded, waiting on verify-shifu), `[v]` (verification passed), and `[?]` (waiting on a
+   with a ruling. `[%]` (waiting on a test result), `[^]` (waiting on a live tester), `[c]` (coded, waiting on verify-shifu), and `[?]` (waiting on a
    person's decision) are open but not planned — list them in the run file as
    owed, and plan one only once its result or decision is in. `[>]` is never
    planned and never re-checked.

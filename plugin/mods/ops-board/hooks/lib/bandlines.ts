@@ -9,7 +9,7 @@ import { ageText, DISK, figure, HOLD_UNKNOWN, isStale, MEM, mutedWords } from '.
 export const NARROW_COLUMNS = 110
 const FACTS_OLD_MS = 3 * 60 * 1000          // a machine poll missed twice: its facts show their age
 
-export type Counts = { open: number; progress: number; coded?: number; testing: number; live?: number; verified: number; blocked: number; decision: number }
+export type Counts = { open: number; progress: number; coded?: number; testing: number; live?: number; blocked: number; decision: number }
 export type BandInput = {
   watch: Watch; machine: Machine | null; usage: Usage | null
   relay: string | null              // "RUN-0012 2/4": the first run not all done
@@ -17,6 +17,7 @@ export type BandInput = {
   me?: string | null                // F97: the session owner's @handle (team.ts meOf), none null
   session?: string | null           // F109: this session's sid (team.ts sessionTag), none null
   handoff?: string | null           // F130: pending handoff recipient handle (e.g. '@vidul'), none null
+  yoda?: Yoda | null                // F219: code-yoda's level (yodaOf), not a repo null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
 export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; drop?: 1 | 2 | 3 }
@@ -24,14 +25,36 @@ export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolea
 // the pane or the terminal, no newline makes a row two. The pane, the ops app and git's parse.
 export const clean = (t: string) => t.replace(/\t/g, ' ').replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '')
 
+// F219: code-yoda's level from .skillator/grayskull.md's `code-yoda: <level>` line - no file
+// is off, a file without the line is full. The words carry the colour, nothing else does.
+// Any case, a trailing `# comment`; lines inside ``` fences skipped; the last line wins
+// (a hand-added override stays visible); a level word it does not know is `yoda ?`.
+export type Yoda = 'ultra' | 'full' | 'lite' | 'off' | 'unknown'
+export function yodaOf(grayskull: string | null): Yoda {
+  if (grayskull === null) return 'off'
+  let level: Yoda = 'full', fenced = false
+  for (const line of grayskull.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue }
+    const v = fenced ? null : /^\s*code-yoda\s*:\s*([^#]*?)\s*(?:#.*)?$/i.exec(line)?.[1]?.toLowerCase()
+    if (v != null) level = /^(ultra|full|lite|off)$/.test(v) ? v as Yoda : 'unknown'
+  }
+  return level
+}
+const YODA: Record<Yoda, Seg> = {
+  ultra: { text: 'yoda strong', color: 'autoAccept' }, full: { text: 'yoda wise', color: 'success' },
+  lite: { text: 'yoda bright', color: 'warning' }, off: { text: 'yoda sad', color: 'error' },
+  unknown: { text: 'yoda ?', color: 'warning' },
+}
+export const yodaSeg = (y: Yoda): Seg => YODA[y]
+
 const LEVEL_COLOR: Record<Level, Color> = { green: 'success', amber: 'warning', red: 'error' }
 const GLYPH: Record<Level, string> = { green: '●', amber: '▲', red: '■' }
 
-// Open = [ ] [~] [c] [%] [^] [v] [!] [?]; deferred and closed are not open (tickets-zordon, pending).
+// Open = [ ] [~] [c] [%] [^] [!] [?]; deferred and closed are not open (tickets-zordon, pending).
 export function countsOf(board: Board | null): Counts | null {
   if (!board || board.error) return null
   const n = (b: string) => board.tickets.filter(t => t.box === b).length
-  return { open: board.tickets.filter(isOpen).length, progress: n('~'), coded: n('c'), testing: n('%'), live: n('^'), verified: n('v'), blocked: n('!'), decision: n('?') }
+  return { open: board.tickets.filter(isOpen).length, progress: n('~'), coded: n('c'), testing: n('%'), live: n('^'), blocked: n('!'), decision: n('?') }
 }
 
 // F95: the status line: `ops [@me] <p> pending | <i> in progress | <t> total · 5h <pct>`, 7d
@@ -41,7 +64,7 @@ export function countsOf(board: Board | null): Counts | null {
 const STATUS_MAX = 60
 export function statusText(c: Counts | null, u: Usage | null, now: number, me: string | null, handoff?: string | null): string {
   const counts = !c ? '-'
-    : `${c.open - c.progress - c.testing - (c.live ?? 0) - c.verified - c.blocked - c.decision} pending | ${c.progress} in progress | ${c.open} total`
+    : `${c.open - c.progress - (c.coded ?? 0) - c.testing - (c.live ?? 0) - c.blocked - c.decision} pending | ${c.progress} in progress | ${c.open} total`
   const part = (label: string, w: Window | null | undefined) => (w ? ` · ${label} ${w.pct}%${isStale(w, now) ? ' (stale)' : ''}` : '')
   const five = part('5h', u?.five), seven = part('7d', u?.seven)
   const head = (who: string | null) => `ops ${who ? who + ' ' : ''}${counts}`
@@ -99,6 +122,7 @@ export function bandSegs(v: BandInput): Seg[][] {
   const held = (u?.decision ?? '').startsWith('HOLD')
   const held7 = held && / 7d$/.test(u?.decision ?? '')
   const lead: Seg[] = [{ text: GLYPH[w.level], color: LEVEL_COLOR[w.level] }, { text: ' ops' + (v.me ? ' ' + v.me : '') + (v.session ? ' ' + v.session : '') }]
+  const yoda: Seg[][] = v.yoda ? [[yodaSeg(v.yoda)]] : []
   const disk = figSegs('disk', m?.diskFree, DISK), mem = figSegs('mem', m?.memFree, MEM)
   const five = windowSegs('5h', u?.five ?? null, now, held && !held7)
   const seven = windowSegs('7d', u?.seven ?? null, now, held7)
@@ -113,9 +137,9 @@ export function bandSegs(v: BandInput): Seg[][] {
   if (v.narrow) {
     const c = v.counts
     const counts: Seg[][] = c ? [[{ text: `${c.open} open` },
-      ...([['~', c.progress], ['c', c.coded ?? 0], ['%', c.testing], ['^', c.live ?? 0], ['v', c.verified], ['!', c.blocked], ['?', c.decision]] as const)
+      ...([['~', c.progress], ['c', c.coded ?? 0], ['%', c.testing], ['^', c.live ?? 0], ['!', c.blocked], ['?', c.decision]] as const)
         .filter(([, n]) => n > 0).flatMap(([b, n]): Seg[] => [{ text: ' ' }, { text: '●' + n, color: paint(b) }])]] : []
-    const one = join([lead, ...counts, ...(v.relay ? [[{ text: v.relay }]] : []), disk, mem])
+    const one = join([lead, ...yoda, ...counts, ...(v.relay ? [[{ text: v.relay }]] : []), disk, mem])
     const amberWords: Seg[][] = m?.locks.length ? [[{ text: 'locks ' }, { text: `${m.locks.length} stale`, color: 'warning' }]] : []
     const ho: Seg[][] = v.handoff ? [[{ text: '→ ' + v.handoff, color: 'suggestion' }]] : []
     const second = join([[{ text: "" }], five, seven, ...amberWords, ...extra, ...ho,
@@ -128,7 +152,7 @@ export function bandSegs(v: BandInput): Seg[][] {
   const sevenR: Seg[] = resets ? [...seven, { text: ' ', drop: 1 }, { text: resets, dim: true, drop: 1 }] : seven
   const relay: Seg[][] = v.relay ? [[{ text: 'relay ' + v.relay, drop: 2 }]] : []
   const ho: Seg[][] = v.handoff ? [[{ text: '→ ' + v.handoff, color: 'suggestion', drop: 3 }]] : []
-  let line = join([lead, disk, mem, five, sevenR, ...relay, locks, ...extra, ...ho])
+  let line = join([lead, ...yoda, disk, mem, five, sevenR, ...relay, locks, ...extra, ...ho])
   // Too wide: the reset time goes first, then the relay run, then handoff; past that the Text truncates.
   for (const level of [1, 2, 3] as const) {
     if (width(line) <= v.cols) break

@@ -100,9 +100,10 @@ EOF
     echo "SELFTEST FAIL: a board with a [%] line failed" >&2; cat "$stmp/t.out" >&2; exit 1; }
   grep -q '2 ticket IDs' "$stmp/t.out" || {
     echo "SELFTEST FAIL: [%] line not counted as a ticket" >&2; cat "$stmp/t.out" >&2; exit 1; }
-  printf -- '- [v] A9 - same number, verified\n' >> "$stmp/t.md"
+  # F218: a legacy [v] line (no box writes it now) reads as [%] - it still counts toward duplicates
+  printf -- '- [v] A9 - same number, legacy verified\n' >> "$stmp/t.md"
   if sh "$0" "$stmp/t.md" >/dev/null 2>&1; then
-    echo "SELFTEST FAIL: a [v] line duplicating an ID passed" >&2; exit 1
+    echo "SELFTEST FAIL: a legacy [v] line duplicating an ID passed" >&2; exit 1
   fi
   # F207: [^] (live testing) likewise - it passes, is open, counts toward duplicates, and its title is checked like any open line's.
   printf '# Board\n\n- [^] A8 - built, in live test [live-tester: @asha]\n- [ ] A9 - open\n' > "$stmp/l.md"

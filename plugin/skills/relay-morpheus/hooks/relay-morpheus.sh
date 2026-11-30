@@ -17,7 +17,7 @@
 #   relay-morpheus.sh status
 #   relay-morpheus.sh orphans [minutes]                default 20
 #   relay-morpheus.sh board <ID> <mark>               flip a ticket's box in the main checkout's
-#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c v % ^ ! ? > x -);
+#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c % ^ ! ? > x -);
 #                                                      F216: only a move `ticket-meta flow` draws under a box-only key (else exit 1);
 #                                                      F82: board-fresh first (a stale board: exit 2),
 #                                                      the flip committed at once (`board: <ID> [<mark>]`)
@@ -877,11 +877,12 @@ lease_foreign_() {   # <run> <registry>: other runs' live leases
 # lock - one board, however many run worktrees there are.
 cmd_board() {
   bid=${1:-}; mk=${2-}
-  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ c v % ^ ! ? > x -)"
+  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ c % ^ ! ? > x -)"
   printf '%s' "$bid" | grep -Eqx '[A-Z]{1,3}[0-9]+[a-z]?' || die "board: '$bid' is not a ticket id"
   # F45: '?' is decide (tickets-zordon), an open state like '!'.
   # F62: '%' is testing (tickets-zordon), open too. F216: every box; the flow says which moves.
-  case "$mk" in ' '|'~'|c|v|'%'|'^'|'!'|'?'|'>'|x|'-') ;; *) die "board: mark is one of ' ' ~ c v % ^ ! ? > x -" ;; esac
+  # F218: no [v] box - nothing writes it; a legacy [v] row moves as [%] (to [%] it is a box-only flip)
+  case "$mk" in ' '|'~'|c|'%'|'^'|'!'|'?'|'>'|x|'-') ;; *) die "board: mark is one of ' ' ~ c % ^ ! ? > x -" ;; esac
   _bm=$(main_of) || _bm=$(pwd); _bf="$_bm/TICKETS.md"
   [ -f "$_bf" ] || die "board: no $_bf"
   _bsv=$LOCK; LOCK=; lock "$_bf.lock"
@@ -905,13 +906,14 @@ cmd_board() {
     _bfl=$(printf '%s' "$_bfl" | tr -d '\r')
     [ -n "$_bfl" ] || { _bnf=1; _bfl="start$TAB[ ]$TAB[~]"; }
     _brf=$(printf '%s\n' "$_bfl" | awk -F "$TAB" -v id="$bid" -v f="[$_bo]" -v t="[$mk]" '
-      BEGIN { split("[ ]=pending|[~]=in progress|[c]=coded|[v]=verified|[%]=testing|[^]=live testing|[!]=blocked|[?]=decide|[>]=deferred|[x]=done|[-]=cancelled", a, "|")
+      BEGIN { if (f == "[v]") f = "[%]"
+              split("[ ]=pending|[~]=in progress|[c]=coded|[%]=testing|[^]=live testing|[!]=blocked|[?]=decide|[>]=deferred|[x]=done|[-]=cancelled", a, "|")
               for (i in a) n[substr(a[i], 1, 3)] = substr(a[i], 5)
               split("start|coded|unblock|hand cancel", b, "|")
               for (i in b) bo[b[i]] = 1 }
       $2 == f && $3 == t { if ($1 in bo) ok = 1; else if (k == "") k = $1 }
       $2 == f && $3 != f && !($3 in s) { s[$3] = 1; l = l (l == "" ? "" : ", ") $3 " " n[$3] }
-      END { if (ok) exit
+      END { if (ok || f == t) exit
             if (k != "") printf "%s is %s %s - board %s is drawn only as ticket-meta %s; run that\n", id, f, n[f], t, k
             else printf "%s is %s %s - board %s is not drawn; from %s the flow allows: %s\n", id, f, n[f], t, f, (l == "" ? "nothing" : l) }')
     if [ -n "$_brf" ]; then
@@ -2846,7 +2848,7 @@ f80_selftest() {
   f216_refused x "F6 is [~] in progress - board [x] is not drawn; from [~] the flow allows: [c] coded, [?] decide, [!] blocked, [>] deferred"
   f216_refused '?' "F6 is [~] in progress - board [?] is drawn only as ticket-meta decide; run that"
   ( cd "$d9" && cmd_board F6 c >/dev/null 2>"$d9/berr" ) || die "F216: board [~] -> c refused: $(cat "$d9/berr")"
-  f216_refused v "F6 is [c] coded - board [v] is drawn only as ticket-meta verify pass; run that"
+  f216_refused '%' "F6 is [c] coded - board [%] is drawn only as ticket-meta verify pass; run that"
   grep -q 'F3 is owned by @vidul' "$d8/err" || die "F80: chain plan of another's ticket did not say so: $(cat "$d8/err")"
   out=$(RELAY_CHAIN_PARALLEL=3 chain_next --all)
   printf '%s\n' "$out" | grep -qx "NEXT $t1 $(code_of "$t1")" && printf '%s\n' "$out" | grep -qx "NEXT $t2 $(code_of "$t2")" ||
@@ -3393,11 +3395,10 @@ F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothin
   set +e; out=$( (cd "$d6" && RELAY_TICKET_META=$tm6 cmd_board F9 '!') 2>&1 >/dev/null ); rc=$?; set -e
   [ "$rc" != 0 ] && [ "$out" = "F9 is [~] in progress - board [!] is drawn only as ticket-meta block; run that" ] && cmp -s "$d6/TICKETS.md" "$d6/keep.md" ||
     die "F216: board [~] -> ! not refused naming ticket-meta block (rc $rc): $out"
-  # F62/F216: '%' (testing) writes a note - ticket-meta testing's, refused here, the board as it was
-  cp "$d6/TICKETS.md" "$d6/keep.md"
-  set +e; out=$( (cd "$d6" && RELAY_TICKET_META=$tm6 cmd_board F92 '%') 2>&1 >/dev/null ); rc=$?; set -e
-  [ "$rc" != 0 ] && [ "$out" = "F92 is [v] verified - board [%] is drawn only as ticket-meta testing; run that" ] && cmp -s "$d6/TICKETS.md" "$d6/keep.md" ||
-    die "F62: board [v] -> % not refused naming ticket-meta testing (rc $rc): $out"
+  # F218: a legacy [v] row is [%] - board [v] -> % is a box-only flip; board v is no mark any more
+  ( cd "$d6" && RELAY_TICKET_META=$tm6 cmd_board F92 '%' >/dev/null 2>"$d6/berr" ) || die "F218: board legacy [v] -> % refused: $(cat "$d6/berr")"
+  grep -q "^- \[%\] F92 $em verified\$" "$d6/TICKETS.md" || die "F218: board legacy [v] -> % not flipped: $(grep F92 "$d6/TICKETS.md")"
+  if ( cd "$d6" && cmd_board F92 v >/dev/null 2>&1 ); then die "F218: board accepted the retired mark v"; fi
   if ( cd "$d6" && cmd_board F91 x >/dev/null 2>&1 ); then die "F36: board accepted a missing ticket"; fi
   [ ! -e "$d6/TICKETS.md.lock" ] && [ ! -e "$reg.lock" ] || die "F36: a lock was left behind"
   # F82: a flip is committed at once; behind the upstream with local work it is
