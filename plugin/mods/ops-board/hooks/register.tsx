@@ -788,7 +788,9 @@ export const register: Register = on => {
     if (runId) {
       await runCall($, 'relay-queue-add', [runId]).catch(() => {})
     }
-    void $.prompt.submit({ text: cmd })
+    // B48: the slash fallback is run as a command, as engageGo does - the host refuses it as a prompt
+    if (runId) void $.prompt.submit({ text: cmd })
+    else void $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
     const redNote = m?.hold && w.level === 'red' ? ` (still red: ${w.reasons.join('; ')} - not released)` : ''
     say($, `✓ Resume sent to CLI: ${cmd}${redNote}`)
     return { element: e.element }
