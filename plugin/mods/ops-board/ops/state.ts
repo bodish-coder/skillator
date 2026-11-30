@@ -2982,9 +2982,9 @@ export const COMMANDS: HelpItem[] = [
     kind: "command",
     category: "Workflow & Runners",
     aliases: [],
-    summary: "Run configured testing apps on Testing and Verified tickets",
+    summary: "Run configured testing apps on Testing tickets",
     triggers: ["analyse-shifu"],
-    usage: "Runs configured testing apps for the ticket IDs supplied, or for all Testing and Verified tickets when no IDs are supplied. It runs deep verification when no matching result exists.",
+    usage: "Runs configured testing apps for the ticket IDs supplied, or for all Testing tickets when no IDs are supplied. It runs deep verification when no matching result exists.",
     examples: ["/analyse-shifu", "/analyse-shifu F165"],
     hint: "[IDs]"
   },
@@ -2994,9 +2994,9 @@ export const COMMANDS: HelpItem[] = [
     kind: "command",
     category: "Workflow & Runners",
     aliases: [],
-    summary: "Verify coded [c] tickets with fresh agents; PASS moves to [v], FAIL back to [~], OWNER to [%] with a reason",
+    summary: "Verify coded [c] tickets with fresh agents; PASS moves to [%] testing with a verified tag, FAIL back to [~], OWNER to [%] with a reason",
     triggers: ["verify-shifu", "verify tickets", "verify coded"],
-    usage: "One fresh agent per ticket checks its Done line against evidence. Without IDs, checks all Coded [c] tickets. PASS moves the row to Verified [v], FAIL back to In progress [~], OWNER to Testing [%] (only a human check is left), each with a reason. --deep also runs a code-vader review of the ticket's commits.",
+    usage: "One fresh agent per ticket checks its Done line against evidence. Without IDs, checks all Coded [c] tickets. PASS moves the row to Testing [%] with a [verified: PASS <date>] tag, FAIL back to In progress [~], OWNER to Testing [%] (only a human check is left), each with a reason. --deep also runs a code-vader review of the ticket's commits.",
     examples: ["/verify-shifu", "/verify-shifu F165", "/verify-shifu --deep F165"],
     hint: "[--deep] [IDs]"
   }

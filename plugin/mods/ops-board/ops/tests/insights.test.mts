@@ -17,7 +17,7 @@ test('F215 model: totals and the four breakdowns of the fixture board', () => {
   assert.equal(m.totals[0]!.count + m.totals[1]!.count + m.totals[2]!.count, m.totals[3]!.count, 'open + deferred + closed = total')
   assert.deepEqual(m.sections.map(s => [s.id, s.title, s.more]),
     [['status', 'Status', 0], ['priority', 'Priority (open)', 0], ['owner', 'Owner (open)', 0], ['app', 'App (open)', 0]])
-  assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Coded', 1], ['Testing', 1], ['Live testing', 1], ['Verified', 1], ['Blocked', 1],
+  assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Coded', 1], ['Testing', 2], ['Live testing', 1], ['Blocked', 1],
     ['Decide', 1], ['Pending', 2], ['Deferred', 1], ['Done', 2], ['Cancelled', 1]])
   assert.deepEqual(rowsOf('priority'), [['P1', 2], ['P2', 2], ['P3', 2], ['P4', 0], ['P5', 1], ['Unranked', 3]])
   assert.deepEqual(rowsOf('owner'), [['@asha', 3], ['@vidul', 3], ['Unowned', 4]])
@@ -35,7 +35,7 @@ test('F216 model: a [c] row is a status row box:c labelled Coded, counted in ope
 test('F215 model: every link row counts exactly the tickets its Tickets filter shows', () => {
   const links = insightLinks(ticketInsights(board)!)
   assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',
-    'box:~', 'box:c', 'box:%', 'box:^', 'box:v', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
+    'box:~', 'box:c', 'box:%', 'box:^', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
     'priority:P1', 'priority:P2', 'priority:P3', 'priority:P5', 'priority:',
     'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:'])
   for (const r of links) {
@@ -114,7 +114,7 @@ const dash = (cols: number, rows: number, extra: Partial<State> = {}): State =>
 const insightHits = (sc: ReturnType<typeof screen>) => sc.hits.flatMap(h => (h.action.kind === 'insight' ? [h.action.key] : []))
 const LINKS = insightLinks(ticketInsights(board)!).map(r => r.key)
 const DRAWN = [/Open 10 · Deferred 1/, /Closed 3/, /Total 14/, /Status/, /Priority \(open\)/, /Owner \(open\)/, /App \(open\)/,
-  /In progress +2/, /Coded +1/, /Testing +1/, /Live testing +1/, /Verified +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
+  /In progress +2/, /Coded +1/, /Testing +2/, /Live testing +1/, /Blocked +1/, /Decide +1/, /Pending +2/, /Deferred +1/, /Done +2/, /Cancelled +1/,
   /P1 +2/, /P2 +2/, /P3 +2/, /P4 +0/, /P5 +1/, /Unranked +3/, /@asha +3/, /@vidul +3/, /Unowned +4/, /api +5/, /ui +2/, /web +2/, /No app +2/]
 
 test('F215 TUI: i opens the insights view; the four breakdowns draw and link at 40, 60, 80, 100 and 120 columns', () => {

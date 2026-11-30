@@ -1,4 +1,4 @@
-export type Box = ' ' | '~' | 'c' | '%' | '^' | 'v' | '!' | '?' | '>' | 'x' | '-'   // F207: ^ live testing; F216: c coded
+export type Box = ' ' | '~' | 'c' | '%' | '^' | '!' | '?' | '>' | 'x' | '-'   // F207: ^ live testing; F216: c coded; F218: no [v] - a legacy [v] parses as [%]
 export type Priority = 'P1' | 'P2' | 'P3' | 'P4' | 'P5'
 export type Ticket = {
   id: string; box: Box; title: string; line: string      // line = exact text after "- [b] "
@@ -7,6 +7,7 @@ export type Ticket = {
   rule?: number | 'critical' | 'depends-on'              // A253/F217: [priority-rule: N|critical|depends-on] beside the priority
   apps: string[]; decide: string | null; owner: string | null; tester: string | null; by: string[]
   liveTester?: string | null                             // F207: [live-tester: @h] - who rules a [^] ticket
+  verified?: string | null                               // F218: [verified: PASS|FAIL|OWNER <date>] - the last verify pass
   session: string | null                                 // "(@cc-4ae496)" or F109 "(@cc-k7q2:asha:run)" tag, without parens
   workingSession?: string | null
   workingState?: 'active' | 'ended' | 'stale' | 'unknown'
@@ -52,7 +53,7 @@ export type Diagnose = { id: string; verdict: 'finished' | 'still running' | 'st
                          byHand: string[]; close: { n: number; sha: string; why: string; runs: string }[]; confirm: number | null }
 // F77: id = the form's Ticket field as typed ('' when opened with no ticket selected),
 // resolved against the board case-insensitively (ticketById); ticket-meta gets the board's ID.
-export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close; F216: for [%] / [^] only (a [c] or [v] row does not close)
+export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close; F216: for [%] / [^] only (a [c] row does not close)
 export type StatusDraft = { generation: number; id: string; target: 'pending' | 'blocked' | 'deferred' | CloseChoice | null; reason: string; expectedRow: string | null; result: string | null; busy: boolean; helpPath: string | null; mode: 'status' | 'help' | 'decide' }
 // F178: kind 'session' picks one of `sessions` (the live ones, `@owner code`) into `session`, handle kept
 export type AssignDraft = { id: string; kind: 'owner' | 'decide' | 'tester' | 'live' | 'session'; handle: string | null; result: string | null

@@ -1813,7 +1813,7 @@ test('M7: the status dialog offers only the targets the flow draws from the box'
   assert.deepEqual(at('~'), ['blocked', 'deferred'])   // O2: [~] -> [>]; status blocked draws [~] -> [!]
   assert.deepEqual(at('!'), ['pending', 'blocked'])
   assert.deepEqual(at('>'), ['pending', 'deferred'])
-  for (const b of ['c', 'v', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
+  for (const b of ['c', '%', '^', '?', 'x', '-'] as Box[]) assert.deepEqual(at(b), [], b)
 })
 
 test('F216: a decision is refused up front on a box the flow does not draw it from ([c], [-]); [ ] and [?] go', () => {

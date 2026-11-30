@@ -373,9 +373,9 @@ for (const surface of SURFACES) {
 }
 
 
-// F207: Close in the status dialog - a [%] ticket (F216: not [v]) closes only with the reason there was no live
+// F207: Close in the status dialog - a [%] ticket closes only with the reason there was no live
 // test (owner P2: required), or fails; a [^] ticket closes or fails on the live tester's word. One argv each.
-const LIVE_BOARD = '# Tickets\n\n- [%] F91 - Built [tester: @vidul] (testing: unit run)\n- [^] F92 - In live test [live-tester: @vidul]\n- [~] F93 - Working\n- [v] F94 - Verified\n'
+const LIVE_BOARD = '# Tickets\n\n- [%] F91 - Built [tester: @vidul] (testing: unit run)\n- [^] F92 - In live test [live-tester: @vidul]\n- [~] F93 - Working\n'
 test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned for system test" runs tested --no-live system-test', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
   w.answer = argv => {
@@ -398,15 +398,13 @@ test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned 
   expect(w.writes).toEqual([])
   await pane.unmount()
 })
-test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress or (F216) verified ticket offers none', WITH, async ($, on) => {
+test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress ticket offers none', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
   w.answer = argv => (argv[2] === 'tested' ? ran('- [~] F92 - In live test [live-tester: @vidul]') : null)
   const pane = await start($, clock, 'terminal')
   await pane.press({ key: 'key:status' })
   await typeId(pane, 'F93')
   for (const k of ['status:close', 'status:fail', 'status:apply']) expect(await pane.find({ key: k })).toBeUndefined()
-  await typeId(pane, 'F94')
-  for (const k of ['status:close', 'status:close-system-test', 'status:close-not-possible', 'status:fail', 'status:apply']) expect(await pane.find({ key: k })).toBeUndefined()
   await typeId(pane, 'F92')
   expect(await pane.find({ key: 'status:close' })).toBeDefined()
   expect(await pane.find({ key: 'status:close-system-test' })).toBeUndefined()
