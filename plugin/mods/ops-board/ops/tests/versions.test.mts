@@ -30,6 +30,13 @@ test('F220: repo checkout layout - plugin/.claude-plugin beside plugin/mods/ops-
   assert.equal(await versionsAt(join(dir, 'plugin', 'mods', 'ops-board')), 'skillator 4.37.0 · ops-board 0.25.0')
 }))
 
+test('F220 review: an empty highest skillator dir falls back to the next one with a manifest', () => withTemp(async dir => {
+  manifest(join(dir, 'skillator', 'ops-board', '0.25.0'), '0.25.0')
+  manifest(join(dir, 'skillator', 'skillator', '4.36.0'), '4.36.0')
+  mkdirSync(join(dir, 'skillator', 'skillator', '4.37.0'), { recursive: true })
+  assert.equal(await versionsAt(join(dir, 'skillator', 'ops-board', '0.25.0')), 'skillator 4.36.0 · ops-board 0.25.0')
+}))
+
 test('F220: no skillator install reads ?', () => withTemp(async dir => {
   manifest(join(dir, 'skillator', 'ops-board', '0.25.0'), '0.25.0')
   assert.equal(await versionsAt(join(dir, 'skillator', 'ops-board', '0.25.0')), 'skillator ? · ops-board 0.25.0')

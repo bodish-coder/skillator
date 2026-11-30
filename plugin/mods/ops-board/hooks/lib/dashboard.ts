@@ -28,7 +28,7 @@ export const DASHBOARD_WIDE = 84
 export const QUICK_WORDS = [['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['go', 'g'], ['status', 's']] as const
 
 // F220: `skillator <v> · ops-board <v>` from the manifests beside the ops-board plugin at `root`:
-// skillator at root/../../.claude-plugin (repo checkout), else the highest root/../../skillator/<v>/
+// skillator at root/../../.claude-plugin (repo checkout), else the highest root/../../skillator/<v>/ that has a manifest
 // (plugin cache). Missing or unreadable: `?`. Read once per load - they change only on reload.
 export async function pluginVersions(root: string, read: (path: string) => Promise<string>, list: (dir: string) => Promise<string[]>): Promise<string> {
   const version = async (dir: string) => {
@@ -40,8 +40,10 @@ export async function pluginVersions(root: string, read: (path: string) => Promi
     const num = (v: string) => v.split('.').map(Number) as [number, number, number]
     const older = (a: string, b: string) => { const x = num(a), y = num(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] }
     const dirs = await list(base + '/skillator').then(names => names.filter(n => /^\d+\.\d+\.\d+$/.test(n)), () => [])
-    const top = dirs.sort(older).pop()
-    if (top) skillator = await version(base + '/skillator/' + top)
+    for (const d of dirs.sort(older).reverse()) {   // an empty version dir in the cache falls to the next
+      skillator = await version(base + '/skillator/' + d)
+      if (skillator !== '?') break
+    }
   }
   return `skillator ${skillator} · ops-board ${await version(norm(root))}`
 }
