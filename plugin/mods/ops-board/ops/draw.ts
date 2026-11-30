@@ -1296,8 +1296,9 @@ function overviewBody(s: State, room: number): Seg[][] {
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
+    versions: s.versions,
   }).map((panel, i) => [
-    actionLine([{ text: panel.title, color: 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }),
+    [...actionLine([{ text: panel.title, color: 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])],
     [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }],
     ...(panel.details ?? []).map(detail => [dim(detail)]),
   ])

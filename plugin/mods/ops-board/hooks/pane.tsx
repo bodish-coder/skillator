@@ -26,12 +26,13 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, pluginVersions, QUICK_WORDS } from './lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order
 import { loadRules, renderRuleForm, renderRules } from './rules'
+let versions: Promise<string | null> | null = null   // F220: read once per load
 
 // The ops board pane (design §5): tab bar, the Tickets tab with its filter row,
 // status rails, a yielding list, and wrapping footer keys.
@@ -396,16 +397,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const setup = await renderSetup($, e)
   if (setup) return setup
   if (tab === 'dashboard') {
-    const [board, health, { runs, loaded }, workflow] = await Promise.all([
-      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols),
+    versions ??= pluginVersions($.plugin.root, p => $.fs.read(p), d => $.fs.list(d).then(es => es.map(x => x.name))).catch(() => null)
+    const [board, health, { runs, loaded }, workflow, versionText] = await Promise.all([
+      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), versions,
     ])
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ board, health, runs: loaded ? runs : null, unread, workflow }).map((panel, i) => (
+    const panels = dashboardPanels({ board, health, runs: loaded ? runs : null, unread, workflow, versions: versionText }).map((panel, i) => (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
-        <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
-          <Text bold color="suggestion">{panel.title}</Text></Button>
+        <Box key="title" flexDirection="row" gap={2}>
+          <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
+            <Text bold color="suggestion">{panel.title}</Text></Button>
+          {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
+        </Box>
         <Text wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>
         {panel.details?.map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)}
       </Box>
