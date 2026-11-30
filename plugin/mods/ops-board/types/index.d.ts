@@ -4,7 +4,7 @@ export type Ticket = {
   id: string; box: Box; title: string; line: string      // line = exact text after "- [b] "
   parent: string | null; indent: number; section: string // heading it sits under
   priority?: Priority
-  rule?: number | 'critical' | 'depends-on'              // A253/F217: [priority-rule: N|critical|depends-on] beside the priority
+  rule?: number | 'critical' | 'depends-on' | 'default'    // A253/F217/F221: [priority-rule: N|critical|depends-on|default] beside the priority
   apps: string[]; decide: string | null; owner: string | null; tester: string | null; by: string[]
   liveTester?: string | null                             // F207: [live-tester: @h] - who rules a [^] ticket
   verified?: string | null                               // F218: [verified: PASS|FAIL|OWNER <date>] - the last verify pass

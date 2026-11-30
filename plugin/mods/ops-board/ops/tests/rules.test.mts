@@ -312,3 +312,10 @@ test('A253: the live count reads the last of two same-named tags, as rules previ
   assert.equal(ruleMatchLine(board.tickets, { app: ['web'] }), 'Matches 1 ticket now: B1')
   assert.equal(ruleMatchLine(board.tickets, { app: ['old'] }), 'Matches 1 ticket now: B2')
 })
+
+test('F221: the rule chip reads the default marker', () => {
+  const board = parseBoard('- [ ] B1 — Loose [app: web] [priority: P3] [priority-rule: default]\n', 'T', 1, 1)
+  assert.equal(board.tickets[0]!.rule, 'default')
+  const st = { ...onBoard(initial(80, 24, 0), board, [], null), open: [' '] as State['open'] }
+  assert.match(text(reduce({ ...st, selected: 'B1' }, key('return')).state), /app:web +rule:default/)
+})

@@ -13,6 +13,7 @@
 #   ticket-meta.ps1 stamp <ID> | session   (F109: the (@sid:owner:mode) tag; `<sid> <mode>`)
 #   ticket-meta.ps1 reconcile [ID...] | unblock <ID> | start <ID>   (F81)
 #   F217: unblock and status <ID> pending then run queue-jarvis `auto pending <ID>`; its ASK lines follow the row
+#   F221: start then runs queue-jarvis `auto start <ID>` the same way (an unranked ticket gets P3 default)
 #   ticket-meta.ps1 coded <ID> | flow   (F216: [~] -> [c]; the allowed moves, key TAB [from] TAB [to], no repo needed)
 #   ticket-meta.ps1 migrate-verified   (F218: legacy [v] rows -> [%] + [verified: PASS <date>]; untagged verified notes tagged)
 #   F218: no [v] box - verify writes [verified: PASS|FAIL|OWNER <date>]; a legacy [v] row reads as [%]
@@ -1714,16 +1715,16 @@ function Do-Intake([string[]]$a) {
 }
 
 # F217: a ticket back to pending (unblock, un-defer) is re-ranked by the priority rules -
-# queue-jarvis `auto pending <ID>` beside the skills; its lines (ASK ...) follow the row and a
-# board it changed is committed. No node or no queue.mjs: skipped; a failure never fails the
-# move. Same as ticket-meta.sh auto_pending.
-function Invoke-AutoPending([string]$id) {
+# queue-jarvis `auto pending <ID>` beside the skills; F221: start runs `auto start <ID>`. Its lines
+# (ASK ...) follow the row and a board it changed is committed. No node or no queue.mjs: skipped;
+# a failure never fails the move. Same as ticket-meta.sh auto_priority.
+function Invoke-AutoPriority([string]$mode, [string]$id) {
   $js = Join-Path $PSScriptRoot '../../queue-jarvis/scripts/queue.mjs'
-  if (-not (Test-Path -LiteralPath $js -PathType Leaf)) { return }
+  if ($script:SelftestNoAuto -or -not (Test-Path -LiteralPath $js -PathType Leaf)) { return }
   $node = Find-TicketNode
   if (-not $node) { return }
   $ErrorActionPreference = 'Continue'
-  $out = @(& $node $js auto pending $id)
+  $out = @(& $node $js auto $mode $id)
   if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("ticket-meta: auto priority for $id failed (the move stands)"); return }
   $board = Join-Path (Get-MainRoot) 'TICKETS.md'
   Lock-Board "$board.lock"
@@ -1767,9 +1768,9 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'claim' { return (Do-Claim $a) }
     'pick' { return (Do-Pick $a) }
     'reconcile' { return (Do-Reconcile $a) }
-    'status' { $row = Do-Status $a; if ($a[1] -ceq 'pending') { return (@($row) + @(Invoke-AutoPending (Get-NormId $a[0]))) }; return $row }
-    'unblock' { $row = Do-Unblock $a; return (@($row) + @(Invoke-AutoPending (Get-NormId $a[0]))) }
-    'start' { return (Do-Start $a) }
+    'status' { $row = Do-Status $a; if ($a[1] -ceq 'pending') { return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }; return $row }
+    'unblock' { $row = Do-Unblock $a; return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }
+    'start' { $row = Do-Start $a; return (@($row) + @(Invoke-AutoPriority start (Get-NormId $a[0]))) }
     'handoff' { return (Do-Handoff $a) }
     'takeover' { return (Do-Takeover $a) }
     'migrate-verified' { return (Do-MigrateVerified $a) }
@@ -1822,6 +1823,8 @@ function Invoke-Selftest {
   $T = Join-Path ([System.IO.Path]::GetTempPath()) ("ticketmeta-" + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path "$T/hooks" | Out-Null
   $script:fail = 0
+  # F221: auto start/pending would rank every fixture row P3 default; only the F217/F221 checks run it
+  $script:SelftestNoAuto = $true
   $dash = [string][char]0x2014
   $here = Get-Location
   # F80: who "me" is comes from git's user.email - never this machine's global one
@@ -1900,6 +1903,7 @@ function Invoke-Selftest {
     # F217: unblock and un-defer run queue-jarvis `auto pending <ID>` (a stub node on PATH,
     # outside the repo) and pass its lines through after the row; fail moves never call it;
     # no queue.mjs: unchanged.
+    $script:SelftestNoAuto = $false
     Init-Repo "$T/f217"
     W "$T/f217q/node.cmd" "@>>`"$T\f217\calls`" echo %*`r`n@echo ASK %4 P4 -^> P1 rule 1`r`n"
     W "$T/f217/TICKETS.md" "- [!] F1 $dash One [priority: P4] (blocked: F9)`n- [>] F2 $dash Two (deferred: q4)`n- [c] F3 $dash Three [priority: P4]`n- [%] F4 $dash Four [priority: P4]`n- [!] F5 $dash Five`n"
@@ -1915,7 +1919,24 @@ function Invoke-Selftest {
       $oe = [Console]::OutputEncoding; [Console]::OutputEncoding = $Utf8
       try { $solo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File "$T/f217-solo/ticket-meta.ps1" unblock F5 2>$null) } finally { [Console]::OutputEncoding = $oe }
       Eq 'F217 no queue.mjs: the row alone' $solo "- [ ] F5 $dash Five"
+      # F221: start runs queue-jarvis `auto start <ID>` after the move
+      W "$T/f217/calls" ''
+      W "$T/f217/TICKETS.md" ([IO.File]::ReadAllText("$T/f217/TICKETS.md", $Utf8) + "- [ ] F6 $dash Six`n")
+      Eq 'F221 start passes auto lines through' (Run start F6) "- [~] F6 $dash Six ASK F6 P4 -> P1 rule 1"
+      $calls = @([IO.File]::ReadAllLines("$T/f217/calls") | ForEach-Object { ($_ -replace '\S*queue\.mjs', 'queue.mjs').Trim() })
+      Eq 'F221 start runs auto start' $calls 'queue.mjs auto start F6'
     } finally { $env:Path = $sp }
+    # F221: the real queue.mjs - unranked gets P3 default, hand-set untouched, a matching rule wins
+    if (Find-TicketNode) {
+      Init-Repo "$T/f221"
+      W "$T/f221/TICKETS.md" "- [ ] F1 $dash Loose [app: a]`n- [ ] F2 $dash Hand [app: a] [priority: P4]`n- [ ] F3 $dash Ruled [app: b]`n"
+      Eq 'F221 start, unranked: P3 default' (Run start F1) "- [~] F1 $dash Loose [app: a] PRIORITY F1 unranked -> P3 rule default"
+      Eq 'F221 default written' ([IO.File]::ReadAllText("$T/f221/TICKETS.md", $Utf8).Contains("F1 $dash Loose [app: a] [priority: P3] [priority-rule: default]")) 'True'
+      Eq 'F221 start, hand-set: untouched' (Run start F2) "- [~] F2 $dash Hand [app: a] [priority: P4]"
+      W "$T/f221/.skillator/priority-rules.md" "- P2: app=b`n"
+      Eq 'F221 start, a rule matches: the rule' (Run start F3) "- [~] F3 $dash Ruled [app: b] PRIORITY F3 unranked -> P2 rule 1"
+    }
+    $script:SelftestNoAuto = $true
 
     # --- monorepo fixture
     $M = "$T/mono"

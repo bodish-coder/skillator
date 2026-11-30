@@ -26,7 +26,7 @@ const usage = `Queue Jarvis
   rules remove <n> [--rev <revision>]
   rules preview
   rules apply <preview-token>
-  auto log|pending <ID>...   auto pick [ID...]
+  auto log|pending|start <ID>...   auto pick [ID...]
   aging
   Selectors: ${fields.map(field => `${field}=value`).join(' ')}`;
 
@@ -445,9 +445,9 @@ function ruleChanges(tickets, rules) {
 // A priority without a [priority-rule:] marker is hand-set: a change to it is printed ASK, never written.
 const pickable = new Set(['pending', 'in-progress', 'blocked']);
 // only a marker the rules write counts; an empty or garbled one leaves the priority hand-set
-const ruleSet = ticket => /^(\d+|critical|depends-on)$/.test(ticket.attributes.get('priority-rule') ?? '');
+const ruleSet = ticket => /^(\d+|critical|depends-on|default)$/.test(ticket.attributes.get('priority-rule') ?? '');
 function autoCommand(root, [trigger, ...ids]) {
-  if (!['log', 'pick', 'pending'].includes(trigger)) throw new Error('Auto needs log, pick or pending.');
+  if (!['log', 'pick', 'pending', 'start'].includes(trigger)) throw new Error('Auto needs log, pick, pending or start.');
   if (trigger !== 'pick' && !ids.length) throw new Error(`Auto ${trigger} needs a ticket ID.`);
   const { rules, invalid, severityRules } = parseRules(rulesSnapshot(rulesPath(root)).lines);
   if (invalid.length) throw new Error(`Fix line ${invalid[0].line} of ${join('.skillator', 'priority-rules.md')} first: ${invalid[0].reason}`);
@@ -488,6 +488,8 @@ function autoCommand(root, [trigger, ...ids]) {
       const best = criticalFloor(ticket, rule);
       if (best) propose(ticket, best.level, best.n);
     }
+    // F221: a ticket still unranked when logged, back to pending or started gets P3 default; a later rule replaces it; before depends-on, so its blockers rise to it
+    if (trigger !== 'pick') for (const ticket of live) if (!ticket.priority) propose(ticket, 'P3', 'default');
     // a blocker takes at least the highest priority of the open tickets it blocks, until nothing moves
     const blocks = ticket => tickets.filter(other => open.has(other.attributes.get('status'))
       && (other.attributes.get('depends-on') ?? '').split(',').some(id => id.trim() === ticket.id.toLowerCase()));

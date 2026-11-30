@@ -43,25 +43,26 @@ The same file holds the repo's severity rules, one per line: `- severity critica
 
 ## Automatic prioritisation (F217)
 
-`auto <log|pick|pending> [IDs...]` applies the rules with no preview - the owner ruled these moments automatic. `log` and `pending` take the ticket IDs; `pick` takes IDs or, with none, every `[ ]`, `[~]` and `[!]` ticket. It:
+`auto <log|pick|pending|start> [IDs...]` applies the rules with no preview - the owner ruled these moments automatic. `log`, `pending` and `start` take the ticket IDs; `pick` takes IDs or, with none, every `[ ]`, `[~]` and `[!]` ticket. It:
 
 1. sets `[severity:]` from the severity rules where a ticket has none (the highest level wins; a written severity is never changed);
 2. applies the priority rules; a critical severity keeps the ticket at P1 on every trigger (marker `[priority-rule: critical]`; the rules never lower it, and `rules preview`/`apply` keep the same floor);
-3. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`).
+3. F221: `log`, `pending` and `start` give a ticket still unranked P3 (marker `[priority-rule: default]`) - every ticket gets a priority; `pick` never does (it keeps printing `UNRANKED`), nor do `rules preview`/`apply`;
+4. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`).
 
-A ticket with no priority or a rule-set one (marker `N`, `critical` or `depends-on`; an empty or garbled marker is hand-set) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
+A ticket with no priority or a rule-set one (marker `N`, `critical`, `depends-on` or `default`; an empty or garbled marker is hand-set) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
 
 Output lines, stable and parseable, nothing when nothing changes:
 
 | Line | Means |
 |---|---|
 | `SEVERITY <ID> <level>` | severity written from a severity rule |
-| `PRIORITY <ID> <from\|unranked> -> <to> rule <N\|critical\|depends-on>` | priority written |
+| `PRIORITY <ID> <from\|unranked> -> <to> rule <N\|critical\|depends-on\|default>` | priority written |
 | `ASK <ID> <from> -> <to> rule <N\|critical\|depends-on>` | a hand-set priority the rules would change - not written; ask the owner |
 | `KEPT <ID> <from> critical, hand-set` | `pick` only: a critical ticket hand-set below P1 - kept, not asked again (`log` and `pending` print it as `ASK`) |
 | `ORDER <ID> <Pn\|unranked>` | `pick` only: the pick order - priority, then board order; unranked last |
 | `UNRANKED <ID>` | `pick` only: a ticket with no priority - ask the owner in the end batch |
 
-Who calls it: tickets-zordon after logging (`auto log <ID>`); ticket-meta `unblock` and `status <ID> pending` (`auto pending <ID>`, its lines after the row); `/gauntlet-plan` and `/pending-sentinel` before choosing (`auto pick`). A fail (`tested fail`, `verify fail`) never calls it: the ticket keeps its priority.
+Who calls it: tickets-zordon after logging (`auto log <ID>`); ticket-meta `unblock` and `status <ID> pending` (`auto pending <ID>`, its lines after the row); ticket-meta `start` (`auto start <ID>`, the same way); `/gauntlet-plan` and `/pending-sentinel` before choosing (`auto pick`). A fail (`tested fail`, `verify fail`) never calls it: the ticket keeps its priority.
 
 `aging` lists the open P3-P5 tickets whose first `YYYY-MM-DD` on the row is over 30 days old: `AGING <ID> <Pn> <date> <days>d`. Read-only - tickets-zordon's board review shows them; nothing is ever bumped automatically.
