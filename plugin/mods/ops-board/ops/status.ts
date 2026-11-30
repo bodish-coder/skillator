@@ -1,6 +1,7 @@
 // F94: `ops --status` - one row per CLI profile: name, 5-hour and 7-day % used, or why it
 // cannot be read. It starts watch-cortana's `level` reader, at most 15 s each (B32: a read takes 3-7 s),
-// one after another; missing/stale profile caches request asynchronous refresh. No
+// one after another. Plain, it is read-only: SKILLATOR_NO_REFRESH=1 keeps usage-watch from
+// starting a refresh or writing into any profile; only --refresh reads live. No
 // credential file is ever opened (its existence is the login check). Sources and rulings:
 // docs/plans/PLAN-ops-status.md.
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
@@ -298,8 +299,9 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean):
   if (kv.get('src') !== 'none' && (five !== '-' || seven !== '-')) return r('', five, seven)
   const note = kv.get('note')
   // A completed foreground attempt can still emit this tag. profileRows checks the lock.
-  if (note && note !== 'refresh_pending') return r(note.replace(/_/g, ' '))
+  if (note && note !== 'refresh_pending' && note !== 'no_cached_quota') return r(note.replace(/_/g, ' '))
   if (!loggedIn(p, darwin)) return r('not logged in')
+  if (note === 'no_cached_quota') return r('no cached quota - ops --status --refresh reads it')
   return r('no quota source: no reading in the last 3 h')
 }
 
@@ -445,7 +447,7 @@ export async function profileRows(p: Profile, read: Reader, base: Env, darwin: b
       else await read({ ...readerEnv(p, base), SKILLATOR_QUOTA_REFRESH_WAIT: '1' }, REFRESH_MS)
     }
   }
-  let main = await row(p, read, base, darwin)
+  let main = await row(p, read, refresh ? base : { ...base, SKILLATOR_NO_REFRESH: '1' }, darwin)
   cache = loadCache(p)   // after row() and any forced read: via and models as they are now
   const pending = FORCED.has(p.cli) && refreshPending(p)
   if (pending) {

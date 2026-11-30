@@ -656,8 +656,12 @@ if ($Mode -eq 'level') {
       if ($cq.note) { $noteTag = " note=$($cq.note -replace '\s+','_')" }
     } elseif ($env:SKILLATOR_CLI -and $env:SKILLATOR_PROFILE_DIR -and -not $sourceError -and -not $codexSession -and -not $env:CLAUDE_CODE_SESSION_ID -and
               ($selectedHost -in @('claude-code','agy','muse') -or ($selectedHost -eq 'codex' -and (Test-Path -LiteralPath (Join-Path $selectedProfile 'auth.json') -PathType Leaf)))) {
-      $refreshCli = if ($selectedHost -eq 'claude-code') { 'claude' } else { $selectedHost }
-      Start-QuotaRefresh $refreshCli $selectedProfile
+      # F94: plain `ops --status` is read-only - no lock, no cache, no CLI call.
+      if ($env:SKILLATOR_NO_REFRESH -eq '1') { $noteTag = ' note=no_cached_quota' }
+      else {
+        $refreshCli = if ($selectedHost -eq 'claude-code') { 'claude' } else { $selectedHost }
+        Start-QuotaRefresh $refreshCli $selectedProfile
+      }
     }
   }
   if ($sourceError) { $noteTag = " note=$sourceError" }
