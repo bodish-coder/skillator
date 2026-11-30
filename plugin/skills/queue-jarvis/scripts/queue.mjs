@@ -38,7 +38,8 @@ const heading = state => color(96, `Queue Jarvis | ${state}`);
 function ticketRows(lines) {
   return lines.flatMap((line, index) => {
     if (index % 2) return [];
-    const match = row.exec(line);
+    // B49: CRLF is the separator, so a CR left here is a stray one - read it as part of the row; a rewrite drops it
+    const match = row.exec(line.replace(/\r/g, ''));
     if (!match) return [];
     const [, prefix, status, id, body] = match;
     const tags = [...body.matchAll(metadata)];

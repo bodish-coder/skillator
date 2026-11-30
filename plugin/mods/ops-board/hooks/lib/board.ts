@@ -110,7 +110,8 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
   const tickets: Ticket[] = []
   const stack: Ticket[] = []
   let section = ''
-  for (const raw of text.split(/\r?\n/)) {
+  // B49: a lone CR left inside a row is part of the row, not a line end
+  for (const raw of text.split(/\r?\n/).map(l => l.replace(/\r/g, ''))) {
     const h = /^#{1,6}\s+(.*?)\s*$/.exec(raw)
     if (h) { section = h[1]!; stack.length = 0; continue }
     const m = TICKET.exec(raw)

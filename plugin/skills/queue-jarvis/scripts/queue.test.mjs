@@ -621,3 +621,11 @@ test('F221 review: the default lands before depends-on, so an unranked blocker r
   assert.deepEqual(auto(cwd, 'log', 'F2'), ['PRIORITY F1 unranked -> P3 rule depends-on', 'PRIORITY F2 unranked -> P3 rule default']);
   assert.match(readFileSync(path, 'utf8'), /F1 — Base \[priority: P3\] \[priority-rule: depends-on\]/);
 });
+
+test('B49: a lone CR inside a row - auto log ranks it, rules preview lists it, other rows keep their bytes', t => {
+  const board = '# TICKETS\n\n- [ ] B1 — Stray\r [LANDED] [app: a]\n- [ ] B2 — Also stray\r here [app: b]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P2: app=a\n- P4: app=b\n');
+  assert.match(run(cwd, 'rules', 'preview').stdout, /^B1 +Unranked +-> P2 +rule 1 /m);
+  assert.deepEqual(auto(cwd, 'log', 'B1'), ['PRIORITY B1 unranked -> P2 rule 1']);
+  assert.equal(readFileSync(path, 'utf8'), board.replace('Stray\r [LANDED] [app: a]', 'Stray [LANDED] [app: a] [priority: P2] [priority-rule: 1]'));
+});
