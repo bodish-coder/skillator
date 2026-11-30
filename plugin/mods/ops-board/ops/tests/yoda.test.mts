@@ -12,6 +12,11 @@ const CASES: [string, string | null, string, string][] = [
   ['code-yoda: ultra', HEAD + 'code-yoda: ultra\r\n', 'yoda strong', 'autoAccept'],
   ['code-yoda: lite', HEAD + 'code-yoda: lite\n', 'yoda bright', 'warning'],
   ['code-yoda: off', HEAD + 'code-yoda: off\n', 'yoda sad', 'error'],
+  ['Code-Yoda: Off', HEAD + 'Code-Yoda: Off\r\n', 'yoda sad', 'error'],
+  ['indented, trailing comment', HEAD + '  code-yoda: off  # stopped\n', 'yoda sad', 'error'],
+  ['code-yoda: max (unknown)', HEAD + 'code-yoda: max\n', 'yoda ?', 'warning'],
+  ['fenced off, then real ultra', HEAD + '```\ncode-yoda: off\n```\ncode-yoda: ultra\n', 'yoda strong', 'autoAccept'],
+  ['last line wins', HEAD + 'code-yoda: full\n\ncode-yoda: lite\n', 'yoda bright', 'warning'],
 ]
 
 const input = (over: Partial<BandInput>): BandInput => ({

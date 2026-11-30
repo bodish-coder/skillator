@@ -26,7 +26,9 @@ is the first thing you say) · `rules-orko` (rules read, clashes asked) · `tier
   — the `code-yoda: <ultra|full|lite|off>` line of `.skillator/grayskull.md`,
   `full` when the line is missing — and governs *what* gets built from here
   on. When the user changes it ("code-yoda ultra", "stop code-yoda" → `off`),
-  rewrite that line (add it if missing); the ops-board band reads it (F219:
+  rewrite that line (add it if missing). The level is per repo: the line lives in
+  the main checkout's `.skillator/grayskull.md` (a session in a worktree reads and
+  writes that one), and that file is what the ops-board band reads (F219:
   `yoda strong` pink, `yoda wise` green, `yoda bright` yellow, `yoda sad` red). If `PONYTAIL MODE ACTIVE` is already in context, the external ponytail
   plugin has injected that same core and shows the level in its statusline
   badge: code-yoda's own §0 guard then skips the core, and only its three modes

@@ -128,7 +128,9 @@ Persists until changed ("code-yoda ultra") or the session ends. Off: "stop
 code-yoda" / "normal mode". Governs what gets built, not how you talk.
 Where `.skillator/grayskull.md` exists, a change also rewrites its
 `code-yoda: <level>` line (`off` when stopped) — the level then outlives the
-session and the ops-board band shows it.
+session and the ops-board band shows it. The level is per repo: the line lives
+in the main checkout's `.skillator/grayskull.md` (from a worktree too), and that
+file is what the band reads.
 
 ## 6. Knowing when not to cut
 

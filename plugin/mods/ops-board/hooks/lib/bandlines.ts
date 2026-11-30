@@ -27,14 +27,23 @@ export const clean = (t: string) => t.replace(/\t/g, ' ').replace(/[\x00-\x08\x0
 
 // F219: code-yoda's level from .skillator/grayskull.md's `code-yoda: <level>` line - no file
 // is off, a file without the line is full. The words carry the colour, nothing else does.
-export type Yoda = 'ultra' | 'full' | 'lite' | 'off'
+// Any case, a trailing `# comment`; lines inside ``` fences skipped; the last line wins
+// (a hand-added override stays visible); a level word it does not know is `yoda ?`.
+export type Yoda = 'ultra' | 'full' | 'lite' | 'off' | 'unknown'
 export function yodaOf(grayskull: string | null): Yoda {
   if (grayskull === null) return 'off'
-  return (/^code-yoda:[ \t]*(ultra|full|lite|off)[ \t\r]*$/m.exec(grayskull)?.[1] as Yoda | undefined) ?? 'full'
+  let level: Yoda = 'full', fenced = false
+  for (const line of grayskull.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue }
+    const v = fenced ? null : /^\s*code-yoda\s*:\s*([^#]*?)\s*(?:#.*)?$/i.exec(line)?.[1]?.toLowerCase()
+    if (v != null) level = /^(ultra|full|lite|off)$/.test(v) ? v as Yoda : 'unknown'
+  }
+  return level
 }
 const YODA: Record<Yoda, Seg> = {
   ultra: { text: 'yoda strong', color: 'autoAccept' }, full: { text: 'yoda wise', color: 'success' },
   lite: { text: 'yoda bright', color: 'warning' }, off: { text: 'yoda sad', color: 'error' },
+  unknown: { text: 'yoda ?', color: 'warning' },
 }
 export const yodaSeg = (y: Yoda): Seg => YODA[y]
 

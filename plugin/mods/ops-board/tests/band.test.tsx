@@ -190,6 +190,8 @@ type World = {
   held: string | null          // the watchdog hold file: what pending --machine says as HOLD=
   holdFails: boolean
   machineFails: boolean        // pending --machine exits 1
+  commonDir: string            // F219: what git rev-parse --git-common-dir says
+  noRepo: boolean              // F219: session.repo() says none
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -199,7 +201,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     files: { '/r/TICKETS.md': BOARD, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n' },
     machine: GREEN_KV, relay: RELAY_LIST, runs: [], toasts: [], statuses: [], logs: [],
     rate: [{ kind: 'five_hour', percentUsed: 41 }, { kind: 'seven_day', percentUsed: 55, resetsAt: TUE_9 }],
-    held: null, holdFails: false, machineFails: false,
+    held: null, holdFails: false, machineFails: false, commonDir: '/r/.git', noRepo: false,
   }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
@@ -207,7 +209,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
-  on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
+  on('session.repo', () => ({ value: w.noRepo ? null : { root: '/r', remote: null, internal: false, name: 'r' } }))
   on('session.id', () => ({ value: 'sid-1' }))
   on('session.measure', ($, e) => ({ changed: e.changed }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: w.rate } }))
@@ -226,7 +228,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('process.run', ($, e) => {
     const a = e.argv
     if (a.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
-    if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran('/r/.git\n') }
+    if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran(w.commonDir + '\n') }
     w.runs.push(a)
     if (a.includes('--machine') && w.machineFails) return { value: ran('', 1, 'pending: cannot read the disk') }
     if (a.includes('--machine')) return { value: ran(w.held ? w.machine.replace('HOLD=-', 'HOLD=' + w.held) : w.machine) }
@@ -520,6 +522,31 @@ test('band: F219 yoda segment reads the code-yoda line of grayskull.md', WITH, a
   delete w.files['/r/.skillator/grayskull.md']
   await clock.advance(2000)
   expect(await yoda()).toBe('yoda sad')
+  await ui.unmount()
+})
+
+// F219: the level is per repo - a worktree reads its main checkout's grayskull.md.
+test('band: F219 a worktree shows the main checkout code-yoda level', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.commonDir = '/main/.git'
+  w.files['/r/.skillator/grayskull.md'] = 'code-yoda: off\n'
+  w.files['/main/.skillator/grayskull.md'] = 'code-yoda: ultra\n'
+  await start($, clock)
+  const ui = await mountBand($, 'terminal')
+  expect((await ui.find({ key: 'line:0' }))?.text.match(/yoda \w+/)?.[0]).toBe('yoda strong')
+  await ui.unmount()
+})
+
+// F219: no longer a git repo - the yoda segment goes, not the last one kept.
+test('band: F219 no git repo clears the yoda segment', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.files['/r/.skillator/grayskull.md'] = 'code-yoda: ultra\n'
+  await start($, clock)
+  const ui = await mountBand($, 'terminal')
+  expect((await ui.find({ key: 'line:0' }))?.text).toContain('yoda strong')
+  w.noRepo = true
+  await clock.advance(2000)
+  expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('yoda')
   await ui.unmount()
 })
 

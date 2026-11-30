@@ -4,6 +4,7 @@ import type { Board, Machine, Member, Usage, Watch } from '../types'
 import { listView, parseBoard, withWorkingStates } from './lib/board'
 import { meOf, parseGitConfigEmail, parseTeam, sessionTag } from './lib/team'
 import { clean, yodaOf } from './lib/bandlines'
+import type { Yoda } from './lib/bandlines'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
 import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
@@ -76,6 +77,8 @@ let lockSig = ''
 let scriptsNoted = false
 let decidedLine: string | null = null      // the level line relay-morpheus last decided on
 let holdOutcome: string | null = null      // while red: '' held, else why the hold failed; null = not red
+let yodaSeen = ''                           // F219: grayskull.md's path|mtime:size last read
+const mainRoots: Record<string, string> = {} // F219: repo root -> its main checkout, resolved once
 
 async function setBoard($: EngineInterface, next: Board, force = false) {
   const cur = await read($, boardA)
@@ -105,11 +108,27 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 const held = (b: Board): Board => (b.error ? b
   : { ...b, tickets: b.tickets.map(t => ({ ...t, title: clip(t.title, TITLE_MAX), line: clip(t.line, LINE_MAX) })) })
 
+// F219: the main checkout of root - the parent of git's common dir; root itself when git
+// cannot say (not cached, so the next poll asks again).
+async function mainRoot($: EngineInterface, root: string): Promise<string> {
+  if (mainRoots[root]) return mainRoots[root]!
+  try {
+    const bin = await gitBin($)
+    const r = bin ? await $.process.run([bin, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, timeoutMs: 10000 }) : null
+    if (r?.exitCode === 0 && r.stdout.trim()) return (mainRoots[root] = norm(r.stdout.trim()).replace(/\/[^/]*$/, '') || root)
+  } catch { /* root */ }
+  return root
+}
+
 // One poll: TICKETS.md re-read when its mtime or size moved; team.md likewise.
 // force (F78's `r`): both re-read whatever their stat says.
 async function poll($: EngineInterface, force = false) {
   const repo = await $.session.repo()
-  if (!repo) return setBoard($, failed('', 'not a git repo - no TICKETS.md board here'))
+  if (!repo) {
+    yodaSeen = ''
+    await update($, yodaA, () => null)       // F219: no repo, no yoda segment
+    return setBoard($, failed('', 'not a git repo - no TICKETS.md board here'))
+  }
   const root = norm(repo.root)
   const path = root + '/TICKETS.md'
   let st: { mtimeMs: number; size: number } | null = null
@@ -122,11 +141,21 @@ async function poll($: EngineInterface, force = false) {
       try { await setBoard($, held(await loadBoard($, path, st)), force) } catch (e) { await setBoard($, failed(path, notLoaded(e))) }
     }
   }
-  // F219: the band's yoda segment - no grayskull.md is off
-  let gs: string | null = null
-  try { gs = await $.fs.read(root + '/.skillator/grayskull.md') } catch { /* off */ }
-  const yoda = yodaOf(gs)
-  if (yoda !== await read($, yodaA)) await update($, yodaA, () => yoda)
+  // F219: the band's yoda segment - the level is per repo, so the main checkout's grayskull.md
+  // (a worktree shows it too); re-read when it moved; missing is off, a failed read keeps the last
+  const gsPath = (await mainRoot($, root)) + '/.skillator/grayskull.md'
+  let gst: { mtimeMs: number; size: number } | null = null
+  try { gst = await $.fs.stat(gsPath) } catch { /* missing, or unreadable: below */ }
+  const gsig = gst ? `${gsPath}|${gst.mtimeMs}:${gst.size}` : gsPath + '|none'
+  if (force || gsig !== yodaSeen) {
+    let yoda: Yoda | null = null
+    if (!gst) yoda = await $.fs.exists(gsPath).catch(() => true) ? null : 'off'
+    else { try { yoda = yodaOf(await $.fs.read(gsPath)) } catch { /* keep the last known */ } }
+    if (yoda) {
+      yodaSeen = gsig
+      if (yoda !== await read($, yodaA)) await update($, yodaA, () => yoda)
+    }
+  }
   const teamPath = root + '/.skillator/team.md'
   let seen = 'none'
   try { const st = await $.fs.stat(teamPath); seen = `${st.mtimeMs}:${st.size}` } catch { /* no team file */ }
