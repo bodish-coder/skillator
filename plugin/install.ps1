@@ -514,6 +514,10 @@ function Write-Muse {
 
   $prevNoAuto = $env:MUSE_NO_AUTO_UPDATE
   $env:MUSE_NO_AUTO_UPDATE = '1'
+  # Windows PowerShell decodes native stdout with the OEM code page; Muse prints UTF-8,
+  # so a non-ASCII source path would never compare equal to $PSScriptRoot
+  $prevOutEnc = [Console]::OutputEncoding
+  [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
   try {
     function Read-MuseRecord {
       $json = & $muse plugins list --json | Out-String
@@ -573,6 +577,7 @@ function Write-Muse {
     throw "Muse update failed: $($_.Exception.Message)"
   } finally {
     $env:MUSE_NO_AUTO_UPDATE = $prevNoAuto
+    [Console]::OutputEncoding = $prevOutEnc
   }
 }
 
