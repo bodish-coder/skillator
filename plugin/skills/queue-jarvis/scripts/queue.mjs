@@ -488,6 +488,8 @@ function autoCommand(root, [trigger, ...ids]) {
       const best = criticalFloor(ticket, rule);
       if (best) propose(ticket, best.level, best.n);
     }
+    // F221: a ticket still unranked when logged, back to pending or started gets P3 default; a later rule replaces it; before depends-on, so its blockers rise to it
+    if (trigger !== 'pick') for (const ticket of live) if (!ticket.priority) propose(ticket, 'P3', 'default');
     // a blocker takes at least the highest priority of the open tickets it blocks, until nothing moves
     const blocks = ticket => tickets.filter(other => open.has(other.attributes.get('status'))
       && (other.attributes.get('depends-on') ?? '').split(',').some(id => id.trim() === ticket.id.toLowerCase()));
@@ -501,8 +503,6 @@ function autoCommand(root, [trigger, ...ids]) {
         if (top && (!ticket.priority || ticket.priority > top) && propose(ticket, top, 'depends-on')) moved = true;
       }
     }
-    // F221: a ticket still unranked when logged, back to pending or started gets P3 default; a later rule replaces it
-    if (trigger !== 'pick') for (const ticket of live) if (!ticket.priority) propose(ticket, 'P3', 'default');
     const out = [];
     const changed = tickets.filter(ticket => severitySet.has(ticket) || was.get(ticket)[0] !== ticket.priority || was.get(ticket)[1] !== ticket.attributes.get('priority-rule'));
     for (const ticket of changed) {

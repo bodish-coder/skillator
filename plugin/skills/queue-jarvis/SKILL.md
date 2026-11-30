@@ -47,8 +47,8 @@ The same file holds the repo's severity rules, one per line: `- severity critica
 
 1. sets `[severity:]` from the severity rules where a ticket has none (the highest level wins; a written severity is never changed);
 2. applies the priority rules; a critical severity keeps the ticket at P1 on every trigger (marker `[priority-rule: critical]`; the rules never lower it, and `rules preview`/`apply` keep the same floor);
-3. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`);
-4. F221: `log`, `pending` and `start` give a ticket still unranked P3 (marker `[priority-rule: default]`) - every ticket gets a priority; `pick` never does (it keeps printing `UNRANKED`), nor do `rules preview`/`apply`.
+3. F221: `log`, `pending` and `start` give a ticket still unranked P3 (marker `[priority-rule: default]`) - every ticket gets a priority; `pick` never does (it keeps printing `UNRANKED`), nor do `rules preview`/`apply`;
+4. raises a `[depends-on:]` blocker to at least the highest priority of the open tickets it blocks (marker `[priority-rule: depends-on]`).
 
 A ticket with no priority or a rule-set one (marker `N`, `critical`, `depends-on` or `default`; an empty or garbled marker is hand-set) takes the result. A hand-set priority (no marker) is never written: the change is printed for the owner to answer - keep it, or take the rule (with `preview`/`apply`).
 

@@ -614,3 +614,10 @@ test('F221: auto log|pending|start gives an unranked ticket P3 default; a later 
   writeFileSync(rulesFile(cwd), '- P2: app=a\n');
   assert.deepEqual(auto(cwd, 'pending', 'F1'), ['PRIORITY F1 P3 -> P2 rule 1']);
 });
+
+test('F221 review: the default lands before depends-on, so an unranked blocker rises to it', t => {
+  const { cwd, board: path } = autoFixture(t, '# TICKETS\n\n- [ ] F1 — Base\n- [ ] F2 — New [depends-on: F1]\n', '');
+  rmSync(rulesFile(cwd));
+  assert.deepEqual(auto(cwd, 'log', 'F2'), ['PRIORITY F1 unranked -> P3 rule depends-on', 'PRIORITY F2 unranked -> P3 rule default']);
+  assert.match(readFileSync(path, 'utf8'), /F1 — Base \[priority: P3\] \[priority-rule: depends-on\]/);
+});
