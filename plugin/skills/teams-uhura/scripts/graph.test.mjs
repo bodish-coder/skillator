@@ -472,15 +472,101 @@ test('review 2.4: stale-lock takeover is atomic and release removes only our own
   assert.ok(!existsSync(p))
 })
 
+test('review 3.2: a stale lock is taken over by one contender at a time; a fresh lock is never removed', () => {
+  const box = join(repo(), '.git', 'skillator')
+  const p = join(box, LOCK), tb = p + '.takeover'
+  const old = new Date(Date.now() - 120_000)
+  const staleLock = () => { writeFileSync(p, 'crashed'); utimesSync(p, old, old) }
+  // a contender mid-takeover (a fresh tiebreaker): the stale lock is left to it
+  staleLock()
+  writeFileSync(tb, '')
+  assert.equal(tryInboxLock(box), null)
+  assert.equal(readFileSync(p, 'utf8'), 'crashed')
+  // its tiebreaker gone stale too (it died): taken over, tiebreaker cleared
+  utimesSync(tb, old, old)
+  const a = tryInboxLock(box)
+  assert.ok(a)
+  assert.ok(!existsSync(tb))
+  // two contenders on a stale lock: exactly one holds it
+  releaseInboxLock(box, a)
+  staleLock()
+  const got = [tryInboxLock(box), tryInboxLock(box)]
+  assert.equal(got.filter(Boolean).length, 1)
+  assert.equal(readFileSync(p, 'utf8'), got.find(Boolean))
+  // a fresh lock - however it got there - is never removed or moved
+  releaseInboxLock(box, got.find(Boolean))
+  writeFileSync(p, 'live-holder')
+  for (let i = 0; i < 3; i++) assert.equal(tryInboxLock(box), null)
+  assert.equal(readFileSync(p, 'utf8'), 'live-holder')
+  assert.deepEqual(readdirSync(box).filter(f => f.startsWith(LOCK) && f !== LOCK), [])
+  // the lock changed while we waited on the tiebreaker (another took over and holds it): left alone
+  const open = (q, f) => {
+    if (q === tb) { rmSync(p); writeFileSync(p, 'winner') }   // between our first look and the tiebreaker
+    return openSync(q, f)
+  }
+  staleLock()
+  assert.equal(tryInboxLock(box, { open }), null)
+  assert.equal(readFileSync(p, 'utf8'), 'winner')
+  assert.ok(!existsSync(tb))
+})
+
+test('review 3.1: a webhook message whose write fails answers 500, and Teams\' retry delivers it', async t => {
+  const TOKEN = Buffer.from('a-32-byte-security-token-for-tst').toString('base64')
+  const r = repo()
+  const box = join(r, '.git', 'skillator')
+  const srv = await startListener({ root: r, port: 0, token: TOKEN })
+  t.after(() => new Promise(res => srv.close(res)))
+  const inbox = join(box, 'team-inbox.jsonl')
+  mkdirSync(inbox)                                                    // the inbox cannot be written: a directory in its place
+  const body = JSON.stringify({ type: 'message', id: '1400', text: '<at>skillator</at> hi', from: { aadObjectId: AAD_ASHA, name: 'Asha' } })
+  const send = () => fetch(`http://127.0.0.1:${srv.address().port}/`, { method: 'POST', body,
+    headers: { 'content-type': 'application/json', authorization: 'HMAC ' + createHmac('sha256', Buffer.from(TOKEN, 'base64')).update(body).digest('base64') } })
+  assert.equal((await send()).status, 500)
+  rmSync(inbox, { recursive: true })
+  const retry = await send()
+  assert.equal(retry.status, 200)
+  assert.match((await retry.json()).text, /^Delivered/)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['1400'])
+  assert.ok(!existsSync(join(box, LOCK)))
+})
+
+test('review 3.3: a failed stored link never loses a range older than the cursor; a 5xx or a top-page error changes nothing', async () => {
+  const r = repo(), e = env()
+  const since = new Date(Date.now() - 3600_000).toISOString()
+  const carried = { queue: [P(40)], since: new Date(Date.now() - 40 * 86_400_000).toISOString(), newest: new Date(Date.now() - 39 * 86_400_000).toISOString() }
+  // a 502 on the stored link: transient - the older range is still pending
+  putCursor(r, { channel: CHANNEL, since, resume: carried })
+  const res = await pull(r, e, fakeFetch({ [P(40)]: [() => json({}, 502)] }))
+  assert.equal(res.result, 'failed')
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since, resume: carried })
+  // a 404 on it: the link is dead, but the cursor goes back to its since - the range is read again from the top
+  const dead = await pull(r, e, fakeFetch({}))
+  assert.equal(dead.result, 'failed')
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since: carried.since })
+  // a continuation not older than the cursor: dropped, the cursor kept
+  const newer = { queue: [P(41)], since, newest: new Date().toISOString() }
+  putCursor(r, { channel: CHANNEL, since, resume: newer })
+  await pull(r, e, fakeFetch({}))
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since })
+  // the stored links read, then the top page fails: nothing changes
+  putCursor(r, { channel: CHANNEL, since, resume: carried })
+  const before = readFileSync(join(r, '.git', 'skillator', CURSOR), 'utf8')
+  const top = await pull(r, e, fakeFetch({ [P(40)]: [() => json({ value: [] })], [BASE]: [() => json({}, 403)] }))
+  assert.equal(top.result, 'failed')
+  assert.equal(readFileSync(join(r, '.git', 'skillator', CURSOR), 'utf8'), before)
+})
+
 test('review 2.5: a Windows-style EPERM/EACCES/ENOENT on the lock create is busy, not an error', () => {
   const box = join(repo(), '.git', 'skillator')
   for (const code of ['EPERM', 'EACCES', 'ENOENT', 'EBUSY']) {
     const open = () => { throw Object.assign(new Error(code), { code }) }
     let got
-    assert.doesNotThrow(() => { got = tryInboxLock(box, { open }) }, code)
+    assert.doesNotThrow(() => { got = tryInboxLock(box, { open, platform: 'win32' }) }, code)
     assert.equal(got, null, code)
+    // review 3.4: elsewhere they are real errors, thrown at once
+    for (const platform of ['linux', 'darwin']) assert.throws(() => tryInboxLock(box, { open, platform }), new RegExp(code))
   }
-  assert.throws(() => tryInboxLock(box, { open: () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) } }), /EIO/)
+  assert.throws(() => tryInboxLock(box, { open: () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) }, platform: 'win32' }), /EIO/)
   // nit 8: created but not written - no fd left open, no empty lock left behind
   let closed = 0
   const p = join(box, LOCK)

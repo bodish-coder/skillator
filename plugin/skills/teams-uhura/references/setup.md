@@ -170,8 +170,8 @@ The listener and every pull re-read the whole inbox file for the id under a lock
 file (`team-inbox.lock`, taken over after 30 s) before appending. A pull waits up
 to 5 s for it and, if it stays held, writes nothing (the next pull redoes the
 read); the listener waits up to 2 s without blocking, then re-reads the file and
-appends without it - only a write landing in that same instant could double. Bodies
-are never logged.
+appends without it - so a message could be written twice only if a pull holds the
+lock longer than 2 s while writing that same message. Bodies are never logged.
 
 Set it up once, in your own terminal (it asks; a secret is typed with no echo):
 

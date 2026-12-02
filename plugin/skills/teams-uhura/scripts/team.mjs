@@ -32,7 +32,7 @@
 // in environment variables of the same names, and are never printed or logged.
 import { createServer } from 'node:http'
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, linkSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -328,13 +328,14 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     if (!text) { log(`${iso()} dropped:empty id=${id} from=${who.handle}`); return reply(res, 200, 'Not delivered: the message was empty.') }
     // F230: a Graph pull (this process, the board's, another checkout's) may have written the
     // id since start-up - re-read the file under the inbox lock before appending. The wait
-    // is async: the server keeps answering meanwhile.
-    seen.add(id)
+    // is async: the server keeps answering meanwhile. `seen` only after the write: a failed
+    // one answers 500, and Teams' retry must still be delivered.
     const fresh = await withInboxLock(box, () => {
       if (inboxIds(box).has(id)) return false
       appendRecord(box, { ts: iso(), from: who.handle, email: who.email, text, id })
       return true
     })
+    seen.add(id)
     if (!fresh) { log(`${iso()} dropped:duplicate id=${id} from=${who.handle}`); return reply(res, 200, 'Already delivered.') }
     log(`${iso()} accepted id=${id} from=${who.handle} bytes=${n}`)
     return reply(res, 200, `Delivered to ${repoName}'s skillator inbox - read as data; acted on only on the owner's word.`)
@@ -523,17 +524,35 @@ const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\
 // --- the inbox lock: a pull (the board's p, the listener's start-up pull, another
 // checkout's) and the listener each take it around "re-read the inbox, append". An
 // exclusive-create file holding the holder's token; one older than LOCK_STALE_MS is a
-// crashed holder's: it is renamed away (atomic - one contender wins), checked to be the
-// stale one (else put back), and the create retried. Release removes the file only while
-// it still holds our token. ---
+// crashed holder's. Taking one over: create the tiebreaker (team-inbox.lock.takeover,
+// exclusive - one contender at a time; itself stale after LOCK_STALE_MS), look again,
+// and remove the lock only if it is still the same stale one (same token, same mtime);
+// then the create is retried. A lock not confirmed stale is never moved or removed.
+// Release removes the file only while it still holds our token. ---
 export const LOCK = 'team-inbox.lock'
 const LOCK_STALE_MS = 30_000
-const BUSY = new Set(['EEXIST', 'EPERM', 'EACCES', 'ENOENT', 'EBUSY'])   // Windows: a delete-pending file, a racing rename
+// Windows only: a delete-pending file or a racing delete answers these for a moment
+const WIN_BUSY = new Set(['EPERM', 'EACCES', 'ENOENT', 'EBUSY'])
 
 const readToken = p => { try { return readFileSync(p, 'utf8') } catch { return null } }
+const lockInfo = p => { try { return { token: readToken(p), mtimeMs: statSync(p).mtimeMs } } catch { return null } }
+const stale = info => Date.now() - info.mtimeMs > LOCK_STALE_MS
+
+// The tiebreaker, exclusive; a stale one (its holder died mid-takeover) is cleared once.
+function takeTiebreaker(tb, open) {
+  for (let i = 0; i < 2; i++) {
+    try { closeSync(open(tb, 'wx')); return true } catch (e) {
+      if (e?.code !== 'EEXIST') return false
+      const info = lockInfo(tb)
+      if (info && !stale(info)) return false
+      rmSync(tb, { force: true })
+    }
+  }
+  return false
+}
 
 // The token when taken, else null (held, or busy for a moment - try again).
-export function tryInboxLock(box, { open = openSync } = {}) {
+export function tryInboxLock(box, { open = openSync, platform = process.platform } = {}) {
   const p = join(box, LOCK)
   mkdirSync(box, { recursive: true })
   const token = `${process.pid}:${randomBytes(8).toString('hex')}`
@@ -545,17 +564,17 @@ export function tryInboxLock(box, { open = openSync } = {}) {
       return token
     } catch (e) {
       if (fd !== null) { rmSync(p, { force: true }); throw e }   // created but not written: leave no empty lock
-      if (!BUSY.has(e?.code)) throw e
-      if (e.code !== 'EEXIST') return null
-      let st = null
-      try { st = statSync(p) } catch { continue }   // released meanwhile: try again
-      if (Date.now() - st.mtimeMs <= LOCK_STALE_MS) return null
-      const aside = `${p}.${token.replace(':', '-')}.stale`
-      try { renameSync(p, aside) } catch { return null }   // another contender took it over first
+      if (e?.code !== 'EEXIST') { if (platform === 'win32' && WIN_BUSY.has(e?.code)) return null; throw e }
+      const seen = lockInfo(p)
+      if (!seen) continue                                         // released meanwhile: try again
+      if (!stale(seen)) return null
+      const tb = p + '.takeover'
+      if (!takeTiebreaker(tb, open)) return null                  // another contender is taking it over
       try {
-        // a fresh lock renamed by mistake (taken between our stat and rename): put it back
-        if (Date.now() - statSync(aside).mtimeMs <= LOCK_STALE_MS) { try { linkSync(aside, p) } catch { /* a newer one is there */ } return null }
-      } finally { rmSync(aside, { force: true }) }
+        const now = lockInfo(p)
+        if (now && !(now.token === seen.token && now.mtimeMs === seen.mtimeMs && stale(now))) return null   // changed: someone has it
+        if (now) rmSync(p, { force: true })
+      } finally { rmSync(tb, { force: true }) }
     }
   }
   return null
@@ -632,8 +651,13 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   let got
   try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null, thenSinceMs }) }
   catch (e) {
-    // a continuation link Graph no longer takes: start over from the cursor next time
-    if (resume && ['http', 'not-found', 'bad-link'].includes(e?.code)) writeCursor({ channel, ...keepSince })
+    // a stored link Graph no longer takes (a 4xx; not a 5xx, not the top page read after the
+    // stored links - then nothing changes): the continuation goes, but a range older than
+    // the cursor is not lost - the cursor goes back to its since and the next pull re-reads it
+    if (resume && !e?.fromTop && ['http', 'not-found', 'bad-link'].includes(e?.code)) {
+      const rs = Date.parse(resume.since)
+      writeCursor(!Number.isFinite(savedSince) || rs < savedSince ? { channel, since: new Date(rs).toISOString() } : { channel, ...keepSince })
+    }
     return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' }
   }
   const team = membersAt(root)

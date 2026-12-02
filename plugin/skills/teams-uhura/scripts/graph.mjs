@@ -258,7 +258,7 @@ export async function graphGet(url, ctx) {
       if (res.status === 401) throw authErr('auth', 'Graph refused the token (401) - sign in again (graph signin) or check the app registration')
       if (res.status === 403) throw authErr('forbidden', `Graph said 403${code ? ' ' + code : ''} - ChannelMessage.Read.All not granted (admin consent) or not a member of the team`)
       if (res.status === 404) throw authErr('not-found', 'Graph said 404 - check the team id and channel id (paste the channel link again)')
-      throw authErr('http', `Graph answered HTTP ${res.status}${code ? ' ' + code : ''}`)
+      throw authErr(res.status >= 500 ? 'server' : 'http', `Graph answered HTTP ${res.status}${code ? ' ' + code : ''}`)
     }
     return await res.json()
   }
@@ -316,7 +316,8 @@ export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = 
       queue = [...more, ...(fresh && next ? [next] : []), ...queue]
     }
   } catch (e) {
-    if (pages === 0 || !['deadline', 'throttled', 'network'].includes(e.code)) throw e
+    e.fromTop = fromTop   // the failing link: the channel's top (not a stored one)
+    if (pages === 0 || !['deadline', 'throttled', 'network', 'server'].includes(e.code)) throw e
     error = e
   }
   if (!queue.length && !fromTop) { queue = [firstPage(g)]; since = thenSinceMs }   // the resumed links done, no budget for the top
