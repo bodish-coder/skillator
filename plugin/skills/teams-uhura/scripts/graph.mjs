@@ -222,7 +222,7 @@ export async function deviceSignIn(g, store, { fetch: f = fetch, now = Date.now,
 // --- reading the channel ---
 
 // Only Graph's own origin gets the bearer token: a nextLink anywhere else is refused.
-const onGraph = u => { try { const x = new URL(u); return x.origin === GRAPH } catch { return false } }
+export const onGraph = u => { try { const x = new URL(u); return x.origin === GRAPH } catch { return false } }
 export const retryAfterMs = (h, attempt) => {
   const n = h == null || String(h).trim() === '' ? NaN : Number(h)
   if (Number.isFinite(n) && n >= 0) return Math.min(n, 120) * 1000
@@ -275,15 +275,23 @@ const isRepliesLink = u => { try { return /\/replies$/.test(new URL(u).pathname)
 // far it got. A work list of links - the channel's pages (50 threads, replies expanded)
 // and each thread's further reply pages - read until empty, `maxPages` reads, or the
 // deadline. A channel page with no thread touched since `sinceMs` adds no next page.
-// `queue`: what is left to read (empty: the read is whole); a later pull resumes from it
-// (`start`). Cut short after reading something: partial, with the error; before reading
-// anything: the error is thrown.
-export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = null } = {}) {
+// `queue`: what is left to read (empty: the read is whole), for messages since
+// `queueSince`; a later pull resumes from it (`start`). A resumed read whose links run out
+// with budget left goes on from the channel's first page for messages since `thenSinceMs`
+// (what was posted meanwhile); without budget left, that first page is what is left.
+// Cut short after reading something: partial, with the error; before reading anything:
+// the error is thrown.
+export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = null, thenSinceMs = sinceMs } = {}) {
   const out = []
-  let queue = Array.isArray(start) && start.length ? start.filter(onGraph) : [firstPage(g)]
+  const resumed = Array.isArray(start) && start.filter(onGraph).length > 0
+  let queue = resumed ? start.filter(onGraph) : [firstPage(g)]
+  let since = sinceMs, fromTop = !resumed
   let pages = 0, error = null
   try {
-    while (queue.length && pages < maxPages) {
+    for (;;) {
+      if (!queue.length && !fromTop) { queue = [firstPage(g)]; since = thenSinceMs; fromTop = true }
+      if (!queue.length || pages >= maxPages) break
+      const sinceMs = since
       const url = queue[0]
       const page = await graphGet(url, ctx)
       queue = queue.slice(1)
@@ -311,5 +319,6 @@ export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = 
     if (pages === 0 || !['deadline', 'throttled', 'network'].includes(e.code)) throw e
     error = e
   }
-  return { messages: out, pages, partial: queue.length > 0, queue, error }
+  if (!queue.length && !fromTop) { queue = [firstPage(g)]; since = thenSinceMs }   // the resumed links done, no budget for the top
+  return { messages: out, pages, partial: queue.length > 0, queue, queueSince: since, error }
 }

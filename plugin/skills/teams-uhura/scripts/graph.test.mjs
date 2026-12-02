@@ -4,7 +4,7 @@
 // the network, never a sign-in: every fetch here is a mock.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, readdirSync, openSync, closeSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, accessToken, graphGet, clientAssertion,
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE } from './graph.mjs'
-import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener } from './team.mjs'
+import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -344,7 +344,7 @@ test('review 5: the inbox lock - a held lock makes the pull wait and give up; a 
   const box = join(r, '.git', 'skillator')
   const page = () => json({ value: [msg('1000', new Date().toISOString())] })
   writeFileSync(join(box, LOCK), '99999')
-  const busy = await pull(r, e, fakeFetch({ [BASE]: [page] }))
+  const busy = await pull(r, e, fakeFetch({ [BASE]: [page] }), { lockWaitMs: 100 })
   assert.equal(busy.result, 'failed')
   assert.match(busy.why, /busy/)
   assert.deepEqual(readInbox(box), [])
@@ -373,6 +373,168 @@ test('review 5: the listener re-reads the inbox file - an id another process pul
   assert.equal((await res.json()).text, 'Already delivered.')
   assert.deepEqual(readInbox(box).map(x => x.id), ['1100'])
   assert.ok(!existsSync(join(box, LOCK)))
+})
+
+// --- review 2 ---
+
+const cursorOf = r => JSON.parse(readFileSync(join(r, '.git', 'skillator', CURSOR), 'utf8'))
+const putCursor = (r, o) => writeFileSync(join(r, '.git', 'skillator', CURSOR), JSON.stringify(o))
+const CHANNEL = `${TEAM_ID}/${CHAN}`
+const P = n => `https://graph.microsoft.com/v1.0/page${n}`
+
+test('review 2.1: a resumed pull, its links done, reads the top of the channel for what was posted meanwhile', async () => {
+  const r = repo(), e = env()
+  const old = Date.now() - 2 * 86_400_000, seenNewest = Date.now() - 86_400_000
+  putCursor(r, { channel: CHANNEL, resume: { queue: [P(9)], since: new Date(old).toISOString(), newest: new Date(seenNewest).toISOString() } })
+  const posted = new Date(Date.now() - 600_000).toISOString()   // while the listener was down, after the cut-short pull
+  const routes = () => ({
+    [P(9)]: [() => json({ value: [msg('OLD', new Date(old + 3600_000).toISOString())] })],
+    [BASE]: [() => json({ value: [msg('NEW', posted)] })],
+  })
+  const n = fakeFetch(routes())
+  const res = await pull(r, e, n)
+  assert.deepEqual(n.calls.map(c => c.url), [P(9), BASE])
+  assert.equal(res.partial, false)
+  assert.deepEqual(readInbox(join(r, '.git', 'skillator')).map(x => x.id), ['OLD', 'NEW'])
+  assert.equal(cursorOf(r).resume, undefined)
+  assert.equal(cursorOf(r).since, new Date(Date.parse(posted) - SINCE_MARGIN_MS).toISOString())
+  // the links done but no page left for the top: partial, the top stored for next time
+  putCursor(r, { channel: CHANNEL, resume: { queue: [P(9)], since: new Date(old).toISOString(), newest: new Date(seenNewest).toISOString() } })
+  const short = await pull(r, e, fakeFetch(routes()), { maxPages: 1 })
+  assert.equal(short.partial, true)
+  assert.deepEqual(cursorOf(r).resume.queue, [BASE])
+  assert.equal(cursorOf(r).resume.since, new Date(seenNewest - SINCE_MARGIN_MS).toISOString())
+})
+
+test('review 2.2: pull --days keeps a stored continuation older than its window', async () => {
+  const r = repo(), e = env()
+  const older = { queue: [P(5)], since: new Date(Date.now() - 20 * 86_400_000).toISOString(), newest: new Date(Date.now() - 19 * 86_400_000).toISOString() }
+  putCursor(r, { channel: CHANNEL, since: new Date(Date.now() - 3600_000).toISOString(), resume: older })
+  const top = () => json({ value: [msg('D1', new Date(Date.now() - 86_400_000).toISOString())] })
+  const n = fakeFetch({ [BASE]: [top] })
+  assert.equal((await pull(r, e, n, { days: 3, forceDays: true })).pulled, 1)
+  assert.deepEqual(n.calls.map(c => c.url), [BASE])                  // --days reads its window, from the top
+  assert.deepEqual(cursorOf(r).resume, older)                         // and the older continuation is still there
+  // cut short too: both kept, the since the older of the two
+  const cut = fakeFetch({ [BASE]: [() => json({ value: [msg('D2', new Date().toISOString())], '@odata.nextLink': P(6) })] })
+  await pull(r, e, cut, { days: 3, forceDays: true, maxPages: 1 })
+  assert.deepEqual(cursorOf(r).resume.queue, [P(6), P(5)])
+  assert.equal(cursorOf(r).resume.since, older.since)
+  // a continuation inside the --days window is covered by it: dropped
+  putCursor(r, { channel: CHANNEL, resume: { queue: [P(5)], since: new Date(Date.now() - 86_400_000).toISOString(), newest: new Date().toISOString() } })
+  await pull(r, e, fakeFetch({ [BASE]: [top] }), { days: 3, forceDays: true })
+  assert.equal(cursorOf(r).resume, undefined)
+})
+
+test('review 2.3: a deadline-cut pull waits for the lock on its own budget; still busy, nothing stored is lost', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const stored = { queue: [P(7)], since: new Date(Date.now() - 86_400_000).toISOString(), newest: new Date().toISOString() }
+  putCursor(r, { channel: CHANNEL, since: stored.since, resume: stored })
+  // P7 answers, then the clock passes the Graph deadline before the next page
+  let t = Date.now()
+  const now = () => t
+  const n = fakeFetch({ [P(7)]: [() => { t += 60_000; return json({ value: [msg('L1', new Date().toISOString())], '@odata.nextLink': P(8) }) }] })
+  writeFileSync(join(box, LOCK), 'someone')
+  let waited = 0
+  const lockSleep = async () => { if (++waited === 3) rmSync(join(box, LOCK)) }   // freed after a few tries
+  const res = await pull(r, e, n, { now, lockSleep })
+  assert.equal(res.result, 'pulled')
+  assert.equal(res.partial, true)
+  assert.ok(waited >= 3)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['L1'])
+  assert.deepEqual(cursorOf(r).resume.queue, [P(8)])
+  // never freed: busy, and the cursor file is as it was
+  putCursor(r, { channel: CHANNEL, since: stored.since, resume: stored })
+  writeFileSync(join(box, LOCK), 'someone')
+  const before = readFileSync(join(box, CURSOR), 'utf8')
+  const busy = await pull(r, e, fakeFetch({ [P(7)]: [() => json({ value: [msg('L2', new Date().toISOString())] })], [BASE]: [() => json({ value: [] })] }), { lockWaitMs: 50 })
+  assert.equal(busy.code, 'busy')
+  assert.equal(readFileSync(join(box, CURSOR), 'utf8'), before)
+})
+
+test('review 2.4: stale-lock takeover is atomic and release removes only our own lock', () => {
+  const box = join(repo(), '.git', 'skillator')
+  const p = join(box, LOCK)
+  writeFileSync(p, 'crashed')
+  const old = new Date(Date.now() - 120_000)
+  utimesSync(p, old, old)
+  const mine = tryInboxLock(box)
+  assert.ok(mine)
+  assert.equal(readFileSync(p, 'utf8'), mine)
+  assert.equal(tryInboxLock(box), null)                               // fresh: held
+  assert.deepEqual(readdirSync(box).filter(f => f.includes('.stale')), [])   // the renamed stale file is gone
+  // someone else's lock (we lost ours to a takeover): release leaves it alone
+  writeFileSync(p, 'another-holder')
+  releaseInboxLock(box, mine)
+  assert.equal(readFileSync(p, 'utf8'), 'another-holder')
+  releaseInboxLock(box, 'another-holder')
+  assert.ok(!existsSync(p))
+})
+
+test('review 2.5: a Windows-style EPERM/EACCES/ENOENT on the lock create is busy, not an error', () => {
+  const box = join(repo(), '.git', 'skillator')
+  for (const code of ['EPERM', 'EACCES', 'ENOENT', 'EBUSY']) {
+    const open = () => { throw Object.assign(new Error(code), { code }) }
+    let got
+    assert.doesNotThrow(() => { got = tryInboxLock(box, { open }) }, code)
+    assert.equal(got, null, code)
+  }
+  assert.throws(() => tryInboxLock(box, { open: () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) } }), /EIO/)
+  // nit 8: created but not written - no fd left open, no empty lock left behind
+  let closed = 0
+  const p = join(box, LOCK)
+  assert.throws(() => tryInboxLock(box, { open: (q, f) => { const fd = openSync(q, f); closeSync(fd); closed++; return fd } }))   // a closed fd: the write fails
+  assert.equal(closed, 1)
+  assert.ok(!existsSync(p))
+})
+
+test('review 2.6: a stored continuation with no Graph link is dropped - the cursor does not jump', async () => {
+  const r = repo(), e = env()
+  const since = new Date(Date.now() - 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, since, resume: { queue: ['https://evil.example.com/x'], since, newest: new Date().toISOString() } })
+  const t = new Date(Date.now() - 3600_000).toISOString()
+  const n = fakeFetch({ [BASE]: [() => json({ value: [msg('S1', t)] })] })
+  const res = await pull(r, e, n)
+  assert.deepEqual(n.calls.map(c => c.url), [BASE])                   // read from the top, from the kept cursor
+  assert.equal(res.pulled, 1)
+  assert.equal(cursorOf(r).since, new Date(Date.parse(t) - SINCE_MARGIN_MS).toISOString())   // not resume.newest - 5 min
+  assert.equal(cursorOf(r).resume, undefined)
+})
+
+test('review 2.7: while the listener waits for the lock it keeps answering; then it delivers once', async t => {
+  const TOKEN = Buffer.from('a-32-byte-security-token-for-tst').toString('base64')
+  const r = repo()
+  const box = join(r, '.git', 'skillator')
+  const srv = await startListener({ root: r, port: 0, token: TOKEN, nonce: 'n0nce' })
+  t.after(() => new Promise(res => srv.close(res)))
+  writeFileSync(join(box, LOCK), 'a-pull')
+  const body = JSON.stringify({ type: 'message', id: '1300', text: '<at>skillator</at> hi', from: { aadObjectId: AAD_ASHA, name: 'Asha' } })
+  const base = `http://127.0.0.1:${srv.address().port}`
+  const post = fetch(base + '/', { method: 'POST', body,
+    headers: { 'content-type': 'application/json', authorization: 'HMAC ' + createHmac('sha256', Buffer.from(TOKEN, 'base64')).update(body).digest('base64') } })
+  await new Promise(res => setTimeout(res, 100))
+  const t0 = Date.now()
+  const health = await fetch(base + '/__uhura', { headers: { 'x-uhura-nonce': 'n0nce' } })
+  assert.equal(health.status, 200)
+  assert.ok(Date.now() - t0 < 500, `health took ${Date.now() - t0} ms`)
+  rmSync(join(box, LOCK))
+  assert.match((await (await post).json()).text, /^Delivered/)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['1300'])
+  assert.ok(!existsSync(join(box, LOCK)))
+})
+
+test('dedupe under the lock sees the whole inbox, not only its last 4 MiB', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  appendRecord(box, { ts: new Date().toISOString(), from: '@asha', email: 'asha@x.com', text: 'first', id: 'EARLY' })
+  const pad = JSON.stringify({ ts: new Date().toISOString(), from: '@asha', email: 'asha@x.com', text: 'x'.repeat(1000) + ' "id":"FAKE" ', id: 'pad' }) + '\n'
+  writeFileSync(join(box, 'team-inbox.jsonl'), readFileSync(join(box, 'team-inbox.jsonl'), 'utf8') + pad.repeat(4500))
+  const ids = inboxIds(box)
+  assert.ok(ids.has('EARLY'))
+  assert.ok(!ids.has('FAKE'))                                         // an escaped "id" inside a text is not one
+  const res = await pull(r, e, fakeFetch({ [BASE]: [() => json({ value: [msg('EARLY', new Date().toISOString())] })] }))
+  assert.equal(res.pulled, 0)
 })
 
 test('review 6, 9: app mode saves with the secret only in TEAMS_GRAPH_CLIENT_SECRET; clearCert switches a certificate to a secret', () => {

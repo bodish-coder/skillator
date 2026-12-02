@@ -163,9 +163,15 @@ what is left. A cut-short pull keeps what it read, leaves the cursor where it wa
 and stores the links still to read; the next pull finishes those first (a link
 Graph no longer takes is dropped and the pull starts over from the cursor). A 401
 refreshes the token once; 429 / 503 / 504 wait `Retry-After` (up to four times,
-within the deadline). No request follows a redirect. The listener and every pull
-re-read the inbox under a lock file (`team-inbox.lock`, taken over after 30 s)
-before appending, so an id is never written twice. Bodies are never logged.
+within the deadline). No request follows a redirect. A pull whose stored links run
+out with time left goes on from the top of the channel, so what was posted
+meanwhile comes too; `--days N` keeps a stored continuation older than its window.
+The listener and every pull re-read the whole inbox file for the id under a lock
+file (`team-inbox.lock`, taken over after 30 s) before appending. A pull waits up
+to 5 s for it and, if it stays held, writes nothing (the next pull redoes the
+read); the listener waits up to 2 s without blocking, then re-reads the file and
+appends without it - only a write landing in that same instant could double. Bodies
+are never logged.
 
 Set it up once, in your own terminal (it asks; a secret is typed with no echo):
 

@@ -170,7 +170,8 @@ export function pullToast(r: { code: number; out: string; err: string }): string
     const m = /^([a-z_]+)=(.*)$/.exec(l)
     if (!m) continue
     if (Object.hasOwn(kv, m[1]!)) return '✗ pull: unexpected output from teams-uhura'
-    kv[m[1]!] = plainText(m[2]!).trim().slice(0, 200)
+    // dropped_why is never cut: its counts must add up to dropped= (nit 9); it is only parsed, not shown
+    kv[m[1]!] = m[1] === 'dropped_why' ? plainText(m[2]!).trim().slice(0, 4000) : plainText(m[2]!).trim().slice(0, 200)
   }
   const n = (k: string) => (/^\d{1,6}$/.test(kv[k] ?? '') ? Number(kv[k]) : 0)
   if (kv.result === 'pulled') {

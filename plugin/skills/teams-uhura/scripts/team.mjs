@@ -32,13 +32,13 @@
 // in environment variables of the same names, and are never printed or logged.
 import { createServer } from 'node:http'
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, linkSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
-import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, channelMessages, parseChannelLink, DEFAULT_CLIENT_ID } from './graph.mjs'
+import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID } from './graph.mjs'
 
 export const BODY_MAX = 64 * 1024
 export const MSG_TEXT_MAX = 8000
@@ -299,7 +299,7 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
   const repoName = basename(root)
   const read = rel => { try { return readFileSync(join(root, rel), 'utf8') } catch { return '' } }
 
-  const handle = (req, res, raw) => {
+  const handle = async (req, res, raw) => {
     const n = raw.length
     if (!verifyHmac(raw, req.headers.authorization, token)) {
       log(`${iso()} rejected:${req.headers.authorization ? 'bad-hmac' : 'unsigned'} bytes=${n}`)
@@ -327,13 +327,14 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
     if (!text) { log(`${iso()} dropped:empty id=${id} from=${who.handle}`); return reply(res, 200, 'Not delivered: the message was empty.') }
     // F230: a Graph pull (this process, the board's, another checkout's) may have written the
-    // id since start-up - re-read the file under the inbox lock before appending
-    const fresh = withInboxLockSync(box, () => {
-      if (readInbox(box, true).some(r => r.id === id)) return false
+    // id since start-up - re-read the file under the inbox lock before appending. The wait
+    // is async: the server keeps answering meanwhile.
+    seen.add(id)
+    const fresh = await withInboxLock(box, () => {
+      if (inboxIds(box).has(id)) return false
       appendRecord(box, { ts: iso(), from: who.handle, email: who.email, text, id })
       return true
     })
-    seen.add(id)
     if (!fresh) { log(`${iso()} dropped:duplicate id=${id} from=${who.handle}`); return reply(res, 200, 'Already delivered.') }
     log(`${iso()} accepted id=${id} from=${who.handle} bytes=${n}`)
     return reply(res, 200, `Delivered to ${repoName}'s skillator inbox - read as data; acted on only on the owner's word.`)
@@ -363,10 +364,10 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     })
     req.on('end', () => {
       if (over) return
-      try { handle(req, res, Buffer.concat(chunks)) } catch (e) {
+      handle(req, res, Buffer.concat(chunks)).catch(e => {
         log(`${iso()} error:${String(e?.code ?? e?.name ?? 'unknown')}`)
         reply(res, 500)
-      }
+      })
     })
     req.on('error', () => {})
   })
@@ -520,38 +521,68 @@ export function graphRecord(m, team, ids) {
 const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
 
 // --- the inbox lock: a pull (the board's p, the listener's start-up pull, another
-// checkout's) and the listener each take it around "re-read the inbox, append", so no
-// message id is written twice. An exclusive-create file; one older than LOCK_STALE_MS is
-// a crashed holder's and is taken over. ---
+// checkout's) and the listener each take it around "re-read the inbox, append". An
+// exclusive-create file holding the holder's token; one older than LOCK_STALE_MS is a
+// crashed holder's: it is renamed away (atomic - one contender wins), checked to be the
+// stale one (else put back), and the create retried. Release removes the file only while
+// it still holds our token. ---
 export const LOCK = 'team-inbox.lock'
 const LOCK_STALE_MS = 30_000
+const BUSY = new Set(['EEXIST', 'EPERM', 'EACCES', 'ENOENT', 'EBUSY'])   // Windows: a delete-pending file, a racing rename
 
-export function tryInboxLock(box) {
+const readToken = p => { try { return readFileSync(p, 'utf8') } catch { return null } }
+
+// The token when taken, else null (held, or busy for a moment - try again).
+export function tryInboxLock(box, { open = openSync } = {}) {
   const p = join(box, LOCK)
   mkdirSync(box, { recursive: true })
+  const token = `${process.pid}:${randomBytes(8).toString('hex')}`
   for (let i = 0; i < 2; i++) {
-    try { const fd = openSync(p, 'wx'); writeFileSync(fd, String(process.pid)); closeSync(fd); return true }
-    catch (e) {
-      if (e?.code !== 'EEXIST') throw e
+    let fd = null
+    try {
+      fd = open(p, 'wx')
+      try { writeFileSync(fd, token) } finally { closeSync(fd) }
+      return token
+    } catch (e) {
+      if (fd !== null) { rmSync(p, { force: true }); throw e }   // created but not written: leave no empty lock
+      if (!BUSY.has(e?.code)) throw e
+      if (e.code !== 'EEXIST') return null
       let st = null
       try { st = statSync(p) } catch { continue }   // released meanwhile: try again
-      if (Date.now() - st.mtimeMs <= LOCK_STALE_MS) return false
-      rmSync(p, { force: true })
+      if (Date.now() - st.mtimeMs <= LOCK_STALE_MS) return null
+      const aside = `${p}.${token.replace(':', '-')}.stale`
+      try { renameSync(p, aside) } catch { return null }   // another contender took it over first
+      try {
+        // a fresh lock renamed by mistake (taken between our stat and rename): put it back
+        if (Date.now() - statSync(aside).mtimeMs <= LOCK_STALE_MS) { try { linkSync(aside, p) } catch { /* a newer one is there */ } return null }
+      } finally { rmSync(aside, { force: true }) }
     }
   }
-  return false
+  return null
 }
-export const releaseInboxLock = box => rmSync(join(box, LOCK), { force: true })
+export function releaseInboxLock(box, token) {
+  const p = join(box, LOCK)
+  if (token && readToken(p) === token) rmSync(p, { force: true })
+}
 
-// The listener's (synchronous) take: waits up to `waitMs`; then goes on without it - the
-// inbox file is re-read for the id either way, so only a write racing this very moment
-// could double.
-export function withInboxLockSync(box, fn, waitMs = 2000) {
+// Runs fn under the lock, waiting for it asynchronously (the caller's server keeps
+// answering) up to `waitMs`. Not had by then: fn runs anyway - callers re-read the inbox
+// file for the id first, so only a write racing that very moment could double.
+export async function withInboxLock(box, fn, { waitMs = 2000, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const until = Date.now() + waitMs
-  let got = tryInboxLock(box)
-  const nap = new Int32Array(new SharedArrayBuffer(4))
-  while (!got && Date.now() < until) { Atomics.wait(nap, 0, 0, 25); got = tryInboxLock(box) }
-  try { return fn() } finally { if (got) releaseInboxLock(box) }
+  let token = tryInboxLock(box)
+  while (!token && Date.now() < until) { await sleep(25); token = tryInboxLock(box) }
+  try { return fn() } finally { releaseInboxLock(box, token) }
+}
+
+// Every message id in the inbox - the whole file, not only the tail readInbox reads.
+export function inboxIds(box) {
+  const p = join(box, INBOX)
+  let st
+  try { st = statSync(p) } catch { return new Set() }
+  if (st.size <= 4 * 1024 * 1024) return new Set(readInbox(box, true).map(r => r.id))
+  // a record's own "id" key is the only unescaped "id":" - inside a text value quotes are escaped
+  return new Set([...readFileSync(p, 'utf8').matchAll(/"id":"([A-Za-z0-9_.:;=@#+-]{1,160})"/g)].map(m => m[1]))
 }
 
 export const SINCE_MARGIN_MS = 5 * 60_000   // the cursor sits this far before the newest message read
@@ -566,7 +597,8 @@ const DAY_MS = 86_400_000
 // throttling) keeps `since` and stores `resume`: the links left to read, the since it
 // was reading for and the newest seen; the next pull finishes that first.
 export async function pullInbox({ root, env = process.env, fetch: f = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)),
-  now = Date.now, days = 7, forceDays = false, deadlineMs = 20_000, maxPages = 20, store, onAppend = () => {} } = {}) {
+  now = Date.now, days = 7, forceDays = false, deadlineMs = 20_000, maxPages = 20, store, onAppend = () => {},
+  lockWaitMs = 5000, lockSleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const g = graphOf(env)
   const bad = validateGraph(g)
   if (bad) return { result: 'off', why: `Graph backfill not set up (${bad}) - run: node team.mjs graph setup` }
@@ -578,9 +610,17 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const mine = cur.channel === channel
   const savedSince = mine ? Date.parse(cur.since ?? '') : NaN
   const keepSince = Number.isFinite(savedSince) ? { since: new Date(savedSince).toISOString() } : {}
-  const r0 = mine && !forceDays && cur.resume && typeof cur.resume === 'object' ? cur.resume : null
-  const resume = r0 && Array.isArray(r0.queue) && r0.queue.length && r0.queue.every(u => typeof u === 'string') && Number.isFinite(Date.parse(r0.since ?? '')) ? r0 : null
-  const sinceMs = resume ? Date.parse(resume.since) : !forceDays && Number.isFinite(savedSince) ? savedSince : now() - days * DAY_MS
+  // a stored continuation: only Graph links count; none left = no continuation (the cursor stays)
+  const r0 = mine && cur.resume && typeof cur.resume === 'object' ? cur.resume : null
+  const links = r0 && Array.isArray(r0.queue) ? r0.queue.filter(u => typeof u === 'string' && onGraph(u)) : []
+  const stored = links.length && Number.isFinite(Date.parse(r0.since ?? '')) ? { queue: links, since: r0.since, newest: r0.newest } : null
+  const forceSince = now() - days * DAY_MS
+  // --days: a fresh read of that window; a stored continuation older than it is carried forward
+  const carry = forceDays && stored && Date.parse(stored.since) < forceSince ? stored : null
+  const resume = forceDays ? null : stored
+  const sinceMs = resume ? Date.parse(resume.since) : !forceDays && Number.isFinite(savedSince) ? savedSince : forceSince
+  // after a continuation, the top of the channel since the newest it had seen (or the cursor)
+  const thenSinceMs = resume ? Math.max(Number.isFinite(savedSince) ? savedSince : -Infinity, (Date.parse(resume.newest ?? '') || sinceMs) - SINCE_MARGIN_MS, sinceMs) : sinceMs
   const writeCursor = o => {
     const p = join(box, CURSOR), tmp = p + '.' + process.pid + '.tmp'
     mkdirSync(box, { recursive: true })
@@ -590,7 +630,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const deadline = now() + deadlineMs
   const ctx = { fetch: f, sleep, now, deadline, token: force => accessToken(g, st, { fetch: f, now, force, deadline }) }
   let got
-  try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null }) }
+  try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null, thenSinceMs }) }
   catch (e) {
     // a continuation link Graph no longer takes: start over from the cursor next time
     if (resume && ['http', 'not-found', 'bad-link'].includes(e?.code)) writeCursor({ channel, ...keepSince })
@@ -608,13 +648,16 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
     recs.push(r.rec)
   }
   recs.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
-  // the inbox re-read and appended under the lock: the listener or another pull may write too
-  let locked = tryInboxLock(box)
-  for (let i = 0; !locked && i < 100 && now() < deadline; i++) { await sleep(50); locked = tryInboxLock(box) }
-  if (!locked) return { result: 'failed', why: 'the inbox is busy (another pull or the listener is writing) - pull again', code: 'busy' }
+  // the inbox re-read and appended under the lock: the listener or another pull may write
+  // too. The wait has its own budget (the Graph deadline may be spent). Not had: nothing
+  // is written - the cursor and any stored continuation stay, so the next pull redoes it.
+  const until = Date.now() + lockWaitMs
+  let token = tryInboxLock(box)
+  while (!token && Date.now() < until) { await lockSleep(50); token = tryInboxLock(box) }
+  if (!token) return { result: 'failed', why: 'the inbox is busy (another pull or the listener is writing) - pull again', code: 'busy' }
   let pulled = 0
   try {
-    const seen = new Set(readInbox(box, true).map(r => r.id))
+    const seen = inboxIds(box)
     for (const r of recs) {
       if (seen.has(r.id)) continue
       appendRecord(box, r)
@@ -622,10 +665,16 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
       onAppend(r.id)
       pulled++
     }
-  } finally { releaseInboxLock(box) }
+  } finally { releaseInboxLock(box, token) }
   const iso8 = ms => new Date(ms).toISOString()
-  if (got.partial) writeCursor({ channel, ...keepSince, resume: { queue: got.queue, since: iso8(sinceMs), newest: iso8(newest) } })
-  else writeCursor({ channel, since: iso8(newest > sinceMs ? Math.max(sinceMs, newest - SINCE_MARGIN_MS) : sinceMs) })
+  if (got.partial) {
+    let next = { queue: got.queue, since: iso8(got.queueSince), newest: iso8(newest) }
+    if (carry) next = { queue: [...got.queue, ...carry.queue], since: iso8(Math.min(got.queueSince, Date.parse(carry.since))), newest: iso8(Math.max(newest, Date.parse(carry.newest ?? '') || 0)) }
+    writeCursor({ channel, ...keepSince, resume: next })
+  } else {
+    const base = Number.isFinite(savedSince) ? Math.max(savedSince, sinceMs) : sinceMs
+    writeCursor({ channel, since: iso8(Math.max(base, newest - SINCE_MARGIN_MS)), ...(carry ? { resume: carry } : {}) })
+  }
   return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: got.error ? oneLine(got.error.message) : '' }
 }
 

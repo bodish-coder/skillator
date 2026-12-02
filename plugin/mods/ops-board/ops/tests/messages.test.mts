@@ -68,6 +68,10 @@ test('F230: p pulls through teams-uhura and toasts pulled N; refusals, garbled r
   // review 8: dropped_why says which drops were senders not on the team
   const why = afterRun(e!, ok('result=pulled\npulled=1\ndropped=4\ndropped_why=sender-unlinked:2,not-a-person:1,deleted:1\npartial=0\n'), st.state, 0).state
   assert.equal(why.toast, '✓ pulled 1 (2 from senders not on the team; 2 skipped)')
+  // nit 9: a long dropped_why (past 200 characters) still adds up
+  const many = ['sender-unlinked:5', ...Array.from({ length: 20 }, (_, i) => `reason-${String.fromCharCode(97 + i)}:1`)].join(',')
+  assert.ok(many.length > 200)
+  assert.equal(afterRun(e!, ok(`result=pulled\npulled=0\ndropped=25\ndropped_why=${many}\n`), st.state, 0).state.toast, '✓ pulled 0 (5 from senders not on the team; 20 skipped)')
   // review 10: a key named like an Object.prototype member is not a duplicate
   assert.equal(afterRun(e!, ok('constructor=x\n__proto__=y\nresult=pulled\npulled=2\n'), st.state, 0).state.toast, '✓ pulled 2')
   // review 5: a second p while one is in flight runs nothing
