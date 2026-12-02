@@ -77,8 +77,10 @@ export function validateGraph(g) {
 }
 
 // Merges a form / stdin object over what is saved: empty keeps; `link` fills the ids.
-// Returns { graph } to store, or throws with the first problem.
-export function mergeGraph(saved, input) {
+// clearSecret / clearCert drop a saved one. Validated against `env` too, so app mode whose
+// secret lives only in TEAMS_GRAPH_CLIENT_SECRET can be saved. Returns the object to store,
+// or throws with the first problem.
+export function mergeGraph(saved, input, env = process.env) {
   const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
   const c = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
   const pick = k => (typeof c[k] === 'string' && c[k].trim() ? c[k].trim() : typeof s[k] === 'string' ? s[k] : '')
@@ -92,8 +94,9 @@ export function mergeGraph(saved, input) {
   }
   if (c.mode === 'delegated') { next.clientSecret = ''; next.certPath = '' }   // nothing secret kept that is not used
   if (c.clearSecret === true) next.clientSecret = ''
+  if (c.clearCert === true) next.certPath = ''
   for (const k of Object.keys(next)) if (next[k] === '') delete next[k]
-  const bad = validateGraph(graphSettings(next, {}))
+  const bad = validateGraph(graphSettings(next, env ?? {}))
   if (bad) throw new Error(bad)
   return next
 }
@@ -130,10 +133,21 @@ export function clientAssertion(g, { now = Date.now, read = p => readFileSync(p,
 
 const authErr = (code, msg) => Object.assign(new Error(msg), { code })
 
+// The time a call may take: its own cap, cut to what is left of a deadline (none: the cap).
+// Nothing left: a 'deadline' error before any request.
+const budget = (cap, deadline, now) => {
+  if (!Number.isFinite(deadline)) return cap
+  const left = deadline - now()
+  if (left <= 0) throw authErr('deadline', 'took too long - pull again to continue')
+  return Math.min(cap, left)
+}
+
+// redirect: 'error' on every call that carries a token, a secret or a code: a redirect
+// would replay the request (and its Authorization header) to another host.
 async function tokenPost(g, form, { fetch: f = fetch, timeoutMs = 10_000 } = {}) {
   let res
   try {
-    res = await f(tokenUrl(g), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    res = await f(tokenUrl(g), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
       body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(timeoutMs) })
   } catch (e) { throw authErr('network', `sign-in service unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
   let j = {}
@@ -150,13 +164,14 @@ const cached = (g, j, now, keepRefresh) => ({
 
 // An access token for Graph: the cached one while it has a minute left (unless `force`),
 // else a refresh (delegated) or a new client-credentials token (app). Errors carry a code:
-// not-signed-in (run `graph signin`), auth (refused), network.
-export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, force = false } = {}) {
+// not-signed-in (run `graph signin`), auth (refused), network, deadline (`deadline` bounds
+// the token request too).
+export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, force = false, deadline } = {}) {
   const t = store.read()
   if (!force && sameApp(t, g) && typeof t.access_token === 'string' && Number(t.expires_at) - 60_000 > now()) return t.access_token
   if (g.mode === 'delegated') {
     if (!sameApp(t, g) || typeof t.refresh_token !== 'string' || !t.refresh_token) throw authErr('not-signed-in', 'not signed in - run: node team.mjs graph signin')
-    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'refresh_token', refresh_token: t.refresh_token, scope: DELEGATED_SCOPE }, { fetch: f })
+    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'refresh_token', refresh_token: t.refresh_token, scope: DELEGATED_SCOPE }, { fetch: f, timeoutMs: budget(10_000, deadline, now) })
     if (status !== 200 || typeof j.access_token !== 'string') {
       if (j.error === 'invalid_grant') { store.clear(); throw authErr('not-signed-in', 'the sign-in expired - run: node team.mjs graph signin') }
       throw authErr('auth', `token refresh refused (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
@@ -168,7 +183,7 @@ export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, 
   const form = { client_id: g.clientId, grant_type: 'client_credentials', scope: APP_SCOPE }
   if (g.clientSecret) form.client_secret = g.clientSecret
   else { form.client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'; form.client_assertion = clientAssertion(g, { now }) }
-  const { status, j } = await tokenPost(g, form, { fetch: f })
+  const { status, j } = await tokenPost(g, form, { fetch: f, timeoutMs: budget(10_000, deadline, now) })
   if (status !== 200 || typeof j.access_token !== 'string') throw authErr('auth', `app token refused (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
   const next = cached(g, j, now)
   store.write(next)
@@ -182,7 +197,7 @@ export async function deviceSignIn(g, store, { fetch: f = fetch, now = Date.now,
   let res
   try {
     res = await f(`${LOGIN}/${encodeURIComponent(g.tenant)}/oauth2/v2.0/devicecode`, { method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
       body: new URLSearchParams({ client_id: g.clientId, scope: DELEGATED_SCOPE }).toString(), signal: AbortSignal.timeout(10_000) })
   } catch (e) { throw authErr('network', `sign-in service unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
   const d = await res.json().catch(() => ({}))
@@ -226,7 +241,8 @@ export async function graphGet(url, ctx) {
     const token = await ctx.token(force)
     force = false
     let res
-    try { res = await ctx.fetch(url, { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, signal: AbortSignal.timeout(Math.min(left, 15_000)) }) }
+    const ms = budget(15_000, ctx.deadline, ctx.now)   // the token request may have used the time up
+    try { res = await ctx.fetch(url, { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(ms) }) }
     catch (e) { throw authErr('network', `Graph unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
     if (res.status === 401 && !refreshed) { refreshed = true; force = true; await res.arrayBuffer?.().catch(() => {}); continue }
     if ([429, 503, 504].includes(res.status) && tries < 4) {
@@ -251,39 +267,49 @@ export async function graphGet(url, ctx) {
 const when = m => Date.parse(m?.createdDateTime ?? '') || 0
 const touched = m => Math.max(Date.parse(m?.lastModifiedDateTime ?? '') || 0, when(m))
 
+export const firstPage = g => `${GRAPH}/v1.0/teams/${encodeURIComponent(g.teamId)}/channels/${encodeURIComponent(g.channelId)}/messages?$top=50&$expand=replies`
+// a thread's replies link (…/messages/{id}/replies?…) holds replies, not threads
+const isRepliesLink = u => { try { return /\/replies$/.test(new URL(u).pathname) } catch { return false } }
+
 // The channel's messages and their replies created at or after `sinceMs`, flat, plus how
-// far it got. Pages of 50 roots with their replies; it stops at the first page where no
-// thread was touched since `sinceMs`, at `maxPages`, or at the deadline (partial: true -
-// what was read is still returned).
-export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, maxReplyPages = 5 } = {}) {
+// far it got. A work list of links - the channel's pages (50 threads, replies expanded)
+// and each thread's further reply pages - read until empty, `maxPages` reads, or the
+// deadline. A channel page with no thread touched since `sinceMs` adds no next page.
+// `queue`: what is left to read (empty: the read is whole); a later pull resumes from it
+// (`start`). Cut short after reading something: partial, with the error; before reading
+// anything: the error is thrown.
+export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = null } = {}) {
   const out = []
-  let url = `${GRAPH}/v1.0/teams/${encodeURIComponent(g.teamId)}/channels/${encodeURIComponent(g.channelId)}/messages?$top=50&$expand=replies`
-  let pages = 0, partial = false, error = null
+  let queue = Array.isArray(start) && start.length ? start.filter(onGraph) : [firstPage(g)]
+  let pages = 0, error = null
   try {
-    while (url && pages < maxPages) {
+    while (queue.length && pages < maxPages) {
+      const url = queue[0]
       const page = await graphGet(url, ctx)
+      queue = queue.slice(1)
       pages++
-      const roots = Array.isArray(page?.value) ? page.value : []
+      const items = Array.isArray(page?.value) ? page.value : []
+      const next = typeof page?.['@odata.nextLink'] === 'string' ? page['@odata.nextLink'] : null
+      if (isRepliesLink(url)) {
+        for (const r of items) if (when(r) >= sinceMs) out.push({ ...r, isReply: true })
+        if (next) queue = [next, ...queue]
+        continue
+      }
+      const more = []
       let fresh = false
-      for (const m of roots) {
+      for (const m of items) {
         if (touched(m) < sinceMs) continue
         fresh = true
         if (when(m) >= sinceMs) out.push({ ...m, replies: undefined })
-        const replies = Array.isArray(m.replies) ? [...m.replies] : []
-        let more = typeof m['replies@odata.nextLink'] === 'string' ? m['replies@odata.nextLink'] : null
-        for (let i = 0; more && i < maxReplyPages; i++) {
-          const rp = await graphGet(more, ctx)
-          if (Array.isArray(rp?.value)) replies.push(...rp.value)
-          more = typeof rp?.['@odata.nextLink'] === 'string' ? rp['@odata.nextLink'] : null
-        }
-        for (const r of replies) if (when(r) >= sinceMs) out.push({ ...r, isReply: true })
+        for (const r of Array.isArray(m.replies) ? m.replies : []) if (when(r) >= sinceMs) out.push({ ...r, isReply: true })
+        if (typeof m['replies@odata.nextLink'] === 'string') more.push(m['replies@odata.nextLink'])
       }
-      url = fresh && typeof page?.['@odata.nextLink'] === 'string' ? page['@odata.nextLink'] : null
+      // a thread's remaining replies before the next channel page
+      queue = [...more, ...(fresh && next ? [next] : []), ...queue]
     }
-    if (url) partial = true   // maxPages reached with more to read
   } catch (e) {
-    if (!out.length || !['deadline', 'throttled', 'network'].includes(e.code)) throw e
-    partial = true; error = e
+    if (pages === 0 || !['deadline', 'throttled', 'network'].includes(e.code)) throw e
+    error = e
   }
-  return { messages: out, pages, partial, error }
+  return { messages: out, pages, partial: queue.length > 0, queue, error }
 }

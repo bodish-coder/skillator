@@ -163,17 +163,26 @@ export const selectedOf = (msgs: Msg[], selected: string | null): string | null 
 
 // F230: teams-uhura `pull`'s key=value reply as the toast the p key shows. Only result=,
 // pulled=, dropped=, partial= and why= are read; a key twice is a garbled reply.
+const NOT_ON_TEAM = new Set(['sender-unlinked', 'sender-not-on-team', 'sender-no-aad'])
 export function pullToast(r: { code: number; out: string; err: string }): string {
-  const kv: Record<string, string> = {}
+  const kv: Record<string, string> = Object.create(null)
   for (const l of r.out.split(/\r?\n/)) {
     const m = /^([a-z_]+)=(.*)$/.exec(l)
     if (!m) continue
-    if (m[1]! in kv) return '✗ pull: unexpected output from teams-uhura'
+    if (Object.hasOwn(kv, m[1]!)) return '✗ pull: unexpected output from teams-uhura'
     kv[m[1]!] = plainText(m[2]!).trim().slice(0, 200)
   }
   const n = (k: string) => (/^\d{1,6}$/.test(kv[k] ?? '') ? Number(kv[k]) : 0)
   if (kv.result === 'pulled') {
-    const extra = [n('dropped') ? `${n('dropped')} from senders not on the team skipped` : '', kv.partial === '1' ? 'more to read - p again' : ''].filter(Boolean)
+    // dropped_why (reason:n,...) splits senders not on the team from the rest (bots, system
+    // events, deleted or empty messages); without it the drops are only "skipped"
+    let team = 0, other = 0
+    for (const part of (kv.dropped_why ?? '').split(',')) {
+      const m = /^([a-z-]{1,40}):(\d{1,6})$/.exec(part)
+      if (m) { if (NOT_ON_TEAM.has(m[1]!)) team += Number(m[2]); else other += Number(m[2]) }
+    }
+    if (team + other !== n('dropped')) { team = 0; other = n('dropped') }
+    const extra = [team ? `${team} from senders not on the team` : '', other ? `${other} skipped` : '', kv.partial === '1' ? 'more to read - p again' : ''].filter(Boolean)
     return `✓ pulled ${n('pulled')}${extra.length ? ` (${extra.join('; ')})` : ''}`
   }
   if (kv.result === 'off' || kv.result === 'failed') return `✗ pull: ${kv.why || 'teams-uhura said ' + kv.result}`

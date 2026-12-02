@@ -152,13 +152,20 @@ marker, so it is unread exactly as a listener's.
 
 It runs **when the listener starts** (in the background; one `backfill` line in the
 listener's log) and **on demand**: `node <SKILL>/scripts/team.mjs pull [--days N]`
-or **`p`** on the ops board's Messages tab (it toasts `pulled N`). Each pull reads
-from the newest message the last whole pull saw (`<git dir>/skillator/team-inbox.graph.json`,
-per channel); the first pull, or `--days N` (1-90), reads N days back (default 7).
-A pull stops at the first page with no thread touched since then, at 20 pages, or
-at 25 s; a cut-short pull keeps what it read and leaves the cursor where it was,
-so the next one reads the rest. A 401 refreshes the token once; 429 / 503 / 504
-wait `Retry-After` (up to four times, within the deadline). Bodies are never logged.
+or **`p`** on the ops board's Messages tab (it toasts `pulled N`; one pull at a
+time). Each pull reads from 5 minutes before the newest message the last whole pull
+saw (`<git dir>/skillator/team-inbox.graph.json`, per channel; the overlap catches a
+message Graph lists late, and dedupe makes it free); the first pull, or `--days N`
+(1-90), reads N days back (default 7). A pull stops at the first page with no
+thread touched since then, at 20 page reads (channel pages and a thread's further
+reply pages alike), or at 20 s - every request, token ones included, is bounded by
+what is left. A cut-short pull keeps what it read, leaves the cursor where it was
+and stores the links still to read; the next pull finishes those first (a link
+Graph no longer takes is dropped and the pull starts over from the cursor). A 401
+refreshes the token once; 429 / 503 / 504 wait `Retry-After` (up to four times,
+within the deadline). No request follows a redirect. The listener and every pull
+re-read the inbox under a lock file (`team-inbox.lock`, taken over after 30 s)
+before appending, so an id is never written twice. Bodies are never logged.
 
 Set it up once, in your own terminal (it asks; a secret is typed with no echo):
 
@@ -170,7 +177,9 @@ node <SKILL>/scripts/team.mjs graph signout    # forget the cached tokens
 ```
 
 or `graph save` with JSON on stdin (`mode`, `link`, `tenant`, `clientId`, `teamId`,
-`channelId`, `clientSecret`, `certPath`; empty keeps what is saved). The channel
+`channelId`, `clientSecret`, `certPath`; empty keeps what is saved; `clearSecret` /
+`clearCert`: true drop a saved one - in `graph setup`, answer `-` to the certificate
+question to switch to a secret). The channel
 link is Teams' **... on the channel > Get link to channel**: it carries the channel
 id, the team id (`groupId`) and the tenant. Two modes:
 
@@ -194,7 +203,8 @@ user-only file; saving the webhook form keeps them; `config clear` removes both 
 the sign-in). The tokens (access, and the refresh token in delegated mode) in
 `~/.skillator/teams/graph-token.json`, user-only, written through a restricted temp
 file. Never printed, never on a command line, never in a repo.
-`TEAMS_GRAPH_CLIENT_SECRET` overrides the saved secret. Only
+`TEAMS_GRAPH_CLIENT_SECRET` overrides the saved secret (app mode can then be saved
+with no secret in the file). Only
 `https://graph.microsoft.com` ever receives the access token: a paging link
 anywhere else is refused.
 

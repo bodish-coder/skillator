@@ -63,7 +63,19 @@ test('F230: p pulls through teams-uhura and toasts pulled N; refusals, garbled r
   assert.equal(e!.call, 'team-pull')
   assert.deepEqual(e!.args, [])
   const done = afterRun(e!, ok('result=pulled\npulled=3\ndropped=1\npartial=1\n'), st.state, 0).state
-  assert.equal(done.toast, '✓ pulled 3 (1 from senders not on the team skipped; more to read - p again)')
+  assert.equal(done.toast, '✓ pulled 3 (1 skipped; more to read - p again)')
+  assert.equal(done.pullBusy, false)
+  // review 8: dropped_why says which drops were senders not on the team
+  const why = afterRun(e!, ok('result=pulled\npulled=1\ndropped=4\ndropped_why=sender-unlinked:2,not-a-person:1,deleted:1\npartial=0\n'), st.state, 0).state
+  assert.equal(why.toast, '✓ pulled 1 (2 from senders not on the team; 2 skipped)')
+  // review 10: a key named like an Object.prototype member is not a duplicate
+  assert.equal(afterRun(e!, ok('constructor=x\n__proto__=y\nresult=pulled\npulled=2\n'), st.state, 0).state.toast, '✓ pulled 2')
+  // review 5: a second p while one is in flight runs nothing
+  assert.equal(st.state.pullBusy, true)
+  const again = reduce(st.state, { name: 'p' })
+  assert.equal(runs(again.effects).length, 0)
+  assert.equal(again.state.toast, 'Teams: still pulling - one moment')
+  assert.equal(runs(reduce(done, { name: 'p' }).effects).length, 1)   // and once it is back, p pulls again
   const none = afterRun(e!, ok('result=pulled\npulled=0\ndropped=0\npartial=0\n'), st.state, 0).state
   assert.equal(none.toast, '✓ pulled 0')
   const off = afterRun(e!, { code: 1, out: 'result=off\nwhy=Graph backfill not set up (team id: a GUID) - run: node team.mjs graph setup\n', err: '', argv: ['node'] }, st.state, 0).state

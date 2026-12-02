@@ -4,14 +4,15 @@
 // the network, never a sign-in: every fetch here is a mock.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, accessToken, graphGet, clientAssertion,
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE } from './graph.mjs'
-import { pullInbox, graphText, graphRecord, CURSOR, saveConfig, parseTeam } from './team.mjs'
+import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -216,7 +217,21 @@ test('pull: every page through @odata.nextLink, replies too, senders filtered, a
   assert.deepEqual(after(recs, '100').map(x => x.id), ['200', '300', '301'])   // unread, as the listener's are
   const cur = JSON.parse(readFileSync(join(box, CURSOR), 'utf8'))
   assert.equal(cur.channel, `${TEAM_ID}/${CHAN}`)
-  assert.equal(cur.since, new Date(Date.parse(recent)).toISOString())
+  // review 3: the cursor sits SINCE_MARGIN_MS (5 min) before the newest message read
+  assert.equal(cur.since, new Date(Date.parse(recent) - SINCE_MARGIN_MS).toISOString())
+  assert.equal(cur.resume, undefined)
+})
+
+test('review 3: a message Graph lists late, just before the newest one read, is still pulled next time', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const t = Date.now() - 3600_000
+  const first = fakeFetch({ [BASE]: [() => json({ value: [msg('900', new Date(t).toISOString())] })] })
+  assert.equal((await pull(r, e, first)).pulled, 1)
+  // a message created 2 minutes before 900 shows up only now
+  const late = fakeFetch({ [BASE]: [() => json({ value: [msg('900', new Date(t).toISOString()), msg('899', new Date(t - 120_000).toISOString())] })] })
+  assert.equal((await pull(r, e, late)).pulled, 1)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['900', '899'])
 })
 
 test('pull: a second pull reads from the cursor, stops at a stale page and appends nothing twice', async () => {
@@ -224,11 +239,13 @@ test('pull: a second pull reads from the cursor, stops at a stale page and appen
   const box = join(r, '.git', 'skillator')
   const t1 = new Date(Date.now() - 3600_000).toISOString()
   const page = () => json({ value: [msg('500', t1), msg('400', '2020-01-01T00:00:00Z')], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/more' })
-  const first = fakeFetch({ [BASE]: [page], 'https://graph.microsoft.com/v1.0/more': [() => json({ value: [msg('390', '2020-01-01T00:00:00Z')] })] })
+  const older = () => json({ value: [msg('390', '2020-01-01T00:00:00Z')] })
+  const first = fakeFetch({ [BASE]: [page], 'https://graph.microsoft.com/v1.0/more': [older] })
   assert.equal((await pull(r, e, first)).pulled, 1)                    // 400 is older than 7 days
-  const second = fakeFetch({ [BASE]: [page], 'https://graph.microsoft.com/v1.0/more': [() => { throw new Error('read past the cursor') }] })
+  const second = fakeFetch({ [BASE]: [page], 'https://graph.microsoft.com/v1.0/more': [older] })
   const res = await pull(r, e, second)
   assert.equal(res.pulled, 0)                                         // 500 again: deduped on id
+  assert.equal(res.partial, false)
   assert.deepEqual(readInbox(box).map(x => x.id), ['500'])
   // a whole page older than the cursor ends the read
   const stale = fakeFetch({ [BASE]: [() => json({ value: [msg('400', '2020-01-01T00:00:00Z')], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/more' })] })
@@ -237,6 +254,150 @@ test('pull: a second pull reads from the cursor, stops at a stale page and appen
   // --days reads further back than the cursor
   const back = fakeFetch({ [BASE]: [() => json({ value: [msg('450', new Date(Date.now() - 3 * 86_400_000).toISOString())] })] })
   assert.equal((await pull(r, e, back, { days: 5, forceDays: true })).pulled, 1)
+})
+
+test('review 1: a pull cut short at maxPages resumes from where it stopped, then moves the cursor', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const P2 = 'https://graph.microsoft.com/v1.0/p2', P3 = 'https://graph.microsoft.com/v1.0/p3'
+  const tA = Date.now() - 3600_000
+  const routes = () => ({
+    [BASE]: [() => json({ value: [msg('A', new Date(tA).toISOString())], '@odata.nextLink': P2 })],
+    [P2]: [() => json({ value: [msg('B', new Date(tA - 3600_000).toISOString())], '@odata.nextLink': P3 })],
+    [P3]: [() => json({ value: [msg('C', new Date(tA - 7200_000).toISOString())] })],
+  })
+  const n1 = fakeFetch(routes())
+  const r1 = await pull(r, e, n1, { maxPages: 1 })
+  assert.equal(r1.pulled, 1); assert.equal(r1.partial, true)
+  let cur = JSON.parse(readFileSync(join(box, CURSOR), 'utf8'))
+  assert.deepEqual(cur.resume.queue, [P2])
+  assert.equal(cur.since, undefined)                                  // the main cursor waits for a whole read
+  const n2 = fakeFetch(routes())
+  const r2 = await pull(r, e, n2, { maxPages: 1 })
+  assert.equal(n2.calls[0].url, P2)                                   // not the newest page again
+  assert.equal(r2.pulled, 1); assert.equal(r2.partial, true)
+  const n3 = fakeFetch(routes())
+  const r3 = await pull(r, e, n3)
+  assert.equal(n3.calls[0].url, P3)
+  assert.equal(r3.partial, false)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['A', 'B', 'C'])
+  cur = JSON.parse(readFileSync(join(box, CURSOR), 'utf8'))
+  assert.equal(cur.resume, undefined)
+  assert.equal(cur.since, new Date(tA - SINCE_MARGIN_MS).toISOString())   // the newest of the whole read
+  // a continuation Graph no longer takes is dropped: the next pull starts over from the cursor
+  writeFileSync(join(box, CURSOR), JSON.stringify({ ...cur, resume: { queue: ['https://graph.microsoft.com/v1.0/gone'], since: cur.since, newest: cur.since } }))
+  const n4 = fakeFetch({})
+  assert.equal((await pull(r, e, n4)).result, 'failed')
+  assert.equal(JSON.parse(readFileSync(join(box, CURSOR), 'utf8')).resume, undefined)
+})
+
+test('review 2: replies left at the page limit are read by the next pull before the cursor moves', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const t = new Date(Date.now() - 600_000).toISOString()
+  const R1 = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/x/messages/700/replies?$skiptoken=1`
+  const R2 = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/x/messages/700/replies?$skiptoken=2`
+  const reply = id => msg(id, t, { body: { contentType: 'text', content: 'reply ' + id } })
+  const routes = () => ({
+    [BASE]: [() => json({ value: [msg('700', t, { replies: [reply('701')], 'replies@odata.nextLink': R1 })] })],
+    [R1]: [() => json({ value: [reply('702')], '@odata.nextLink': R2 })],
+    [R2]: [() => json({ value: [reply('703')] })],
+  })
+  const r1 = await pull(r, e, fakeFetch(routes()), { maxPages: 2 })
+  assert.equal(r1.partial, true)
+  assert.deepEqual(JSON.parse(readFileSync(join(box, CURSOR), 'utf8')).resume.queue, [R2])
+  const n2 = fakeFetch(routes())
+  const r2 = await pull(r, e, n2)
+  assert.equal(n2.calls[0].url, R2)
+  assert.equal(r2.partial, false)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['700', '701', '702', '703'])
+})
+
+test('review 4: the pull deadline bounds the token request too', async () => {
+  const g = graphSettings({ teamId: TEAM_ID, channelId: CHAN, tenant: TENANT }, {})
+  const never = { calls: 0 }
+  // a server that never answers; the timer only keeps the test's event loop alive (AbortSignal.timeout's is unref'd)
+  const hang = async (u, init) => {
+    never.calls++
+    return new Promise((_, rej) => {
+      const keep = setTimeout(() => rej(new Error('not aborted in 5 s')), 5000)
+      init.signal.addEventListener('abort', () => { clearTimeout(keep); rej(init.signal.reason) })
+    })
+  }
+  // nothing left: refused before any request
+  await assert.rejects(accessToken(g, signedIn({ expires_at: 0 }), { fetch: hang, deadline: Date.now() - 1 }), e => e.code === 'deadline')
+  assert.equal(never.calls, 0)
+  // 300 ms left: the refresh gives up then, not at its own 10 s
+  const t0 = Date.now()
+  await assert.rejects(accessToken(g, signedIn({ expires_at: 0 }), { fetch: hang, deadline: Date.now() + 300 }), e => e.code === 'network')
+  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`)
+  // and a whole pull with a hanging Graph ends at its deadline
+  const r = repo(), e = env()
+  const t1 = Date.now()
+  const res = await pullInbox({ root: r, env: e, fetch: hang, store: signedIn(), deadlineMs: 300 })
+  assert.equal(res.result, 'failed')
+  assert.ok(Date.now() - t1 < 3000)
+})
+
+test('review 5: the inbox lock - a held lock makes the pull wait and give up; a stale one is taken over', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const page = () => json({ value: [msg('1000', new Date().toISOString())] })
+  writeFileSync(join(box, LOCK), '99999')
+  const busy = await pull(r, e, fakeFetch({ [BASE]: [page] }))
+  assert.equal(busy.result, 'failed')
+  assert.match(busy.why, /busy/)
+  assert.deepEqual(readInbox(box), [])
+  assert.ok(!existsSync(join(box, CURSOR)))                          // nothing read counts as read
+  const old = new Date(Date.now() - 120_000)
+  utimesSync(join(box, LOCK), old, old)
+  const ok = await pull(r, e, fakeFetch({ [BASE]: [page] }))
+  assert.equal(ok.pulled, 1)
+  assert.ok(!existsSync(join(box, LOCK)))
+  // two pulls at once: each id once
+  const both = await Promise.all([pull(r, e, fakeFetch({ [BASE]: [page] })), pull(r, e, fakeFetch({ [BASE]: [page] }))])
+  assert.ok(both.every(x => x.result === 'pulled'))
+  assert.deepEqual(readInbox(box).map(x => x.id), ['1000'])
+})
+
+test('review 5: the listener re-reads the inbox file - an id another process pulled is not delivered twice', async t => {
+  const TOKEN = Buffer.from('a-32-byte-security-token-for-tst').toString('base64')
+  const r = repo()
+  const box = join(r, '.git', 'skillator')
+  const srv = await startListener({ root: r, port: 0, token: TOKEN })
+  t.after(() => new Promise(res => srv.close(res)))
+  appendRecord(box, { ts: new Date().toISOString(), from: '@asha', email: 'asha@x.com', text: 'pulled by the board', id: '1100' })   // not in its seen set
+  const body = JSON.stringify({ type: 'message', id: '1100', text: '<at>skillator</at> hi', from: { aadObjectId: AAD_ASHA, name: 'Asha' } })
+  const res = await fetch(`http://127.0.0.1:${srv.address().port}/`, { method: 'POST', body,
+    headers: { 'content-type': 'application/json', authorization: 'HMAC ' + createHmac('sha256', Buffer.from(TOKEN, 'base64')).update(body).digest('base64') } })
+  assert.equal((await res.json()).text, 'Already delivered.')
+  assert.deepEqual(readInbox(box).map(x => x.id), ['1100'])
+  assert.ok(!existsSync(join(box, LOCK)))
+})
+
+test('review 6, 9: app mode saves with the secret only in TEAMS_GRAPH_CLIENT_SECRET; clearCert switches a certificate to a secret', () => {
+  const g = mergeGraph({}, { mode: 'app', link: LINK, clientId: TEAM_ID }, { TEAMS_GRAPH_CLIENT_SECRET: 'env-secret' })
+  assert.equal(g.clientSecret, undefined)                             // the env secret is never saved
+  assert.throws(() => mergeGraph({}, { mode: 'app', link: LINK, clientId: TEAM_ID }, {}), /secret or a certificate/)
+  const withCert = mergeGraph({}, { mode: 'app', link: LINK, clientId: TEAM_ID, certPath: '/k.pem' }, {})
+  const toSecret = mergeGraph(withCert, { clearCert: true, clientSecret: 's3cret' }, {})
+  assert.equal(toSecret.certPath, undefined)
+  assert.equal(toSecret.clientSecret, 's3cret')
+  assert.throws(() => mergeGraph(withCert, { clearCert: true }, {}), /secret or a certificate/)
+})
+
+test('review 7: no request that carries a token, secret or code follows a redirect', async () => {
+  const r = repo(), e = env()
+  const net = fakeFetch({
+    [BASE]: [() => json({}, 401), () => json({ value: [msg('1200', new Date().toISOString())] })],
+    'https://login.microsoftonline.com/*': [() => json({ access_token: 'AT2', refresh_token: 'RT2', expires_in: 3600 })],
+  })
+  assert.equal((await pull(r, e, net)).pulled, 1)
+  assert.ok(net.calls.length >= 3)
+  for (const c of net.calls) assert.equal(c.init.redirect, 'error', c.url)
+  const app = fakeFetch({ 'https://login.microsoftonline.com/*': [() => json({ access_token: 'APP', expires_in: 3600 })] })
+  await accessToken(graphSettings({ mode: 'app', tenant: TENANT, clientId: TEAM_ID, teamId: TEAM_ID, channelId: CHAN, clientSecret: 's' }, {}), memStore(), { fetch: app.f })
+  assert.equal(app.calls[0].init.redirect, 'error')
 })
 
 test('pull: a 401 refreshes the token once and the read goes on', async () => {

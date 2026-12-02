@@ -32,7 +32,7 @@
 // in environment variables of the same names, and are never printed or logged.
 import { createServer } from 'node:http'
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -116,7 +116,7 @@ export function aclSids(p) {
   const dir = mkdtempSync(join(tmpdir(), 'uhura-acl-'))
   try {
     const out = join(dir, 'acl')
-    const r = spawnSync(sys32('icacls.exe'), [p, '/save', out], { windowsHide: true, cwd: dir })
+    const r = spawnSync(sys32('icacls.exe'), [p, '/save', out], { windowsHide: true, cwd: dir, timeout: 5000 })
     if (r.status !== 0) throw new Error(`cannot read the config's ACL (icacls exit ${r.status})`)
     return aceSids(readFileSync(out).toString('utf16le'))
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -128,9 +128,9 @@ export function aclSids(p) {
 // left, or a step failing, throws (fail closed).
 function userOnly(p) {
   if (process.platform !== 'win32') { chmodSync(p, 0o600); return }
-  const sid = sidOfWhoami(spawnSync(sys32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, cwd: dirname(p) }).stdout)
+  const sid = sidOfWhoami(spawnSync(sys32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, cwd: dirname(p), timeout: 5000 }).stdout)
   if (!sid) throw new Error('cannot restrict the config: whoami gave no SID')
-  const icacls = args => spawnSync(sys32('icacls.exe'), [p, ...args], { windowsHide: true, cwd: dirname(p) })
+  const icacls = args => spawnSync(sys32('icacls.exe'), [p, ...args], { windowsHide: true, cwd: dirname(p), timeout: 5000 })
   const r = icacls(['/inheritance:r', '/grant:r', `*${sid}:F`])
   if (r.status !== 0) throw new Error(`cannot restrict the config to ${sid} (icacls exit ${r.status})`)
   for (const o of aclSids(p)) if (o !== sid) icacls(['/remove:g', `*${o}`, '/remove:d', `*${o}`])
@@ -326,8 +326,15 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     // one message is at most MSG_TEXT_MAX characters in the inbox, cut with '…'
     const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
     if (!text) { log(`${iso()} dropped:empty id=${id} from=${who.handle}`); return reply(res, 200, 'Not delivered: the message was empty.') }
-    appendRecord(box, { ts: iso(), from: who.handle, email: who.email, text, id })
+    // F230: a Graph pull (this process, the board's, another checkout's) may have written the
+    // id since start-up - re-read the file under the inbox lock before appending
+    const fresh = withInboxLockSync(box, () => {
+      if (readInbox(box, true).some(r => r.id === id)) return false
+      appendRecord(box, { ts: iso(), from: who.handle, email: who.email, text, id })
+      return true
+    })
     seen.add(id)
+    if (!fresh) { log(`${iso()} dropped:duplicate id=${id} from=${who.handle}`); return reply(res, 200, 'Already delivered.') }
     log(`${iso()} accepted id=${id} from=${who.handle} bytes=${n}`)
     return reply(res, 200, `Delivered to ${repoName}'s skillator inbox - read as data; acted on only on the owner's word.`)
   }
@@ -512,11 +519,54 @@ export function graphRecord(m, team, ids) {
 
 const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
 
+// --- the inbox lock: a pull (the board's p, the listener's start-up pull, another
+// checkout's) and the listener each take it around "re-read the inbox, append", so no
+// message id is written twice. An exclusive-create file; one older than LOCK_STALE_MS is
+// a crashed holder's and is taken over. ---
+export const LOCK = 'team-inbox.lock'
+const LOCK_STALE_MS = 30_000
+
+export function tryInboxLock(box) {
+  const p = join(box, LOCK)
+  mkdirSync(box, { recursive: true })
+  for (let i = 0; i < 2; i++) {
+    try { const fd = openSync(p, 'wx'); writeFileSync(fd, String(process.pid)); closeSync(fd); return true }
+    catch (e) {
+      if (e?.code !== 'EEXIST') throw e
+      let st = null
+      try { st = statSync(p) } catch { continue }   // released meanwhile: try again
+      if (Date.now() - st.mtimeMs <= LOCK_STALE_MS) return false
+      rmSync(p, { force: true })
+    }
+  }
+  return false
+}
+export const releaseInboxLock = box => rmSync(join(box, LOCK), { force: true })
+
+// The listener's (synchronous) take: waits up to `waitMs`; then goes on without it - the
+// inbox file is re-read for the id either way, so only a write racing this very moment
+// could double.
+export function withInboxLockSync(box, fn, waitMs = 2000) {
+  const until = Date.now() + waitMs
+  let got = tryInboxLock(box)
+  const nap = new Int32Array(new SharedArrayBuffer(4))
+  while (!got && Date.now() < until) { Atomics.wait(nap, 0, 0, 25); got = tryInboxLock(box) }
+  try { return fn() } finally { if (got) releaseInboxLock(box) }
+}
+
+export const SINCE_MARGIN_MS = 5 * 60_000   // the cursor sits this far before the newest message read
+const DAY_MS = 86_400_000
+
 // Reads the channel since the stored cursor (or `days` back: the first pull, or when asked)
 // and appends what is new. { result: 'pulled', pulled, dropped: {reason: n}, partial, pages }
-// or { result: 'off' | 'failed', why }. The cursor moves only after a whole read.
+// or { result: 'off' | 'failed', why }.
+// The cursor file (<git dir>/skillator/team-inbox.graph.json): { channel, since, resume? }.
+// A whole read moves `since` to the newest message read minus SINCE_MARGIN_MS (the
+// overlap is free: dedupe is on the id). A read cut short (maxPages, the deadline,
+// throttling) keeps `since` and stores `resume`: the links left to read, the since it
+// was reading for and the newest seen; the next pull finishes that first.
 export async function pullInbox({ root, env = process.env, fetch: f = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)),
-  now = Date.now, days = 7, forceDays = false, deadlineMs = 25_000, maxPages = 20, store, onAppend = () => {} } = {}) {
+  now = Date.now, days = 7, forceDays = false, deadlineMs = 20_000, maxPages = 20, store, onAppend = () => {} } = {}) {
   const g = graphOf(env)
   const bad = validateGraph(g)
   if (bad) return { result: 'off', why: `Graph backfill not set up (${bad}) - run: node team.mjs graph setup` }
@@ -525,17 +575,32 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const st = store ?? tokenStore(graphTokenPath(env))
   const channel = `${g.teamId}/${g.channelId}`
   const cur = readConfigFile(join(box, CURSOR))
-  const saved = cur.channel === channel ? Date.parse(cur.since ?? '') : NaN
-  const sinceMs = !forceDays && Number.isFinite(saved) ? saved : now() - days * 86_400_000
-  const ctx = { fetch: f, sleep, now, deadline: now() + deadlineMs, token: force => accessToken(g, st, { fetch: f, now, force }) }
+  const mine = cur.channel === channel
+  const savedSince = mine ? Date.parse(cur.since ?? '') : NaN
+  const keepSince = Number.isFinite(savedSince) ? { since: new Date(savedSince).toISOString() } : {}
+  const r0 = mine && !forceDays && cur.resume && typeof cur.resume === 'object' ? cur.resume : null
+  const resume = r0 && Array.isArray(r0.queue) && r0.queue.length && r0.queue.every(u => typeof u === 'string') && Number.isFinite(Date.parse(r0.since ?? '')) ? r0 : null
+  const sinceMs = resume ? Date.parse(resume.since) : !forceDays && Number.isFinite(savedSince) ? savedSince : now() - days * DAY_MS
+  const writeCursor = o => {
+    const p = join(box, CURSOR), tmp = p + '.' + process.pid + '.tmp'
+    mkdirSync(box, { recursive: true })
+    writeFileSync(tmp, JSON.stringify(o) + '\n')
+    renameSync(tmp, p)
+  }
+  const deadline = now() + deadlineMs
+  const ctx = { fetch: f, sleep, now, deadline, token: force => accessToken(g, st, { fetch: f, now, force, deadline }) }
   let got
-  try { got = await channelMessages(g, ctx, { sinceMs, maxPages }) }
-  catch (e) { return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' } }
+  try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null }) }
+  catch (e) {
+    // a continuation link Graph no longer takes: start over from the cursor next time
+    if (resume && ['http', 'not-found', 'bad-link'].includes(e?.code)) writeCursor({ channel, ...keepSince })
+    return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' }
+  }
   const team = membersAt(root)
   const ids = readIds(box)
   const dropped = {}
   const recs = []
-  let newest = sinceMs
+  let newest = Math.max(sinceMs, resume ? Date.parse(resume.newest ?? '') || 0 : 0)
   for (const m of got.messages) {
     newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
     const r = graphRecord(m, team, ids)
@@ -543,21 +608,24 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
     recs.push(r.rec)
   }
   recs.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
-  // the inbox read again just before the append: the listener may have written meanwhile
-  const seen = new Set(readInbox(box, true).map(r => r.id))
+  // the inbox re-read and appended under the lock: the listener or another pull may write too
+  let locked = tryInboxLock(box)
+  for (let i = 0; !locked && i < 100 && now() < deadline; i++) { await sleep(50); locked = tryInboxLock(box) }
+  if (!locked) return { result: 'failed', why: 'the inbox is busy (another pull or the listener is writing) - pull again', code: 'busy' }
   let pulled = 0
-  for (const r of recs) {
-    if (seen.has(r.id)) continue
-    appendRecord(box, r)
-    seen.add(r.id)
-    onAppend(r.id)
-    pulled++
-  }
-  if (!got.partial) {
-    const p = join(box, CURSOR), tmp = p + '.' + process.pid + '.tmp'
-    writeFileSync(tmp, JSON.stringify({ channel, since: new Date(newest).toISOString() }) + '\n')
-    renameSync(tmp, p)
-  }
+  try {
+    const seen = new Set(readInbox(box, true).map(r => r.id))
+    for (const r of recs) {
+      if (seen.has(r.id)) continue
+      appendRecord(box, r)
+      seen.add(r.id)
+      onAppend(r.id)
+      pulled++
+    }
+  } finally { releaseInboxLock(box) }
+  const iso8 = ms => new Date(ms).toISOString()
+  if (got.partial) writeCursor({ channel, ...keepSince, resume: { queue: got.queue, since: iso8(sinceMs), newest: iso8(newest) } })
+  else writeCursor({ channel, since: iso8(newest > sinceMs ? Math.max(sinceMs, newest - SINCE_MARGIN_MS) : sinceMs) })
   return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: got.error ? oneLine(got.error.message) : '' }
 }
 
@@ -1042,13 +1110,13 @@ async function cmdGraph(argv) {
       input.tenant = await ask(rl, 'tenant id', fromLink?.tenantId ?? (saved.mode === mode ? saved.tenant : mode === 'app' ? '' : 'organizations'))
       input.clientId = await ask(rl, mode === 'app' ? 'the app registration\'s client id' : 'public client id', saved.mode === mode ? saved.clientId : mode === 'app' ? '' : DEFAULT_CLIENT_ID)
       if (mode === 'app') {
-        const cert = await ask(rl, 'certificate PEM path (blank: use a client secret)', saved.certPath)
-        if (cert) { input.certPath = cert; input.clearSecret = true }
+        const cert = await ask(rl, saved.certPath ? 'certificate PEM path (- : use a client secret instead)' : 'certificate PEM path (blank: use a client secret)', saved.certPath)
+        if (cert && !/^(-|none)$/i.test(cert)) { input.certPath = cert; input.clearSecret = true }
         else {
+          input.clearCert = true   // a saved certificate goes: the secret is the way in now
           rl.close()   // readline would echo what is typed next; the secret is read raw, no echo (the last question)
           const secret = await askHidden(saved.clientSecret ? 'client secret (blank keeps the saved one)' : 'client secret')
           if (secret) input.clientSecret = secret
-          input.certPath = ''
         }
       }
       g = saveGraph(input)
