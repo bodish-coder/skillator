@@ -241,7 +241,8 @@ for (const cols of [40, 60, 80, 100, 120]) {
       }
       const latest = bare(out.split('\x1b[H').at(-1) ?? '')
       if (sent && !dashboard && latest.split('\r\n').length === 24 &&
-        latest.includes('2 open / 0 blocked') && latest.includes('RUN-0099 1/2 stages')) {
+        latest.includes('0 unread') && latest.includes('RUN-0099 1/2 stages') &&
+        /Open 2|Tickets {2}2 open/.test(latest)) {   // F224: the board is read - its insights or ticket line drawn
         dashboard = latest
         child.stdin.write('q')
       }

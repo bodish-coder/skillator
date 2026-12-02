@@ -600,7 +600,7 @@ test('/ops runs switches the tab; an unknown word says how to use it', WITH, asy
     + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)')
 })
 
-test('/ops dashboard shows ticket, health, missing relay facts and unread summaries', WITH, async ($, on) => {
+test('/ops dashboard shows health, missing relay facts and unread summaries; F224: ticket counts are Status rows, no Tickets panel', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   await start($, clock)
   expect((await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })).text).toBe('ops board opened on Dashboard.')
@@ -608,7 +608,10 @@ test('/ops dashboard shows ticket, health, missing relay facts and unread summar
   for (const bodyColumns of [60, 100]) {
     const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
     expect((await ui.find({ key: 'tab:dashboard' }))?.props.variant).toBe('primary')
-    expect(await ui.find({ type: 'Text', text: '5 open / 1 blocked / 1 to decide' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /open \/ \d+ blocked/ })).toBeUndefined()
+    expect(await ui.find({ key: 'panel:tickets' })).toBeUndefined()
+    expect((await ui.find({ key: 'insight:box:!' }))?.text).toMatch(/^Blocked +1$/)
+    expect((await ui.find({ key: 'insight:box:?' }))?.text).toMatch(/^Decide +1$/)
     expect(await ui.find({ type: 'Text', text: /5h .* \/ 7d/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'Relay runs unavailable' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '0 unread' })).toBeDefined()
@@ -1158,7 +1161,7 @@ test('F215: the Dashboard gives ticket insights by status, priority, owner and a
   for (const bodyColumns of [60, 100]) {
     const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
     const width = bodyColumns >= 80 ? Math.floor((bodyColumns - 6) / 4) : Math.floor((bodyColumns - 2) / 2)
-    expect(await ui.find({ type: 'Text', text: '10 open / 1 blocked / 1 to decide' })).toBeDefined()   // the F195 panel stays
+    expect(await ui.find({ type: 'Text', text: /open \/ \d+ blocked/ })).toBeUndefined()   // F224: the Tickets panel is gone
     for (const [key, text] of INSIGHT_ROWS) {
       const el = await ui.find({ key })
       expect(el).toBeDefined()
@@ -1245,7 +1248,7 @@ test('F195: pressing each Dashboard panel title switches to its tab', WITH, asyn
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   await start($, clock)
   for (const bodyColumns of [60, 100]) {
-    for (const [title, tab] of [['Tickets', 'tickets'], ['Health', 'health'], ['Workflows', 'runs'], ['Messages', 'messages']] as const) {
+    for (const [title, tab] of [['Health', 'health'], ['Workflows', 'runs'], ['Messages', 'messages']] as const) {   // F224: no Tickets panel
       await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
       await clock.settle()
       const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })

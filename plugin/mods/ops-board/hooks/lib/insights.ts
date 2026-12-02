@@ -53,9 +53,12 @@ export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Ins
   const note = (key: string, label: string, count: number): InsightRow => ({ key: 'note:' + key, label, count, note: true })
   const sum = (id: string, rows: InsightRow[]) => note('sum:' + id, 'Sum', rows.reduce((n, r) => n + r.count, 0))
   // F223: every state, zeros too, under the heading of the total it adds to; Open is board.ts's own
-  // OPEN set (what isOpen counts), so a new open state lands under its heading by itself
-  const state = (title: string, total: string, boxes: readonly string[]) =>
-    [note('status:' + total, title, row(total).count), ...GROUPS.filter(g => boxes.includes(g.box)).map(g => row('box:' + g.box, paint(g.box)))]
+  // OPEN set (what isOpen counts), so a new open state lands under its heading by itself.
+  // F224: in OPEN's order, the order work moves (pending .. live testing, then blocked, decide).
+  // Each row keeps its state colour (blocked red, decide pink, as on Tickets); a zero row is drawn dim,
+  // so a blocked or decide count above 0 stands out by itself
+  const state = (title: string, total: string, boxes: readonly Box[]) =>
+    [note('status:' + total, title, row(total).count), ...boxes.map(b => row('box:' + b, paint(b)))]
   const pris = [...(Object.keys(PRIORITIES) as string[]), '']
   const priority = pris.map(p => row('priority:' + p, p ? PRIORITIES[p as Priority].color : undefined))
   const owner = ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])), ownerCap)

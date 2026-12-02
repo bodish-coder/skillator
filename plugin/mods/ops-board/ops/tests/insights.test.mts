@@ -19,8 +19,9 @@ test('F215 model: totals and the four breakdowns of the fixture board', () => {
   assert.equal(m.totals[0]!.count + m.totals[1]!.count + m.totals[2]!.count, m.totals[3]!.count, 'open + deferred + closed = total')
   assert.deepEqual(m.sections.map(s => [s.id, s.title, s.more]),
     [['status', 'Status', 0], ['priority', 'Priority (open)', 0], ['owner', 'Owner (open)', 0], ['app', 'App (open)', 0]])
-  assert.deepEqual(rowsOf('status'), [['In progress', 2], ['Coded', 1], ['Testing', 2], ['Live testing', 1], ['Blocked', 1],
-    ['Decide', 1], ['Pending', 2], ['Deferred', 1], ['Done', 2], ['Cancelled', 1]])
+  // F224: open states in the order work moves - pending first, blocked and decide last
+  assert.deepEqual(rowsOf('status'), [['Pending', 2], ['In progress', 2], ['Coded', 1], ['Testing', 2], ['Live testing', 1], ['Blocked', 1],
+    ['Decide', 1], ['Deferred', 1], ['Done', 2], ['Cancelled', 1]])
   assert.deepEqual(rowsOf('priority'), [['P1', 2], ['P2', 2], ['P3', 2], ['P4', 0], ['P5', 1], ['Unranked', 3]])
   assert.deepEqual(rowsOf('owner'), [['@asha', 3], ['@vidul', 3], ['Unowned', 4]])
   assert.deepEqual(rowsOf('app'), [['api', 5], ['ui', 2], ['web', 2], ['No app', 2]])
@@ -37,7 +38,7 @@ test('F216 model: a [c] row is a status row box:c labelled Coded, counted in ope
 test('F215 model: every link row counts exactly the tickets its Tickets filter shows', () => {
   const links = insightLinks(ticketInsights(board)!)
   assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',
-    'box:~', 'box:c', 'box:%', 'box:^', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
+    'box: ', 'box:~', 'box:c', 'box:%', 'box:^', 'box:!', 'box:?', 'box:>', 'box:x', 'box:-',
     'priority:P1', 'priority:P2', 'priority:P3', 'priority:P5', 'priority:',
     'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:',
     'op:@asha/P1', 'op:@asha/P2', 'op:@asha/P3', 'op:@vidul/P2', 'op:@vidul/P3', 'op:@vidul/', 'op:/P1', 'op:/P5', 'op:/'])
@@ -192,12 +193,18 @@ test('F215 TUI: enter or a click on a row opens Tickets filtered to it; e clears
 test('F215 TUI: with rows to spare the overview shows the insights under the panels; without, i is on the keys row', () => {
   const roomy = screen(dash(120, 40), P)
   const text = roomy.lines.join('\n')
-  assert.match(text, /10 open \/ 1 blocked \/ 1 to decide/)
+  assert.doesNotMatch(text, /open \/ \d+ blocked/, 'F224: no Tickets panel - Status holds its counts')
+  assert.match(text, /^Health\b/m, 'the Health panel title, not the tab bar')
+  assert.doesNotMatch(text, /^Tickets {2}/m, 'the insights fit, so no ticket line')
   for (const re of DRAWN) assert.match(text, re, `${re} under the panels`)
   assert.deepEqual([...new Set(insightHits(roomy))].sort(), [...LINKS].sort())
   roomy.lines.forEach(l => assert.ok(cells(l) <= 120, `overflow: "${l}"`))
   const tight = screen(dash(40, 18), P)
-  assert.match(tight.lines.join('\n'), /10 open/)
+  // F224 review: the insights do not fit, so one ticket line keeps open, blocked and decide in view
+  assert.match(tight.lines.join('\n'), /^Tickets {2}10 open · 1 blocked · 1 decide$/m)
+  assert.match(tight.lines.join('\n'), /^Health\b/m)
+  assert.ok(tight.hits.some(h => h.action.kind === 'tab' && h.action.tab === 'tickets' && h.y > 2), 'the ticket line opens Tickets')
+  tight.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
   assert.doesNotMatch(tight.lines.join('\n'), /Priority \(open\)/)
   for (const sc of [roomy, tight]) assert.ok(sc.hits.some(h => h.action.kind === 'key' && h.action.key.name === 'i'), 'i is clickable')
 })
@@ -248,10 +255,13 @@ test('F215 TUI: esc out of the insights view clears a toast too', () => {
 test('F223 model: Status lists all ten states under Open / Parked / Closed; each column ends in a sum', () => {
   const one = parseBoard('- [%] F1 — a [owner: @asha] P1;\n- [>] F2 — b\n- [x] F3 — c\n', 'T', 1, 1)
   assert.deepEqual(ticketInsights(one)!.sections[0]!.rows.map(r => [r.label, r.count, !!r.note]), [
-    ['Open', 1, true], ['In progress', 0, false], ['Coded', 0, false], ['Testing', 1, false], ['Live testing', 0, false],
-    ['Blocked', 0, false], ['Decide', 0, false], ['Pending', 0, false],
+    ['Open', 1, true], ['Pending', 0, false], ['In progress', 0, false], ['Coded', 0, false], ['Testing', 1, false], ['Live testing', 0, false],
+    ['Blocked', 0, false], ['Decide', 0, false],
     ['Parked', 1, true], ['Deferred', 1, false], ['Closed', 1, true], ['Done', 1, false], ['Cancelled', 0, false]])
   assert.deepEqual(notesOf('status'), [['Open', 10], ['Parked', 1], ['Closed', 3]])
+  // F224: Blocked and Decide keep their state colours, as on the Tickets tab (red, pink)
+  const status = ticketInsights(board)!.sections[0]!.rows
+  assert.deepEqual(status.filter(r => r.key === 'box:!' || r.key === 'box:?').map(r => r.color), ['error', 'autoAccept'])
   assert.deepEqual(notesOf('priority'), [['Sum', 10]])
   assert.deepEqual(notesOf('owner'), [['Sum', 10]])
   assert.deepEqual(notesOf('app'), [['Sum', 11]], 'a ticket can carry two apps, so the app sum passes Open')
@@ -304,6 +314,13 @@ test('F223 review: too narrow for the grid - it says so, and the cursor never wa
   for (let i = 0; i < 40; i++) at = reduce(at, key('down')).state
   assert.ok(!String(at.insightSel).startsWith('op:'), 'the walk ends before the grid')
   assert.ok(insightLinks(ticketInsights(wide)!, 41).some(r => r.key === 'op:@asha/P4'))
+})
+
+test('F224 review: an unread or broken board says so on the Dashboard overview', () => {
+  const broken = screen({ ...dash(120, 40), board: { ...board, error: 'EACCES' } }, P).lines.join('\n')
+  assert.match(broken, /^Tickets {2}Board unavailable: EACCES$/m)
+  const unread = screen({ ...initial(120, 40, 0), tab: 'dashboard' }, P).lines.join('\n')
+  assert.match(unread, /^Tickets {2}Reading TICKETS\.md$/m)
 })
 
 test('F223 review: an op key with no slash matches nothing; a wide owner label pads by cells', () => {

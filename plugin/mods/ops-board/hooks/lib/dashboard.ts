@@ -1,5 +1,4 @@
-import type { AgentRow, Board, RunView, WorkflowRow } from '../../types'
-import { isOpen } from './board'
+import type { AgentRow, RunView, WorkflowRow } from '../../types'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
 import type { HealthView } from './healthlines'
 import { runStatus } from './runlines'
@@ -7,7 +6,6 @@ import { workflowStatus } from './agents'
 import { norm, up } from './calls'
 
 type DashboardView = {
-  board: Board | null
   health: HealthView
   runs: RunView[] | null
   unread: number
@@ -48,21 +46,8 @@ export async function pluginVersions(root: string, read: (path: string) => Promi
   return `skillator ${skillator} · ops-board ${await version(norm(root))}`
 }
 
-export function dashboardPanels({ board, health, runs, unread, workflow, versions }: DashboardView): DashboardPanel[] {
-  const tickets = board && !board.error ? board.tickets : []
-  const count = (box: Board['tickets'][number]['box']) => tickets.filter(t => t.box === box).length
-  const blocked = count('!'), decide = count('?')
-  const ticketPanel: DashboardPanel = {
-    title: 'Tickets',
-    summary: board?.error ? 'Board unavailable' : !board ? 'Reading TICKETS.md' :
-      `${tickets.filter(isOpen).length} open / ${blocked} blocked / ${decide} to decide`,
-    details: board?.error ? [board.error] : board ? [
-      `${count(' ')} pending / ${count('~')} in progress`,
-      `${count('c') ? `${count('c')} coded / ` : ''}${count('%')} testing / ${count('^') ? `${count('^')} live / ` : ''}${count('>')} deferred`,
-    ] : undefined,
-    warning: !!(board?.error || blocked || decide),
-  }
-
+export function dashboardPanels({ health, runs, unread, workflow, versions }: DashboardView): DashboardPanel[] {
+  // F224: no Tickets panel - its counts are the ticket insights' Status rows (insights.ts), drawn under these
   const { machine, usage, now, relay } = health
   const usageText = (w: NonNullable<HealthView['usage']>['five']) =>
     w ? `${w.pct}%${isStale(w, now) ? ' stale' : w.source === 'watch-cortana' ? ` cached (${ageText(w, now)})` : ''}` : 'unavailable'
@@ -98,7 +83,7 @@ export function dashboardPanels({ board, health, runs, unread, workflow, version
     ],
   }
 
-  return [ticketPanel, healthPanel, runPanel, {
+  return [healthPanel, runPanel, {
     title: 'Messages',
     summary: `${unread} unread`,
   }]

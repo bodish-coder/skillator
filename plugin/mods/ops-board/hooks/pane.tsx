@@ -30,7 +30,7 @@ import { DASHBOARD_WIDE, dashboardPanels, pluginVersions, QUICK_WORDS } from './
 import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
-const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order
+const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
 import { loadRules, renderRuleForm, renderRules } from './rules'
 let versions: Promise<string | null> | null = null   // F220: read once per load
 
@@ -403,7 +403,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     ])
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ board, health, runs: loaded ? runs : null, unread, workflow, versions: versionText }).map((panel, i) => (
+    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, versions: versionText }).map((panel, i) => (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
@@ -501,8 +501,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Box flexDirection="row" gap={4}>{panels.slice(0, 2)}</Box>
           <Box flexDirection="row" gap={4}>{panels.slice(2)}</Box>
         </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
-        {insightBlock && <Text> </Text>}
-        {insightBlock}
+        <Text> </Text>
+        {insightBlock || (
+          // F224 review: no Tickets panel, so an unread or broken board says so here
+          <Box key="insight:board"><Text color={board?.error ? 'warning' : undefined} dimColor={!board?.error}>
+            {board?.error ? 'Board unavailable: ' + board.error : 'Reading TICKETS.md'}</Text></Box>
+        )}
       </Box>
     )
   }

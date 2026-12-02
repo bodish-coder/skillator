@@ -45,9 +45,9 @@ test('F220: no skillator install reads ?', () => withTemp(async dir => {
 test('F220: the Dashboard Health panel shows the versions next to its title', () => {
   const versions = 'skillator 4.37.0 · ops-board 0.25.0'
   const health = { usage: null, machine: null, relay: null, now: 0 }
-  const panels = dashboardPanels({ board: null, health, runs: null, unread: 0, versions })
-  assert.equal(panels[1]!.title, 'Health')
-  assert.equal(panels[1]!.note, versions)
+  const panels = dashboardPanels({ health, runs: null, unread: 0, versions })
+  assert.equal(panels[0]!.title, 'Health')
+  assert.equal(panels[0]!.note, versions)
   assert.equal(panels.filter(p => p.note).length, 1)
   const text = frame({ ...initial(100, 30, 0), tab: 'dashboard', versions }, { color: false, ascii: false, plain: true }).join('\n')
   assert.match(text, /Health  skillator 4\.37\.0 · ops-board 0\.25\.0/)

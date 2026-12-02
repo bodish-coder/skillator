@@ -1267,32 +1267,10 @@ export function helpBody(s: State, room: number): Seg[][] {
   return out
 }
 
-const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const
-const TICKET_BAR: ReadonlyArray<readonly [Box, string]> = [
-  ['%', '='], ['^', '^'], [' ', '.'], ['~', '+'], ['c', 'o'], ['!', '!'], ['?', '?'],
-]
-
-function ticketStatusBar(s: State): Mono[] {
-  const board = s.board
-  if (!board || board.error) return []
-  const counts = TICKET_BAR.map(([box, mark]) => ({ box, mark, count: board.tickets.filter(t => t.box === box).length }))
-    .filter(status => status.count > 0)
-  const total = counts.reduce((sum, status) => sum + status.count, 0)
-  const cells = Math.min(30, s.cols) - counts.length
-  if (cells < 0) return []
-  let seen = 0
-  return counts.map(({ box, mark, count }) => {
-    const start = Math.round(cells * seen / total)
-    seen += count
-    // Give each occupied status one cell, then distribute the rest proportionally.
-    const size = 1 + Math.round(cells * seen / total) - start
-    return { text: '█'.repeat(size), mono: mark.repeat(size), color: paint(box) }
-  })
-}
+const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
 function overviewBody(s: State, room: number): Seg[][] {
   const panels = dashboardPanels({
-    board: s.board,
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
@@ -1302,8 +1280,6 @@ function overviewBody(s: State, room: number): Seg[][] {
     [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }],
     ...(panel.details ?? []).map(detail => [dim(detail)]),
   ])
-  const bar = room >= 10 ? ticketStatusBar(s) : []
-  if (bar.length) panels[0]!.splice(2, 0, bar)
   if (s.cols < DASHBOARD_WIDE) {
     if (room < 8) return panels.map(panel => [...panel[0]!, { text: '  ' }, ...panel[1]!])
     const contentRows = panels.reduce((sum, panel) => sum + panel.length, 0)
@@ -1311,10 +1287,12 @@ function overviewBody(s: State, room: number): Seg[][] {
     return room < contentRows + panels.length - 1 ? panels.flat() : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
   }
   const half = Math.floor((s.cols - 4) / 2)
-  const contentRows = Math.max(panels[0]!.length, panels[1]!.length) + Math.max(panels[2]!.length, panels[3]!.length)
+  // two to a row; F224: three panels, so the second row has Messages alone
+  const starts = panels.map((_, i) => i).filter(i => i % 2 === 0)
+  const contentRows = starts.reduce((n, i) => n + Math.max(panels[i]!.length, panels[i + 1]?.length ?? 0), 0)
   const visibleRows = room < contentRows ? 2 : Infinity
-  return [0, 2].flatMap(i => {
-    const left = panels[i]!, right = panels[i + 1]!
+  return starts.flatMap(i => {
+    const left = panels[i]!, right = panels[i + 1] ?? []
     const pair = Array.from({ length: Math.min(visibleRows, Math.max(left.length, right.length)) }, (_, row) => {
       const l = fitSegs(left[row] ?? [], half)
       return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
@@ -1394,7 +1372,23 @@ function dashboardBody(s: State, room: number): Seg[][] {
   if (s.dashInsights) return insightBody(s, room, insightCursor(s))
   const base = overviewBody(s, room)
   const left = room - base.length - 1
-  return left >= 5 && ticketInsights(s.board) ? [...base, [], ...insightBody(s, left, null)] : base
+  if (left >= 5 && ticketInsights(s.board)) return [...base, [], ...insightBody(s, left, null)]
+  // F224 review: no Tickets panel, so when the insights do not fit (or the board is unread or broken)
+  // one line keeps the board's state, blocked and decide in view - the panel's old summary, nothing more
+  // only when it fits: below 8 rows the overview is one line a panel whatever the room
+  const rest = room >= 2 ? overviewBody(s, room - 1) : []
+  return room >= 2 && rest.length + 1 <= room ? [ticketLine(s), ...rest] : base
+}
+
+function ticketLine(s: State): Seg[] {
+  const title = actionLine([{ text: 'Tickets', color: 'suggestion', bold: true }], { kind: 'tab', tab: 'tickets' })
+  const b = s.board
+  if (!b || b.error) return [...title, { text: '  ' }, { text: b ? 'Board unavailable: ' + b.error : 'Reading TICKETS.md', color: b ? 'warning' : undefined }]
+  const n = (box: string) => b.tickets.filter(t => t.box === box).length
+  const blocked = n('!'), decide = n('?')
+  return [...title, { text: `  ${b.tickets.filter(isOpen).length} open · ` },
+    { text: `${blocked} blocked`, color: blocked ? paint('!') : undefined, dim: !blocked }, { text: ' · ' },
+    { text: `${decide} decide`, color: decide ? paint('?') : undefined, dim: !decide }]
 }
 
 function bodyOf(s: State, m: Model, h: number): Seg[][] {

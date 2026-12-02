@@ -30,23 +30,28 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
     assert.deepEqual(selected.effects, [])
     const { lines } = screen(selected.state, { ...P, ascii: true })
     const contents = lines.slice(2).join('\n')
-    assert.match(contents, /7 open \/ 1 blocked \/ 1 to decide/)
+    assert.doesNotMatch(contents, /open \/ \d+ blocked/)   // F224: no Tickets panel
     assert.match(contents, /Machine facts unavailable/)
     assert.match(contents, /2 running \/ 0 planned \/ 0 completed/)
     assert.match(contents, /0 unread/)
     assert.doesNotMatch(contents, /[^\x20-\x7e\n]/)
     const overview = screen({ ...selected.state, rows: 24 }, { ...P, ascii: true })
     const overviewBody = overview.lines.slice(2).join('\n')
-    assert.match(overviewBody, /^[=.+#!?]{30}(?: |$)/m, `ticket status bar at ${cols} columns`)
-    for (const tab of ['tickets', 'health', 'runs', 'messages']) {
+    assert.doesNotMatch(overviewBody, /^[=.+#!?]{30}(?: |$)/m, `F224: no ticket status bar at ${cols} columns`)
+    for (const tab of ['health', 'runs', 'messages']) {
       assert.ok(overview.hits.some(h => h.y > 2 && h.action.kind === 'tab' && h.action.tab === tab), `overview links to ${tab} at ${cols} columns`)
     }
   }
 })
 
-test('Dashboard shows all four sections in a short split pane', () => {
+test('Dashboard in a short split pane: the ticket line, then the three panels (F224)', () => {
   const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 12 }, P).slice(2).join('\n')
-  assert.match(lines, /^Tickets {2}7 open/m)
+  assert.match(lines, /^Tickets {2}7 open · 1 blocked · 1 decide$/m)
+  // review: a body too short for the line keeps one line a panel and never overflows its room
+  for (const rows of [5, 6, 7, 8, 9, 10]) {
+    const short = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows }, P)
+    assert.equal(short.length, rows, `${rows} rows`)
+  }
   assert.match(lines, /^Health {2}Machine facts unavailable/m)
   assert.match(lines, /^Workflows {2}2 running/m)
   assert.match(lines, /^Messages {2}0 unread/m)
