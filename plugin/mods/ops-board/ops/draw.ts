@@ -1276,6 +1276,7 @@ function overviewBody(s: State, room: number): Seg[][] {
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
     versions: s.versions,
+    listener: s.teamsArm,
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
     [...actionLine([{ text: panel.title, color: panel.color ?? 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]

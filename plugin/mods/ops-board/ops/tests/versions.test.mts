@@ -147,3 +147,20 @@ test('F227: owners and apps keep one hue by name; Sum and Total lines are strong
   assert.equal(m.grid.lines.find(l => l.owner.label === '@ikran')?.owner.color, hueOf('@ikran'))
   assert.ok(m.grid.sums.total.strong)
 })
+
+// F229: the Teams listener under Messages' unread count, in both surfaces
+test('F229: the listener line - up green with the tunnel, down amber when the tunnel is hosted, not checked dim', async () => {
+  const { listenerLine, fitParts } = await import('../../hooks/lib/dashboard')
+  const arm = (listener: boolean, hosted: boolean) => ({ result: 'status', why: '', devtunnel: true, login: true, form: true, tunnel: true, hosted, listener,
+    port: 3978, url: null, urlChanged: false, expires: null, note: null }) as never
+  const up = fitParts(listenerLine(arm(true, true)), 80)
+  assert.equal(up.map(p => p.text).join(''), '● listener up :3978 · tunnel hosted')
+  assert.equal(up[0]!.color, 'success')
+  const half = fitParts(listenerLine(arm(false, true)), 80)
+  assert.equal(half[0]!.text, '○ listener down')
+  assert.equal(half[0]!.color, 'warning')
+  assert.equal(fitParts(listenerLine(arm(false, false)), 80)[0]!.dim, true)
+  assert.equal(listenerLine(null).text, 'listener not checked')
+  const text = frame({ ...initial(100, 30, 0), tab: 'dashboard', teamsArm: arm(true, false) }, { color: false, ascii: false, plain: true }).join('\n')
+  assert.match(text, /● listener up :3978 · tunnel down/)
+})

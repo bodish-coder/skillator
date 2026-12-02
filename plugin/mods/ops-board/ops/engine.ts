@@ -7,7 +7,7 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect } from './state'
+import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
 import { parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
@@ -43,6 +43,7 @@ const MAX_READ = 4 * 1024 * 1024
 const BOARD_MS = 2000
 const SLOW_MS = 60_000
 const RUNS_MS = 30_000
+const ARM_MS = 60_000   // F229: the Dashboard's listener read
 const failed = (path: string, error: string): Board => ({ path, mtimeMs: 0, size: 0, tickets: [], error })
 const isScriptsNote = (n: string) => n.startsWith(`▲ ${NO_SCRIPTS}`)
 const isRelayNote = (n: string) => n.startsWith('▲ relay-morpheus list failed')
@@ -351,6 +352,8 @@ export function makeEngine(o: EngineOpts): Engine {
       if (stopped) return
       if (state.tab === 'priorities') await runEffect(loadRulesEffect())   // F203: --tab priorities reads the rules list
       if (stopped) return
+      if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) await runEffect(e) }   // F229: the listener line
+      if (stopped) return
       if (state.tab === 'help') {
         if (!state.help) await apply(openHelp(state))
         else await runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -366,6 +369,7 @@ export function makeEngine(o: EngineOpts): Engine {
       if (state.tab === 'explorer') void apply(enterExplorer(state))
       if (state.tab === 'run') void runEffect(enterRunEffect())
       if (state.tab === 'priorities') void runEffect(loadRulesEffect())
+      if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
       if (state.tab === 'help') {
         if (!state.help) void apply(openHelp(state))
         else void runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -374,6 +378,8 @@ export function makeEngine(o: EngineOpts): Engine {
       timers.push(setInterval(() => { void guarded('board', () => pollBoard()) }, BOARD_MS))
       timers.push(setInterval(() => { void guarded('slow', pollSlow) }, SLOW_MS))
       timers.push(setInterval(() => { if (state.tab === 'runs') void guarded('runs', pollRuns) }, RUNS_MS))
+      // F229: a listener that died shows so within a minute while the Dashboard is up
+      timers.push(setInterval(() => { const e = state.tab === 'dashboard' ? dashboardArm(state) : null; if (e) void runEffect(e) }, ARM_MS))
     },
     stop() {
       if (stopped) return

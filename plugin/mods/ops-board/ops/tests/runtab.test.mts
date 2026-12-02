@@ -89,7 +89,8 @@ test('the Run tab: the first open scans and saves .skillator/run.json through ru
   assert.match(t, /› ● npm run build +package\.json/)
   assert.match(t, / {2}● install\.sh +install\.sh/)
   await keys(e, '1', '6')
-  assert.deepEqual(f.calls, ['run-scan'])                    // there now: read, not scanned again
+  // there now: read, not scanned again (F229: the Dashboard, key 1, reads the Teams status for its listener line)
+  assert.deepEqual(f.calls.filter(c => c !== 'team-arm-status'), ['run-scan'])
 })
 
 test('the Run tab: r scans again and the merge shows - a rename and a hand entry kept, a gone file missing, a new one added', async () => {

@@ -1929,6 +1929,8 @@ const armThen = (call: ArmCall, args: string[] = [], seq = 0): Then => r => x =>
   return { state: t ? toast({ ...y, teamsArm: v }, said(t)) : { ...y, teamsArm: v }, effects }
 }
 const armStatus = (seq: number): Effect => run('team-arm-status', [], armThen('team-arm-status', [], seq))
+// F229: the engine's Dashboard read (open on it, and each minute while shown) - none while an arm or disarm runs
+export const dashboardArm = (s: State): Effect | null => (s.armBusy ? null : armStatus(s.armSeq))
 const ackRun = (url: string, seq: number): Effect => run('team-url-ack', [url], armThen('team-url-ack', [url], seq))
 
 function armRun(s: State, call: 'team-arm' | 'team-disarm'): Step {
@@ -2004,6 +2006,8 @@ function toTab(s: State, tab: Tab): Step {
   if (tab === 'help') return openHelp(s)
   const effects: Effect[] = tab === 'runs' && s.tab !== 'runs' ? [{ kind: 'poll', what: 'runs' }] : []
   if (tab === 'messages' && s.tab !== 'messages') effects.push(showCfg(false), armStatus(s.armSeq))
+  // F229: the Dashboard's listener line - read on the first visit; the engine re-reads it each minute while shown
+  if (tab === 'dashboard' && s.tab !== 'dashboard' && !s.teamsArm && !s.armBusy) effects.push(armStatus(s.armSeq))
   if (tab === 'explorer' && s.tab !== 'explorer') effects.push(...enterExplorer(s).effects)
   if (tab === 'run' && s.tab !== 'run') effects.push(enterRunEffect())
   if (tab === 'priorities' && s.tab !== 'priorities') return { state: { ...loadingRules(s), tab, help: null }, effects: [...effects, loadRulesEffect()] }

@@ -21,7 +21,7 @@ import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } fro
 import type { RunsSection } from './lib/runlines'
 import { workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
-import { enterMessages, MessagesTab, renderSetup, unreadOf } from './messagestab'
+import { enterMessages, MessagesTab, readArm, refreshArm, renderSetup, unreadOf } from './messagestab'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
@@ -33,6 +33,8 @@ import type { InsightRow } from './lib/insights'
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
 import { loadRules, renderRuleForm, renderRules } from './rules'
 let versions: Promise<string | null> | null = null   // F220: read once per load
+let armReadAt = -Infinity                     // F229: the last listener status read the Dashboard started
+const ARM_READ_MS = 60_000
 
 // The ops board pane (design §5): tab bar, the Tickets tab with its filter row,
 // status rails, a yielding list, and wrapping footer keys.
@@ -397,13 +399,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   const setup = await renderSetup($, e)
   if (setup) return setup
   if (tab === 'dashboard') {
+    // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
+    const at = await $.clock.now()
+    if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
     versions ??= pluginVersions($.plugin.root, p => $.fs.read(p), d => $.fs.list(d).then(es => es.map(x => x.name))).catch(() => null)
-    const [board, health, { runs, loaded }, workflow, versionText] = await Promise.all([
-      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), versions,
+    const [board, health, { runs, loaded }, workflow, versionText, listener] = await Promise.all([
+      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), versions, readArm($),
     ])
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, versions: versionText }).map((panel, i) => (
+    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, versions: versionText, listener }).map((panel, i) => (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>

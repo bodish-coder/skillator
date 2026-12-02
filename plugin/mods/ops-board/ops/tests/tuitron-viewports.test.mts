@@ -27,7 +27,8 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
       assert.ok(initialFrame.hits.some(h => h.action.kind === 'tab' && h.action.tab === tab), `${tab} is clickable at ${cols}`)
     }
     const selected = reduce({ ...withRuns, cols, rows: 18 }, { name: '1' })
-    assert.deepEqual(selected.effects, [])
+    // F229: the first Dashboard visit reads the Teams status for its listener line, nothing else
+    assert.deepEqual(selected.effects.map(e => (e as { call?: string }).call), ['team-arm-status'])
     const { lines } = screen(selected.state, { ...P, ascii: true })
     const contents = lines.slice(2).join('\n')
     assert.doesNotMatch(contents, /open \/ \d+ blocked/)   // F224: no Tickets panel

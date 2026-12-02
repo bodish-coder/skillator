@@ -145,6 +145,10 @@ export async function enterMessages($: EngineInterface) {
   await runArm($, 'team-arm-status')
 }
 
+// F229: the Dashboard's Messages panel names the listener - the same status read, on entering the Dashboard
+export async function refreshArm($: EngineInterface) { await runArm($, 'team-arm-status') }
+export async function readArm($: EngineInterface) { return read($, armA) }
+
 async function bump($: EngineInterface, patch: Partial<SetupView> = {}) {
   await update($, setupA, x => ({ rev: (x?.rev ?? 0) + 1, field: x?.field ?? 'token', result: x?.result ?? null, confirmClear: x?.confirmClear ?? false, ...patch }))
 }

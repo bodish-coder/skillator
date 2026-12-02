@@ -1,5 +1,5 @@
 import type { Color } from 'claude-code'
-import type { AgentRow, RunView, WorkflowRow } from '../../types'
+import type { AgentRow, ArmView, RunView, WorkflowRow } from '../../types'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
 import { FIVE_HOLD_PCT, usageColor, WEEKLY_STOP_PCT } from './healthlines'
 import type { HealthView } from './healthlines'
@@ -13,6 +13,7 @@ type DashboardView = {
   unread: number
   workflow?: { agents: AgentRow[]; workflows: WorkflowRow[] }
   versions?: string | null
+  listener?: ArmView | null   // F229: what teams-uhura setup --status last said; null - not read yet
 }
 
 export type DashboardPanel = {
@@ -75,7 +76,7 @@ export async function pluginVersions(root: string, read: (path: string) => Promi
   return `skillator ${skillator} · ops-board ${await version(norm(root))}`
 }
 
-export function dashboardPanels({ health, runs, unread, workflow, versions }: DashboardView): DashboardPanel[] {
+export function dashboardPanels({ health, runs, unread, workflow, versions, listener }: DashboardView): DashboardPanel[] {
   // F224: no Tickets panel - its counts are the ticket insights' Status rows (insights.ts), drawn under these
   const { machine, usage, now, relay } = health
   const usageText = (w: NonNullable<HealthView['usage']>['five']) =>
@@ -143,7 +144,19 @@ export function dashboardPanels({ health, runs, unread, workflow, versions }: Da
   return [healthPanel, runPanel, {
     title: 'Messages',
     color: 'claude',
-    summary: `${unread} unread`,
-    lines: [line([{ text: `${unread} unread`, ...(unread ? { color: 'claude' as Color } : { dim: true }) }])],
+    // F229 review: a tunnel hosted without its listener stays in view on a cramped board too
+    summary: `${unread} unread${listener?.hosted && !listener.listener ? ' · listener down' : ''}`,
+    warning: !!listener?.hosted && !listener.listener,
+    lines: [line([{ text: `${unread} unread`, ...(unread ? { color: 'claude' as Color } : { dim: true }) }]), listenerLine(listener ?? null)],
   }]
+}
+
+// F229: the Teams listener under the unread count - up green with the tunnel beside it; down dim, amber when
+// the tunnel is hosted without it (messages reach the tunnel and go nowhere); not read yet, dim
+export function listenerLine(v: ArmView | null): DashboardLine {
+  if (!v) return line([{ text: 'listener not checked', dim: true }])
+  const tunnel: DashboardPart = v.hosted ? { text: ' · tunnel hosted', dim: true } : { text: ' · tunnel down', color: 'warning' }
+  return v.listener
+    ? line([{ text: `● listener up :${v.port}`, color: 'success' }, tunnel])
+    : line([{ text: '○ listener down', ...(v.hosted ? { color: 'warning' as Color } : { dim: true }) }, ...(v.hosted ? [tunnel] : [])])
 }
