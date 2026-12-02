@@ -161,6 +161,26 @@ export function messageLines(v: MessagesView): Line[] {
 export const selectedOf = (msgs: Msg[], selected: string | null): string | null =>
   selected && msgs.some(m => m.id === selected) ? selected : msgs.at(-1)?.id ?? null
 
+// F230: teams-uhura `pull`'s key=value reply as the toast the p key shows. Only result=,
+// pulled=, dropped=, partial= and why= are read; a key twice is a garbled reply.
+export function pullToast(r: { code: number; out: string; err: string }): string {
+  const kv: Record<string, string> = {}
+  for (const l of r.out.split(/\r?\n/)) {
+    const m = /^([a-z_]+)=(.*)$/.exec(l)
+    if (!m) continue
+    if (m[1]! in kv) return '✗ pull: unexpected output from teams-uhura'
+    kv[m[1]!] = plainText(m[2]!).trim().slice(0, 200)
+  }
+  const n = (k: string) => (/^\d{1,6}$/.test(kv[k] ?? '') ? Number(kv[k]) : 0)
+  if (kv.result === 'pulled') {
+    const extra = [n('dropped') ? `${n('dropped')} from senders not on the team skipped` : '', kv.partial === '1' ? 'more to read - p again' : ''].filter(Boolean)
+    return `✓ pulled ${n('pulled')}${extra.length ? ` (${extra.join('; ')})` : ''}`
+  }
+  if (kv.result === 'off' || kv.result === 'failed') return `✗ pull: ${kv.why || 'teams-uhura said ' + kv.result}`
+  const said = plainText((r.err.trim() || r.out.trim()).split(/\r?\n/)[0] ?? '').replace(/^team: /, '').slice(0, 200)
+  return `✗ pull: ${said || `teams-uhura exited ${r.code}`}`
+}
+
 // Up/down over the newest-first rows.
 export function moveSel(msgs: Msg[], selected: string | null, by: number): string | null {
   const ids = [...msgs].reverse().map(m => m.id)

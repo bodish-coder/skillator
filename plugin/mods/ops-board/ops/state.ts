@@ -24,7 +24,7 @@ import { parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
-import { moveSel, parseInbox, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { moveSel, parseInbox, pullToast, selectedOf, unreadCount } from '../hooks/lib/inbox'
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { SetupField, SetupValues } from '../hooks/lib/teamsconfig'
@@ -1961,6 +1961,9 @@ function messagesKey(s: State, k: Key): Step {
       return expanded ? markRead(next, expanded) : { state: next, effects: [] }
     }
     case 'm': return markRead(s)
+    case 'p':   // F230: the Graph backfill; the inbox poll draws what it appended, unread
+      if (k.ctrl || k.meta) return { state: s, effects: [] }
+      return { state: toast(s, 'Pulling Teams messages…'), effects: [run('team-pull', [], r => x => toast(x, pullToast(r)))] }
     case 's': return { state: openSetup(s), effects: [showCfg(false)] }
     case 'c': case 'd': case 'y':
       if (k.ctrl || k.meta) return { state: s, effects: [] }   // ctrl+d / alt+c are not c, d or y

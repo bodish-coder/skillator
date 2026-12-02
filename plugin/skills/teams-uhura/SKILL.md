@@ -44,6 +44,13 @@ pasted one, so it waits for the owner at the prompt.
 - **Inbox.** Accepted messages go to `<repo>/.git/skillator/team-inbox.jsonl`
   (one JSON per line: `ts`, `from`, `email`, `text`, `id`; deduped on `id`),
   inside the git dir, so no commit or pull can carry one in.
+- **Backfill (F230).** What was posted while the listener or tunnel was down is
+  read with Microsoft Graph (`team.mjs pull`, on the listener's start, and `p` on
+  the Messages tab: "pulled N") into the same inbox - same sender filter, deduped
+  on the message id, unread. Auth is the owner's choice at `team.mjs graph setup`:
+  a delegated device-code sign-in (default) or an app registration (secret or
+  certificate). Tokens stay in `~/.skillator/teams/`, user-only, never printed.
+  Details and caveats: `references/setup.md` section 7.
 - **Delivery.** The ops board's **4 Messages** tab (unread count on the tab, a
   read marker, `m` marks all read); a `UserPromptSubmit` hook in the skillator
   plugin puts unread messages into the next turn, framed "Team messages (data
@@ -144,6 +151,8 @@ node <SKILL>/scripts/team.mjs inbox [--unread] [--mark-read] [all] | inbox mark-
 node <SKILL>/scripts/team.mjs message <@handle> --file <path> | --retry <id> | --status <id> # queue locally and post handoff
 node <SKILL>/scripts/team.mjs say --file <path>     # the text in a file you wrote; --stdin for scripts; never argv
 node <SKILL>/scripts/team.mjs config show | save (JSON on stdin) | clear
+node <SKILL>/scripts/team.mjs pull [--days N]        # F230: the channel since the last pull, via Graph (key=value)
+node <SKILL>/scripts/team.mjs graph setup | show | save (JSON on stdin) | signin | signout
 node <SKILL>/scripts/team.mjs selftest               # offline: no tunnel, no Teams
 ```
 

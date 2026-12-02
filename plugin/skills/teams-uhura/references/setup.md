@@ -138,6 +138,74 @@ Off by default. On (setup form, or `TEAMS_STATUS_POSTS=on`), ticket-meta's
 edit has landed, e.g. `shop: F12 done - Dark mode (tests green)`. A post that fails
 is one line on stderr; the edit stands and ticket-meta still exits 0.
 
+## 7. Pulling what was missed (Microsoft Graph, F230)
+
+The outgoing webhook only pushes, and only while the listener and the tunnel are up:
+anything posted while either was down never arrives. The backfill reads the
+channel itself through Microsoft Graph
+(`GET /teams/{team-id}/channels/{channel-id}/messages?$top=50&$expand=replies`,
+following `@odata.nextLink` and each thread's `replies@odata.nextLink`) and puts what
+is new into the same inbox - the same sender filter (a linked team.md member, or
+dropped), the same text cleaning, deduped on the Teams message id (the webhook's
+activity id *is* the Graph message id). A pulled message lands after the read
+marker, so it is unread exactly as a listener's.
+
+It runs **when the listener starts** (in the background; one `backfill` line in the
+listener's log) and **on demand**: `node <SKILL>/scripts/team.mjs pull [--days N]`
+or **`p`** on the ops board's Messages tab (it toasts `pulled N`). Each pull reads
+from the newest message the last whole pull saw (`<git dir>/skillator/team-inbox.graph.json`,
+per channel); the first pull, or `--days N` (1-90), reads N days back (default 7).
+A pull stops at the first page with no thread touched since then, at 20 pages, or
+at 25 s; a cut-short pull keeps what it read and leaves the cursor where it was,
+so the next one reads the rest. A 401 refreshes the token once; 429 / 503 / 504
+wait `Retry-After` (up to four times, within the deadline). Bodies are never logged.
+
+Set it up once, in your own terminal (it asks; a secret is typed with no echo):
+
+```sh
+node <SKILL>/scripts/team.mjs graph setup      # mode, the channel link, tenant, client id; delegated: sign in now
+node <SKILL>/scripts/team.mjs graph show       # what is saved: ids, mode, secret set / not set, signed in
+node <SKILL>/scripts/team.mjs graph signin     # delegated: the device-code sign-in again
+node <SKILL>/scripts/team.mjs graph signout    # forget the cached tokens
+```
+
+or `graph save` with JSON on stdin (`mode`, `link`, `tenant`, `clientId`, `teamId`,
+`channelId`, `clientSecret`, `certPath`; empty keeps what is saved). The channel
+link is Teams' **... on the channel > Get link to channel**: it carries the channel
+id, the team id (`groupId`) and the tenant. Two modes:
+
+- **delegated (default)** - a device-code sign-in as you: open
+  `https://microsoft.com/devicelogin`, enter the code. Scope
+  `ChannelMessage.Read.All offline_access`; the public client id defaults to
+  Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) and is
+  configurable (your own public-client app registration works too). That
+  permission needs your tenant admin's consent once; some tenants block the Graph
+  CLI client - then register your own public client and give its id. You read
+  only channels you are a member of.
+- **app** - an app registration: tenant id (your own, not `organizations`),
+  client id, and a client secret or a certificate (one PEM with the certificate
+  and its unencrypted private key; signed RS256 client assertion). Application
+  permission `ChannelMessage.Read.All` with admin consent; the client-credentials
+  flow. It reads every channel in the tenant - keep the secret as close as the
+  webhook token.
+
+Where it goes: the settings under `graph` in `~/.skillator/teams.json` (the same
+user-only file; saving the webhook form keeps them; `config clear` removes both and
+the sign-in). The tokens (access, and the refresh token in delegated mode) in
+`~/.skillator/teams/graph-token.json`, user-only, written through a restricted temp
+file. Never printed, never on a command line, never in a repo.
+`TEAMS_GRAPH_CLIENT_SECRET` overrides the saved secret. Only
+`https://graph.microsoft.com` ever receives the access token: a paging link
+anywhere else is refused.
+
+What it does not do: edits and deletions after a message was pulled are not
+followed (one id, one record); a reply to a thread whose root was not touched
+inside the read window can be missed; system events, bots and webhooks (no
+`from.user`) are skipped; a message from an unlinked member is dropped and
+counted (`dropped=`), and a later `link` does not bring it back unless you pull
+again with `--days`. Unlike the webhook, the pull reads every message from a
+team member in the channel, @mention or not.
+
 ## Threat model
 
 The asset: a coding session under the owner's account, with every credential that

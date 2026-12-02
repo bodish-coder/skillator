@@ -49,9 +49,30 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(rows[i2]!, /^  ● 10-23 09:11Z  @vidul +build is red$/)
   assert.doesNotMatch(t, /second line/)                      // collapsed until Enter
   const foot = frame({ ...s0, tab: 'messages' }, P), at = foot.findIndex(l => l.includes('m mark'))   // F177: at 80 the keys wrap to two rows
-  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
+  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
   for (const l of frame(st.state, P)) assert.ok(cells(l) <= 80, l)
   assert.doesNotMatch(frame(onInbox(s0, INBOX, '3'), P)[0]!, /\(\d+\)/)  // all read: no count
+})
+
+test('F230: p pulls through teams-uhura and toasts pulled N; refusals, garbled replies and ctrl+p are handled', () => {
+  const s = { ...s0, tab: 'messages' as const }
+  assert.match(text(s), /p pull/)
+  const st = reduce(s, { name: 'p' })
+  assert.equal(st.state.toast, 'Pulling Teams messages…')
+  const [e] = runs(st.effects)
+  assert.equal(e!.call, 'team-pull')
+  assert.deepEqual(e!.args, [])
+  const done = afterRun(e!, ok('result=pulled\npulled=3\ndropped=1\npartial=1\n'), st.state, 0).state
+  assert.equal(done.toast, '✓ pulled 3 (1 from senders not on the team skipped; more to read - p again)')
+  const none = afterRun(e!, ok('result=pulled\npulled=0\ndropped=0\npartial=0\n'), st.state, 0).state
+  assert.equal(none.toast, '✓ pulled 0')
+  const off = afterRun(e!, { code: 1, out: 'result=off\nwhy=Graph backfill not set up (team id: a GUID) - run: node team.mjs graph setup\n', err: '', argv: ['node'] }, st.state, 0).state
+  assert.match(off.toast ?? '', /^✗ pull: Graph backfill not set up/)
+  const twice = afterRun(e!, ok('result=pulled\npulled=1\npulled=9\n'), st.state, 0).state
+  assert.equal(twice.toast, '✗ pull: unexpected output from teams-uhura')
+  const died = afterRun(e!, { code: 1, out: '', err: 'team: boom', argv: ['node'] }, st.state, 0).state
+  assert.equal(died.toast, '✗ pull: boom')
+  assert.equal(runs(reduce(s, { name: 'p', ctrl: true }).effects).length, 0)
 })
 
 test('Enter opens a message whole; m marks all read through teams-uhura, then the count goes', () => {

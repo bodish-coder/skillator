@@ -10,7 +10,7 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'relay-list' | 'relay-resume' | 'relay-queue-add' | 'relay-push-pending' | 'relay-hold' | 'relay-release' | 'relay-hold-status' | 'relay-watchdog-mode' | 'relay-decide'
   | 'relay-stage-landed'
   | 'usage-level' | 'ops-status'
-  | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail'
+  | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull'
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
 
@@ -39,7 +39,7 @@ export const up = (p: string, n: number) => {
 // [@handle, name, emails comma-joined]; meta-team-remove / meta-team-lead [@handle]; relay-resume and
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
-type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-login' | 'team-login-status'>
+type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-login' | 'team-login-status'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -104,6 +104,7 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'team-config-save': { script: TEAM_JS, args: () => ['config', 'save'] },
   'team-config-clear': { script: TEAM_JS, args: () => ['config', 'clear'] },
   'team-inbox-tail': { script: TEAM_JS, args: () => ['inbox', 'tail'] },     // the newest 200 records of an inbox too big to read whole
+  'team-pull': { script: TEAM_JS, args: () => ['pull'] },                    // F230: the Graph backfill (the Messages tab's p)
   'holo-ticket': { script: 'holo-r2d2/scripts/holo.mjs', args: a => ['--ticket', a[0] ?? '', '--html'] },
 }
 

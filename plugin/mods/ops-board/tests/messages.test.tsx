@@ -41,7 +41,7 @@ const KV = (o: Record<string, string> = {}) => Object.entries({ result: 'status'
   hosted: '0', listener: 'down', port: '3978', url: '', url_changed: '0', expires: '', ...o }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n'
 const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1 }
 
-type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult }
+type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -96,6 +96,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
       if (a[2] === 'config' && a[3] === 'save') return { value: w.save }
       if (a[2] === 'config' && a[3] === 'clear') return { value: w.clear ?? ran('cleared: /h/.skillator/teams.json\n') }
       if (a[2] === 'inbox' && a[3] === 'tail') return { value: ran(INBOX) }
+      if (a[2] === 'pull') return { value: w.pull ?? ran(['result=pulled', 'pulled=2', 'dropped=0', 'partial=0', ''].join('\n')) }
       if (a[2] === 'inbox' && a[3] === 'mark-read') { w.files[commonGitDir + '/skillator/team-inbox.read'] = a[5] + '\n'; return { value: ran(`read up to ${a[5]}\n`) } }
     }
     // F98: the setup script's --check pass (sh here: no OS=Windows_NT in this world)
@@ -269,6 +270,24 @@ test('the Messages tab: unread count on the tab, newest first, a read marker; ma
   expect(w.runs.find(r => r.argv[2] === 'inbox')?.argv).toEqual([NODE, TEAM_JS, 'inbox', 'mark-read', '--upto', '3'])
   await clock.advance(2100)
   expect((await ui.find({ key: 'tab:messages' }))?.text).toBe('● Messages')
+  await ui.unmount()
+})
+
+test('F230: p pulls the channel through teams-uhura (Graph) and toasts pulled N; a refusal is said', async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  expect((await ui.find({ key: 'key:pull' }))?.text).toBe('pull')
+  await ui.press({ key: 'key:pull' })
+  await clock.settle()
+  expect(w.runs.find(r => r.argv[2] === 'pull')?.argv).toEqual([NODE, TEAM_JS, 'pull'])
+  expect(w.toasts.some(t => t.startsWith('✓ pulled 2'))).toBe(true)
+  w.pull = ran('result=failed\nwhy=not signed in - run: node team.mjs graph signin\n', 1)
+  await ui.press({ key: 'key:pull' })
+  await clock.settle()
+  expect(w.toasts.some(t => t === '✗ pull: not signed in - run: node team.mjs graph signin')).toBe(true)
   await ui.unmount()
 })
 

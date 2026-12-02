@@ -13,7 +13,9 @@
 //   node team.mjs link <aadObjectId> <email>         names a Teams sender (email must be on team.md)
 //   node team.mjs inbox [--unread] [--mark-read]     lists messages (framed as data)
 //   node team.mjs inbox mark-read [--upto <id>]      the read marker (the ops board's m)
-//   node team.mjs selftest                  node --test team.test.mjs
+//   node team.mjs pull [--days N]           F230: the channel's messages since the last pull, via Graph
+//   node team.mjs graph show|save|setup|signin|signout   F230: the Graph backfill's settings and sign-in
+//   node team.mjs selftest                  node --test team.test.mjs graph.test.mjs
 //
 // Inbound: a Teams outgoing webhook POSTs an activity to a devtunnel the OWNER runs
 // (`devtunnel host -p <port> --allow-anonymous`; this script never starts a tunnel) to
@@ -36,6 +38,7 @@ import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:pat
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
+import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, channelMessages, parseChannelLink, DEFAULT_CLIENT_ID } from './graph.mjs'
 
 export const BODY_MAX = 64 * 1024
 export const MSG_TEXT_MAX = 8000
@@ -146,15 +149,23 @@ export function saveConfig(path, c, repoRoot) {
   const token = String(c.token ?? '').trim() || saved.token
   const workflowUrl = String(c.workflowUrl ?? '').trim() || (typeof saved.workflowUrl === 'string' ? saved.workflowUrl : '')
   const next = { token, workflowUrl, port: Number(c.port), statusPosts: c.statusPosts }
+  // F230: the Graph backfill's settings ride along untouched (graph save writes them)
+  if (saved.graph && typeof saved.graph === 'object' && !Array.isArray(saved.graph)) next.graph = saved.graph
+  writePrivate(path, JSON.stringify(next, null, 2) + '\n')
+  return next
+}
+
+// A file this user alone may read: a temp file made user-only first, then renamed into
+// place, so no reader ever sees it unrestricted.
+export function writePrivate(path, text) {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = path + '.' + process.pid + '.tmp'
   try {
     writeFileSync(tmp, '', { mode: 0o600 })
     userOnly(tmp)
-    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n')
+    writeFileSync(tmp, text)
     renameSync(tmp, path)
   } catch (e) { rmSync(tmp, { force: true }); throw e }
-  return next
 }
 
 export function clearConfig(path) {
@@ -253,8 +264,14 @@ export function cleanText(text, entities = []) {
     .map(e => e.text)
   if (bots.length) for (const b of bots) s = s.split(b).join(' ')
   else s = s.replace(/<at>[^<]*<\/at>/i, ' ')
-  s = s.replace(/<at>([^<]*)<\/at>/gi, '@$1')
-  s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
+  return markupText(s.replace(/<at>([^<]*)<\/at>/gi, '@$1'))
+}
+
+// Message markup as plain lines: <br> and block ends break lines, other markup out,
+// entities decoded, controls out, spaces collapsed (the listener's and the Graph pull's).
+export function markupText(html, blocks = false) {
+  let s = String(html ?? '')
+  s = s.replace(blocks ? /<br\s*\/?>|<\/(?:p|div|li|h\d)>/gi : /<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
   // every line break a reader might draw becomes \n; any other control character goes
   s = decode(s).replace(/\t/g, ' ')
   return linesOf(s).map(l =>l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
@@ -346,6 +363,7 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     })
     req.on('error', () => {})
   })
+  server.markSeen = id => seen.add(id)   // F230: what the Graph backfill appended is no duplicate later
   server.requestTimeout = 10_000
   server.headersTimeout = 5_000
   return new Promise((res, rej) => {
@@ -442,6 +460,107 @@ export function statusText(sub, args, line, repo, was) {
   return head + (withDetail ? ` - ${detail}` : '') + tail
 }
 
+// --- F230: the Graph backfill - what the channel said while the listener or tunnel was
+// down, read with Microsoft Graph (graph.mjs) into the same inbox, through the same sender
+// filter, deduped on the Teams message id (the webhook's activity id is the Graph id). An
+// appended record lands after the read marker, so it is unread exactly as a listener's. ---
+
+export const CURSOR = 'team-inbox.graph.json'   // { channel, since }: the newest message read, per channel
+export const graphTokenPath = (env = process.env) => join(stateDir(env), 'graph-token.json')
+export const graphOf = (env = process.env) => graphSettings(readConfigFile(configPath(env)).graph, env)
+
+// The token cache: a user-only file (never printed); `clear` signs out.
+export function tokenStore(path) {
+  return {
+    read: () => readConfigFile(path),
+    write: t => writePrivate(path, JSON.stringify(t) + '\n'),
+    clear: () => rmSync(path, { force: true }),
+  }
+}
+
+const tidyPlain = s => linesOf(String(s).replace(/\t/g, ' ')).map(l => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+
+// A Graph chatMessage's text as the listener would keep it: a bot's @mention out, people as
+// @Name, markup out, controls out. Untrusted data like every message.
+export function graphText(m) {
+  const b = m?.body ?? {}
+  const content = typeof b.content === 'string' ? b.content : ''
+  if (String(b.contentType).toLowerCase() !== 'html') return tidyPlain(content)
+  const bots = new Set((Array.isArray(m.mentions) ? m.mentions : []).filter(x => x?.mentioned?.application).map(x => String(x.id)))
+  const s = content
+    .replace(/<at\b[^>]*?\bid="?(\d+)"?[^>]*>([^<]*)<\/at>/gi, (all, id, name) => (bots.has(id) ? ' ' : '@' + name))
+    .replace(/<at\b[^>]*>([^<]*)<\/at>/gi, '@$1')
+  return markupText(s, true)
+}
+
+// { rec } for the inbox, or { drop: reason } - the listener's reasons where they apply.
+export function graphRecord(m, team, ids) {
+  if (m?.messageType !== 'message') return { drop: 'not-a-message' }
+  if (m.deletedDateTime) return { drop: 'deleted' }
+  const aad = m?.from?.user?.id
+  if (typeof aad !== 'string' || !aad) return { drop: 'not-a-person' }   // a bot, an app, a webhook
+  const who = senderOf({ from: { aadObjectId: aad } }, team, ids)
+  if (!who.ok) return { drop: who.reason }
+  const id = typeof m.id === 'string' || typeof m.id === 'number' ? String(m.id) : ''
+  if (!ID_RE.test(id)) return { drop: 'bad-id' }
+  const full = graphText(m)
+  const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
+  if (!text) return { drop: 'empty' }
+  const t = Date.parse(m.createdDateTime ?? '')
+  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, text, id } }
+}
+
+const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
+
+// Reads the channel since the stored cursor (or `days` back: the first pull, or when asked)
+// and appends what is new. { result: 'pulled', pulled, dropped: {reason: n}, partial, pages }
+// or { result: 'off' | 'failed', why }. The cursor moves only after a whole read.
+export async function pullInbox({ root, env = process.env, fetch: f = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)),
+  now = Date.now, days = 7, forceDays = false, deadlineMs = 25_000, maxPages = 20, store, onAppend = () => {} } = {}) {
+  const g = graphOf(env)
+  const bad = validateGraph(g)
+  if (bad) return { result: 'off', why: `Graph backfill not set up (${bad}) - run: node team.mjs graph setup` }
+  const box = inboxDir(root)
+  if (!box) return { result: 'failed', why: 'not inside a git repo - the inbox lives in its git dir' }
+  const st = store ?? tokenStore(graphTokenPath(env))
+  const channel = `${g.teamId}/${g.channelId}`
+  const cur = readConfigFile(join(box, CURSOR))
+  const saved = cur.channel === channel ? Date.parse(cur.since ?? '') : NaN
+  const sinceMs = !forceDays && Number.isFinite(saved) ? saved : now() - days * 86_400_000
+  const ctx = { fetch: f, sleep, now, deadline: now() + deadlineMs, token: force => accessToken(g, st, { fetch: f, now, force }) }
+  let got
+  try { got = await channelMessages(g, ctx, { sinceMs, maxPages }) }
+  catch (e) { return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' } }
+  const team = membersAt(root)
+  const ids = readIds(box)
+  const dropped = {}
+  const recs = []
+  let newest = sinceMs
+  for (const m of got.messages) {
+    newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
+    const r = graphRecord(m, team, ids)
+    if (r.drop) { dropped[r.drop] = (dropped[r.drop] ?? 0) + 1; continue }
+    recs.push(r.rec)
+  }
+  recs.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
+  // the inbox read again just before the append: the listener may have written meanwhile
+  const seen = new Set(readInbox(box, true).map(r => r.id))
+  let pulled = 0
+  for (const r of recs) {
+    if (seen.has(r.id)) continue
+    appendRecord(box, r)
+    seen.add(r.id)
+    onAppend(r.id)
+    pulled++
+  }
+  if (!got.partial) {
+    const p = join(box, CURSOR), tmp = p + '.' + process.pid + '.tmp'
+    writeFileSync(tmp, JSON.stringify({ channel, since: new Date(newest).toISOString() }) + '\n')
+    renameSync(tmp, p)
+  }
+  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: got.error ? oneLine(got.error.message) : '' }
+}
+
 // --- the command line ---
 
 const out = s => process.stdout.write(s + '\n')
@@ -481,6 +600,12 @@ async function cmdListen(argv, cfg) {
 
   const srv = await startListener({ root, port, token: cfg.TEAMS_HMAC_TOKEN, log: l => out(l), nonce: process.env.UHURA_NONCE || null })
   out(`${iso()} listening on 127.0.0.1:${srv.address().port} for ${root}`)
+  // F230: what the channel said while nobody listened - in the background, only when set up
+  if (!validateGraph(graphOf())) {
+    void pullInbox({ root, deadlineMs: 60_000, onAppend: id => srv.markSeen(id) })
+      .then(r => out(`${iso()} backfill ${r.result}${r.result === 'pulled' ? ` pulled=${r.pulled}${r.partial ? ' partial' : ''}` : ''}${r.why ? ' why=' + r.why : ''}`))
+      .catch(e => out(`${iso()} backfill failed:${String(e?.code ?? e?.name ?? 'error')}`))
+  }
   const stop = () => srv.close(() => process.exit(0))
   process.on('SIGINT', stop); process.on('SIGTERM', stop)
   return new Promise(() => {})
@@ -817,13 +942,140 @@ async function stdinText() {
   return s
 }
 
+// F230 pull: key=value lines (the ops board's p reads result= and pulled=). Exit 0 pulled.
+async function cmdPull(argv) {
+  const d = flag(argv, '--days')
+  if (argv.length || (d !== null && !/^\d{1,2}$/.test(d)) || (d !== null && (Number(d) < 1 || Number(d) > 90))) {
+    err('usage: pull [--days 1-90]   (reads the channel through Microsoft Graph since the last pull)'); return 2
+  }
+  const r = await pullInbox({ root: rootOrDie(), ...(d !== null ? { days: Number(d), forceDays: true } : {}) })
+  out(`result=${r.result}`)
+  if (r.result === 'pulled') {
+    out(`pulled=${r.pulled}`)
+    out(`dropped=${Object.values(r.dropped).reduce((a, b) => a + b, 0)}`)
+    const why = Object.entries(r.dropped).map(([k, n]) => `${k}:${n}`).join(',')
+    if (why) out(`dropped_why=${why}`)
+    out(`partial=${r.partial ? 1 : 0}`)
+  }
+  if (r.why) out(`why=${r.why}`)
+  return r.result === 'pulled' ? 0 : 1
+}
+
+const ask = async (rl, q, def = '') => (await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim() || def
+
+// A secret typed with no echo (the TTY in raw mode); never argv, never a file but the config.
+function askHidden(q) {
+  return new Promise((res, rej) => {
+    const i = process.stdin
+    if (!i.isTTY) { rej(new Error('a terminal is needed to type the secret')); return }
+    process.stdout.write(q + ': ')
+    let s = ''
+    i.setRawMode(true); i.resume(); i.setEncoding('utf8')
+    const on = ch => {
+      for (const c of ch) {
+        if (c === '\r' || c === '\n') { i.setRawMode(false); i.pause(); i.off('data', on); process.stdout.write('\n'); res(s); return }
+        if (c === '\u0003') { i.setRawMode(false); i.pause(); i.off('data', on); process.stdout.write('\n'); rej(new Error('cancelled')); return }
+        if (c === '\u007f' || c === '\b') s = s.slice(0, -1)
+        else if (c >= ' ') s += c
+      }
+    }
+    i.on('data', on)
+  })
+}
+
+function saveGraph(input) {
+  const path = configPath()
+  const m = mainRoot(process.cwd())
+  if (m && inside(path, m.root)) throw new Error(`refused: ${path} is inside the repo - the config lives outside every repo`)
+  const saved = readConfigFile(path)
+  const graph = mergeGraph(saved.graph, input)
+  writePrivate(path, JSON.stringify({ ...saved, graph }, null, 2) + '\n')
+  return graph
+}
+
+const signedIn = g => {
+  if (g.mode === 'app') return !!(g.clientSecret || g.certPath)
+  const t = tokenStore(graphTokenPath()).read()
+  return t.mode === g.mode && t.clientId === g.clientId && t.tenant === g.tenant && typeof t.refresh_token === 'string' && !!t.refresh_token
+}
+
+// graph show | save (JSON on stdin) | setup (asks, in the owner's terminal) | signin | signout
+async function cmdGraph(argv) {
+  const sub = argv[0] ?? 'show'
+  if (argv.length > 1) { err('usage: graph show|save|setup|signin|signout'); return 2 }
+  if (sub === 'show') {
+    const j = readConfigFile(configPath()).graph
+    out(JSON.stringify(graphView(j, signedIn(graphOf()))))
+    return 0
+  }
+  if (sub === 'save') {
+    let c
+    try { c = JSON.parse(await stdinText()) } catch { err('graph save reads the settings as JSON on stdin'); return 2 }
+    const g = saveGraph(c)
+    out(`saved: ${configPath()} (graph ${g.mode}, this user only)`)
+    return 0
+  }
+  if (sub === 'signout') { tokenStore(graphTokenPath()).clear(); out('signed out: the Graph token cache is removed'); return 0 }
+  if (sub === 'signin') {
+    const g = graphOf()
+    const bad = validateGraph(g)
+    if (bad) { err(`set up first (${bad}): node team.mjs graph setup`); return 1 }
+    if (g.mode !== 'delegated') { out('app mode: no sign-in - it uses the app registration\'s secret or certificate'); return 0 }
+    await deviceSignIn(g, tokenStore(graphTokenPath()), { say: out })
+    out('signed in - the token is cached in ' + graphTokenPath() + ' (this user only)')
+    return 0
+  }
+  if (sub === 'setup') {
+    if (!process.stdin.isTTY) { err('graph setup asks questions - run it in your own terminal (or graph save with JSON on stdin)'); return 2 }
+    const { createInterface } = await import('node:readline/promises')
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    let g
+    try {
+      const saved = graphSettings(readConfigFile(configPath()).graph, {})
+      out('Graph backfill: reads the channel\'s messages the listener missed.')
+      out('  delegated - sign in as you (device code; your tenant admin consents to ChannelMessage.Read.All once)')
+      out('  app       - an app registration: tenant id, client id, a client secret or a certificate (application ChannelMessage.Read.All)')
+      const mode = (await ask(rl, 'mode (delegated/app)', saved.mode)).toLowerCase()
+      const link = await ask(rl, 'the channel link (Teams: ... on the channel > Get link to channel; blank keeps the saved one)')
+      const input = { mode, ...(link ? { link } : {}) }
+      const fromLink = link ? parseChannelLink(link) : null
+      input.tenant = await ask(rl, 'tenant id', fromLink?.tenantId ?? (saved.mode === mode ? saved.tenant : mode === 'app' ? '' : 'organizations'))
+      input.clientId = await ask(rl, mode === 'app' ? 'the app registration\'s client id' : 'public client id', saved.mode === mode ? saved.clientId : mode === 'app' ? '' : DEFAULT_CLIENT_ID)
+      if (mode === 'app') {
+        const cert = await ask(rl, 'certificate PEM path (blank: use a client secret)', saved.certPath)
+        if (cert) { input.certPath = cert; input.clearSecret = true }
+        else {
+          rl.close()   // readline would echo what is typed next; the secret is read raw, no echo (the last question)
+          const secret = await askHidden(saved.clientSecret ? 'client secret (blank keeps the saved one)' : 'client secret')
+          if (secret) input.clientSecret = secret
+          input.certPath = ''
+        }
+      }
+      g = saveGraph(input)
+      out(`saved: ${configPath()} (graph ${g.mode}, this user only)`)
+      if (g.mode === 'delegated' && /^y?$/i.test(await ask(rl, 'sign in now? (Y/n)'))) {
+        rl.close()
+        await deviceSignIn(graphSettings(g), tokenStore(graphTokenPath()), { say: out })
+        out('signed in')
+      }
+    } finally { rl.close() }
+    out('pull with: node team.mjs pull   (or p on the ops board\'s Messages tab)')
+    return 0
+  }
+  err('usage: graph show|save|setup|signin|signout')
+  return 2
+}
+
 // config show: JSON the board reads (never a secret). config save: the form's JSON on
 // stdin - never argv, where any process could read it. config clear: the file goes.
 async function cmdConfig(argv) {
   const sub = argv[0] ?? 'show'
   const path = configPath()
   if (sub === 'show') { out(JSON.stringify(configView())); return 0 }
-  if (sub === 'clear') { out(clearConfig(path) ? `cleared: ${path}` : `nothing saved at ${path}`); return 0 }
+  if (sub === 'clear') {
+    tokenStore(graphTokenPath()).clear()   // F230: the Graph sign-in goes with the settings
+    out(clearConfig(path) ? `cleared: ${path}` : `nothing saved at ${path}`); return 0
+  }
   if (sub === 'save') {
     let c
     try { c = JSON.parse(await stdinText()) } catch { err('config save reads the settings as JSON on stdin'); return 2 }
@@ -848,6 +1100,8 @@ export async function main(argv) {
       case 'status': return await cmdStatus(rest, cfg)
       case 'link': return await cmdLink(rest)
       case 'inbox': return await cmdInbox(rest)
+      case 'pull': return await cmdPull(rest)
+      case 'graph': return await cmdGraph(rest)
       case 'message':
       case 'message-uhura': return await cmdMessage(rest, cfg)
       case 'post-status': return await cmdPostStatus(rest, cfg)
@@ -882,11 +1136,11 @@ export async function main(argv) {
         return 0
       }
       case 'selftest': {
-        const r = spawnSync(process.execPath, ['--test', join(dirname(SELF), 'team.test.mjs')], { stdio: 'inherit' })
+        const r = spawnSync(process.execPath, ['--test', join(dirname(SELF), 'team.test.mjs'), join(dirname(SELF), 'graph.test.mjs')], { stdio: 'inherit' })
         return r.status ?? 1
       }
       default:
-        err('usage: team.mjs start|listen|stop|status|say|message|post-status|link|inbox|selftest')
+        err('usage: team.mjs start|listen|stop|status|say|message|post-status|link|inbox|pull|graph|selftest')
         return 2
     }
   } catch (e) {
