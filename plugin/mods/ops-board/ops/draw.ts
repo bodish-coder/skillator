@@ -26,7 +26,7 @@ import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
-import { DASHBOARD_WIDE, dashboardPanels, fitLine, QUICK_WORDS } from '../hooks/lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { insightCols, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
@@ -1278,13 +1278,13 @@ function overviewBody(s: State, room: number): Seg[][] {
     versions: s.versions,
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
-    [...actionLine([{ text: panel.title, color: 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
+    [...actionLine([{ text: panel.title, color: panel.color ?? 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
   const summaryRow = (panel: typeof source[number]): Seg[] => [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }]
   const panels = source.map((panel, i) => [
     titleRow(panel, i),
     // F226: an ordered body when the panel gives one (Health's two-column pairs, joined when the cell is narrow)
     ...(panel.lines
-      ? panel.lines.map(l => [{ text: fitLine(l, cellRoom), color: l.warning ? 'warning' as Color : undefined, dim: l.dim }])
+      ? panel.lines.map(l => fitParts(l, cellRoom).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
   // F226 review: a cramped board keeps each panel's title and summary - Health's hold word or RAM | Disk, never the versions
@@ -1316,7 +1316,7 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   if (!m) return [{ segs: [dim(s.board?.error ?? 'Reading TICKETS.md')], keys: [] }]
   const link = (r: InsightRow, text: string): Seg => r.count && !r.note
     ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
-    : dim(text)
+    : r.note && r.strong && r.count ? { text, bold: true } : dim(text)   // F227: a Sum or Total line bold
   // the totals, as many to a line as fit; a narrow terminal takes them on two lines
   const out: { segs: Seg[]; keys: string[] }[] = []
   for (const r of m.totals) {
@@ -1336,7 +1336,7 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
       ...(sec.rows.some(r => !r.note) ? [] : [{ key: '', seg: dim('none') }]),
     ])
     out.push({ segs: [], keys: [] })
-    out.push({ segs: band.flatMap((sec, i) => cell([{ text: cut(sec.title, w), color: 'suggestion' as Color, bold: true }], i === band.length - 1)), keys: [] })
+    out.push({ segs: band.flatMap((sec, i) => cell([{ text: cut(sec.title, w), color: sec.color, bold: true }], i === band.length - 1)), keys: [] })
     for (let y = 0; y < Math.max(...body.map(b => b.length)); y++) {
       out.push({
         segs: band.flatMap((_, i) => cell(body[i]![y] ? [body[i]![y]!.seg] : [], i === band.length - 1)),
@@ -1349,12 +1349,14 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   const g = m.grid, lay = insightGridLayout(g, s.cols)
   if (!g.lines.length) return out
   out.push({ segs: [], keys: [] })
-  out.push({ segs: [{ text: cut(g.title, s.cols), color: 'suggestion' as Color, bold: true }], keys: [] })
+  out.push({ segs: [{ text: cut(g.title, s.cols), color: g.color, bold: true }], keys: [] })
   if (!lay) return [...out, { segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }]
   const at = lay.cols.map(c => (c.pri === 'total' ? -1 : g.pris.indexOf(c.pri)))
   const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
     const parts = lay.cols.map((c, i) => (at[i]! < 0 ? l.total : l.cells[at[i]!]!))
-    const segs: Seg[] = [dim(insightGridLabel(l.owner.label, lay.lw, '..'))]
+    // F227: the owner in its own hue (as in Owner), the Total line bold
+    const label = insightGridLabel(l.owner.label, lay.lw, '..')
+    const segs: Seg[] = [l.owner.strong ? { text: label, bold: true } : l.owner.color && l.owner.key !== 'owner:' ? { text: label, color: l.owner.color } : dim(label)]   // Unowned stays dim
     parts.forEach((r, i) => segs.push({ text: ' ' }, link(r, insightGridCell(r.count, lay.cols[i]!.w))))
     return { segs, keys: parts.filter(r => r.count && !r.note).map(r => r.key) }
   }

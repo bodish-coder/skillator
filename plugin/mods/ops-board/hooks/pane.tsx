@@ -26,7 +26,7 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, fitLine, pluginVersions, QUICK_WORDS } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, QUICK_WORDS } from './lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
@@ -408,12 +408,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
           <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
-            <Text bold color="suggestion">{panel.title}</Text></Button>
+            <Text bold color={panel.color ?? 'suggestion'}>{panel.title}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
         {panel.lines
           // F226: an ordered body (Health's two-column pairs)
-          ? panel.lines.map((l, j) => <Text key={'line:' + j} wrap="truncate-end" dimColor={l.dim} color={l.warning ? 'warning' : undefined}>{fitLine(l, room)}</Text>)
+          ? panel.lines.map((l, j) => <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>)
           : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
             ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
       </Box>
@@ -447,7 +447,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     }
     const insightRow = (r: InsightRow, text: string) => r.count && !r.note
       ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
-      : <Box key={'insight:' + r.key}><Text dimColor>{text}</Text></Box>   // the host keeps a Box's key, not a Text's
+      : <Box key={'insight:' + r.key}><Text dimColor={!(r.strong && r.count)} bold={!!(r.strong && r.count)}>{text}</Text></Box>   // the host keeps a Box's key, not a Text's; F227: a Sum or Total bold
     const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
       : []
@@ -463,7 +463,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Box key={'insight:band:' + i} flexDirection="row" gap={2}>
             {band.map(sec => (
               <Box key={'insight:sec:' + sec.id} width={colWidth} flexDirection="column">
-                <Text bold color="suggestion">{sec.title}</Text>
+                <Text bold color={sec.color}>{sec.title}</Text>
                 {sec.rows.map(r => insightRow(r, insightText(r, colWidth - 2, glyphs.cut)))}
                 {sec.more > 0 && <Box key={'insight:more:' + sec.id}><Text dimColor>{`+${sec.more} more`}</Text></Box>}
                 {!sec.rows.some(r => !r.note) && <Box key={'insight:none:' + sec.id}><Text dimColor>none</Text></Box>}
@@ -473,17 +473,17 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         ))}
         {bands.length > 0 && insights.grid.lines.length > 0 && !grid && (
           <Box key="insight:grid" flexDirection="column">
-            <Text bold color="suggestion">{insights.grid.title}</Text>
+            <Text bold color={insights.grid.color}>{insights.grid.title}</Text>
             <Box key="insight:grid:narrow"><Text dimColor>needs a wider pane</Text></Box>
           </Box>
         )}
         {grid && (
           <Box key="insight:grid" flexDirection="column">
-            <Text bold color="suggestion">{insights.grid.title}</Text>
+            <Text bold color={insights.grid.color}>{insights.grid.title}</Text>
             <Box key="insight:grid:head"><Text dimColor>{' '.repeat(grid.lw) + grid.cols.map(c => ' ' + c.head.padStart(c.w)).join('')}</Text></Box>
             {[...insights.grid.lines, insights.grid.sums].map(l => (
               <Box key={'insight:grid:' + l.owner.key} flexDirection="row">
-                <Text dimColor>{insightGridLabel(l.owner.label, grid.lw, glyphs.cut)}</Text>
+                <Text color={l.owner.strong || l.owner.key === 'owner:' ? undefined : l.owner.color} dimColor={!l.owner.strong && (!l.owner.color || l.owner.key === 'owner:')} bold={l.owner.strong}>{insightGridLabel(l.owner.label, grid.lw, glyphs.cut)}</Text>
                 {grid.cols.map(c => {
                   const r = c.pri === 'total' ? l.total : l.cells[insights.grid.pris.indexOf(c.pri)]!
                   return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>

@@ -87,10 +87,63 @@ test('F226 review: cramped boards keep RAM | Disk, not the versions', () => {
 
 test('F226 review: a pair wider than its cell is joined by " · "; a watchdog word is amber', async () => {
   const { fitLine } = await import('../../hooks/lib/dashboard')
-  const line = { text: '5h 45% cached (12m)'.padEnd(30) + '7d 45% cached (3h 12m)', pair: ['5h 45% cached (12m)', '7d 45% cached (3h 12m)'] as [string, string] }
+  const line = { text: '5h 45% cached (12m)'.padEnd(30) + '7d 45% cached (3h 12m)', pair: [[{ text: '5h 45% cached (12m)' }], [{ text: '7d 45% cached (3h 12m)' }]] as [{ text: string }[], { text: string }[]] }
   assert.equal(fitLine(line, 80), line.text)
   assert.equal(fitLine(line, 40), '5h 45% cached (12m) · 7d 45% cached (3h 12m)')
   const machine = { at: 0, drive: 'C:', diskFree: 97 * 2 ** 30, diskTotal: 500 * 2 ** 30, memFree: 8 * 2 ** 30, locks: [], hold: null, watchdogOff: true }
   const first = dashboardPanels({ health: { usage: null, machine, relay: null, now: 0 }, runs: null, unread: 0 })[0]!.lines![0]!
   assert.deepEqual([first.text, first.warning], ['Watchdog off', true])
+})
+
+// F227: colour - each panel title its own hue, figures by level, owners and apps a hue by name, sums bold
+test('F227: Health figures by level, versions blue and orange, panel titles their own hues', async () => {
+  const { fitParts } = await import('../../hooks/lib/dashboard')
+  const machine = { at: 0, drive: 'C:', diskFree: 97 * 2 ** 30, diskTotal: 500 * 2 ** 30, memFree: 1.4 * 2 ** 30, locks: [], hold: null }
+  const w = (pct: number) => ({ pct, resetsAt: null, source: 'host' as const, at: 0 })
+  const usage = { five: w(3), seven: w(75), spendLimitPct: null, costUsd: null, decision: null }
+  const panels = dashboardPanels({ health: { usage, machine, relay: null, now: 0 }, runs: [], unread: 2, versions: 'skillator 4.39.0 · ops-board 0.26.0' })
+  assert.deepEqual(panels.map(p => p.color), ['warning', 'permission', 'claude'])   // 1.4 GB free memory is amber, so is Health
+  const well = dashboardPanels({ health: { usage, machine: { ...machine, memFree: 8 * 2 ** 30 }, relay: null, now: 0 }, runs: [], unread: 0 })
+  assert.equal(well[0]!.color, 'success')
+  const color = (line: number, text: string) => fitParts(panels[0]!.lines![line]!, 80).find(p => p.text === text)?.color
+  assert.equal(color(0, 'skillator 4.39.0'), 'suggestion')
+  assert.equal(color(0, 'ops-board 0.26.0'), 'claude')
+  assert.equal(color(1, '1.4 GB'), 'warning')     // memory below 2 GB is amber
+  assert.equal(color(1, '97 GB'), 'success')
+  assert.equal(color(2, '3%'), 'success')
+  assert.equal(color(2, '75%'), 'success')   // 7d: far from the 97% stop
+  // F227 review: the Health tab's thresholds - 5h amber from 70 and red at the 80% hold; 7d amber from 87, red at 97
+  const at = (five: number, seven: number) => {
+    const p = dashboardPanels({ health: { usage: { ...usage, five: w(five), seven: w(seven) }, machine, relay: null, now: 0 }, runs: [], unread: 0 })
+    const parts = fitParts(p[0]!.lines!.at(-1)!, 80)
+    return [parts.find(x => x.text === five + '%')?.color, parts.find(x => x.text === seven + '%')?.color]
+  }
+  assert.deepEqual(at(75, 92), ['warning', 'warning'])
+  assert.deepEqual(at(85, 97), ['error', 'error'])
+  // a stale lock alone: an amber reason line; muted memory below 1 GB is amber, not red
+  const locked = dashboardPanels({ health: { usage: null, machine: { ...machine, memFree: 8 * 2 ** 30, locks: ['x'] }, relay: null, now: 0 }, runs: [], unread: 0 })[0]!
+  assert.equal(locked.color, 'warning')
+  assert.ok(locked.lines!.some(l => l.warning && /lock/.test(l.text)))
+  const muted = dashboardPanels({ health: { usage: null, machine: { ...machine, memFree: 0.5 * 2 ** 30, mute: '2026-12-02T10:00Z mem 0.5 GB free' }, relay: null, now: 0 }, runs: [], unread: 0 })[0]!
+  assert.equal(fitParts(muted.lines!.find(l => /^RAM/.test(l.text))!, 80).find(x => /GB/.test(x.text))?.color, 'warning')
+  assert.equal(fitParts(panels[2]!.lines![0]!, 80)[0]!.color, 'claude')   // 2 unread
+  const none = dashboardPanels({ health: { usage: null, machine: null, relay: null, now: 0 }, runs: [], unread: 0 })
+  assert.equal(fitParts(none[2]!.lines![0]!, 80)[0]!.dim, true)            // 0 unread is dim
+})
+
+test('F227: owners and apps keep one hue by name; Sum and Total lines are strong; section titles coloured', async () => {
+  const { hueOf, HUES, ticketInsights } = await import('../../hooks/lib/insights')
+  assert.equal(hueOf('@ikran'), hueOf('@IKRAN'))
+  assert.ok(HUES.includes(hueOf('ops-board')))
+  const { parseBoard } = await import('../../hooks/lib/board')
+  const board = parseBoard(['# Tickets', '- [ ] F1 — one [owner: @ikran] [app: ops-board] [priority: P1]',
+    '- [~] F2 — two [owner: @asha] [app: skillator] [priority: P2]', ''].join('\n'), 'T', 1, 1)
+  const m = ticketInsights(board)!
+  const owner = m.sections.find(s => s.id === 'owner')!
+  assert.equal(owner.rows.find(r => r.label === '@ikran')?.color, hueOf('@ikran'))
+  assert.equal(owner.rows.at(-1)!.strong, true)
+  assert.deepEqual(m.sections.map(s => s.color), ['suggestion', 'error', 'permission', 'claude'])
+  assert.equal(m.grid.color, 'autoAccept')
+  assert.equal(m.grid.lines.find(l => l.owner.label === '@ikran')?.owner.color, hueOf('@ikran'))
+  assert.ok(m.grid.sums.total.strong)
 })

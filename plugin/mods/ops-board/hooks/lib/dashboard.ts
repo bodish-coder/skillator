@@ -1,5 +1,7 @@
+import type { Color } from 'claude-code'
 import type { AgentRow, RunView, WorkflowRow } from '../../types'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
+import { FIVE_HOLD_PCT, usageColor, WEEKLY_STOP_PCT } from './healthlines'
 import type { HealthView } from './healthlines'
 import { runStatus } from './runlines'
 import { workflowStatus } from './agents'
@@ -15,6 +17,7 @@ type DashboardView = {
 
 export type DashboardPanel = {
   title: string
+  color?: Color      // F227: the title's own hue (default suggestion)
   note?: string      // F220: drawn dim after the title
   summary: string
   details?: string[]
@@ -23,16 +26,29 @@ export type DashboardPanel = {
   // a pair keeps its two halves, so a row too narrow for the lined-up form draws them as `left · right` (fitLine)
   lines?: DashboardLine[]
 }
-export type DashboardLine = { text: string; pair?: [string, string]; dim?: boolean; warning?: boolean }
+// F227: a line is coloured parts; `text` is their plain form. A part with no colour of its own takes the line's
+export type DashboardPart = { text: string; color?: Color; dim?: boolean; bold?: boolean }
+export type DashboardLine = { text: string; parts?: DashboardPart[]; pair?: [DashboardPart[], DashboardPart[]]; dim?: boolean; warning?: boolean }
+const plain = (ps: DashboardPart[]) => ps.map(p => p.text).join('')
+export const line = (parts: DashboardPart[], extra: Omit<DashboardLine, 'text' | 'parts'> = {}): DashboardLine => ({ text: plain(parts), parts, ...extra })
 
 // F226: two columns, the right one lined up five cells past the longest left that has a right
-const pairs = (rows: [string, string][]): DashboardLine[] => {
-  const w = Math.max(0, ...rows.filter(r => r[1]).map(r => r[0].length)) + 5
-  return rows.map(([l, r]) => (r ? { text: l.padEnd(w) + r, pair: [l, r] } : { text: l }))
+const pairs = (rows: [DashboardPart[], DashboardPart[]][]): DashboardLine[] => {
+  const w = Math.max(0, ...rows.filter(r => r[1].length).map(r => plain(r[0]).length)) + 5
+  return rows.map(([l, r]) => (r.length ? { text: plain(l).padEnd(w) + plain(r), pair: [l, r] } : line(l)))
 }
 // F226 review: the lined-up form when it fits the room, else the pair joined by ' · ' (cut by the caller)
-export const fitLine = (l: DashboardLine, room: number): string =>
-  l.pair && l.text.length > room ? l.pair.join(' · ') : l.text
+export function fitParts(l: DashboardLine, room: number): DashboardPart[] {
+  const base = l.pair
+    ? [...l.pair[0], l.text.length > room ? { text: ' · ', dim: true } : { text: ' '.repeat(l.text.length - plain(l.pair[0]).length - plain(l.pair[1]).length) }, ...l.pair[1]]
+    : l.parts ?? [{ text: l.text }]
+  return base.map(p => (p.color || p.dim ? p : { ...p, ...(l.warning ? { color: 'warning' as Color } : {}), ...(l.dim ? { dim: true } : {}) }))
+}
+export const fitLine = (l: DashboardLine, room: number): string => plain(fitParts(l, room))
+
+// F227: a figure in its level's colour; a usage figure by the Health tab's own thresholds (usageColor:
+// amber near the relay's hold or stop, red at it), green below them
+const LEVEL: Record<string, Color> = { green: 'success', amber: 'warning', red: 'error' }
 
 export const DASHBOARD_WIDE = 84
 // F206: the words the owner types most, with their Dashboard hotkeys (free on that tab in pane and TUI)
@@ -64,28 +80,39 @@ export function dashboardPanels({ health, runs, unread, workflow, versions }: Da
   const { machine, usage, now, relay } = health
   const usageText = (w: NonNullable<HealthView['usage']>['five']) =>
     w ? `${w.pct}%${isStale(w, now) ? ' stale' : w.source === 'watch-cortana' ? ` cached (${ageText(w, now)})` : ''}` : 'unavailable'
+  // F227: the figure coloured by its level; stale or unavailable is dim
+  const usageParts = (label: string, w: NonNullable<HealthView['usage']>['five'], limit: number): DashboardPart[] =>
+    [{ text: label + ' ' }, w && !isStale(w, now) ? { text: usageText(w), color: usageColor(w.pct, limit) ?? 'success' } : { text: usageText(w), dim: true }]
   const mem = figure(machine?.memFree ?? null, MEM)
   const disk = figure(machine?.diskFree ?? null, DISK)
   const hold = machine?.hold ? 'Watchdog hold' : usage?.decision?.startsWith('HOLD ') ? 'Relay hold' : null
   const watchdog = machine?.watchdogOff ? 'Watchdog off' : machine?.mute ? 'Watchdog muted' : null
   // F226: the title alone, then pairs - versions, RAM | Disk, 5h | 7d - a hold or watchdog word first, amber
   const machineAmber = !!machine && classify(machine).level !== 'green'
-  const rows: [string, string][] = [
-    ...(versions ? [[versions.split(' · ')[0] ?? versions, versions.split(' · ').slice(1).join(' · ')] as [string, string]] : []),
-    machine ? [`RAM ${mem.text} free`, `Disk ${disk.text} free`] : ['Machine facts unavailable', ''],
-    [`5h ${usageText(usage?.five ?? null)}`, `7d ${usageText(usage?.seven ?? null)}`],
+  // F87: while muted, memory red reads amber (classify) - the figure says the same
+  const fig = (label: string, f: { level: string | null; text: string }, muted = false): DashboardPart[] =>
+    [{ text: label + ' ' }, { text: f.text, ...(f.level ? { color: LEVEL[muted && f.level === 'red' ? 'amber' : f.level] } : { dim: true }) }, { text: ' free' }]
+  const rows: [DashboardPart[], DashboardPart[]][] = [
+    ...(versions ? [[[{ text: versions.split(' · ')[0] ?? versions, color: 'suggestion' }],
+      [{ text: versions.split(' · ').slice(1).join(' · '), color: 'claude' }]] as [DashboardPart[], DashboardPart[]]] : []),
+    machine ? [fig('RAM', mem, !!machine.mute), fig('Disk', disk)] : [[{ text: 'Machine facts unavailable', dim: true }], []],
+    [usageParts('5h', usage?.five ?? null, FIVE_HOLD_PCT), usageParts('7d', usage?.seven ?? null, WEEKLY_STOP_PCT)],
   ]
   const [ver, mach, use] = versions ? pairs(rows) : [null, ...pairs(rows)]
   // summary: the one line a cramped board keeps (draw.ts overviewBody) - the hold or watchdog word, else RAM | Disk
   const healthPanel: DashboardPanel = {
     title: 'Health',
-    summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.join(' · ') : mach!.text),
+    color: hold || machineAmber ? 'warning' : 'success',   // F227 review: green only when all is well
+    summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.map(plain).join(' · ') : mach!.text),
     warning: !!hold || machineAmber,
     lines: [
       ...(hold || watchdog ? [{ text: (hold ?? watchdog)!, warning: !!hold || machineAmber }] : []),
-      ...(ver ? [{ ...ver, dim: true }] : []),
-      { ...mach!, warning: machineAmber },
-      { ...use!, dim: true },
+      ...(ver ? [ver] : []),
+      mach!,
+      // F227 review: amber for a reason no figure shows (a stale lock, a hold still set) - its words, amber
+      ...(machineAmber && !hold && !watchdog && mem.level !== 'amber' && mem.level !== 'red' && disk.level !== 'amber' && disk.level !== 'red'
+        ? [line([{ text: classify(machine!).reasons.join(' · ') }], { warning: true })] : []),
+      use!,
     ],
   }
 
@@ -94,17 +121,29 @@ export function dashboardPanels({ health, runs, unread, workflow, versions }: Da
   const planned = statuses.filter(s => s === 'pending').length
   const active = runs?.find(r => runStatus(r) !== 'completed')
   const workflowCount = workflow?.workflows.filter(w => workflowStatus(workflow.agents, w) === 'running').length
+  const completed = statuses.filter(s => s === 'completed').length
+  const details = [
+    ...(active ? [`${active.id} ${active.done}/${active.total} stages`] : relay ? [relay] : []),
+    ...(workflowCount !== undefined && workflow?.workflows.length ? [`${workflowCount} live session workflows`] : []),
+  ]
+  // F227: running amber, planned blue, completed green - a zero count dim
+  const count = (n: number, word: string, color: Color): DashboardPart => ({ text: `${n} ${word}`, ...(n ? { color } : { dim: true }) })
   const runPanel: DashboardPanel = {
     title: 'Workflows',
-    summary: runs ? `${running} running / ${planned} planned / ${statuses.filter(s => s === 'completed').length} completed` : 'Relay runs unavailable',
-    details: [
-      ...(active ? [`${active.id} ${active.done}/${active.total} stages`] : relay ? [relay] : []),
-      ...(workflowCount !== undefined && workflow?.workflows.length ? [`${workflowCount} live session workflows`] : []),
+    color: 'permission',
+    summary: runs ? `${running} running / ${planned} planned / ${completed} completed` : 'Relay runs unavailable',
+    details,
+    lines: [
+      runs ? line([count(running, 'running', 'warning'), { text: ' / ' }, count(planned, 'planned', 'suggestion'), { text: ' / ' }, count(completed, 'completed', 'success')])
+        : line([{ text: 'Relay runs unavailable' }]),
+      ...details.map(d => line([{ text: d }], { dim: true })),
     ],
   }
 
   return [healthPanel, runPanel, {
     title: 'Messages',
+    color: 'claude',
     summary: `${unread} unread`,
+    lines: [line([{ text: `${unread} unread`, ...(unread ? { color: 'claude' as Color } : { dim: true }) }])],
   }]
 }

@@ -10,18 +10,28 @@ import { cells, prefix } from './cells'
 // from here would be a cycle - and is re-exported for the model's callers.
 export { insightPriority } from './board'
 // note: a group heading or a sum line - drawn dim, never a link (F223)
-export type InsightRow = { key: string; label: string; count: number; color?: Color; note?: true }
-export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; rows: InsightRow[]; more: number }
+// F227: strong - a Sum or Total note, drawn bold rather than dim
+export type InsightRow = { key: string; label: string; count: number; color?: Color; note?: true; strong?: true }
+export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; color: Color; rows: InsightRow[]; more: number }
 // F223: Owner priority - one line per owner (every named one, then Unowned), a cell per priority
 // (P1..P5, then '' for Unranked), the line's total, and a Total line of the column sums (notes).
 export type InsightGridLine = { owner: InsightRow; cells: InsightRow[]; total: InsightRow }
-export type InsightGrid = { title: string; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine }
+export type InsightGrid = { title: string; color: Color; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine }
 export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid }
 
 export const INSIGHT_CAP = 5                                          // named owners drawn; the rest are "+n more" (B47: every app is drawn)
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+// F227: an owner or app keeps one theme hue by its name - the same in Owner, App and Owner priority;
+// never a status hue (success, warning, error), so a name never reads as done or in trouble
+export const HUES: Color[] = ['permission', 'suggestion', 'autoAccept', 'claude']
+export const hueOf = (name: string): Color => {
+  let h = 0
+  for (const ch of name.toLowerCase()) h = (h * 31 + ch.codePointAt(0)!) >>> 0
+  return HUES[h % HUES.length]!
+}
 
 export function insightLabel(key: string): string {
   const at = key.indexOf(':')
@@ -45,13 +55,14 @@ export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Ins
     ({ key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length, ...(color ? { color } : {}) })
   // a tag's named values over open tickets, most tickets first then by name; the unset row after them
   const ranked = (kind: 'owner' | 'app', values: string[], cap = Infinity) => {
-    const named = [...new Set(values)].map(v => row(kind + ':' + v)).filter(r => r.count > 0)
+    const named = [...new Set(values)].map(v => row(kind + ':' + v, hueOf(v))).filter(r => r.count > 0)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, undefined, { numeric: true }))
     const unset = row(kind + ':', kind === 'owner' ? 'warning' : undefined)
     return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap), all: [...named, unset] }
   }
   const note = (key: string, label: string, count: number): InsightRow => ({ key: 'note:' + key, label, count, note: true })
-  const sum = (id: string, rows: InsightRow[]) => note('sum:' + id, 'Sum', rows.reduce((n, r) => n + r.count, 0))
+  const strong = (r: InsightRow): InsightRow => ({ ...r, strong: true })
+  const sum = (id: string, rows: InsightRow[]) => strong(note('sum:' + id, 'Sum', rows.reduce((n, r) => n + r.count, 0)))
   // F223: every state, zeros too, under the heading of the total it adds to; Open is board.ts's own
   // OPEN set (what isOpen counts), so a new open state lands under its heading by itself.
   // F224: in OPEN's order, the order work moves (pending .. live testing, then blocked, decide).
@@ -65,23 +76,23 @@ export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Ins
   const app = ranked('app', tickets.flatMap(t => t.apps))
   const gridLine = (o: InsightRow): InsightGridLine => {
     const handle = o.key.slice('owner:'.length)
-    return { owner: { ...o, note: true }, total: note('op-total:' + handle, 'Total', o.count),
+    return { owner: { ...o, note: true }, total: strong(note('op-total:' + handle, 'Total', o.count)),
       cells: pris.map((p, i) => ({ ...row(`op:${handle}/${p}`), ...(priority[i]!.color ? { color: priority[i]!.color } : {}) })) }
   }
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
-      { id: 'status', title: 'Status', more: 0,
+      { id: 'status', title: 'Status', color: 'suggestion', more: 0,
         rows: [...state('Open', 'open', OPEN), ...state('Parked', 'deferred', ['>']), ...state('Closed', 'closed', ['x', '-'])] },
-      { id: 'priority', title: 'Priority (open)', more: 0, rows: [...priority, sum('priority', priority)] },
-      { id: 'owner', title: 'Owner (open)', more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
+      { id: 'priority', title: 'Priority (open)', color: 'error', more: 0, rows: [...priority, sum('priority', priority)] },
+      { id: 'owner', title: 'Owner (open)', color: 'permission', more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
       // a ticket can carry several apps, so this sum can pass Open
-      { id: 'app', title: 'App (open)', more: app.more, rows: [...app.rows, sum('app', app.all)] },
+      { id: 'app', title: 'App (open)', color: 'claude', more: app.more, rows: [...app.rows, sum('app', app.all)] },
     ],
-    grid: { title: 'Owner priority (open)', pris,
+    grid: { title: 'Owner priority (open)', color: 'autoAccept', pris,
       lines: owner.all.filter(o => o.count > 0).map(gridLine),
-      sums: { owner: note('op-sum', 'Total', 0), cells: priority.map(p => note('op-sum:' + p.key, p.label, p.count)),
-        total: note('op-sum:total', 'Total', row('open').count) } },
+      sums: { owner: strong(note('op-sum', 'Total', 0)), cells: priority.map(p => strong(note('op-sum:' + p.key, p.label, p.count))),
+        total: strong(note('op-sum:total', 'Total', row('open').count)) } },
   }
 }
 
