@@ -26,7 +26,7 @@ import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
-import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from '../hooks/lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitLine, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { insightCols, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
@@ -1270,30 +1270,38 @@ export function helpBody(s: State, room: number): Seg[][] {
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
 function overviewBody(s: State, room: number): Seg[][] {
-  const panels = dashboardPanels({
+  const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2), cellRoom = wide ? half : s.cols
+  const source = dashboardPanels({
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
     versions: s.versions,
-  }).map((panel, i) => [
-    [...actionLine([{ text: panel.title, color: 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])],
-    [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }],
-    ...(panel.details ?? []).map(detail => [dim(detail)]),
+  })
+  const titleRow = (panel: typeof source[number], i: number): Seg[] =>
+    [...actionLine([{ text: panel.title, color: 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
+  const summaryRow = (panel: typeof source[number]): Seg[] => [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }]
+  const panels = source.map((panel, i) => [
+    titleRow(panel, i),
+    // F226: an ordered body when the panel gives one (Health's two-column pairs, joined when the cell is narrow)
+    ...(panel.lines
+      ? panel.lines.map(l => [{ text: fitLine(l, cellRoom), color: l.warning ? 'warning' as Color : undefined, dim: l.dim }])
+      : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
-  if (s.cols < DASHBOARD_WIDE) {
-    if (room < 8) return panels.map(panel => [...panel[0]!, { text: '  ' }, ...panel[1]!])
+  // F226 review: a cramped board keeps each panel's title and summary - Health's hold word or RAM | Disk, never the versions
+  const short = source.map((panel, i) => [titleRow(panel, i), summaryRow(panel)])
+  if (!wide) {
+    if (room < 8) return short.map(panel => [...panel[0]!, { text: '  ' }, ...panel[1]!])
     const contentRows = panels.reduce((sum, panel) => sum + panel.length, 0)
-    if (room < contentRows) return panels.flatMap(panel => panel.slice(0, 2))
+    if (room < contentRows) return short.flat()
     return room < contentRows + panels.length - 1 ? panels.flat() : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
   }
-  const half = Math.floor((s.cols - 4) / 2)
   // two to a row; F224: three panels, so the second row has Messages alone
   const starts = panels.map((_, i) => i).filter(i => i % 2 === 0)
   const contentRows = starts.reduce((n, i) => n + Math.max(panels[i]!.length, panels[i + 1]?.length ?? 0), 0)
-  const visibleRows = room < contentRows ? 2 : Infinity
+  const cramped = room < contentRows, shown = cramped ? short : panels
   return starts.flatMap(i => {
-    const left = panels[i]!, right = panels[i + 1] ?? []
-    const pair = Array.from({ length: Math.min(visibleRows, Math.max(left.length, right.length)) }, (_, row) => {
+    const left = shown[i]!, right = shown[i + 1] ?? []
+    const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
       const l = fitSegs(left[row] ?? [], half)
       return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
     })

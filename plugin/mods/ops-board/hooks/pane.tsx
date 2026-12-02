@@ -26,7 +26,7 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, pluginVersions, QUICK_WORDS } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitLine, pluginVersions, QUICK_WORDS } from './lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
@@ -411,8 +411,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
             <Text bold color="suggestion">{panel.title}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
-        <Text wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>
-        {panel.details?.map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)}
+        {panel.lines
+          // F226: an ordered body (Health's two-column pairs)
+          ? panel.lines.map((l, j) => <Text key={'line:' + j} wrap="truncate-end" dimColor={l.dim} color={l.warning ? 'warning' : undefined}>{fitLine(l, room)}</Text>)
+          : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
+            ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
       </Box>
     ))
     // F206: the words the owner types most, sent to the session as if typed

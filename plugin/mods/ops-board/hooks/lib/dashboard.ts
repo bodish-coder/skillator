@@ -19,7 +19,20 @@ export type DashboardPanel = {
   summary: string
   details?: string[]
   warning?: boolean
+  // F226: when set, the panel's body in order instead of summary + details - a line is plain, dim or amber
+  // a pair keeps its two halves, so a row too narrow for the lined-up form draws them as `left · right` (fitLine)
+  lines?: DashboardLine[]
 }
+export type DashboardLine = { text: string; pair?: [string, string]; dim?: boolean; warning?: boolean }
+
+// F226: two columns, the right one lined up five cells past the longest left that has a right
+const pairs = (rows: [string, string][]): DashboardLine[] => {
+  const w = Math.max(0, ...rows.filter(r => r[1]).map(r => r[0].length)) + 5
+  return rows.map(([l, r]) => (r ? { text: l.padEnd(w) + r, pair: [l, r] } : { text: l }))
+}
+// F226 review: the lined-up form when it fits the room, else the pair joined by ' · ' (cut by the caller)
+export const fitLine = (l: DashboardLine, room: number): string =>
+  l.pair && l.text.length > room ? l.pair.join(' · ') : l.text
 
 export const DASHBOARD_WIDE = 84
 // F206: the words the owner types most, with their Dashboard hotkeys (free on that tab in pane and TUI)
@@ -53,20 +66,27 @@ export function dashboardPanels({ health, runs, unread, workflow, versions }: Da
     w ? `${w.pct}%${isStale(w, now) ? ' stale' : w.source === 'watch-cortana' ? ` cached (${ageText(w, now)})` : ''}` : 'unavailable'
   const mem = figure(machine?.memFree ?? null, MEM)
   const disk = figure(machine?.diskFree ?? null, DISK)
-  const machineText = machine
-    ? `RAM ${mem.text} free / Disk ${disk.text} free`
-    : 'Machine facts unavailable'
   const hold = machine?.hold ? 'Watchdog hold' : usage?.decision?.startsWith('HOLD ') ? 'Relay hold' : null
   const watchdog = machine?.watchdogOff ? 'Watchdog off' : machine?.mute ? 'Watchdog muted' : null
+  // F226: the title alone, then pairs - versions, RAM | Disk, 5h | 7d - a hold or watchdog word first, amber
+  const machineAmber = !!machine && classify(machine).level !== 'green'
+  const rows: [string, string][] = [
+    ...(versions ? [[versions.split(' · ')[0] ?? versions, versions.split(' · ').slice(1).join(' · ')] as [string, string]] : []),
+    machine ? [`RAM ${mem.text} free`, `Disk ${disk.text} free`] : ['Machine facts unavailable', ''],
+    [`5h ${usageText(usage?.five ?? null)}`, `7d ${usageText(usage?.seven ?? null)}`],
+  ]
+  const [ver, mach, use] = versions ? pairs(rows) : [null, ...pairs(rows)]
+  // summary: the one line a cramped board keeps (draw.ts overviewBody) - the hold or watchdog word, else RAM | Disk
   const healthPanel: DashboardPanel = {
     title: 'Health',
-    ...(versions ? { note: versions } : {}),
-    summary: hold ?? watchdog ?? machineText,
-    details: [
-      ...(hold || watchdog ? [machineText] : []),
-      `5h ${usageText(usage?.five ?? null)} / 7d ${usageText(usage?.seven ?? null)}`,
+    summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.join(' · ') : mach!.text),
+    warning: !!hold || machineAmber,
+    lines: [
+      ...(hold || watchdog ? [{ text: (hold ?? watchdog)!, warning: !!hold || machineAmber }] : []),
+      ...(ver ? [{ ...ver, dim: true }] : []),
+      { ...mach!, warning: machineAmber },
+      { ...use!, dim: true },
     ],
-    warning: !!hold || !!machine && classify(machine).level !== 'green',
   }
 
   const statuses = runs?.map(runStatus) ?? []

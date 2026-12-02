@@ -612,7 +612,7 @@ test('/ops dashboard shows health, missing relay facts and unread summaries; F22
     expect(await ui.find({ key: 'panel:tickets' })).toBeUndefined()
     expect((await ui.find({ key: 'insight:box:!' }))?.text).toMatch(/^Blocked +1$/)
     expect((await ui.find({ key: 'insight:box:?' }))?.text).toMatch(/^Decide +1$/)
-    expect(await ui.find({ type: 'Text', text: /5h .* \/ 7d/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^5h \S.* {5,}7d \S/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'Relay runs unavailable' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '0 unread' })).toBeDefined()
     await ui.unmount()
