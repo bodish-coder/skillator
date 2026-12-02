@@ -560,7 +560,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Box flexDirection="column">
         {bar}
         <Text> </Text>
-        {HealthTab(els, { ...(await readHealth($)), profile: { name: profile } })}
+        {HealthTab(els, { ...(await readHealth($, { models: true })), profile: { name: profile } })}
         <Text> </Text>
         {/* F87: register.tsx takes this press (ui.press) - /ops resume force */}
         <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>

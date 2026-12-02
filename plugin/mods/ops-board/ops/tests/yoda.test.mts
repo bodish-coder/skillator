@@ -77,3 +77,37 @@ test('F222 band: no model known shows no segment', () => {
     assert.equal(texts[texts.indexOf('yoda wise') + 1], 'disk ')
   }
 })
+
+// F225: a blank line between code-yoda and the 5-hour bar; each model's 7-day window after the 7-day bar, Fable first
+test('F225 health: a gap after code-yoda; Fable (then other models) 7-day bars after 7-day, dim with their age', () => {
+  const now = Date.UTC(2026, 11, 2, 12, 0)
+  const usage = { five: { pct: 40, resetsAt: null, source: 'host' as const, at: now }, seven: { pct: 66, resetsAt: null, source: 'host' as const, at: now },
+    spendLimitPct: null, costUsd: null, decision: null }
+  const lines = healthLines({ usage, machine: null, relay: null, now, yoda: 'wise',
+    models: [{ name: 'Opus', pct: 12, at: now - 5 * 60000 }, { name: 'Fable', pct: 30, at: now - 5 * 60000 }] })
+  const keys = lines.map(l => l.key)
+  const y = keys.indexOf('yoda')
+  assert.equal(keys[y + 1], '', 'a blank line after code-yoda')
+  assert.equal(keys[y + 2], 'u:five')
+  const seven = keys.indexOf('u:seven')
+  assert.deepEqual(keys.slice(seven + 1, seven + 3), ['u:model:Fable', 'u:model:Opus'])
+  const fable = lines.find(l => l.key === 'u:model:Fable')!.segs.map(s => s.text).join('')
+  assert.match(fable, /^Fable {3}█{7}░{15} {2}30% \(5m old\) · watch-cortana$/)
+  assert.ok(lines.find(l => l.key === 'u:model:Fable')!.segs.slice(1, 2).every(s => s.dim), 'a cache figure is dim, never shown as live')
+  // no models known: no model rows
+  assert.ok(!healthLines({ usage, machine: null, relay: null, now, yoda: 'wise' }).some(l => l.key.startsWith('u:model:')))
+})
+
+test('F225 review: a model name longer than the label widens every bar alike, a space kept before each', () => {
+  const now = Date.UTC(2026, 11, 2, 12, 0)
+  const usage = { five: { pct: 40, resetsAt: null, source: 'host' as const, at: now }, seven: { pct: 66, resetsAt: null, source: 'host' as const, at: now },
+    spendLimitPct: null, costUsd: null, decision: null }
+  const lines = healthLines({ usage, machine: null, relay: null, now, models: [{ name: 'Claude Fable 5.2', pct: 20, at: now }] })
+  const text = (k: string) => lines.find(l => l.key === k)!.segs.map(s => s.text).join('')
+  const col = (k: string) => text(k).search(/[█░]/)
+  assert.equal(col('u:five'), 'Claude Fable 5.2 '.length)
+  assert.equal(col('u:seven'), col('u:five'))
+  assert.equal(col('u:model:Claude Fable 5.2'), col('u:five'))
+  assert.match(text('u:model:Claude Fable 5.2'), /^Claude Fable 5\.2 █/)
+  assert.equal(text('profile').indexOf('none detected'), 'Claude Fable 5.2 '.length, 'the profile value lines up with the bars')
+})

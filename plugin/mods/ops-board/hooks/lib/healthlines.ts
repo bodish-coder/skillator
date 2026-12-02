@@ -8,7 +8,8 @@ import type { Limits } from './facts'
 // F49, design §8: the Health tab's lines (mocks m-health, m-health-hold). Pure;
 // health.tsx draws them.
 
-export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean }; yoda?: Yoda | null }
+export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean }; yoda?: Yoda | null
+  models?: { name: string; pct: number; at: number }[] }   // F225: per-model 7-day windows (watch-cortana's quota cache)
 export type Line = { key: string; segs: Seg[] }
 
 // Relay's own thresholds (relay-morpheus chain decide): the 5-hour hold and the
@@ -67,8 +68,8 @@ export function resetsText(iso: string | null, now: number): string | null {
 
 // One window: a bar, the figure; a stale one or one from watch-cortana's file is dim
 // with its age (never shown as live); none is "not available".
-function windowLines(key: string, label: string, w: Window | null, now: number, limit: number): Line[] {
-  const head: Seg = { text: label.padEnd(LABEL) }
+function windowLines(key: string, label: string, w: Window | null, now: number, limit: number, width = LABEL): Line[] {
+  const head: Seg = { text: label.padEnd(width) }
   if (!w) return [{ key: 'u:' + key, segs: [head, { text: 'not available', dim: true }] }]
   const stale = isStale(w, now)
   const old = stale || w.source === 'watch-cortana'
@@ -79,7 +80,7 @@ function windowLines(key: string, label: string, w: Window | null, now: number, 
   if (old) segs.push({ text: ` (${ageText(w, now)}${stale ? ', stale' : ''})${w.source === 'watch-cortana' ? ' · watch-cortana' : ''}`, dim: true })
   const out: Line[] = [{ key: 'u:' + key, segs }]
   const r = resetsText(w.resetsAt, now)
-  if (r) out.push({ key: 'r:' + key, segs: [{ text: ' '.repeat(LABEL) + r, dim: true }] })
+  if (r) out.push({ key: 'r:' + key, segs: [{ text: ' '.repeat(width) + r, dim: true }] })
   return out
 }
 
@@ -157,8 +158,8 @@ function machineLines(m: Machine | null, now: number): Line[] {
 // This CLI's own profile, as an `ops --status` row: its name, the 5h/7d figures
 // (the same reading the bars below draw, never a second one), its reset when
 // known; unreadable shows its reason in place, never a guessed figure.
-function profileLine(v: HealthView): Line {
-  const head: Seg = { text: 'profile'.padEnd(LABEL) }
+function profileLine(v: HealthView, width = LABEL): Line {
+  const head: Seg = { text: 'profile'.padEnd(width) }
   const u = v.usage
   const name = v.profile?.name ?? null
   if (!u?.five && !u?.seven) {
@@ -173,10 +174,17 @@ function profileLine(v: HealthView): Line {
 export function healthLines(v: HealthView): Line[] {
   const u = v.usage
   const lines: Line[] = [{ key: 'h:usage', segs: [{ text: 'USAGE', bold: true }] }]
-  lines.push(profileLine(v))
-  if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] })   // F219: as the band
-  lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT))
-  lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT))
+  // F225: one label width for every bar - a model name longer than '5-hour ' widens them all (and the profile line), a space kept before each bar
+  const lw = Math.max(LABEL, ...(v.models ?? []).map(m => m.name.length + 1))
+  lines.push(profileLine(v, lw))
+  if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] }, { key: '', segs: [] })   // F219: as the band; F225: a blank line before the bars
+  lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT, lw))
+  lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT, lw))
+  // F225: each model's own 7-day window after the 7-day bar (Fable first when there is one), from watch-cortana
+  const fable = (n: string) => Number(/fable/i.test(n))
+  for (const m of [...(v.models ?? [])].sort((a, b) => fable(b.name) - fable(a.name))) {
+    lines.push(...windowLines('model:' + m.name, m.name, { pct: m.pct, resetsAt: null, source: 'watch-cortana', at: m.at }, v.now, WEEKLY_STOP_PCT, lw))
+  }
   lines.push(...relayLines(u ?? { five: null, seven: null, spendLimitPct: null, costUsd: null, decision: null }, v))
   // F176: every profile with its model rows, as `ops --status --refresh` prints them (p)
   if (v.profiles) {

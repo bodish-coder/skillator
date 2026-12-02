@@ -428,3 +428,74 @@ test('F176: p on Health reads every profile once and draws the per-model table',
   expect(await ui.find({ key: 'profiles' })).toBeUndefined()
   await ui.unmount()
 })
+
+// F225: per-model 7-day rows from the hosting profile's quota-cache.json - the default profile (~/.claude,
+// no CLAUDE_CONFIG_DIR), only this CLI's cache, figures 0..100 rounded, one row a name, aged by the cache's `at`
+test('F225: Fable then other model 7-day rows from ~/.claude/quota-cache.json, after the 7-day bar', async ($, on) => {
+  const [w, clock] = world(on)
+  w.files['/h/.claude/quota-cache.json'] = JSON.stringify({ src: 'claude-code', at: Math.floor((NOW - 5 * 60000) / 1000), '5h': 41, '7d': 55,
+    models: [{ name: 'Opus', '7d': 40 }, { name: 'Sonnet', '7d': 250 }, { name: 'Fable', '7d': 12.34 }, { name: 'Opus', '7d': 41 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect((await ui.find({ key: 'u:model:Fable' }))?.text).toBe(`Fable   ${bar(12.3)}  12.3% (5m old) · watch-cortana`)
+  expect((await ui.find({ key: 'u:model:Opus' }))?.text).toBe(`Opus    ${bar(41)}  41% (5m old) · watch-cortana`)
+  expect(await ui.find({ key: 'u:model:Sonnet' })).toBeUndefined()   // 250 is not a percentage
+  const keys = (await ui.findAll({ type: 'Box' })).map(b => b.key).filter(k => /^u:(seven|model:)/.test(String(k)))
+  expect(keys).toEqual(['u:seven', 'u:model:Fable', 'u:model:Opus'])
+  await ui.unmount()
+})
+
+test('F225: a cache another CLI wrote shows no model rows', async ($, on) => {
+  const [w, clock] = world(on)
+  w.files['/h/.claude/quota-cache.json'] = JSON.stringify({ src: 'agy', at: Math.floor(NOW / 1000), models: [{ name: 'Gemini', '7d': 10 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect((await ui.findAll({ type: 'Box' })).some(b => String(b.key).startsWith('u:model:'))).toBe(false)
+  await ui.unmount()
+})
+
+test('F225 review: no `at` in the cache - its mtime ages it; past the 7-day window the rows go; a BOM still parses', async ($, on) => {
+  const [w, clock] = world(on)
+  // the harness stats every file at mtime 1000 (1970): far past the window, so no model row
+  w.files['/h/.claude/quota-cache.json'] = '﻿' + JSON.stringify({ src: 'claude-code', '5h': 41, '7d': 55, models: [{ name: 'Fable', '7d': 30 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await ui.find({ key: 'u:model:Fable' })).toBeUndefined()
+  await ui.unmount()
+  // the same BOM'd cache with a fresh `at` shows its row
+  w.files['/h/.claude/quota-cache.json'] = '﻿' + JSON.stringify({ src: 'claude-code', at: Math.floor(NOW / 1000), models: [{ name: 'Fable', '7d': 30 }] })
+  const again = await health($, 'terminal')
+  expect((await again.find({ key: 'u:model:Fable' }))?.text).toBe(`Fable   ${bar(30)}  30% (0m old) · watch-cortana`)
+  await again.unmount()
+})
+
+// F225 review 3: the profile is the one the USAGE profile line names (status.ts ownProfile, env-only) -
+// CODEX_HOME alone is a Codex host, so its cache, never ~/.claude's; a dir names its CLI by its basename
+test('F225 review: CODEX_HOME alone reads the Codex cache, not ~/.claude', async ($, on) => {
+  const [w, clock] = world(on, { CODEX_HOME: '/h/.codex' })
+  w.files['/h/.claude/quota-cache.json'] = JSON.stringify({ src: 'claude-code', at: Math.floor(NOW / 1000), models: [{ name: 'Fable', '7d': 5 }] })
+  w.files['/h/.codex/quota-cache.json'] = JSON.stringify({ src: 'codex', at: Math.floor(NOW / 1000), models: [{ name: 'gpt-5', '7d': 7 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await ui.find({ key: 'u:model:gpt-5' })).toBeDefined()
+  expect(await ui.find({ key: 'u:model:Fable' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('F225 review: SKILLATOR_PROFILE_DIR=~/.codex-work is Codex by its name; ANTIGRAVITY_APP_DATA_DIR is agy', async ($, on) => {
+  const [w, clock] = world(on, { SKILLATOR_PROFILE_DIR: '/h/.codex-work' })
+  w.files['/h/.codex-work/quota-cache.json'] = JSON.stringify({ src: 'codex', at: Math.floor(NOW / 1000), models: [{ name: 'gpt-5', '7d': 9 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await ui.find({ key: 'u:model:gpt-5' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('F225 review: an agy host named only by ANTIGRAVITY_APP_DATA_DIR reads its cache', async ($, on) => {
+  const [w, clock] = world(on, { ANTIGRAVITY_APP_DATA_DIR: '/h/agy-data' })
+  w.files['/h/agy-data/quota-cache.json'] = JSON.stringify({ src: 'agy', at: Math.floor(NOW / 1000), models: [{ name: 'Gemini', '7d': 11 }] })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await ui.find({ key: 'u:model:Gemini' })).toBeDefined()
+  await ui.unmount()
+})
