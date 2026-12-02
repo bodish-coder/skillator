@@ -1975,7 +1975,7 @@ function messagesKey(s: State, k: Key): Step {
 // The cursor in force: the stored key while it is still a link row, else the first one.
 export const insightCursor = (s: State): string | null => {
   const m = ticketInsights(s.board)
-  const keys = m ? insightLinks(m).map(r => r.key) : []
+  const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   return s.insightSel != null && keys.includes(s.insightSel) ? s.insightSel : keys[0] ?? null
 }
 
@@ -1987,7 +1987,7 @@ function openInsight(s: State, key: string): Step {
 
 function insightKey(s: State, k: Key): Step | null {
   const m = ticketInsights(s.board)
-  const keys = m ? insightLinks(m).map(r => r.key) : []
+  const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   const cur = insightCursor(s)
   const at = cur === null ? -1 : keys.indexOf(cur)
   const to = (i: number): Step => ({ state: keys.length ? { ...s, insightSel: keys[Math.max(0, Math.min(keys.length - 1, i))]! } : s, effects: [] })

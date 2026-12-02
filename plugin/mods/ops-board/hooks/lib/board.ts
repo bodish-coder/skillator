@@ -21,7 +21,7 @@ export const PAINT: Record<StateColor, Color> = {
 export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
 // Open = [ ] [~] [c] [%] [^] [!] [?] (tickets-zordon, pending); deferred and closed are not.
 // F62: [%] is testing - built, waiting on a test result. F207: [^] is live testing - with a live tester. F216: [c] is coded - landed, not yet verified.
-const OPEN: Box[] = [' ', '~', 'c', '%', '^', '!', '?']
+export const OPEN: Box[] = [' ', '~', 'c', '%', '^', '!', '?']
 export const isOpen = (t: Ticket) => OPEN.includes(t.box)
 
 export const PRIORITY_FILTERS = [
@@ -198,7 +198,7 @@ export function insightPriority(t: Ticket): Priority | null {
 
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
-// box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>; an empty value is the unset row
+// box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
@@ -212,6 +212,10 @@ export function insightMatch(t: Ticket, key: string): boolean {
     case 'priority': return isOpen(t) && (value ? insightPriority(t) === value : !insightPriority(t))
     case 'owner': return isOpen(t) && (value ? t.owner === value : !t.owner)
     case 'app': return isOpen(t) && (value ? t.apps.includes(value) : t.apps.length === 0)
+    case 'op': {   // F223: op:<owner>/<priority>, one Owner priority cell; either side empty is the unset one
+      const slash = value.lastIndexOf('/'), owner = value.slice(0, slash), p = value.slice(slash + 1)
+      return slash >= 0 && isOpen(t) && (owner ? t.owner === owner : !t.owner) && (p ? insightPriority(t) === p : !insightPriority(t))
+    }
     default: return false
   }
 }

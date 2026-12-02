@@ -27,7 +27,7 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, pluginVersions, QUICK_WORDS } from './lib/dashboard'
-import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
+import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 
 const DASHBOARD_TABS = ['tickets', 'health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order
@@ -442,12 +442,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       await update($, openA, () => INSIGHT_OPEN)
       await update($, tabA, () => 'tickets')
     }
-    const insightRow = (r: InsightRow, text: string) => r.count
+    const insightRow = (r: InsightRow, text: string) => r.count && !r.note
       ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
       : <Box key={'insight:' + r.key}><Text dimColor>{text}</Text></Box>   // the host keeps a Box's key, not a Text's
     const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
       : []
+    // F223: the Owner priority grid under the bands, once there is an open ticket to place
+    const grid = bands.length > 0 && insights!.grid.lines.length > 0 ? insightGridLayout(insights!.grid, cols) : null
     const insightBlock = insights && (
       <Box key="insights" flexDirection="column" gap={1}>
         <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
@@ -461,11 +463,32 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
                 <Text bold color="suggestion">{sec.title}</Text>
                 {sec.rows.map(r => insightRow(r, insightText(r, colWidth - 2, glyphs.cut)))}
                 {sec.more > 0 && <Box key={'insight:more:' + sec.id}><Text dimColor>{`+${sec.more} more`}</Text></Box>}
-                {!sec.rows.length && <Box key={'insight:none:' + sec.id}><Text dimColor>none</Text></Box>}
+                {!sec.rows.some(r => !r.note) && <Box key={'insight:none:' + sec.id}><Text dimColor>none</Text></Box>}
               </Box>
             ))}
           </Box>
         ))}
+        {bands.length > 0 && insights.grid.lines.length > 0 && !grid && (
+          <Box key="insight:grid" flexDirection="column">
+            <Text bold color="suggestion">{insights.grid.title}</Text>
+            <Box key="insight:grid:narrow"><Text dimColor>needs a wider pane</Text></Box>
+          </Box>
+        )}
+        {grid && (
+          <Box key="insight:grid" flexDirection="column">
+            <Text bold color="suggestion">{insights.grid.title}</Text>
+            <Box key="insight:grid:head"><Text dimColor>{' '.repeat(grid.lw) + grid.cols.map(c => ' ' + c.head.padStart(c.w)).join('')}</Text></Box>
+            {[...insights.grid.lines, insights.grid.sums].map(l => (
+              <Box key={'insight:grid:' + l.owner.key} flexDirection="row">
+                <Text dimColor>{insightGridLabel(l.owner.label, grid.lw, glyphs.cut)}</Text>
+                {grid.cols.map(c => {
+                  const r = c.pri === 'total' ? l.total : l.cells[insights.grid.pris.indexOf(c.pri)]!
+                  return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>
+                })}
+              </Box>
+            ))}
+          </Box>
+        )}
       </Box>
     )
     return (

@@ -2,14 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBoard, visible } from '../../hooks/lib/board'
 import { buildModel } from '../../hooks/lib/ticketsmodel'
-import { insightCols, insightFilter, insightLabel, insightLinks, insightPriority, insightText, insightWidth, ticketInsights } from '../../hooks/lib/insights'
+import { insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightLinks, insightPriority, insightText, insightWidth, ticketInsights } from '../../hooks/lib/insights'
 import { INSIGHT_BOARD } from '../../tests/fixtures'
 import { cells, screen } from '../draw'
 import { initial, onBoard, point, reduce, viewOf } from '../state'
 import type { State } from '../state'
 
 const board = parseBoard(INSIGHT_BOARD, 'T', 1, 1)
-const rowsOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => s.id === id)!.rows.map(r => [r.label, r.count])
+// the counted rows; F223's notes (group headings, sum lines) are checked on their own
+const rowsOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => s.id === id)!.rows.filter(r => !r.note).map(r => [r.label, r.count])
+const notesOf = (id: string, b = board) => ticketInsights(b)!.sections.find(s => s.id === id)!.rows.filter(r => r.note).map(r => [r.label, r.count])
 
 test('F215 model: totals and the four breakdowns of the fixture board', () => {
   const m = ticketInsights(board)!
@@ -27,7 +29,7 @@ test('F215 model: totals and the four breakdowns of the fixture board', () => {
 // F216: a [c] coded row is open and has its own status row, after In progress.
 test('F216 model: a [c] row is a status row box:c labelled Coded, counted in open', () => {
   const m = ticketInsights(parseBoard('- [~] F1 — a\n- [c] F2 — b\n', 'T', 1, 1))!
-  const status = m.sections.find(s => s.id === 'status')!.rows
+  const status = m.sections.find(s => s.id === 'status')!.rows.filter(r => r.count && !r.note)
   assert.deepEqual(status.map(r => [r.key, r.label, r.count]), [['box:~', 'In progress', 1], ['box:c', 'Coded', 1]])
   assert.equal(m.totals.find(r => r.key === 'open')!.count, 2)
 })
@@ -37,7 +39,8 @@ test('F215 model: every link row counts exactly the tickets its Tickets filter s
   assert.deepEqual(links.map(r => r.key), ['open', 'deferred', 'closed', 'total',
     'box:~', 'box:c', 'box:%', 'box:^', 'box:!', 'box:?', 'box: ', 'box:>', 'box:x', 'box:-',
     'priority:P1', 'priority:P2', 'priority:P3', 'priority:P5', 'priority:',
-    'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:'])
+    'owner:@asha', 'owner:@vidul', 'owner:', 'app:api', 'app:ui', 'app:web', 'app:',
+    'op:@asha/P1', 'op:@asha/P2', 'op:@asha/P3', 'op:@vidul/P2', 'op:@vidul/P3', 'op:@vidul/', 'op:/P1', 'op:/P5', 'op:/'])
   for (const r of links) {
     assert.equal(visible(board, insightFilter(r.key), null).length, r.count, r.key)
     const m = buildModel({ board, team: [], me: null, filter: insightFilter(r.key), filterOpen: false, selected: null, expanded: null, open: [], cols: 80 })
@@ -54,7 +57,9 @@ test('F215 model: no board and a board error give null; an empty board gives zer
   assert.equal(ticketInsights({ ...board, error: 'EACCES' }), null)
   const empty = ticketInsights(parseBoard('# Tickets\n', 'T', 1, 1))!
   assert.deepEqual(empty.totals.map(r => r.count), [0, 0, 0, 0])
-  assert.deepEqual(empty.sections.map(s => s.rows.length), [0, 6, 0, 0])
+  // F223: every state and priority row is listed, zero or not; the owner and app columns keep only their sum
+  assert.deepEqual(empty.sections.map(s => s.rows.filter(r => !r.note).length), [10, 6, 0, 0])
+  assert.deepEqual(empty.grid.lines, [])
   assert.deepEqual(insightLinks(empty), [])
 })
 
@@ -62,13 +67,16 @@ test('F215 model: owners past the cap are counted as more; B47: every app is lis
   const text = Array.from({ length: 8 }, (_, i) => `- [ ] F${i + 1} — t [app: app${i}] [owner: @o${i}]`).join('\n')
     + '\n- [ ] F9 — t [app: app7] [owner: @o7]\n'
   const many = parseBoard(text, 'T', 1, 1)
-  const [, , owner, app] = ticketInsights(many)!.sections
+  const [, , owner, app] = ticketInsights(many)!.sections.map(s => ({ ...s, rows: s.rows.filter(r => !r.note) }))
   assert.deepEqual(owner!.rows.map(r => [r.label, r.count]), [['@o7', 2], ['@o0', 1], ['@o1', 1], ['@o2', 1], ['@o3', 1]])
   assert.equal(owner!.more, 3)
   assert.deepEqual(app!.rows.map(r => r.label), ['app7', 'app0', 'app1', 'app2', 'app3', 'app4', 'app5', 'app6'])
   assert.equal(app!.more, 0)
-  assert.equal(ticketInsights(many, 2)!.sections[3]!.rows.length, 8)
-  assert.deepEqual(ticketInsights(many, 2)!.sections[2]!.rows.map(r => r.label), ['@o7', '@o0'])
+  assert.equal(ticketInsights(many, 2)!.sections[3]!.rows.filter(r => !r.note).length, 8)
+  assert.deepEqual(ticketInsights(many, 2)!.sections[2]!.rows.filter(r => !r.note).map(r => r.label), ['@o7', '@o0'])
+  // F223: the owner sum counts the owners past the cap too, and the grid lists every owner
+  assert.deepEqual(notesOf('owner', many), [['Sum', 9]])
+  assert.equal(ticketInsights(many, 2)!.grid.lines.length, 8)
   assert.equal(ticketInsights(many, 2)!.sections[2]!.more, 6)
 })
 
@@ -150,8 +158,8 @@ test('F215 TUI: in a short terminal the cursor walks every link and its row stay
       assert.ok(insightHits(sc).includes(LINKS[i]!), `${LINKS[i]} is drawn at ${cols}x18`)
       sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols}x18: "${l}"`))
     }
-    assert.equal(reduce(s, key('down')).state.insightSel, 'app:')   // the last row: down stays
-    assert.equal(reduce(reduce(s, key('up')).state, key('k')).state.insightSel, 'app:ui')
+    assert.equal(reduce(s, key('down')).state.insightSel, 'op:/')   // the last row (F223: a grid cell): down stays
+    assert.equal(reduce(reduce(s, key('up')).state, key('k')).state.insightSel, 'op:/P1')
   }
 })
 
@@ -233,6 +241,77 @@ test('F215 TUI: esc out of the insights view clears a toast too', () => {
   const s = reduce(dash(80, 30, { dashInsights: true, toast: 'hello' } as Partial<State>), key('escape')).state
   assert.equal(s.dashInsights, false)
   assert.equal(s.toast, null)
+})
+
+// --- F223: every state, sum lines, Owner priority ---
+
+test('F223 model: Status lists all ten states under Open / Parked / Closed; each column ends in a sum', () => {
+  const one = parseBoard('- [%] F1 — a [owner: @asha] P1;\n- [>] F2 — b\n- [x] F3 — c\n', 'T', 1, 1)
+  assert.deepEqual(ticketInsights(one)!.sections[0]!.rows.map(r => [r.label, r.count, !!r.note]), [
+    ['Open', 1, true], ['In progress', 0, false], ['Coded', 0, false], ['Testing', 1, false], ['Live testing', 0, false],
+    ['Blocked', 0, false], ['Decide', 0, false], ['Pending', 0, false],
+    ['Parked', 1, true], ['Deferred', 1, false], ['Closed', 1, true], ['Done', 1, false], ['Cancelled', 0, false]])
+  assert.deepEqual(notesOf('status'), [['Open', 10], ['Parked', 1], ['Closed', 3]])
+  assert.deepEqual(notesOf('priority'), [['Sum', 10]])
+  assert.deepEqual(notesOf('owner'), [['Sum', 10]])
+  assert.deepEqual(notesOf('app'), [['Sum', 11]], 'a ticket can carry two apps, so the app sum passes Open')
+  assert.ok(insightLinks(ticketInsights(board)!).every(r => !r.note), 'a note is never a link')
+})
+
+test('F223 model: Owner priority - a cell per owner and priority, lines and columns adding up', () => {
+  const g = ticketInsights(board)!.grid
+  assert.equal(g.title, 'Owner priority (open)')
+  assert.deepEqual(g.lines.map(l => [l.owner.label, ...l.cells.map(c => c.count), l.total.count]),
+    [['@asha', 1, 1, 1, 0, 0, 0, 3], ['@vidul', 0, 1, 1, 0, 0, 1, 3], ['Unowned', 1, 0, 0, 0, 1, 2, 4]])
+  assert.deepEqual([...g.sums.cells.map(c => c.count), g.sums.total.count], [2, 2, 2, 0, 1, 3, 10])
+  g.pris.forEach((_, i) => assert.equal(g.lines.reduce((n, l) => n + l.cells[i]!.count, 0), g.sums.cells[i]!.count))
+  for (const l of g.lines) assert.equal(l.cells.reduce((n, c) => n + c.count, 0), l.total.count)
+  for (const c of g.lines.flatMap(l => l.cells)) assert.equal(visible(board, insightFilter(c.key), null).length, c.count, c.key)
+  assert.deepEqual(['op:@asha/P1', 'op:/', 'op:@sher/P3'].map(insightLabel), ['@asha P1', 'Unowned Unranked', '@sher P3'])
+})
+
+test('F223 TUI: the Owner priority grid draws, links its cells and fits from 40 to 120 columns', () => {
+  for (const cols of [40, 60, 80, 120]) {
+    const sc = screen(reduce(dash(cols, 60), key('i')).state, P)
+    const text = sc.lines.join('\n')
+    assert.match(text, /Owner priority \(open\)/)
+    assert.match(text, cols >= 60 ? /P1 +P2 +P3 +P4 +P5 +Unranked +Total/ : /P1 +P2 +P3 +P5 +Unr +Tot/, `heads at ${cols}`)
+    assert.match(text, cols >= 60 ? /@asha +1 +1 +1 +· +· +· +3/ : /@asha +1 +1 +1 +· +· +3/)
+    assert.match(text, cols >= 60 ? /Total +2 +2 +2 +· +1 +3 +10/ : /Total +2 +2 +2 +1 +3 +10/)
+    assert.match(text, /Open +10/)
+    assert.match(text, /Sum +11/)
+    sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols}: "${l}"`))
+    assert.ok(insightHits(sc).includes('op:/P5'), `a grid cell links at ${cols}`)
+    assert.ok(!insightHits(sc).some(k => k.startsWith('note:')), 'notes are not links')
+  }
+  const step = reduce(dash(80, 60, { dashInsights: true, insightSel: 'op:@asha/P2' }), key('return'))
+  assert.equal(step.state.tab, 'tickets')
+  assert.equal(buildModel(viewOf(step.state)).rows.length, 1)
+})
+
+test('F223 review: too narrow for the grid - it says so, and the cursor never walks to an undrawn cell', () => {
+  // P4 and P5 both used, so no column can be dropped: the grid needs 41 cells
+  const wide = parseBoard('- [ ] F1 — a P1; [owner: @asha]\n- [ ] F2 — b P4; [owner: @asha]\n- [ ] F3 — c P5;\n', 'T', 1, 1)
+  const g = ticketInsights(wide)!.grid
+  assert.equal(insightGridLayout(g, 40), null)
+  assert.ok(insightGridLayout(g, 41))
+  const s = { ...dash(40, 60, { dashInsights: true }), board: wide }
+  const sc = screen(s, P)
+  assert.match(sc.lines.join('\n'), /Owner priority \(open\)\n *needs a wider terminal/)
+  sc.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
+  assert.ok(!insightLinks(ticketInsights(wide)!, 40).some(r => r.key.startsWith('op:')))
+  let at = s
+  for (let i = 0; i < 40; i++) at = reduce(at, key('down')).state
+  assert.ok(!String(at.insightSel).startsWith('op:'), 'the walk ends before the grid')
+  assert.ok(insightLinks(ticketInsights(wide)!, 41).some(r => r.key === 'op:@asha/P4'))
+})
+
+test('F223 review: an op key with no slash matches nothing; a wide owner label pads by cells', () => {
+  assert.equal(visible(board, insightFilter('op:@asha'), null).length, 0)
+  assert.equal(insightLabel('op:@asha'), '@asha')
+  assert.equal(insightGridLabel('日本', 6), '日本  ')
+  assert.equal(insightGridLabel('@averylonghandle', 8, '..'), '@avery..')
+  assert.equal(insightGridCell(0, 4, '-'), '   -')
 })
 
 test('F215 TUI: a long only label is cut so the filter hints stay on the row', () => {

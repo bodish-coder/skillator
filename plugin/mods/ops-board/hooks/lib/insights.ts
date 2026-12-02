@@ -1,6 +1,6 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority } from '../../types'
-import { GROUPS, insightMatch, paint, PRIORITIES, STATE_NAME } from './board'
+import { GROUPS, insightMatch, OPEN, paint, PRIORITIES, STATE_NAME } from './board'
 import { cells, prefix } from './cells'
 
 // F215: the Dashboard's ticket insights - totals and counts by status, priority, owner and app.
@@ -9,9 +9,14 @@ import { cells, prefix } from './cells'
 // insightPriority (tag, else a Pn; body word) sits beside insightMatch in board.ts - an import
 // from here would be a cycle - and is re-exported for the model's callers.
 export { insightPriority } from './board'
-export type InsightRow = { key: string; label: string; count: number; color?: Color }
+// note: a group heading or a sum line - drawn dim, never a link (F223)
+export type InsightRow = { key: string; label: string; count: number; color?: Color; note?: true }
 export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; rows: InsightRow[]; more: number }
-export type Insights = { totals: InsightRow[]; sections: InsightSection[] }
+// F223: Owner priority - one line per owner (every named one, then Unowned), a cell per priority
+// (P1..P5, then '' for Unranked), the line's total, and a Total line of the column sums (notes).
+export type InsightGridLine = { owner: InsightRow; cells: InsightRow[]; total: InsightRow }
+export type InsightGrid = { title: string; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine }
+export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid }
 
 export const INSIGHT_CAP = 5                                          // named owners drawn; the rest are "+n more" (B47: every app is drawn)
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
@@ -25,6 +30,11 @@ export function insightLabel(key: string): string {
   if (kind === 'priority') return value || 'Unranked'
   if (kind === 'owner') return value || 'Unowned'
   if (kind === 'app') return value || 'No app'
+  if (kind === 'op') {
+    const slash = value.lastIndexOf('/')
+    if (slash < 0) return value
+    return `${value.slice(0, slash) || 'Unowned'} ${value.slice(slash + 1) || 'Unranked'}`
+  }
   return capital(kind)   // open, deferred, closed, total
 }
 
@@ -38,23 +48,74 @@ export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Ins
     const named = [...new Set(values)].map(v => row(kind + ':' + v)).filter(r => r.count > 0)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, undefined, { numeric: true }))
     const unset = row(kind + ':', kind === 'owner' ? 'warning' : undefined)
-    return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap) }
+    return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap), all: [...named, unset] }
+  }
+  const note = (key: string, label: string, count: number): InsightRow => ({ key: 'note:' + key, label, count, note: true })
+  const sum = (id: string, rows: InsightRow[]) => note('sum:' + id, 'Sum', rows.reduce((n, r) => n + r.count, 0))
+  // F223: every state, zeros too, under the heading of the total it adds to; Open is board.ts's own
+  // OPEN set (what isOpen counts), so a new open state lands under its heading by itself
+  const state = (title: string, total: string, boxes: readonly string[]) =>
+    [note('status:' + total, title, row(total).count), ...GROUPS.filter(g => boxes.includes(g.box)).map(g => row('box:' + g.box, paint(g.box)))]
+  const pris = [...(Object.keys(PRIORITIES) as string[]), '']
+  const priority = pris.map(p => row('priority:' + p, p ? PRIORITIES[p as Priority].color : undefined))
+  const owner = ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])), ownerCap)
+  const app = ranked('app', tickets.flatMap(t => t.apps))
+  const gridLine = (o: InsightRow): InsightGridLine => {
+    const handle = o.key.slice('owner:'.length)
+    return { owner: { ...o, note: true }, total: note('op-total:' + handle, 'Total', o.count),
+      cells: pris.map((p, i) => ({ ...row(`op:${handle}/${p}`), ...(priority[i]!.color ? { color: priority[i]!.color } : {}) })) }
   }
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
-      { id: 'status', title: 'Status', rows: GROUPS.map(g => row('box:' + g.box, paint(g.box))).filter(r => r.count > 0), more: 0 },
-      { id: 'priority', title: 'Priority (open)', more: 0,
-        rows: [...(Object.keys(PRIORITIES) as Priority[]).map(p => row('priority:' + p, PRIORITIES[p].color)), row('priority:')] },
-      { id: 'owner', title: 'Owner (open)', ...ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])), ownerCap) },
-      { id: 'app', title: 'App (open)', ...ranked('app', tickets.flatMap(t => t.apps)) },
+      { id: 'status', title: 'Status', more: 0,
+        rows: [...state('Open', 'open', OPEN), ...state('Parked', 'deferred', ['>']), ...state('Closed', 'closed', ['x', '-'])] },
+      { id: 'priority', title: 'Priority (open)', more: 0, rows: [...priority, sum('priority', priority)] },
+      { id: 'owner', title: 'Owner (open)', more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
+      // a ticket can carry several apps, so this sum can pass Open
+      { id: 'app', title: 'App (open)', more: app.more, rows: [...app.rows, sum('app', app.all)] },
     ],
+    grid: { title: 'Owner priority (open)', pris,
+      lines: owner.all.filter(o => o.count > 0).map(gridLine),
+      sums: { owner: note('op-sum', 'Total', 0), cells: priority.map(p => note('op-sum:' + p.key, p.label, p.count)),
+        total: note('op-sum:total', 'Total', row('open').count) } },
   }
 }
 
-// The rows that are links, in the order a cursor walks them: totals, then each section. A zero row is text.
-export const insightLinks = (m: Insights): InsightRow[] =>
-  [...m.totals, ...m.sections.flatMap(s => s.rows)].filter(r => r.count > 0)
+// The rows that are links, in the order a cursor walks them: totals, each section, then the Owner
+// priority cells line by line. A zero row and a note are text. Given `cols`, the grid's cells count
+// only when the grid is drawn at that width (insightGridLayout), so the cursor never lands off screen.
+export const insightLinks = (m: Insights, cols?: number): InsightRow[] =>
+  [...m.totals, ...m.sections.flatMap(s => s.rows),
+    ...(cols === undefined || insightGridLayout(m.grid, cols) ? m.grid.lines.flatMap(l => l.cells) : [])]
+    .filter(r => r.count > 0 && !r.note)
+
+// F223: the Owner priority columns in `cols` cells - the owner label, then one per priority, Unranked
+// and Total, one cell apart. Too wide: P4/P5 go when every line has 0 there, then the headings
+// shorten, then the label narrows (to 4 at least). Still too wide: null, and the grid is not drawn.
+export type InsightGridCol = { pri: string; head: string; w: number }   // pri 'total' is the Total column
+export function insightGridLayout(g: InsightGrid, cols: number): { lw: number; cols: InsightGridCol[] } | null {
+  const zero = (i: number) => g.sums.cells[i]!.count === 0
+  const fit = (short: boolean, drop: boolean): InsightGridCol[] => [
+    ...g.pris.map((p, i) => ({ pri: p, head: p || (short ? 'Unr' : 'Unranked'), w: p ? 4 : short ? 5 : 9, i }))
+      .filter(c => !(drop && (c.pri === 'P4' || c.pri === 'P5') && zero(c.i))).map(({ i: _i, ...c }) => c),
+    { pri: 'total', head: short ? 'Tot' : 'Total', w: short ? 5 : 6 },
+  ]
+  const lw0 = Math.max(...[...g.lines, g.sums].map(l => cells(l.owner.label)), 6)
+  for (const [short, drop] of [[false, false], [false, true], [true, true]] as const) {
+    const c = fit(short, drop), need = c.reduce((n, x) => n + x.w + 1, 0)
+    if (lw0 + need <= cols) return { lw: lw0, cols: c }
+    if (short && drop && 4 + need <= cols) return { lw: cols - need, cols: c }
+  }
+  return null
+}
+// A count right-aligned in `w` cells; a zero is `zero` (the pane passes its ASCII glyph).
+export const insightGridCell = (count: number, w: number, zero = '·'): string => (count ? String(count) : zero).padStart(w)
+// A label cut and padded to exactly `w` terminal cells.
+export const insightGridLabel = (label: string, w: number, cut = '…'): string => {
+  const t = cells(label) <= w ? label : prefix(label, Math.max(0, w - cells(cut))) + prefix(cut, w)
+  return t + ' '.repeat(Math.max(0, w - cells(t)))
+}
 
 // The rows only closed tickets match: hiding done empties their list, so hiding done drops them.
 export const insightClosedOnly = (key: string | null | undefined): boolean => key === 'closed' || key === 'box:x' || key === 'box:-'

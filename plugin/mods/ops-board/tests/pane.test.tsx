@@ -1199,6 +1199,47 @@ test('F215: an insight row opens Tickets showing exactly its tickets; the only b
   await ui.unmount()
 })
 
+// F223: Owner priority in the pane - a line per owner, each nonzero cell a link; too narrow says so
+test('F223: the pane draws the Owner priority grid, its cells open Tickets; a narrow pane says it needs room', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  for (const bodyColumns of [60, 100]) {
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
+    expect(await ui.find({ type: 'Text', text: 'Owner priority (open)' })).toBeDefined()
+    expect((await ui.find({ key: 'insight:grid:head' }))?.text).toMatch(/P1 +P2 +P3 +P4 +P5 +Unranked +Total$/)
+    expect((await ui.find({ key: 'insight:grid:owner:@asha' }))?.text).toMatch(/^@asha +1 +1 +1 +· +· +· +3$/)
+    expect((await ui.find({ key: 'insight:grid:note:op-sum' }))?.text).toMatch(/^Total +2 +2 +2 +· +1 +3 +10$/)
+    for (const key of ['insight:grid:head', 'insight:grid:owner:@asha', 'insight:grid:note:op-sum']) {
+      expect((await ui.find({ key }))!.text.length).toBeLessThanOrEqual(bodyColumns)
+    }
+    const buttons = (await ui.findAll({ type: 'Button' })).map(b => b.key)
+    expect(buttons.includes('insight:op:@asha/P1')).toBe(true)
+    expect(buttons.includes('insight:op:@asha/P4')).toBe(false)   // a zero cell is text
+    expect(buttons.some(k => String(k).startsWith('insight:note:'))).toBe(false)   // a sum is text
+    await ui.unmount()
+  }
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:op:@vidul/' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect((await rowKeys(ui)).length).toBe(1)
+  expect((await ui.find({ key: 'key:only' }))?.text).toBe('only @vidul Unranked')
+  await ui.unmount()
+})
+
+test('F223: a pane too narrow for every grid column shows the title and says it needs a wider pane', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': '- [ ] F1 — a P1; [owner: @asha]\n- [ ] F2 — b P4; [owner: @asha]\n- [ ] F3 — c P5;\n' })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40 })
+  expect(await ui.find({ type: 'Text', text: 'Owner priority (open)' })).toBeDefined()
+  expect((await ui.find({ key: 'insight:grid:narrow' }))?.text).toBe('needs a wider pane')
+  expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:op:'))).toBe(false)
+  await ui.unmount()
+})
+
 // F195: each Dashboard panel title is a press target that opens its tab, as the TUI's titles do
 test('F195: pressing each Dashboard panel title switches to its tab', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })

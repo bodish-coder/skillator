@@ -28,8 +28,8 @@ import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { DASHBOARD_WIDE, dashboardPanels, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
-import { insightCols, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
-import type { InsightRow } from '../hooks/lib/insights'
+import { insightCols, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
+import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
 const hot = (text: string, name: string, shift = false, isDim = false): Seg => ({
@@ -1328,7 +1328,7 @@ function overviewBody(s: State, room: number): Seg[][] {
 function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
   const m = ticketInsights(s.board)
   if (!m) return [{ segs: [dim(s.board?.error ?? 'Reading TICKETS.md')], keys: [] }]
-  const link = (r: InsightRow, text: string): Seg => r.count
+  const link = (r: InsightRow, text: string): Seg => r.count && !r.note
     ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
     : dim(text)
   // the totals, as many to a line as fit; a narrow terminal takes them on two lines
@@ -1347,7 +1347,7 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
     const body = band.map(sec => [
       ...sec.rows.map(r => ({ key: r.key, seg: link(r, insightText(r, w, '..')) })),
       ...(sec.more ? [{ key: '', seg: dim(`+${sec.more} more`) }] : []),
-      ...(sec.rows.length ? [] : [{ key: '', seg: dim('none') }]),
+      ...(sec.rows.some(r => !r.note) ? [] : [{ key: '', seg: dim('none') }]),
     ])
     out.push({ segs: [], keys: [] })
     out.push({ segs: band.flatMap((sec, i) => cell([{ text: cut(sec.title, w), color: 'suggestion' as Color, bold: true }], i === band.length - 1)), keys: [] })
@@ -1358,6 +1358,23 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
       })
     }
   }
+  // F223: Owner priority - a line per owner, a cell per priority column, the Total line last
+  // too narrow for every column: the title says so, and insightLinks leaves the cells out of the walk
+  const g = m.grid, lay = insightGridLayout(g, s.cols)
+  if (!g.lines.length) return out
+  out.push({ segs: [], keys: [] })
+  out.push({ segs: [{ text: cut(g.title, s.cols), color: 'suggestion' as Color, bold: true }], keys: [] })
+  if (!lay) return [...out, { segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }]
+  const at = lay.cols.map(c => (c.pri === 'total' ? -1 : g.pris.indexOf(c.pri)))
+  const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
+    const parts = lay.cols.map((c, i) => (at[i]! < 0 ? l.total : l.cells[at[i]!]!))
+    const segs: Seg[] = [dim(insightGridLabel(l.owner.label, lay.lw, '..'))]
+    parts.forEach((r, i) => segs.push({ text: ' ' }, link(r, insightGridCell(r.count, lay.cols[i]!.w))))
+    return { segs, keys: parts.filter(r => r.count && !r.note).map(r => r.key) }
+  }
+  out.push({ segs: [dim(' '.repeat(lay.lw) + lay.cols.map(c => ' ' + c.head.padStart(c.w)).join(''))], keys: [] })
+  for (const l of g.lines) out.push(gridLine(l))
+  out.push(gridLine(g.sums))
   return out
 }
 
