@@ -9,14 +9,15 @@ export const PRIORITIES: Record<Priority, { color: Color; label: string }> = {
   P5: { color: 'inactive', label: 'Lowest · revisit when higher priorities are clear' },
 }
 
-export type StateColor = 'amber' | 'cyan' | 'red' | 'pink' | 'orange' | 'dim' | 'green' | 'purple'
+export type StateColor = 'amber' | 'cyan' | 'red' | 'pink' | 'orange' | 'dim' | 'green' | 'purple' | 'blue'
 // The pane shows state by colour; listView() keeps the bracket codes.
 export const STATE_COLOR: Record<Box, StateColor> = {
-  '~': 'amber', c: 'amber', '%': 'cyan', '^': 'cyan', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
+  // F231: in progress amber, coded purple, testing cyan, live testing blue - each state its own
+  '~': 'amber', c: 'purple', '%': 'cyan', '^': 'blue', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
 }
 // Theme keys follow the person's theme on every surface; dim states are drawn dim.
 export const PAINT: Record<StateColor, Color> = {
-  amber: 'warning', cyan: 'suggestion', red: 'error', pink: 'autoAccept', orange: 'claude', dim: 'inactive', green: 'success', purple: 'permission',
+  amber: 'warning', cyan: 'suggestion', red: 'error', pink: 'autoAccept', orange: 'claude', dim: 'inactive', green: 'success', purple: 'permission', blue: 'ide',
 }
 export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
 // Open = [ ] [~] [c] [%] [^] [!] [?] (tickets-zordon, pending); deferred and closed are not.

@@ -171,7 +171,7 @@ test('F216 countsOf: [c] coded counts as open; the narrow band shows its count a
   expect(c).toMatchObject({ open: 3, progress: 1, coded: 1, blocked: 1 })
   const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
   const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
-  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●1', 'warning'], ['●1', 'error']])
+  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●1', 'permission'], ['●1', 'error']])   // F231: coded purple, apart from in progress
 })
 
 // ---- the engine: polls, hold, resume, status line, restore ----

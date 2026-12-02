@@ -39,8 +39,9 @@ test('F207 [^] live testing parses, is open, groups after testing, carries its l
   expect(b.tickets.find(x => x.id === 'F7')!.liveTester).toBe(null)
   expect(isOpen(t)).toBe(true)
   expect(STATE_NAME['^']).toBe('live testing')
-  expect(STATE_COLOR['^']).toBe('cyan')
-  expect(paint('^')).toBe('suggestion')
+  expect(STATE_COLOR['^']).toBe('blue')   // F231: live testing apart from testing (cyan)
+  expect(paint('^')).toBe('ide')
+  expect([paint('~'), paint('c'), paint('%')]).toEqual(['warning', 'permission', 'suggestion'])   // F231: in progress, coded, testing
   expect(GROUPS.map(g => g.box).slice(0, 6)).toEqual(['~', 'c', '%', '^', '!', '?'])
   expect(b.tickets.find(x => x.id === 'F9')).toMatchObject({ box: '%', title: 'checked', verified: 'PASS 2026-11-30' })
   expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')

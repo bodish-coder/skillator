@@ -1137,7 +1137,7 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
   await openAll(ui)
   expect(await heads(ui)).toEqual(['TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
-  expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe('suggestion')
+  expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe('ide')   // F231: live testing blue, apart from testing
   expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
   await ui.unmount()
 })

@@ -46,7 +46,7 @@ export type Paint = { color: boolean; ascii: boolean; plain?: boolean }
 type Mono = Seg & { mono?: string }
 
 // Theme names → SGR (CONSTRAINTS); 'text' and any other name draw in the default colour.
-const SGR: Record<string, string> = { warning: '33', error: '31', permission: '35', autoAccept: '95', claude: '38;5;208', success: '32', suggestion: '36', inactive: '2' }
+const SGR: Record<string, string> = { warning: '33', error: '31', permission: '35', autoAccept: '95', claude: '38;5;208', success: '32', suggestion: '36', inactive: '2', ide: '94' }
 const HIGHLIGHT = ['1', '97', '44']
 
 // --ascii: the design's map, plus the arrows, marks, dashes and box lines a raster console
