@@ -645,6 +645,34 @@ test('F206: the Dashboard quick row sends each word to the session exactly as ty
   await ui.unmount()
 })
 
+test('F206: push joins the Dashboard quick row, hotkey p, only when a release commit is ahead', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  const submits: string[] = []
+  on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+  on('ui.toast', () => ({ value: undefined }))
+  w.answer = argv => argv.join(' ') === 'git log -1 --format=%s @{upstream}..HEAD' ? ran('release: skillator 9.9.9\n') : null
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal')
+  const push = await ui.find({ key: 'quick:push' })
+  expect(push?.text).toBe('push')
+  expect(push?.props.hotkey).toBe('p')
+  await ui.press({ key: 'quick:push' })
+  expect(submits).toEqual(['push'])
+  await ui.unmount()
+})
+
+test('F206: no push in the Dashboard quick row without a release commit ahead', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal')
+  expect(await ui.find({ key: 'quick:push' })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('F206: the Dashboard quick row wraps and fits 40 columns', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   await start($, clock)

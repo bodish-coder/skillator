@@ -26,7 +26,7 @@ import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, QUICK_WORDS } from '../hooks/lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
@@ -308,7 +308,7 @@ function keysOf(s: State, m: Model): Seg[][] {
       ...(usable ? [h('n new rule', 'n')] : []), h('a Auto-assign', 'a'), h('tab switch', 'tab'), quit]
   }
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
-  if (s.tab === 'dashboard') return [[dim('copy')], ...QUICK_WORDS.map(([word, k]) => h(`${k} ${word}`, k)),
+  if (s.tab === 'dashboard') return [[dim('copy')], ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') return [move, h('enter open', 'return'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'), h('p pull', 'p'), h('s setup', 's'), quit]
   if (s.tab === 'explorer' && s.explorer.action) {

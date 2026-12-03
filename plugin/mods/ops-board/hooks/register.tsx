@@ -8,6 +8,7 @@ import type { Yoda } from './lib/bandlines'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
 import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
+import { RELEASE_ARGS, releaseReady } from './lib/dashboard'
 import { continuePrompt } from './lib/runlines'
 import type { RunView } from '../types'
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
@@ -52,6 +53,7 @@ const profilesA = atom({ plugin: 'ops-board', key: 'profiles' } as const, null a
 const watchA = atom({ plugin: 'ops-board', key: 'watch' } as const, { level: 'green', reasons: [] })
 const notesA = atom({ plugin: 'ops-board', key: 'notes' } as const, [])
 const relayA = atom({ plugin: 'ops-board', key: 'relay' } as const, null)
+const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
 const runsA = atom<RunView[]>({ plugin: 'ops-board', key: 'runs' } as const, [])
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
@@ -388,10 +390,24 @@ async function pollUsage($: EngineInterface) {
   await setUsage($, u)
 }
 
+// F206: a release commit not yet on the upstream adds push to the quick rows (Dashboard and band).
+// A failed or absent read is not ready - the word only shows on a reading that says so.
+async function pollRelease($: EngineInterface) {
+  const repo = await $.session.repo()
+  const bin = repo ? await gitBin($) : null
+  let ready = false
+  if (repo && bin) {
+    const r = await $.process.run([bin, ...RELEASE_ARGS], { cwd: repo.root, timeoutMs: 10000 })
+    ready = releaseReady(r.exitCode, r.stdout)
+  }
+  if (ready !== await read($, releaseA)) await update($, releaseA, () => ready)
+}
+
 async function slowPoll($: EngineInterface) {
   await pollMachine($).catch(() => {})
   await pollRelay($).catch(() => {})
   await pollUsage($).catch(() => {})
+  await pollRelease($).catch(() => {})
 }
 
 // /ops resume: re-read the facts; only a fresh reading that is not red releases (a
