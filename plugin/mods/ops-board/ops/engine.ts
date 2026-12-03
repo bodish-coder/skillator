@@ -89,7 +89,7 @@ export function makeEngine(o: EngineOpts): Engine {
     if (e.kind === 'job') return startJob(e.argv, e.cwd)
     if (e.kind === 'stop') { job?.stop(); return }
     if (e.kind === 'git') {                     // F75: read-only, so --once runs it too
-      const g = await command('git', async () => host.git ? host.git(e.args) : { code: 127, out: '', err: NO_GIT, argv: [] })
+      const g = await command('git', async () => host.git ? host.git(e.args, { env: e.env, timeoutMs: e.timeoutMs }) : { code: 127, out: '', err: NO_GIT, argv: [] })
       if (stopped) return
       return apply(afterRun(e, g, state, Date.now()))
     }

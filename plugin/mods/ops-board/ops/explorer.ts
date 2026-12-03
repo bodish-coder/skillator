@@ -6,7 +6,7 @@ import { clean } from '../hooks/lib/bandlines'
 import type { Action, ActionKind, Explorer, ExplorerAiDelegate, Here, WorkTreeFile } from '../hooks/lib/explorer'
 import type { Effect, Key, RunResult, State, Step, Then } from './state'
 import {
-  abortConflictArgs, ACTION_ARGS, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
+  abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
   changeArgs, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
   INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, OUTGOING_ARGS, parseFiles, parseStatus,
   pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature,
@@ -18,7 +18,9 @@ import {
 export type ExState = { x: Explorer; files: string[] | null; action?: Action | null }
 export const EX0: ExState = { x: EMPTY, files: null, action: null }
 
-const git = (args: string[], then: Then): Effect => ({ kind: 'git', args, then })
+const git = (args: string[], then: Then, o?: { env?: Record<string, string>; timeoutMs?: number }): Effect => ({ kind: 'git', args, then, ...o })
+// F154: a write or remote action: no credential prompt waits unseen, and a remote has its time
+const ACT = { env: ACTION_ENV, timeoutMs: ACTION_TIMEOUT_MS }
 const setX = (s: State, f: (x: Explorer) => Explorer): State => ({ ...s, explorer: { ...s.explorer, x: f(s.explorer.x) } })
 const why = (name: string, r: RunResult) =>
   (r.err === NO_GIT ? NO_GIT : `git ${name} failed: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`)
@@ -208,7 +210,7 @@ export function executeExplorerAction(
   }
   const runningPlan = beginActionRun(plan, s.now)
   const nextState: State = { ...s, explorer: { ...s.explorer, action: runningPlan } }
-  return { state: nextState, effects: [git(runningPlan.args, actionDoneThen(runningPlan))] }
+  return { state: nextState, effects: [git(runningPlan.args, actionDoneThen(runningPlan), ACT)] }
 }
 
 export function abortExplorerConflict(s: State): Step {
@@ -232,78 +234,90 @@ export function abortExplorerConflict(s: State): Step {
     const reload = enterExplorer(next)
     return { state: reload.state, effects: reload.effects }
   }
-  return { state: s, effects: [git(args, then)] }
+  return { state: s, effects: [git(args, then, ACT)] }
 }
 
+// F154: Run - what the plan stands on read again from git (branch, HEAD, tracked changes; a
+// commit's stage and diff too), then the plan run only if it still stands. While the reads run
+// the confirm counts as running: a second press dispatches nothing.
+export function confirmExplorerAction(s: State): Step {
+  const plan = s.explorer.action
+  if (!plan || isActionRunning(plan)) return { state: s, effects: [] }
+  if (!plan.args.length) return { state: { ...s, toast: '■ pick a branch first' }, effects: [] }
+  const asked = plan
+  const held: State = { ...s, explorer: { ...s.explorer, action: { ...plan, runState: { status: 'running', startedAt: s.now } } } }
+  // the plan as it was, back for the decision (or refused with why a read failed)
+  const back = (cur: State): State => ({ ...cur, explorer: { ...cur.explorer, action: cur.explorer.action ? asked : null } })
+  const failed = (name: string, r: RunResult) => (cur: State): State => {
+    const msg = `■ ${why(name, r)} - nothing run`
+    return { ...cur, toast: msg, explorer: { ...cur.explorer, action: null, x: withActionNotice(cur.explorer.x, msg) } }
+  }
+  const then: Then = br => s1 => {
+    if (br.code !== 0) return failed('branch', br)(s1)
+    const branch = br.out.trim() || 'HEAD'
+    return { state: s1, effects: [git(HEAD_ARGS, hd => s2 => {
+      const sha = hd.code === 0 ? hd.out.trim() : ''
+      return { state: s2, effects: [git(DIRTY_ARGS, dt => s3 => {
+        if (dt.code !== 0) return failed('status', dt)(s3)
+        const here = { branch, sha, dirty: dt.out.split(/\r?\n/).filter(Boolean).length }
+        if (asked.kind !== 'commit') return executeExplorerAction(back(s3), here)
+        return { state: s3, effects: [git(STATUS_ARGS, st => s4 => {
+          if (st.code !== 0) return failed('status', st)(s4)
+          return { state: s4, effects: [git(DIFF_CACHED_ARGS, df => s5 => {
+            if (df.code !== 0) return failed('diff', df)(s5)
+            return executeExplorerAction(back(s5), here, { currentWorktree: parseStatus(st.out), currentDiff: df.out })
+          })] }
+        })] }
+      })] }
+    })] }
+  }
+  return { state: held, effects: [git(BRANCH_ARGS, then)] }
+}
+
+// F154: a merge, revert, cherry-pick or rebase stopped part way - the pane finds its marker in the
+// git dir; here (no file reads in the model) git says whether the marker ref exists, one at a time.
+export const IN_PROGRESS_REFS = ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD', 'REBASE_HEAD']
+function readInProgress(i: number, done: (marker: string | null) => (s: State) => State | Step): Effect {
+  const ref = IN_PROGRESS_REFS[i]!
+  return git(['rev-parse', '-q', '--verify', ref], r => s => (r.code === 0 ? done(ref)(s)
+    : i + 1 < IN_PROGRESS_REFS.length ? { state: s, effects: [readInProgress(i + 1, done)] } : done(null)(s)))
+}
+
+// A key: what the plan needs read now (branch, HEAD, tracked changes, an operation in progress,
+// branches, the push target and outgoing log, the staged diff), then the plan or its refusal.
 function openActionByKey(s: State, kind: ActionKind): Step {
   if (isActionRunning(s.explorer.action)) {
     return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
   }
+  const plan = (here: Here) => (s4: State): State | Step => {
+    if (kind === 'merge' || kind === 'switch') {
+      return { state: s4, effects: [git(BRANCHES_ARGS, bl => s5 =>
+        planExplorerAction(s5, kind, { ...here, branches: bl.code === 0 ? bl.out.split(/\r?\n/).filter(Boolean) : [] }))] }
+    }
+    if (kind === 'push' && here.branch !== 'HEAD') {
+      return { state: s4, effects: [git(pushToArgs(String(here.branch)), pt => s5 => {
+        const [remote = '', ref = ''] = pt.code === 0 ? pt.out.trim().split('\t') : []
+        return { state: s5, effects: [git(OUTGOING_ARGS, out => s6 =>
+          planExplorerAction(s6, kind, { ...here, pushTo: { remote, ref }, outgoing: out.code === 0 ? out.out : undefined }))] }
+      })] }
+    }
+    if (kind === 'commit') {
+      return { state: s4, effects: [git(DIFF_CACHED_ARGS, df => s5 => planExplorerAction(s5, kind, here, { diff: df.code === 0 ? df.out : '' }))] }
+    }
+    return planExplorerAction(s4, kind, here)
+  }
   const thenBranch: Then = brRes => s1 => {
     if (brRes.code !== 0) return setX(s1, x => addError(x, why('branch', brRes)))
     const branch = brRes.out.trim() || 'HEAD'
-    return {
-      state: s1,
-      effects: [
-        git(HEAD_ARGS, hdRes => s2 => {
-          const head = hdRes.code === 0 ? hdRes.out.trim() : ''
-          return {
-            state: s2,
-            effects: [
-              git(DIRTY_ARGS, dtRes => s3 => {
-                if (dtRes.code !== 0) return setX(s3, x => addError(x, why('status', dtRes)))
-                const dirty = dtRes.out.split(/\r?\n/).filter(Boolean).length
-                const baseHere: Here = { branch, head, dirty }
-                if (kind === 'merge' || kind === 'switch') {
-                  return {
-                    state: s3,
-                    effects: [
-                      git(BRANCHES_ARGS, bListRes => s4 => {
-                        const branches = bListRes.code === 0 ? bListRes.out.split(/\r?\n/).filter(Boolean) : []
-                        return planExplorerAction(s4, kind, { ...baseHere, branches })
-                      }),
-                    ],
-                  }
-                }
-                if (kind === 'push' && branch !== 'HEAD') {
-                  return {
-                    state: s3,
-                    effects: [
-                      git(pushToArgs(branch), ptRes => s4 => {
-                        const [remote = '', ref = ''] = ptRes.code === 0 ? ptRes.out.trim().split('\t') : []
-                        return {
-                          state: s4,
-                          effects: [
-                            git(OUTGOING_ARGS, outRes => s5 =>
-                              planExplorerAction(s5, kind, {
-                                ...baseHere,
-                                pushTo: { remote, ref },
-                                outgoing: outRes.code === 0 ? outRes.out : undefined,
-                              })
-                            ),
-                          ],
-                        }
-                      }),
-                    ],
-                  }
-                }
-                if (kind === 'commit') {
-                  return {
-                    state: s3,
-                    effects: [
-                      git(DIFF_CACHED_ARGS, dfRes => s4 =>
-                        planExplorerAction(s4, kind, baseHere, { diff: dfRes.code === 0 ? dfRes.out : '' })
-                      ),
-                    ],
-                  }
-                }
-                return planExplorerAction(s3, kind, baseHere)
-              }),
-            ],
-          }
-        }),
-      ],
-    }
+    return { state: s1, effects: [git(HEAD_ARGS, hdRes => s2 => {
+      const head = hdRes.code === 0 ? hdRes.out.trim() : ''
+      return { state: s2, effects: [git(DIRTY_ARGS, dtRes => s3 => {
+        if (dtRes.code !== 0) return setX(s3, x => addError(x, why('status', dtRes)))
+        const here: Here = { branch, head, dirty: dtRes.out.split(/\r?\n/).filter(Boolean).length }
+        if (kind === 'fetch') return plan(here)(s3)
+        return { state: s3, effects: [readInProgress(0, inProgress => plan({ ...here, inProgress }))] }
+      })] }
+    })] }
   }
   return { state: s, effects: [git(BRANCH_ARGS, thenBranch)] }
 }
@@ -345,10 +359,7 @@ export function explorerKey(s: State, k: Key): Step {
     if (activeAction.pick && activeAction.pick.length > 0 && (k.name === 'return' || k.name === 'enter' || k.name === 'o')) {
       return { state: pickExplorerBranch(s, activeAction.pick[0]!), effects: [] }
     }
-    if (k.name === 'y' || k.name === 'return' || k.name === 'enter') {
-      const trackedDirty = (x.worktree ?? []).filter(w => !w.isUntracked).length
-      return executeExplorerAction(s, { branch: activeAction.branch, sha: activeAction.head, dirty: trackedDirty })
-    }
+    if (k.name === 'y' || k.name === 'return' || k.name === 'enter') return confirmExplorerAction(s)
     return { state: s, effects: [] }
   }
 

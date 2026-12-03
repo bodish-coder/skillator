@@ -31,7 +31,8 @@ export type Host = {
   // comes, then its end; stop() kills it with its children. Optional: a host may not run jobs.
   bins?(): Promise<Bins>
   spawn?(argv: string[], cwd: string, onOut: (text: string) => void, onEnd: (code: number | null, err: string | null) => void): { stop(): void }
-  git?(args: string[]): Promise<RunResult>         // F75: git <args> by its absolute path (A150), cwd = repoRoot; 15 s
+  // F75: git <args> by its absolute path (A150), cwd = repoRoot; 15 s. F154: an action's env over the host's, and its time limit
+  git?(args: string[], opts?: { env?: Record<string, string>; timeoutMs?: number }): Promise<RunResult>
   copy?(text: string): Promise<RunResult>          // A198 / F160: write text to clipboard via system utility
   status?(refresh: boolean): Promise<RunResult>    // F176: the ops --status table (app.ts sets it)
 }
@@ -319,10 +320,10 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
       return findBins(platformWin(), { path: env.PATH ?? env.Path, systemRoot: env.SystemRoot ?? env.SYSTEMROOT }, fileExists, node)
     },
     spawn: (argv, cwd, onOut, onEnd) => spawnJob(argv, cwd, onOut, onEnd),
-    async git(args) {
+    async git(args, opts) {
       const bin = await gitFor(process.env, platformWin(), fileExists)
       if (!bin) return { code: 127, out: '', err: NO_GIT, argv: [] }
-      return spawnArgv([bin, ...args], repoRoot, 15000)
+      return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined)
     },
     copy: text => copyToClipboard(text, repoRoot),
   }
