@@ -5,12 +5,13 @@ import { gitBin } from './lib/host'
 import {
   abortConflictArgs, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
   COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
-  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, OUTGOING_ARGS, parseFiles, parseStatus,
-  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature, staleAction,
-  STATUS_ARGS, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError, withFiles,
-  withIncoming, withLog, withUpstream, withWorktree, xwItem,
+  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
+  OUTGOING_LOG_ARGS, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
+  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, stageArgs, stagedSignature, staleAction,
+  STATUS_ARGS, syncDiffArgs, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
+  withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
 } from './lib/explorer'
-import type { Action, ActionKind, Explorer, Here, Need } from './lib/explorer'
+import type { Action, ActionKind, AiReviewResult, Commit, Explorer, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
 import type { Member } from '../types'
 import { say } from './logtab'
 
@@ -198,20 +199,78 @@ export async function openAction($: EngineInterface, kind: ActionKind): Promise<
   if ('refused' in p) { say($, '■ ' + p.refused); return }
 
   let action: Action = p.action
+  let review: Review | null = null
   if (kind === 'commit') {
     const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
     const diff = diffRes.ok ? diffRes.out : ''
-    const aiReview = reviewStagedCommit(x, { diff, ticketId: activeTicket })
-    action = { ...action, stagedSig: stagedSignature(x.worktree, diff), aiReview }
+    const local = reviewStagedCommit(x, { diff, ticketId: activeTicket })
+    action = { ...action, stagedSig: stagedSignature(x.worktree, diff), aiReview: pendingReview(local, 'the session model') }
+    review = { kind: 'commit', x, diff, ticketId: activeTicket, root: (await $.session.repo())?.root ?? '' }
   } else if (kind === 'pull' || kind === 'push' || kind === 'sync') {
-    const aiReview = reviewSyncChanges({ ...x, upstream }, kind, { outgoingRaw: outgoing?.ok ? outgoing.out : undefined })
-    action = { ...action, aiReview }
+    // F152: the actual commits and diff each way, read now; a read that fails leaves that side empty, said by the review
+    const wantIn = kind !== 'push', wantOut = kind !== 'pull'
+    const outLog = wantOut && up?.ok ? await git($, 'log', OUTGOING_LOG_ARGS) : null
+    const inDiff = wantIn && up?.ok ? await git($, 'diff', syncDiffArgs('incoming')) : null
+    const outDiff = wantOut && up?.ok ? await git($, 'diff', syncDiffArgs('outgoing')) : null
+    const diff = [inDiff, outDiff].map(r => (r?.ok ? r.out : '')).filter(Boolean).join('\n')
+    const sx: Explorer = { ...x, upstream }
+    const opts = { outgoingRaw: outgoing?.ok ? outgoing.out : undefined, outgoingCommits: outLog?.ok ? parseLog(outLog.out) : undefined, diff }
+    const local = reviewSyncChanges(sx, kind, opts)
+    action = { ...action, aiReview: local.source === 'no-upstream' ? local : pendingReview(local, 'the session model') }
+    if (local.source !== 'no-upstream') review = { kind, x: sx, ...opts }
   }
 
   await update($, actionA, () => action)
   await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
   const first = action.pick?.[0]
   void $.ui.focus({ requestId: PANE, key: first ? 'xb:' + first : action.args.length ? 'xa:go' : 'xa:cancel' }).catch(() => {})
+  if (review) void askReview($, action, review).catch(e => { say($, '■ ' + errText(e)) })
+}
+
+// --- F151 / F152: the session's own model reviews the real diff (the host delegate) ---
+
+type Review = { kind: 'commit'; x: Explorer; diff: string; ticketId?: string; root: string }
+  | { kind: 'pull' | 'push' | 'sync'; x: Explorer; outgoingRaw?: string; outgoingCommits?: Commit[]; diff: string }
+let reviewStop: AbortController | null = null   // the review in flight; Cancel, Run or a new confirm cut it
+
+function stopReview(): void {
+  reviewStop?.abort()
+  reviewStop = null
+}
+
+// One model call, as lib/explorer.ts's ModelAsk: $.model.complete through the session's own client.
+async function askModel($: EngineInterface, model: string, signal: AbortSignal, req: Parameters<ModelAsk>[0]): Promise<ModelAnswer> {
+  const r = await $.model.complete({ model, system: req.system, prompt: req.prompt, schema: req.schema, maxTokens: req.maxTokens, timeoutMs: req.timeoutMs }, { signal })
+  if (r.isAnswered) return { isAnswered: true, text: r.text }
+  return { isAnswered: false, reason: r.reason, ...('status' in r ? { status: r.status } : {}), ...('error' in r ? { error: String(r.error) } : {}) }
+}
+
+// The repo's instruction file, bounded; none read is no instructions.
+async function repoInstructions($: EngineInterface, root: string): Promise<string | undefined> {
+  if (!root) return undefined
+  try { return (await $.fs.read(root + '/CLAUDE.md')).slice(0, MAX_INSTRUCTIONS) } catch { return undefined }
+}
+
+async function askReview($: EngineInterface, asked: Action, r: Review): Promise<void> {
+  stopReview()
+  const stop = new AbortController()
+  reviewStop = stop
+  let result: AiReviewResult
+  try {
+    const model = await $.session.model()
+    const delegate = modelDelegate(req => askModel($, model, stop.signal, req), model)
+    result = r.kind === 'commit'
+      ? await reviewStagedCommitAsync(r.x, { diff: r.diff, ticketId: r.ticketId, delegate, repoInstructions: await repoInstructions($, r.root) })
+      : await reviewSyncChangesAsync(r.x, r.kind, { outgoingRaw: r.outgoingRaw, outgoingCommits: r.outgoingCommits, diff: r.diff, delegate })
+  } catch (e) {
+    // no model to ask (the host refused the call): said, never a completed review
+    result = { ...(asked.aiReview ?? { findings: [] }), status: 'unavailable', source: 'deterministic-local',
+      findings: [...(asked.aiReview?.findings ?? []), `session model unavailable: ${errText(e)}`], error: errText(e) }
+  }
+  if (stop.signal.aborted) return                // cancelled, run or replaced meanwhile: nothing laid on
+  if (reviewStop === stop) reviewStop = null
+  // only on the confirm it was asked for, still open and not yet run
+  await update($, actionA, a => (a && a.kind === asked.kind && a.head === asked.head && a.stagedSig === asked.stagedSig ? withReview(a, result) : a))
 }
 
 let running: string | null = null          // the action's argv while git runs: one at a time
@@ -268,16 +327,14 @@ export async function actionGo($: EngineInterface): Promise<void> {
     // the plan as shown still stands: nothing moved while the confirm was up
     const here = await readHere($)
     const why = 'err' in here ? here.err : staleAction(a, here)
-    if (why) { say($, `■ ${why} - nothing run`); return }
+    if (why || 'err' in here) { say($, `■ ${why} - nothing run`); return }
     if (a.kind === 'commit' && a.stagedSig) {
+      // F151: the stage as reviewed, read again; a read that fails is no proof it still stands
       const st = await git($, 'status', STATUS_ARGS)
       const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
-      if (st.ok) {
-        const currentWt = parseStatus(st.out)
-        const currentDiff = diffRes.ok ? diffRes.out : ''
-        const commitErr = verifyCommitPreconditions(a, here.head, here.branch, currentWt, currentDiff)
-        if (commitErr) { say($, `■ ${commitErr} - nothing run`); return }
-      }
+      if (!st.ok || !diffRes.ok) { say($, `■ ${!st.ok ? st.err : (diffRes as { err: string }).err} - nothing run`); return }
+      const commitErr = verifyCommitPreconditions(a, here.head, here.branch, parseStatus(st.out), diffRes.out)
+      if (commitErr) { say($, `■ ${commitErr} - nothing run`); return }
     }
     const cmd = a.args.join(' ')
     running = cmd
@@ -303,6 +360,7 @@ export async function actionGo($: EngineInterface): Promise<void> {
 
 // Cancel, Esc: nothing run, the tab back and Esc the pane's own again.
 export async function cancelAction($: EngineInterface): Promise<void> {
+  stopReview()                                   // F151: a review still asked is cut; nothing written
   if ((await read($, actionA)) === null) return
   await update($, actionA, () => null)
   await $.ui.open({ id: PANE, title: PANE_NAME })
@@ -310,6 +368,7 @@ export async function cancelAction($: EngineInterface): Promise<void> {
 
 // /ops to another tab and an unload: the confirm just goes.
 export async function dropAction($: EngineInterface): Promise<void> {
+  stopReview()
   if ((await read($, actionA)) !== null) await update($, actionA, () => null)
 }
 
@@ -347,7 +406,9 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ] : []),
     ...(a.aiReview ? [
       <Box key="xa:review_source"><Text dimColor>{`Review (${clean(a.aiReview.source)} · ${a.aiReview.status}):`}</Text></Box>,
-      ...(a.aiReview.findings ?? []).filter(f => !a.warn.includes(f)).slice(0, 4).map((f, i) => <Box key={'xa:finding:' + i}><Text dimColor>{'  • ' + clean(f)}</Text></Box>),
+      // F151/F152: what the model said the changes do (the refs line first), then its findings
+      ...(a.aiReview.status === 'ready' ? (a.aiReview.summary ?? []).slice(0, 4) : []).map((s, i) => <Box key={'xa:summary:' + i}><Text wrap="wrap">{'  ' + clean(s)}</Text></Box>),
+      ...(a.aiReview.findings ?? []).filter(f => !a.warn.includes(f)).slice(0, 6).map((f, i) => <Box key={'xa:finding:' + i}><Text dimColor wrap="wrap">{'  • ' + clean(f)}</Text></Box>),
     ] : []),
     ...(a.conflictAi && !a.args.length ? [<Box key="xa:ai_note"><Text dimColor>{'/skillator:merge-smith conflict handoff available if conflicts occur.'}</Text></Box>] : []),
     ...(a.result ? [<Box key="xa:result"><Text color="error" wrap="wrap">{clean(a.result)}</Text></Box>] : []),
