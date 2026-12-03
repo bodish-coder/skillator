@@ -114,7 +114,11 @@ function makeFixture(port) {
 
   const cleanup = () => rmSync(root, { recursive: true, force: true })
 
-  const cliCalls = () => existsSync(argsFile) ? readFileSync(argsFile, 'utf8').trim().split('\n').filter(Boolean) : []
+  // B50: the free `claude auth status` login check is listed apart (authCalls), so call counts
+  // stay reads and turns.
+  const allCalls = () => existsSync(argsFile) ? readFileSync(argsFile, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
+  const cliCalls = () => allCalls().filter(c => !/\|auth status/.test(c))
+  const authCalls = () => allCalls().filter(c => /\|auth status/.test(c))
   const cliStdin = () => existsSync(stdinFile) ? readFileSync(stdinFile, 'utf8') : ''
 
   const cliWaits = () => existsSync(`${root}/cli-wait.log`) ? readFileSync(`${root}/cli-wait.log`, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
@@ -145,7 +149,7 @@ function makeFixture(port) {
     return child
   }
 
-  return { root, runLevel, runRefresh, launchCount, setCliResponse, setCliResponses, cleanup, cliCalls, cliStdin, cliWaits, spawnLevel, spawnOrphan }
+  return { root, runLevel, runRefresh, launchCount, setCliResponse, setCliResponses, cleanup, cliCalls, authCalls, cliStdin, cliWaits, spawnLevel, spawnOrphan }
 }
 
 for (const port of ['ps1', 'sh']) {
@@ -567,6 +571,33 @@ for (const port of ['ps1', 'sh']) {
       fx.setCliResponses([fixture('claude-get-usage-unavailable.jsonl'), fixture('claude-turn.jsonl')])
       fx.runRefresh('claude', profile, { ...env, ...FORCED })
       assert.equal(fx.cliCalls().length, 1)
+      assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'no plan rate limits (API key or limited-scope login)')
+    } finally { fx.cleanup() }
+  })
+
+  // B50: a logged-out profile (its tokens emptied, e.g. a time-limited login that ended) also
+  // answers rate_limits_available false or null limits; `claude auth status` says which.
+  test(`${port}: B50 a logged-out profile reads 'not logged in - run claude /login', no turn`, { skip }, () => {
+    for (const shape of ['claude-get-usage-unavailable.jsonl', 'claude-get-usage-null.jsonl']) {
+      const fx = makeFixture(port)
+      try {
+        const { profile, env } = turnSetup(fx, 'logged-out')
+        fx.setCliResponses([fixture(shape), '{"loggedIn": false, "authMethod": "none"}', fixture('claude-turn.jsonl')])
+        fx.runRefresh('claude', profile, { ...env, ...FORCED })
+        assert.equal(fx.cliCalls().length, 1, `${shape}: get_usage only, no turn`)
+        assert.match(fx.authCalls().join('\n'), /\|auth status --json$/, shape)
+        assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'not logged in - run claude /login', shape)
+      } finally { fx.cleanup() }
+    }
+  })
+
+  test(`${port}: B50 a logged-in API-key profile keeps its no-plan-rate-limits note`, { skip }, () => {
+    const fx = makeFixture(port)
+    try {
+      const { profile, env } = turnSetup(fx, 'logged-in-key')
+      fx.setCliResponses([fixture('claude-get-usage-unavailable.jsonl'), '{"loggedIn": true, "authMethod": "api_key"}'])
+      fx.runRefresh('claude', profile, { ...env, ...FORCED })
+      assert.equal(fx.authCalls().length, 1)
       assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'no plan rate limits (API key or limited-scope login)')
     } finally { fx.cleanup() }
   })

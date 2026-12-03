@@ -502,6 +502,12 @@ if ($Mode -eq 'refresh') {
           if ($models.Count) { $res['models'] = $models }
         } else { $verdict = 'NOWINDOWS' }
       }
+      # B50: a local, free login check - get_usage answers rate_limits_available false (and null
+      # limits) for a logged-out profile too, which read as an API key / limited-scope login.
+      if ($verdict -in @('APIKEY','NOAUTH')) {
+        $auth = Invoke-Capped 20 'claude auth status --json 2>$null'
+        if ($auth -match '"loggedIn"\s*:\s*false') { $verdict = 'NOLOGIN' }
+      }
       # F176 owner ruling: limits but no windows yet from get_usage -> a forced read (WAIT=1,
       # never the background spawn) of a logged-in profile spends ONE tiny turn and reads
       # its rate_limit_event - only while the last 7d known is under 90%. In doubt, no turn:
@@ -558,6 +564,7 @@ if ($Mode -eq 'refresh') {
       $srcName = if ($Cli -eq 'claude') { 'claude-code' } else { $Cli }
       $failNote = if ($raw -and $raw -match 'not logged in') { 'not logged in' }
                   elseif ($Cli -eq 'claude' -and $raw -and $raw -match 'session expired|Failed to authenticate') { 'login expired - run claude /login' }
+                  elseif ($verdict -eq 'NOLOGIN') { 'not logged in - run claude /login' }
                   elseif ($verdict -eq 'NOAUTH') { 'no usage reading - login may have expired, run claude /login' }
                   elseif ($verdict -eq 'APIKEY') { 'no plan rate limits (API key or limited-scope login)' }
                   elseif ($turned) { 'one turn gave no limits' }

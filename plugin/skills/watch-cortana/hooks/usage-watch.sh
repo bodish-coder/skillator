@@ -402,6 +402,11 @@ if [ "$mode" = refresh ]; then
     printf '%s\n' '{"type":"control_request","request_id":"u1","request":{"subtype":"get_usage","skip_behaviors":true}}' |
       MSYS_NO_PATHCONV=1 SKILLATOR_QUOTA_REFRESH_WAIT= CLAUDE_CONFIG_DIR="$target_dir" claude -p --input-format stream-json --output-format stream-json --verbose
   }
+  # B50: a local, free login check - get_usage answers rate_limits_available false (and null
+  # limits) for a logged-out profile too, which read as an API key / limited-scope login.
+  claude_auth_status() {
+    MSYS_NO_PATHCONV=1 SKILLATOR_QUOTA_REFRESH_WAIT= CLAUDE_CONFIG_DIR="$target_dir" claude auth status --json </dev/null
+  }
   # The smallest turn: no tools, no MCP, no saved session (flags from `claude --help`;
   # --max-turns is unlisted but parsed). --tools last: it takes a list.
   claude_turn() {
@@ -540,6 +545,9 @@ except Exception:
           } catch (_) {}
         ' 2>/dev/null)
       fi
+      case $parsed in APIKEY|NOAUTH)
+        if capped 20 claude_auth_status | grep -q '"loggedIn"[[:space:]]*:[[:space:]]*false'; then parsed=NOLOGIN; fi ;;
+      esac
       # F176 owner ruling: limits but no windows yet from get_usage -> a forced read (WAIT=1,
       # never the background spawn) of a logged-in profile spends ONE tiny turn and reads
       # its rate_limit_event - only while the last 7d known is under 90%. In doubt, no turn:
@@ -592,7 +600,7 @@ except Exception:
       ;;
   esac
   verdict=""
-  case $parsed in APIKEY|NOAUTH|NOWINDOWS) verdict=$parsed; parsed="" ;; esac
+  case $parsed in APIKEY|NOAUTH|NOWINDOWS|NOLOGIN) verdict=$parsed; parsed="" ;; esac
   if [ -n "$parsed" ]; then
     printf '%s' "$parsed" > "$cache"
   else
@@ -600,6 +608,8 @@ except Exception:
       fail_note="not logged in"
     elif [ "$cli" = claude ] && printf '%s' "$raw" | grep -qi 'session expired\|Failed to authenticate'; then
       fail_note="login expired - run claude /login"
+    elif [ "$verdict" = NOLOGIN ]; then
+      fail_note="not logged in - run claude /login"
     elif [ "$verdict" = NOAUTH ]; then
       fail_note="no usage reading - login may have expired, run claude /login"
     elif [ "$verdict" = APIKEY ]; then

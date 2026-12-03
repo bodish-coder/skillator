@@ -345,7 +345,7 @@ test('F176: model rows come from the profile cache (claude, agy) and the newest 
   assert.deepEqual(codexRows, [['codex-m', '-', '30%', ''], ['  GPT-5.3-Codex-Spark', '-', '0%', '']])
 })
 
-test('F176: --refresh reads blank logged-in rows once, in the foreground, and skips the rest', async () => {
+test('F176: --refresh reads logged-in rows once, in the foreground (B50: held rows too), and skips the rest', async () => {
   const h = home()
   dir(h, '.claude-blank', '.credentials.json')
   const hot = dir(h, '.claude-hot', '.credentials.json')
@@ -371,27 +371,75 @@ test('F176: --refresh reads blank logged-in rows once, in the foreground, and sk
   const out: string[][] = []
   for (const p of discover(h)) out.push(...await profileRows(p, read, {}, false, true))
   assert.deepEqual(out.map(r => [r[0], r[1], r[2]]), [
-    ['claude-blank', '4%', '20%'], ['claude-hot', '-', '-'], ['claude-out', '-', '-'], ['codex-cx', '-', '0%'],
+    ['claude-blank', '4%', '20%'], ['claude-hot', '4%', '20%'], ['claude-out', '-', '-'], ['codex-cx', '-', '0%'],
   ])
   const waits = calls.filter(c => c.wait === '1')
-  assert.deepEqual(waits.map(c => c.dir), [`${h}/.claude-blank`, `${h}/.codex-cx`])
+  assert.deepEqual(waits.map(c => c.dir), [`${h}/.claude-blank`, `${h}/.claude-hot`, `${h}/.codex-cx`])
   assert.ok(waits[0]!.ms >= 50000 && waits[0]!.ms < 90000, 'over the capped CLI calls, inside the 90 s refresh lock')
-  assert.match(out.find(r => r[0] === 'claude-hot')![3], /7d 95% >= 90%/)
 })
 
-test('F176 verify: a carried last 7d or a legacy weekly holds the forced read; past the deadline every row is still read', async () => {
+test('F176 verify: past the deadline no forced read runs, and every row is still read', async () => {
+  const h = home()
+  const carried = dir(h, '.claude-carried', '.credentials.json')
+  writeFileSync(join(carried, 'quota-cache.json'), JSON.stringify({ src: 'claude-code', note: 'x', failures: 1, backoff_secs: 60, last: { '5h': 10, '7d': 95, at: Math.floor(Date.now() / 1000) - 86400 } }))
+  dir(h, '.claude-late', '.credentials.json')
+  const waits: string[] = [], plain: string[] = []
+  const read: Reader = async (e, ms) => {
+    if (e.SKILLATOR_QUOTA_REFRESH_WAIT === '1') waits.push(e.SKILLATOR_PROFILE_DIR!)
+    else if (e.SKILLATOR_NO_REFRESH === '1') plain.push(e.SKILLATOR_PROFILE_DIR!)
+    return NONE(e, ms)
+  }
+  const out: string[][] = []
+  for (const p of discover(h)) out.push(...await profileRows(p, read, {}, false, true, Date.now() + 1000))
+  assert.deepEqual(waits, [], 'no forced read')
+  assert.deepEqual(plain, [carried, `${h}/.claude-late`], 'every row read, plain')
+  assert.deepEqual(out.map(r => r[3]), ['not refreshed: out of time - press p again', 'not refreshed: out of time - press p again'])
+})
+
+// B50 owner ruling 2026-12-03: a held row (last 7d >= 90% under 7 days old) still gets the
+// free forced read; only the paid turn stays blocked (usage-watch's quota-policy gate).
+test('B50: a held row (last 7d >= 90%) still gets the free forced read; no reading names the turn hold', async () => {
   const h = home()
   const carried = dir(h, '.claude-carried', '.credentials.json')
   writeFileSync(join(carried, 'quota-cache.json'), JSON.stringify({ src: 'claude-code', note: 'x', failures: 1, backoff_secs: 60, last: { '5h': 10, '7d': 95, at: Math.floor(Date.now() / 1000) - 86400 } }))
   const weekly = dir(h, '.claude-weekly', '.credentials.json')
   writeFileSync(join(weekly, 'quota-cache.json'), JSON.stringify({ src: 'claude-code', weekly: 92 }))
-  dir(h, '.claude-late', '.credentials.json')
+  const fills = dir(h, '.claude-wfills', '.credentials.json')
+  writeFileSync(join(fills, 'quota-cache.json'), JSON.stringify({ src: 'claude-code', '7d': 93 }))
+  // get_usage gave limits with no windows; quota-policy withheld the turn at 91%
+  const nowin = dir(h, '.claude-nowin', '.credentials.json')
+  writeFileSync(join(nowin, 'quota-cache.json'), JSON.stringify({ src: 'claude-code', '7d': 91 }))
   const waits: string[] = []
-  const read: Reader = async (e, ms) => { if (e.SKILLATOR_QUOTA_REFRESH_WAIT === '1') waits.push(e.SKILLATOR_PROFILE_DIR!); return NONE(e, ms) }
+  const read: Reader = async (e, ms) => {
+    if (e.SKILLATOR_QUOTA_REFRESH_WAIT === '1') { waits.push(e.SKILLATOR_PROFILE_DIR!); return NONE(e, ms) }
+    if (e.SKILLATOR_PROFILE_DIR === fills) return said('src=claude-code 5h=40.0 7d=94.0 ctx=- max=94.0\n')(e, ms)
+    if (e.SKILLATOR_PROFILE_DIR === nowin) return said('src=claude-code 5h=- 7d=- ctx=- max=- note=no_plan_rate_limits\n')(e, ms)
+    if (e.SKILLATOR_PROFILE_DIR === weekly) return said('src=claude-code 5h=- 7d=- ctx=- max=- note=not_logged_in_-_run_claude_/login\n')(e, ms)
+    return NONE(e, ms)
+  }
   const out: string[][] = []
-  for (const p of discover(h)) out.push(...await profileRows(p, read, {}, false, true, Date.now() + 1000))
-  assert.deepEqual(waits, [], 'no forced read')
-  assert.deepEqual(out.map(r => r[3]), ['not refreshed: last 7d 95% >= 90%', 'not refreshed: out of time - press p again', 'not refreshed: last 7d 92% >= 90%'])
+  for (const p of discover(h)) out.push(...await profileRows(p, read, {}, false, true))
+  assert.deepEqual(waits, [carried, nowin, weekly, fills], 'the free read runs on every held row')
+  assert.deepEqual(out, [
+    ['claude-carried', '-', '-', 'no reading, and no paid turn at last 7d 95% >= 90%'],
+    ['claude-nowin', '-', '-', 'no reading, and no paid turn at last 7d 91% >= 90%'],
+    ['claude-weekly', '-', '-', 'not logged in - run claude /login'],
+    ['claude-wfills', '40%', '94%', ''],
+  ])
+})
+
+// B50: in --refresh the row is read plain after the forced read - a background refresh started
+// there landed after ops --status printed, a standing 'refresh pending'.
+test('B50: --refresh never reads a row without SKILLATOR_NO_REFRESH, so it never leaves a background refresh', async () => {
+  const h = home()
+  dir(h, '.claude-in', '.credentials.json')
+  dir(h, '.claude-out')
+  dir(h, '.codex-cx', 'auth.json')
+  const reads: { wait?: string; plain?: string }[] = []
+  const read: Reader = async (e, ms) => { reads.push({ wait: e.SKILLATOR_QUOTA_REFRESH_WAIT, plain: e.SKILLATOR_NO_REFRESH }); return NONE(e, ms) }
+  for (const p of discover(h)) await profileRows(p, read, {}, false, true)
+  assert.ok(reads.length > 0)
+  for (const r of reads) assert.ok(r.wait === '1' || r.plain === '1', JSON.stringify(r))
 })
 
 test('F176 money: a carried 7d over 7 days old no longer holds the forced read (usage-watch then reads, no turn)', async () => {
@@ -418,7 +466,8 @@ test('F176 last round: a top-level 7d over 7 days old (its at, else the file mti
   const waits: string[] = []
   const read: Reader = async (e, ms) => { if (e.SKILLATOR_QUOTA_REFRESH_WAIT === '1') waits.push(e.SKILLATOR_PROFILE_DIR!); return NONE(e, ms) }
   for (const p of discover(h)) await profileRows(p, read, {}, false, true)
-  assert.deepEqual(waits, [`${h}/.claude-atold`, `${h}/.claude-mold`])
+  // B50: the fresh 95 (held) is read too - free; quota-policy.cjs still blocks its paid turn.
+  assert.deepEqual(waits, [`${h}/.claude-atold`, `${h}/.claude-mold`, `${h}/.claude-new`])
 })
 
 // A236 (7): turned_at holds only the paid turn - usage-watch's own gate keeps it 24 h - so the
@@ -483,7 +532,6 @@ test('A236: a held row re-reads the cache after its level read', async () => {
   writeFileSync(f, JSON.stringify({ src: 'claude-code', '7d': 95, models: [{ name: 'Opus', '7d': 3 }] }))
   const p = discover(h)[0]!
   const read: Reader = async (e, ms) => {
-    assert.notEqual(e.SKILLATOR_QUOTA_REFRESH_WAIT, '1', 'held: no forced read')
     writeFileSync(f, JSON.stringify({ src: 'claude-code', '5h': 23, '7d': 95, via: 'turn', models: [{ name: 'Sonnet', '7d': 4 }] }))
     return said('src=claude-code 5h=23.0 7d=95.0 ctx=- max=95.0\n')(e, ms)
   }
