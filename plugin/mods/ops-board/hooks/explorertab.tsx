@@ -3,10 +3,10 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import { clean } from './lib/bandlines'
 import { gitBin } from './lib/host'
 import {
-  abortConflictArgs, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
+  abortConflictArgs, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
   COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
   IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
-  OUTGOING_LOG_ARGS, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
+  OUTGOING_LOG_ARGS, outputTail, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, stageArgs, stagedSignature, staleAction,
   STATUS_ARGS, syncDiffArgs, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
   withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
@@ -56,6 +56,45 @@ async function git($: EngineInterface, name: string, args: string[], timeoutMs =
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const OUT_KEEP = 65536                        // F156: an action's output held for its result line, at most
+
+// F156: a git action, its output streamed piece by piece to `onOut` as git writes it (progress
+// included), then how it ended - the same Git result `git` gives. The time limit is the clock's:
+// past it the child is killed (leaving the loop kills it) and the outcome is a timeout.
+async function gitStream($: EngineInterface, name: string, args: string[], timeoutMs: number, env: Record<string, string>,
+  onOut: (stream: 'stdout' | 'stderr', text: string) => Promise<unknown>): Promise<Git> {
+  const repo = await $.session.repo()
+  if (!repo) return { ok: false, err: 'not a git repo - nothing to explore', code: null }
+  const bin = await gitBin($)
+  if (!bin) return { ok: false, err: NO_GIT, code: null }
+  const stop = new AbortController()
+  let timedOut = false
+  let out = '', err = ''
+  const timeout = `git ${name} timed out after ${timeoutMs / 1000}s - .git/index.lock may be left; remove it once no git runs`
+  try {
+    const child = $.process.spawn({ argv: [bin, ...args], cwd: repo.root, env })
+    void $.clock.sleep(timeoutMs, { signal: stop.signal }).then(() => { timedOut = true; void child.return(undefined as never).catch(() => {}) }, () => {})
+    let step = await child.next()
+    while (!step.done) {
+      const c = step.value
+      if (c.stream === 'stdout') out = (out + c.text).slice(0, OUT_KEEP)
+      else err = (err + c.text).slice(-OUT_KEEP)
+      await onOut(c.stream, c.text)
+      step = await child.next()
+    }
+    if (timedOut || !step.value) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    const end = step.value
+    const said = [err.trim(), out.trim()].filter(Boolean).join('\n') || 'exit ' + (end.code ?? end.signal)
+    if (end.code !== 0) return { ok: false, err: `git ${name} failed: ${said}`, code: end.code, out, said: err }
+    return { ok: true, out, said: err, cut: false }
+  } catch (e) {
+    const said = errText(e)
+    if (timedOut || /timed? ?out/i.test(said)) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    return { ok: false, err: `git ${name} failed: ${said}`, code: null, out, said: err }   // it could not start: nothing ran
+  } finally {
+    stop.abort()
+  }
+}
 
 // The file list; a list the host cut short loses its last (partial) name and says so.
 async function readFiles($: EngineInterface): Promise<{ list: string[] | null; err: string | null }> {
@@ -322,24 +361,30 @@ export async function actionGo($: EngineInterface): Promise<void> {
         return
       }
     }
-    await update($, actionA, cur => (cur ? beginActionRun(cur) : cur))
-    await cancelAction($)
+    // F156: the confirm stays up as the action's lifecycle - running, its output as it comes - and goes when it ends
+    stopReview()
+    const started = beginActionRun(a)
+    await update($, actionA, cur => (cur ? { ...cur, runState: started.runState } : cur))
+    const refuse = async (why: string) => { await cancelAction($); say($, `■ ${why} - nothing run`) }
     // the plan as shown still stands: nothing moved while the confirm was up
     const here = await readHere($)
     const why = 'err' in here ? here.err : staleAction(a, here)
-    if (why || 'err' in here) { say($, `■ ${why} - nothing run`); return }
+    if (why || 'err' in here) { await refuse(why ?? ''); return }
     if (a.kind === 'commit' && a.stagedSig) {
       // F151: the stage as reviewed, read again; a read that fails is no proof it still stands
       const st = await git($, 'status', STATUS_ARGS)
       const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
-      if (!st.ok || !diffRes.ok) { say($, `■ ${!st.ok ? st.err : (diffRes as { err: string }).err} - nothing run`); return }
+      if (!st.ok || !diffRes.ok) { await refuse(!st.ok ? st.err : (diffRes as { err: string }).err); return }
       const commitErr = verifyCommitPreconditions(a, here.head, here.branch, parseStatus(st.out), diffRes.out)
-      if (commitErr) { say($, `■ ${commitErr} - nothing run`); return }
+      if (commitErr) { await refuse(commitErr); return }
     }
     const cmd = a.args.join(' ')
     running = cmd
-    // fetch/pull/push talk to a remote; a credential prompt (terminal or GCM window) would wait unseen until the timeout
-    const r = await git($, cmd, a.args, 120000, { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' })
+    // fetch/pull/push talk to a remote; a credential prompt (terminal or GCM window) would wait unseen until the timeout.
+    // Output lands only on this run's confirm (its start stamp): never on a later one, never after it was dropped.
+    const r = await gitStream($, cmd, a.args, ACTION_TIMEOUT_MS, ACTION_ENV, (stream, text) =>
+      update($, actionA, cur => (cur && cur.runState?.startedAt === started.runState?.startedAt ? appendActionOutput(cur, stream, text) : cur)))
+    await cancelAction($)
     if (r.ok) {
       conflictPlan = null
       say($, `✓ git ${cmd}: ${(r.out.trim() || r.said.trim()).split(/\r?\n/)[0] || 'done'}`)
@@ -354,6 +399,8 @@ export async function actionGo($: EngineInterface): Promise<void> {
     }
   } finally {
     running = null
+    // a throw part way (the repo read refused) never leaves the confirm wedged as running
+    if (isActionRunning(await read($, actionA))) await cancelAction($)
   }
   await enterExplorer($)
 }
@@ -391,7 +438,11 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ? (a.pick?.length ? 'switch to which local branch?' : 'no other local branch to switch to')
     : (a.pick?.length ? 'merge which branch into this one?' : 'no other branch to merge')
   return [
-    <Box key="xa:title"><Text bold>{`git ${a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
+    isActionRunning(a)
+      ? <Box key="xa:title"><Text bold>{`git ${a.kind}`}</Text><Text color="warning">{'  running…'}</Text></Box>
+      : <Box key="xa:title"><Text bold>{`git ${a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
+    // F156: what git is writing, as it writes it (its last lines)
+    ...(isActionRunning(a) ? outputTail(a, 4).map((l, i) => <Box key={'xa:out:' + i}><Text dimColor wrap="truncate-end">{'  ' + clean(l)}</Text></Box>) : []),
     <Text> </Text>,
     a.args.length
       ? <Box key="xa:argv" flexDirection="row" flexWrap="wrap"><Text dimColor>{'runs    '}</Text><Text wrap="wrap">{'git ' + a.args.join(' ')}</Text></Box>
@@ -416,10 +467,10 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ...(a.pick ?? []).map(name => <Button key={'xb:' + name} hotkey={name === current ? 'o' : undefined} plain onPress={() => { void pickAction($, name).catch(e => { say($, '■ ' + errText(e)) }) }}>{'  ' + clean(name)}</Button>),
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      {a.args.length && !a.result ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>Run</Button> : null}
+      {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>Run</Button> : null}
       {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>hand off to /skillator:merge-smith</Button> : null}
       {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>abort</Button> : null}
-      <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>Cancel</Button>
+      {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>Cancel</Button>}
     </Box>,
   ]
 }

@@ -75,7 +75,10 @@ test('F155 a stale selection: the picked branch deleted, or HEAD moved, after th
   await keys(e, 'y')
   assert.equal(await branch(r), 'main')
   assert.match(toast(e), /^■ .*dev/)
+  await keys(e, 'y')                                                    // the failed run is never run again as it stands
+  assert.match(toast(e), /already ran - Esc, then open it again/)
   await r.ok('branch', 'dev')
+  await keys(e, 'escape')
   await e.readAll()
   await keys(e, 'b')
   await e.point({ kind: 'explorer-branch', branch: 'dev' })

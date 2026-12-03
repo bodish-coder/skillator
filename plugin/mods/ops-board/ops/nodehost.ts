@@ -32,7 +32,8 @@ export type Host = {
   bins?(): Promise<Bins>
   spawn?(argv: string[], cwd: string, onOut: (text: string) => void, onEnd: (code: number | null, err: string | null) => void): { stop(): void }
   // F75: git <args> by its absolute path (A150), cwd = repoRoot; 15 s. F154: an action's env over the host's, and its time limit
-  git?(args: string[], opts?: { env?: Record<string, string>; timeoutMs?: number }): Promise<RunResult>
+  // F156: onOut hears the output as it comes
+  git?(args: string[], opts?: { env?: Record<string, string>; timeoutMs?: number; onOut?: (stream: 'stdout' | 'stderr', text: string) => void }): Promise<RunResult>
   copy?(text: string): Promise<RunResult>          // A198 / F160: write text to clipboard via system utility
   status?(refresh: boolean): Promise<RunResult>    // F176: the ops --status table (app.ts sets it)
 }
@@ -181,7 +182,8 @@ async function findRepoRoot(cwd: string): Promise<string> {
   return norm(top ?? cwd)
 }
 
-export function spawnArgv(argv: string[], cwd: string, timeoutMs: number, stdin?: string, env?: Env): Promise<RunResult> {
+// F156: onOut hears each piece of output as it comes (git's progress included), before the end.
+export function spawnArgv(argv: string[], cwd: string, timeoutMs: number, stdin?: string, env?: Env, onOut?: (stream: 'stdout' | 'stderr', text: string) => void): Promise<RunResult> {
   return new Promise(res => {
     let out = '', err = '', done = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -202,8 +204,8 @@ export function spawnArgv(argv: string[], cwd: string, timeoutMs: number, stdin?
       try { child?.kill() } catch { /* already gone */ }
       finish({ code: -1, out, err: 'timed out after ' + timeoutMs / 1000 + ' s' })
     }, timeoutMs)
-    child.stdout?.setEncoding('utf8').on('data', (d: string) => { out += d })
-    child.stderr?.setEncoding('utf8').on('data', (d: string) => { err = (err + d).slice(-4096) })
+    child.stdout?.setEncoding('utf8').on('data', (d: string) => { out += d; if (!done) onOut?.('stdout', d) })
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => { err = (err + d).slice(-4096); if (!done) onOut?.('stderr', d) })
     child.on('error', e => finish({ code: -1, out, err: err + String(e?.message ?? e) }))
     child.on('exit', code => {
       exitTimer = setTimeout(() => finish({ code: code ?? -1, out, err }), 50)
@@ -323,7 +325,7 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
     async git(args, opts) {
       const bin = await gitFor(process.env, platformWin(), fileExists)
       if (!bin) return { code: 127, out: '', err: NO_GIT, argv: [] }
-      return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined)
+      return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined, opts?.onOut)
     },
     copy: text => copyToClipboard(text, repoRoot),
   }

@@ -84,7 +84,7 @@ export async function clone(repo: Repo, bare: string, name = 'other'): Promise<R
 
 // The standalone app's host on the repo: git really runs there; every other call is absent.
 // `gitHook` lets a test see (or replace) a run.
-export type GitHook = (args: string[], run: () => Promise<RunResult>, opts?: { env?: Record<string, string>; timeoutMs?: number }) => Promise<RunResult>
+export type GitHook = (args: string[], run: () => Promise<RunResult>, opts?: Parameters<NonNullable<Host['git']>>[1]) => Promise<RunResult>
 export function hostFor(repo: Repo, gitHook?: GitHook): Host {
   return {
     win: process.platform === 'win32', skillsDir: null, repoRoot: repo.dir,
@@ -93,7 +93,7 @@ export function hostFor(repo: Repo, gitHook?: GitHook): Host {
     async read(p) { throw new Error('no ' + p) },
     gitEmail: async () => 'explorer@example.test',
     async git(args, o) {
-      const run = async () => spawnArgv([await gitBin(), ...args], repo.dir, o?.timeoutMs ?? 30000, undefined, { ...process.env, ...repo.env, ...(o?.env ?? {}) })
+      const run = async () => spawnArgv([await gitBin(), ...args], repo.dir, o?.timeoutMs ?? 30000, undefined, { ...process.env, ...repo.env, ...(o?.env ?? {}) }, o?.onOut)
       return gitHook ? gitHook(args, run, o) : run()
     },
   }

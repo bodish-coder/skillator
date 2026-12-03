@@ -825,6 +825,19 @@ export function finishActionRun(
   }
 }
 
+// F156: a piece of a running action's output, kept as a bounded tail per stream (raw; cleaned when drawn)
+export function appendActionOutput(plan: Action, stream: 'stdout' | 'stderr', text: string): Action {
+  if (!isActionRunning(plan)) return plan
+  const rs = plan.runState!
+  return { ...plan, runState: { ...rs, [stream]: ((rs[stream] ?? '') + text).slice(-OUT_TAIL_MAX) } }
+}
+
+// F156: the last lines git wrote (progress rewrites a line with \r: each counts as one), stderr then stdout
+export function outputTail(plan: Action, n: number): string[] {
+  const lines = (t?: string) => (t ?? '').split(/[\r\n]+/).map(l => l.trim()).filter(Boolean)
+  return [...lines(plan.runState?.stderr), ...lines(plan.runState?.stdout)].slice(-n)
+}
+
 export function isActionRunning(plan: Action | null | undefined): boolean {
   return plan?.runState?.status === 'running'
 }

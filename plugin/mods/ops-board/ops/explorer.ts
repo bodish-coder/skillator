@@ -6,7 +6,7 @@ import { clean } from '../hooks/lib/bandlines'
 import type { Action, ActionKind, Explorer, ExplorerAiDelegate, Here, WorkTreeFile } from '../hooks/lib/explorer'
 import type { Effect, Key, RunResult, State, Step, Then } from './state'
 import {
-  abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
+  abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, outputTail, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
   changeArgs, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
   INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, OUTGOING_ARGS, parseFiles, parseStatus,
   pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature,
@@ -129,8 +129,16 @@ export function editExplorerCommitMessage(s: State, message: string): State {
   }
 }
 
+// F156: each piece of output on the running confirm it belongs to (its start stamp), as it comes
+const outputTo = (plan: Action) => (stream: 'stdout' | 'stderr', text: string) => (cur: State): State => {
+  const a = cur.explorer.action
+  if (!a || a.runState?.startedAt !== plan.runState?.startedAt) return cur
+  return { ...cur, explorer: { ...cur.explorer, action: appendActionOutput(a, stream, text) } }
+}
+
 const actionDoneThen = (plan: Action): Then => r => cur => {
-  const timedOut = r.code === -1 || /timed? ?out/i.test(r.err)
+  // only the host's own time limit is a timeout; a spawn that failed (-1 with its reason) ran nothing
+  const timedOut = /^timed out after /.test(r.err)
   const finished = finishActionRun(plan, { code: r.code, out: r.out, err: r.err, timedOut }, cur.now)
   if (r.code === 0 && !timedOut) {
     const firstLine = (r.out.trim() || r.err.trim()).split(/\r?\n/)[0] || 'done'
@@ -210,7 +218,7 @@ export function executeExplorerAction(
   }
   const runningPlan = beginActionRun(plan, s.now)
   const nextState: State = { ...s, explorer: { ...s.explorer, action: runningPlan } }
-  return { state: nextState, effects: [git(runningPlan.args, actionDoneThen(runningPlan), ACT)] }
+  return { state: nextState, effects: [{ ...git(runningPlan.args, actionDoneThen(runningPlan), ACT), stream: outputTo(runningPlan) } as Effect] }
 }
 
 export function abortExplorerConflict(s: State): Step {
@@ -244,6 +252,9 @@ export function confirmExplorerAction(s: State): Step {
   const plan = s.explorer.action
   if (!plan || isActionRunning(plan)) return { state: s, effects: [] }
   if (!plan.args.length) return { state: { ...s, toast: '■ pick a branch first' }, effects: [] }
+  // F156: a confirm whose action already ran (failed or uncertain) is never run again as it stands:
+  // the repository is read again by opening the action anew
+  if (plan.runState) return { state: { ...s, toast: `■ git ${plan.kind} already ran - Esc, then open it again to read the repository afresh` }, effects: [] }
   const asked = plan
   const held: State = { ...s, explorer: { ...s.explorer, action: { ...plan, runState: { status: 'running', startedAt: s.now } } } }
   // the plan as it was, back for the decision (or refused with why a read failed)
@@ -421,14 +432,18 @@ const sep: Seg = { text: ' · ', color: 'permission' }
 
 export function actionConfirmSegs(a: Action): Seg[][] {
   const rows: Seg[][] = []
-  const statusTag = a.runState?.status === 'running' ? ' (running…)' : ''
+  const statusTag = a.runState?.status === 'running' ? ' (running…)'
+    : a.runState?.status === 'uncertain' ? ' (outcome uncertain)' : a.runState?.status === 'failed' ? ` (failed, exit ${a.runState.code ?? '?'})` : ''
   rows.push([
     { text: `git ${a.kind}?${statusTag}`, color: 'suggestion', bold: true },
     { text: '  ' },
     ...(a.conflictAi && a.result
       ? [btn('[m /skillator:merge-smith]', 'm'), sep, btn('[a abort]', 'a'), sep, btn('[esc close]', 'escape')]
-      : [...(a.args?.length ? [btn('[y run]', 'y'), sep] : []), btn('[n/esc cancel]', 'escape')]),
+      : isActionRunning(a) ? []
+        : [...(a.args?.length && !a.runState ? [btn('[y run]', 'y'), sep] : []), btn('[n/esc cancel]', 'escape')]),
   ])
+  // F156: what git is writing, as it writes it
+  if (isActionRunning(a)) for (const l of outputTail(a, 4)) rows.push([{ text: '    ' + clean(l), dim: true }])
   if (a.args?.length) {
     rows.push([{ text: '  runs    ', color: 'permission' }, { text: 'git ' + clean(a.args.join(' ')), color: 'suggestion' }])
   } else if (a.pick?.length) {

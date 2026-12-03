@@ -25,7 +25,8 @@ const SHA3 = 'fedcba9' + 'c'.repeat(33)          // F103: the upstream's commit 
 // F103: `actions` records the argv of every fetch/pull/push/revert/merge/commit/sync/switch run; each answers `actionResult`.
 type World = { runs: { argv: readonly string[]; cwd?: string; env?: Record<string, string> }[]; git: (args: readonly string[]) => ProcessRunResult
   exes: string[]; actions: string[][]; actionResult: ProcessRunResult | string; dirty: string; branch: string; head: string; pushTo: string
-  root: string; toasts: string[]; repoFails: boolean; existsFails: boolean; branchError?: ProcessRunResult }
+  root: string; toasts: string[]; repoFails: boolean; existsFails: boolean; branchError?: ProcessRunResult
+  pieces: { stream: 'stdout' | 'stderr'; text: string }[]; hold: Promise<void> | null }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -46,7 +47,7 @@ const ACTION = /^(fetch|pull|push|revert|merge|commit|sync|switch)$/
 
 function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   const w: World = { runs: [], git: answer, exes: [], actions: [], actionResult: ran('Already up to date.\n'), dirty: '', branch: 'main', head: SHA1,
-    pushTo: 'origin\trefs/heads/main', root: '/r', toasts: [], repoFails: false, existsFails: false }
+    pushTo: 'origin\trefs/heads/main', root: '/r', toasts: [], repoFails: false, existsFails: false, pieces: [], hold: null }
   // the reads an action plan needs, from the world; the actions themselves recorded, never run
   // a string: the host rejecting the run (a timeout)
   const local = (args: readonly string[]): ProcessRunResult | string => {
@@ -88,6 +89,17 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     w.runs.push({ argv: e.argv, cwd: e.init?.cwd, env: e.init?.env })
     const v = /(^|\/)git(\.exe)?$/.test(e.argv[0] ?? '') ? local(e.argv.slice(1)) : ran('', 1, 'not in this test')
     return typeof v === 'string' ? { deny: v } : { value: v }
+  })
+  // F156: an action runs as a stream - its output piece by piece, then how it ended; `hold` keeps it running
+  on('process.spawn', async function* ($, e) {
+    w.runs.push({ argv: e.argv, cwd: e.cwd, env: e.env })
+    const v = /(^|\/)git(\.exe)?$/.test(e.argv[0] ?? '') ? local(e.argv.slice(1)) : ran('', 1, 'not in this test')
+    if (typeof v === 'string') return { deny: v } as never
+    for (const piece of w.pieces) yield piece
+    if (w.hold) await w.hold
+    if (v.stdout) yield { stream: 'stdout' as const, text: v.stdout }
+    if (v.stderr) yield { stream: 'stderr' as const, text: v.stderr }
+    return { value: { code: v.exitCode, signal: null } } as never
   })
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.close', () => ({ value: undefined }))
@@ -780,5 +792,39 @@ test('F152 the model unavailable for a pull: an error review, never reported com
   expect(w.actions).toEqual([])
   await ui.press({ key: 'xa:go' }); await clock.settle()
   expect(w.actions).toEqual([['pull', '--ff-only', '--no-rebase']])
+  await ui.unmount()
+})
+
+// --- F156: an action's lifecycle in the pane - streamed output, one dispatch, failures said ---
+
+test('F156 a running action keeps its confirm up: running, git\'s output as it comes, no Run or Cancel; done said once it ends', WITH, async ($, on) => {
+  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  w.pieces = [{ stream: 'stderr', text: 'Receiving objects:  50% (1/2)\r' }, { stream: 'stderr', text: 'Receiving objects: 100% (2/2), done.\n' }]
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  await ui.press({ key: 'key:fetch' }); await clock.settle()
+  void ui.press({ key: 'xa:go' })
+  for (let i = 0; i < 20 && !(await ui.find({ key: 'xa:out:1' })); i++) await clock.settle()
+  expect((await ui.find({ key: 'xa:title' }))?.text).toBe('git fetch  running…')
+  expect((await ui.find({ key: 'xa:out:1' }))?.text).toBe('  Receiving objects: 100% (2/2), done.')
+  expect(await ui.find({ key: 'xa:go' })).toBeUndefined()
+  expect(await ui.find({ key: 'xa:cancel' })).toBeUndefined()
+  release(); await clock.settle()
+  expect(w.actions).toEqual([['fetch', '--prune']])                       // dispatched once
+  expect(await ui.find({ key: 'xa:title' })).toBeUndefined()
+  expect(w.toasts.at(-1)).toBe('✓ git fetch --prune: Already up to date.')
+  await ui.unmount()
+})
+
+test('F156 a spawn that cannot start and a failing git are failures with git\'s words, never success; the next action is free', WITH, async ($, on) => {
+  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  w.actionResult = 'spawn git ENOENT'
+  await go(ui, clock, 'key:fetch')
+  expect(w.toasts.at(-1)).toMatch(/^■ git fetch --prune failed: .*spawn git ENOENT$/)
+  expect(await ui.find({ key: 'xa:title' })).toBeUndefined()
+  w.actionResult = ran('', 128, "fatal: 'origin' does not appear to be a git repository")
+  await go(ui, clock, 'key:fetch')
+  expect(w.toasts.at(-1)).toBe("■ git fetch --prune failed: fatal: 'origin' does not appear to be a git repository")
+  expect(w.toasts.some(t => t.startsWith('✓'))).toBe(false)
   await ui.unmount()
 })
