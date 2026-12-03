@@ -32,7 +32,7 @@
 // in environment variables of the same names, and are never printed or logged.
 import { createServer } from 'node:http'
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, readSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -600,8 +600,27 @@ export function inboxIds(box) {
   let st
   try { st = statSync(p) } catch { return new Set() }
   if (st.size <= 4 * 1024 * 1024) return new Set(readInbox(box, true).map(r => r.id))
-  // a record's own "id" key is the only unescaped "id":" - inside a text value quotes are escaped
-  return new Set([...readFileSync(p, 'utf8').matchAll(/"id":"([A-Za-z0-9_.:;=@#+-]{1,160})"/g)].map(m => m[1]))
+  return new Set([...readFileSync(p, 'utf8').matchAll(ID_KEY)].map(m => m[1]))
+}
+// a record's own "id" key is the only unescaped "id":" - inside a text value quotes are escaped
+const ID_KEY = /"id":"([A-Za-z0-9_.:;=@#+-]{1,160})"/g
+const sizeOf = p => { try { return statSync(p).size } catch { return 0 } }
+
+// The ids of whole records appended to the inbox after byte `from` go into `ids`; returns
+// where the next look starts (after the last whole line read).
+function idsAppended(box, from, ids) {
+  const p = join(box, INBOX)
+  const size = sizeOf(p)
+  if (size <= from) return from
+  let fd
+  try {
+    fd = openSync(p, 'r')
+    const buf = Buffer.alloc(size - from)
+    const n = readSync(fd, buf, 0, buf.length, from)
+    const end = buf.subarray(0, n).lastIndexOf(0x0a) + 1
+    for (const m of buf.subarray(0, end).toString('utf8').matchAll(ID_KEY)) ids.add(m[1])
+    return from + end
+  } catch { return from } finally { if (fd !== undefined) closeSync(fd) }
 }
 
 export const SINCE_MARGIN_MS = 5 * 60_000   // the cursor sits this far before the newest message read
@@ -613,8 +632,10 @@ const DAY_MS = 86_400_000
 // The cursor file (<git dir>/skillator/team-inbox.graph.json): { channel, since, resume? }.
 // A whole read moves `since` to the newest message read minus SINCE_MARGIN_MS (the
 // overlap is free: dedupe is on the id). A read cut short (maxPages, the deadline,
-// throttling) keeps `since` and stores `resume`: the links left to read, the since it
-// was reading for and the newest seen; the next pull finishes that first.
+// throttling, any error after the first page) keeps `since` and stores `resume`: the
+// links left to read (`top`: the channel's first page too), the since it was reading for,
+// the newest seen and `more` (an older continuation, read after it); the next pull
+// finishes that first.
 export async function pullInbox({ root, env = process.env, fetch: f = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)),
   now = Date.now, days = 7, forceDays = false, deadlineMs = 20_000, maxPages = 20, store, onAppend = () => {},
   lockWaitMs = 5000, lockSleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
@@ -629,14 +650,28 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const mine = cur.channel === channel
   const savedSince = mine ? Date.parse(cur.since ?? '') : NaN
   const keepSince = Number.isFinite(savedSince) ? { since: new Date(savedSince).toISOString() } : {}
-  // a stored continuation: only Graph links count; none left = no continuation (the cursor stays)
-  const r0 = mine && cur.resume && typeof cur.resume === 'object' ? cur.resume : null
-  const links = r0 && Array.isArray(r0.queue) ? r0.queue.filter(u => typeof u === 'string' && onGraph(u)) : []
-  const stored = links.length && Number.isFinite(Date.parse(r0.since ?? '')) ? { queue: links, since: r0.since, newest: r0.newest } : null
+  // a stored continuation: only Graph links count; none left (and the top not left) = no
+  // continuation (the cursor stays). `more`: an older continuation, with its own since,
+  // read after this one (a cut-short --days that carried one).
+  const segment = (o, depth = 0) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o) || depth > 8) return null
+    const more = segment(o.more, depth + 1)
+    const links = Array.isArray(o.queue) ? o.queue.filter(u => typeof u === 'string' && onGraph(u)) : []
+    if ((!links.length && o.top !== true) || !Number.isFinite(Date.parse(o.since ?? ''))) return more
+    return { queue: links, ...(o.top === true ? { top: true } : {}), since: o.since, newest: o.newest, ...(more ? { more } : {}) }
+  }
+  const stored = mine ? segment(cur.resume) : null
   const forceSince = now() - days * DAY_MS
-  // --days: a fresh read of that window; a stored continuation older than it is carried forward
-  const carry = forceDays && stored && Date.parse(stored.since) < forceSince ? stored : null
+  // --days: a fresh read of that window; stored continuations older than it are carried forward
+  const olderThanWindow = s => {
+    if (!s) return null
+    const { more, ...own } = s
+    const m = olderThanWindow(more)
+    return Date.parse(s.since) < forceSince ? { ...own, ...(m ? { more: m } : {}) } : m
+  }
+  const carry = forceDays ? olderThanWindow(stored) : null
   const resume = forceDays ? null : stored
+  const after = forceDays ? carry : resume?.more ?? null   // what is left once this read is whole
   const sinceMs = resume ? Date.parse(resume.since) : !forceDays && Number.isFinite(savedSince) ? savedSince : forceSince
   // after a continuation, the top of the channel since the newest it had seen (or the cursor)
   const thenSinceMs = resume ? Math.max(Number.isFinite(savedSince) ? savedSince : -Infinity, (Date.parse(resume.newest ?? '') || sinceMs) - SINCE_MARGIN_MS, sinceMs) : sinceMs
@@ -649,14 +684,16 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const deadline = now() + deadlineMs
   const ctx = { fetch: f, sleep, now, deadline, token: force => accessToken(g, st, { fetch: f, now, force, deadline }) }
   let got
-  try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null, thenSinceMs }) }
+  try { got = await channelMessages(g, ctx, { sinceMs, maxPages, start: resume?.queue ?? null, top: !!resume?.top, thenSinceMs }) }
   catch (e) {
-    // a stored link Graph no longer takes (a 4xx; not a 5xx, not the top page read after the
-    // stored links - then nothing changes): the continuation goes, but a range older than
-    // the cursor is not lost - the cursor goes back to its since and the next pull re-reads it
-    if (resume && !e?.fromTop && ['http', 'not-found', 'bad-link'].includes(e?.code)) {
+    // a stored link Graph no longer takes (a 4xx, a bad answer; not a 5xx, a sign-in or a
+    // local error, not the top page read after the stored links - then nothing changes):
+    // the continuation goes, but a range older than the cursor is not lost - the cursor
+    // goes back to its since and the next pull re-reads it
+    if (resume && !e?.fromTop && ['http', 'not-found', 'forbidden', 'bad-answer', 'bad-link'].includes(e?.code)) {
       const rs = Date.parse(resume.since)
-      writeCursor(!Number.isFinite(savedSince) || rs < savedSince ? { channel, since: new Date(rs).toISOString() } : { channel, ...keepSince })
+      const rest = after ? { resume: after } : {}
+      writeCursor(!Number.isFinite(savedSince) || rs < savedSince ? { channel, since: new Date(rs).toISOString(), ...rest } : { channel, ...keepSince, ...rest })
     }
     return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' }
   }
@@ -681,8 +718,12 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   if (!token) return { result: 'failed', why: 'the inbox is busy (another pull or the listener is writing) - pull again', code: 'busy' }
   let pulled = 0
   try {
+    // the listener writes without the lock once its own wait is over: what landed since
+    // the scan is read again right before each append
+    let scanned = sizeOf(join(box, INBOX))   // taken first: a write during the scan is read again
     const seen = inboxIds(box)
     for (const r of recs) {
+      scanned = idsAppended(box, scanned, seen)
       if (seen.has(r.id)) continue
       appendRecord(box, r)
       seen.add(r.id)
@@ -691,15 +732,39 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
     }
   } finally { releaseInboxLock(box, token) }
   const iso8 = ms => new Date(ms).toISOString()
-  if (got.partial) {
-    let next = { queue: got.queue, since: iso8(got.queueSince), newest: iso8(newest) }
-    if (carry) next = { queue: [...got.queue, ...carry.queue], since: iso8(Math.min(got.queueSince, Date.parse(carry.since))), newest: iso8(Math.max(newest, Date.parse(carry.newest ?? '') || 0)) }
-    writeCursor({ channel, ...keepSince, resume: next })
+  const links = got.queue.filter(onGraph)
+  if (got.partial && links.length < got.queue.length) {
+    // a paging link off Graph was refused: its range is read again from the top next time
+    // (the cursor back to the since it was read for, as for a dead stored link)
+    const qs = got.queueSince
+    writeCursor({ channel, since: iso8(Number.isFinite(savedSince) ? Math.min(savedSince, qs) : qs), ...(after ? { resume: after } : {}) })
+  } else if (got.partial) {
+    const next = { queue: links, ...(got.top ? { top: true } : {}), since: iso8(got.queueSince), newest: iso8(newest), ...(after ? { more: after } : {}) }
+    writeCursor({ channel, ...keepSince, resume: bounded(next) })
   } else {
     const base = Number.isFinite(savedSince) ? Math.max(savedSince, sinceMs) : sinceMs
-    writeCursor({ channel, since: iso8(Math.max(base, newest - SINCE_MARGIN_MS)), ...(carry ? { resume: carry } : {}) })
+    writeCursor({ channel, since: iso8(Math.max(base, newest - SINCE_MARGIN_MS)), ...(after ? { resume: after } : {}) })
   }
-  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: got.error ? oneLine(got.error.message) : '' }
+  const e = got.error
+  // an error a later pull does not simply outlast (a 403, a 404, a refused token): failed -
+  // what was read before it is kept, and the next pull goes on from where it stopped
+  if (e && !TRANSIENT.has(e.code)) return { result: 'failed', why: oneLine(`${e.message} (${pulled} pulled before it)`), code: e.code ?? 'error', pulled, dropped, partial: got.partial, pages: got.pages }
+  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: e ? oneLine(e.message) : '' }
+}
+const TRANSIENT = new Set(['deadline', 'throttled', 'network', 'server'])
+
+// A continuation chain of at most 4: the oldest pieces merge into one, read for the oldest
+// since among them (some pages read again; nothing lost).
+function bounded(s) {
+  const list = []
+  for (let p = s; p; p = p.more) { const { more, ...own } = p; list.push(own) }
+  if (list.length > 4) {
+    const old = list.splice(3)
+    const at = k => old.map(p => Date.parse(p[k] ?? '')).filter(Number.isFinite)
+    list.push({ queue: old.flatMap(p => p.queue), ...(old.some(p => p.top) ? { top: true } : {}),
+      since: new Date(Math.min(...at('since'))).toISOString(), newest: new Date(Math.max(...at('newest'), ...at('since'))).toISOString() })
+  }
+  return list.reduceRight((more, p) => (more ? { ...p, more } : p), null)
 }
 
 // --- the command line ---
@@ -1096,6 +1161,9 @@ async function cmdPull(argv) {
     out(`dropped=${Object.values(r.dropped).reduce((a, b) => a + b, 0)}`)
     const why = Object.entries(r.dropped).map(([k, n]) => `${k}:${n}`).join(',')
     if (why) out(`dropped_why=${why}`)
+    out(`partial=${r.partial ? 1 : 0}`)
+  } else if (r.pulled !== undefined) {   // failed after some pages: what was kept, and that more is left
+    out(`pulled=${r.pulled}`)
     out(`partial=${r.partial ? 1 : 0}`)
   }
   if (r.why) out(`why=${r.why}`)

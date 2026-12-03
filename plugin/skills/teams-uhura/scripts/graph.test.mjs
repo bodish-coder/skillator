@@ -402,7 +402,8 @@ test('review 2.1: a resumed pull, its links done, reads the top of the channel f
   putCursor(r, { channel: CHANNEL, resume: { queue: [P(9)], since: new Date(old).toISOString(), newest: new Date(seenNewest).toISOString() } })
   const short = await pull(r, e, fakeFetch(routes()), { maxPages: 1 })
   assert.equal(short.partial, true)
-  assert.deepEqual(cursorOf(r).resume.queue, [BASE])
+  assert.deepEqual(cursorOf(r).resume.queue, [])                      // A260 2: the top as a marker, not its link
+  assert.equal(cursorOf(r).resume.top, true)
   assert.equal(cursorOf(r).resume.since, new Date(seenNewest - SINCE_MARGIN_MS).toISOString())
 })
 
@@ -415,11 +416,11 @@ test('review 2.2: pull --days keeps a stored continuation older than its window'
   assert.equal((await pull(r, e, n, { days: 3, forceDays: true })).pulled, 1)
   assert.deepEqual(n.calls.map(c => c.url), [BASE])                  // --days reads its window, from the top
   assert.deepEqual(cursorOf(r).resume, older)                         // and the older continuation is still there
-  // cut short too: both kept, the since the older of the two
+  // cut short too: both kept, each with its own since (A260 1)
   const cut = fakeFetch({ [BASE]: [() => json({ value: [msg('D2', new Date().toISOString())], '@odata.nextLink': P(6) })] })
   await pull(r, e, cut, { days: 3, forceDays: true, maxPages: 1 })
-  assert.deepEqual(cursorOf(r).resume.queue, [P(6), P(5)])
-  assert.equal(cursorOf(r).resume.since, older.since)
+  assert.deepEqual(cursorOf(r).resume.queue, [P(6)])
+  assert.deepEqual(cursorOf(r).resume.more, older)
   // a continuation inside the --days window is covered by it: dropped
   putCursor(r, { channel: CHANNEL, resume: { queue: [P(5)], since: new Date(Date.now() - 86_400_000).toISOString(), newest: new Date().toISOString() } })
   await pull(r, e, fakeFetch({ [BASE]: [top] }), { days: 3, forceDays: true })
@@ -548,12 +549,12 @@ test('review 3.3: a failed stored link never loses a range older than the cursor
   putCursor(r, { channel: CHANNEL, since, resume: newer })
   await pull(r, e, fakeFetch({}))
   assert.deepEqual(cursorOf(r), { channel: CHANNEL, since })
-  // the stored links read, then the top page fails: nothing changes
+  // the stored links read, then the top page fails: what was read counts (A260 4), the top is left for its since
   putCursor(r, { channel: CHANNEL, since, resume: carried })
-  const before = readFileSync(join(r, '.git', 'skillator', CURSOR), 'utf8')
   const top = await pull(r, e, fakeFetch({ [P(40)]: [() => json({ value: [] })], [BASE]: [() => json({}, 403)] }))
   assert.equal(top.result, 'failed')
-  assert.equal(readFileSync(join(r, '.git', 'skillator', CURSOR), 'utf8'), before)
+  assert.equal(top.code, 'forbidden')
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since, resume: { queue: [], top: true, since, newest: carried.newest } })
 })
 
 test('review 2.5: a Windows-style EPERM/EACCES/ENOENT on the lock create is busy, not an error', () => {
@@ -608,6 +609,123 @@ test('review 2.7: while the listener waits for the lock it keeps answering; then
   assert.match((await (await post).json()).text, /^Delivered/)
   assert.deepEqual(readInbox(box).map(x => x.id), ['1300'])
   assert.ok(!existsSync(join(box, LOCK)))
+})
+
+// --- A260: F230 follow-ups ---
+
+test('A260 1: a cut-short pull --days keeps each continuation with its own since', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const older = { queue: [P(5)], since: new Date(Date.now() - 20 * 86_400_000).toISOString(), newest: new Date(Date.now() - 19 * 86_400_000).toISOString() }
+  putCursor(r, { channel: CHANNEL, since: new Date(Date.now() - 3600_000).toISOString(), resume: older })
+  const cut = fakeFetch({ [BASE]: [() => json({ value: [msg('D2', new Date().toISOString())], '@odata.nextLink': P(6) })] })
+  await pull(r, e, cut, { days: 3, forceDays: true, maxPages: 1 })
+  const res = cursorOf(r).resume
+  assert.deepEqual(res.queue, [P(6)])
+  assert.ok(Date.parse(res.since) > Date.parse(older.since) + 16 * 86_400_000, 'the --days part keeps its own since')
+  assert.deepEqual(res.more, older)                                   // the older continuation, its since untouched
+  // P6 is read for the --days window only: a 10-day-old message there is not pulled
+  const n2 = fakeFetch({ [P(6)]: [() => json({ value: [msg('OLD10', new Date(Date.now() - 10 * 86_400_000).toISOString())] })],
+    [BASE]: [() => json({ value: [] })] })
+  const r2 = await pull(r, e, n2)
+  assert.deepEqual(n2.calls.map(c => c.url), [P(6), BASE])
+  assert.equal(r2.pulled, 0)
+  assert.deepEqual(cursorOf(r).resume, older)                         // then the older one is next
+  const n3 = fakeFetch({ [P(5)]: [() => json({ value: [msg('OLD19', new Date(Date.now() - 19 * 86_400_000).toISOString())] })],
+    [BASE]: [() => json({ value: [] })] })
+  assert.equal((await pull(r, e, n3)).pulled, 1)
+  assert.equal(n3.calls[0].url, P(5))
+  assert.equal(cursorOf(r).resume, undefined)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['D2', 'OLD19'])
+})
+
+test('A260 2: a continuation left at the channel top stores a marker, and the next pull reads the top once', async () => {
+  const r = repo(), e = env()
+  const old = Date.now() - 2 * 86_400_000, seenNewest = Date.now() - 86_400_000
+  putCursor(r, { channel: CHANNEL, resume: { queue: [P(9)], since: new Date(old).toISOString(), newest: new Date(seenNewest).toISOString() } })
+  const routes = () => ({ [P(9)]: [() => json({ value: [] })], [BASE]: [() => json({ value: [msg('T1', new Date().toISOString())] })] })
+  await pull(r, e, fakeFetch(routes()), { maxPages: 1 })
+  const res = cursorOf(r).resume
+  assert.deepEqual(res.queue, [])                                     // no URL stored for the top
+  assert.equal(res.top, true)
+  const n = fakeFetch(routes())
+  const done = await pull(r, e, n)
+  assert.deepEqual(n.calls.map(c => c.url), [BASE])                   // once, not twice
+  assert.equal(done.partial, false)
+  assert.equal(cursorOf(r).resume, undefined)
+  // an older cursor that stored the top's URL: read once too
+  putCursor(r, { channel: CHANNEL, resume: { queue: [BASE], since: new Date(old).toISOString(), newest: new Date(seenNewest).toISOString() } })
+  const n2 = fakeFetch(routes())
+  await pull(r, e, n2)
+  assert.deepEqual(n2.calls.map(c => c.url), [BASE])
+})
+
+test('A260 3: a write landing while the pull holds the lock (a listener past its wait) is not doubled', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const t = Date.now() - 3600_000
+  const net = fakeFetch({ [BASE]: [() => json({ value: [msg('X1', new Date(t).toISOString()), msg('X2', new Date(t + 1000).toISOString())] })] })
+  // the listener, its 2 s wait over, appends X2 without the lock right after the pull wrote X1
+  const onAppend = id => { if (id === 'X1') appendRecord(box, { ts: new Date().toISOString(), from: '@asha', email: 'asha@x.com', text: 'via webhook', id: 'X2' }) }
+  const res = await pull(r, e, net, { onAppend })
+  assert.equal(res.pulled, 1)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['X1', 'X2'])
+})
+
+test('A260 4: a non-transient error on a later page keeps what was read and stores where it stopped', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const since = new Date(Date.now() - 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, since })
+  const n = fakeFetch({ [BASE]: [() => json({ value: [msg('K1', new Date().toISOString())], '@odata.nextLink': P(20) })] })   // P20: 404
+  const res = await pull(r, e, n)
+  assert.equal(res.result, 'failed')                                  // reported as the failure it is...
+  assert.equal(res.code, 'not-found')
+  assert.equal(res.pulled, 1)                                         // ...with what was read kept
+  assert.equal(res.partial, true)
+  assert.match(res.why, /404.*1 pulled before it/)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['K1'])
+  assert.equal(cursorOf(r).since, since)                              // the cursor waits for a whole read
+  assert.deepEqual(cursorOf(r).resume.queue, [P(20)])
+  // the next pull resumes at it; still dead, the continuation goes and the cursor is kept
+  const again = await pull(r, e, fakeFetch({}))
+  assert.equal(again.result, 'failed')
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since })
+  // a stored link answering 403 or not JSON: dropped too, never a pull that fails forever
+  for (const bad of [() => json({}, 403), () => new Response('<html>', { status: 200 })]) {
+    putCursor(r, { channel: CHANNEL, since, resume: { queue: [P(21)], since, newest: since } })
+    assert.equal((await pull(r, e, fakeFetch({ [P(21)]: [bad] }))).result, 'failed')
+    assert.deepEqual(cursorOf(r), { channel: CHANNEL, since })
+  }
+  // a paging link off Graph after some pages: what was read kept, the range read again from its since
+  const longAgo = new Date(Date.now() - 10 * 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, since, resume: { queue: [P(30)], since: longAgo, newest: since } })
+  const off = await pull(r, e, fakeFetch({ [P(30)]: [() => json({ value: [msg('K2', new Date().toISOString())], '@odata.nextLink': 'https://evil.example.com/p' })] }))
+  assert.equal(off.result, 'failed')
+  assert.equal(off.code, 'bad-link')
+  assert.deepEqual(readInbox(box).map(x => x.id), ['K1', 'K2'])
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since: longAgo })
+})
+
+test('A260 review: an old cursor with a link and the top - a dead link is still dropped; the chain stays bounded', async () => {
+  const r = repo(), e = env()
+  const since = new Date(Date.now() - 3600_000).toISOString(), old = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, since, resume: { queue: [P(9), BASE], since: old, newest: since } })
+  assert.equal((await pull(r, e, fakeFetch({}))).result, 'failed')    // P9: 404
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since: old })     // dropped, the range read again from its since
+  // pull --days cut short again and again, hours apart: at most 4 pieces, the oldest since kept
+  const day = 86_400_000
+  const piece = (n, ago) => ({ queue: [P(n)], since: new Date(Date.now() - ago * day).toISOString(), newest: new Date(Date.now() - (ago - 1) * day).toISOString() })
+  const oldest = piece(55, 40)
+  const chain = [piece(51, 4), piece(52, 5), piece(53, 6), piece(54, 7), oldest].reduceRight((more, p) => (more ? { ...p, more } : p), null)
+  putCursor(r, { channel: CHANNEL, since, resume: chain })
+  await pull(r, e, fakeFetch({ [BASE]: [() => json({ value: [msg('Z', new Date().toISOString())], '@odata.nextLink': P(60) })] }), { days: 3, forceDays: true, maxPages: 1 })
+  const pieces = []
+  for (let p = cursorOf(r).resume; p; p = p.more) pieces.push(p)
+  assert.equal(pieces.length, 4)
+  assert.deepEqual(pieces[0].queue, [P(60)])
+  assert.deepEqual(pieces[3].queue, [P(53), P(54), P(55)])
+  assert.equal(pieces[3].since, oldest.since)
 })
 
 test('dedupe under the lock sees the whole inbox, not only its last 4 MiB', async () => {
