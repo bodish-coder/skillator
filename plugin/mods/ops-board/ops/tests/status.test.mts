@@ -124,6 +124,25 @@ test('no quota source: cursor has none; a logged-in profile with no fresh readin
   ])
 })
 
+test('F239: grok profiles are listed; login is auth.json existing, and grok has no quota source', async () => {
+  const h = home()
+  dir(h, '.grok', 'auth.json')        // the default profile: GROK_HOME is ~/.grok
+  dir(h, '.grok-x/.grok', 'auth.json') // a named launcher: HOME is ~/.grok-x, GROK_HOME the nested .grok
+  dir(h, '.grok-y/.grok')              // a named one never logged in
+  let calls = 0
+  const read: Reader = async e => { calls++; return NONE(e, 0) }
+  const ps = discover(h)
+  assert.deepEqual(ps.map(p => [p.name, p.cli, p.dir]), [
+    ['grok', 'grok', `${h}/.grok`], ['grok-x', 'grok', `${h}/.grok-x`], ['grok-y', 'grok', `${h}/.grok-y`],
+  ])
+  const rows = []
+  for (const p of ps) rows.push(...await profileRows(p, read, {}, false, true))
+  assert.equal(calls, 0, 'no reader is started for grok, plain or --refresh')
+  const why = 'no quota source: grok usage reads the plan only on its daemon route; /usage in grok'
+  assert.deepEqual(rows, [['grok', '-', '-', why], ['grok-x', '-', '-', why], ['grok-y', '-', '-', 'not logged in']])
+  assert.match(await status({ HOME: h }, h), /^grok-x +- +- +no quota source/m)
+})
+
 test('F172: ownProfile names the env-named profile via the same discovery; none says null', () => {
   const h = home()
   const d = dir(h, '.claude-alpha', '.credentials.json')

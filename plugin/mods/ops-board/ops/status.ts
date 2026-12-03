@@ -21,7 +21,7 @@ const MS = 15_000
 const KINDS: [cli: string, def: string, prefix: string][] = [
   ['claude', '.claude', '.claude-'], ['codex', '.codex', '.codex-'],
   ['cursor', '.cursor', '.cursor-'], ['agy', '.gemini/antigravity-cli', '.agy-'],
-  ['muse', '.muse', '.muse-'],
+  ['muse', '.muse', '.muse-'], ['grok', '.grok', '.grok-'],
 ]
 const key = (d: string) => (process.platform === 'win32' ? norm(d).toLowerCase() : norm(d))
 
@@ -291,6 +291,12 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, 
     }
     return r('no quota source: cursor-agent has no usage command')
   }
+  // F239: grok's plan usage is `grok usage --json`, which reads it only on grok's daemon
+  // route (its background service); on the shell route it exits 1 without reading the
+  // account. Per-session token totals are no quota, so no reader is started.
+  if (p.cli === 'grok') {
+    return r(loggedIn(p, darwin) ? 'no quota source: grok usage reads the plan only on its daemon route; /usage in grok' : 'not logged in')
+  }
   if (p.cli !== 'claude' && p.cli !== 'codex' && p.cli !== 'agy' && p.cli !== 'muse') return r(`profiles file: unknown cli ${p.cli}`)
   const res = await read(plain ? { ...readerEnv(p, base), SKILLATOR_NO_REFRESH: '1' } : readerEnv(p, base), MS)
   if (res.err.startsWith('timed out')) return r(res.err.trim())
@@ -308,6 +314,8 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, 
 
 function loggedIn(p: Profile, darwin: boolean): boolean {
   if (p.cli === 'agy') return agyLoggedIn(p.dir)
+  // F239: a named grok launcher's profile is its own home, GROK_HOME the nested .grok.
+  if (p.cli === 'grok') return existsSync(`${p.dir}/auth.json`) || existsSync(`${p.dir}/.grok/auth.json`)
   const cred = p.cli === 'claude' ? '.credentials.json' : 'auth.json'
   return (darwin && p.cli === 'claude') || existsSync(`${p.dir}/${cred}`)
 }
