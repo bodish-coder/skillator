@@ -16,3 +16,7 @@ Started 2026-12-03. Owner: "f228 and a260 do parallel with agents".
   without asking.
 - Ruling: TICKETS.md on main carries 10 local dummy tickets (DMY1-10, F231 colour check); implementers do not edit
   TICKETS.md - the board moves happen on main.
+
+## F237 (2026-12-03)
+Dispatched: one worktree implementer, off main a292482+.
+Ruling: no t key on the Testers grid - t is the Dashboard team key; testers assigned via the existing Tickets assign dialog (F135).
