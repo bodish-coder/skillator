@@ -198,6 +198,10 @@ render proof. Ops-board pane work: its `claude plugin test` frame assertions
 are the render proof; a width matrix only for the standalone ops app.
 `ui arwen+tron`: both passes, arwen then tron, each on its own surface's tasks.
 
+A design handed over as a design-to-build contract (arwen's `references/handoff.md`)
+is read per [references/handoff.md](references/handoff.md): build what it specifies,
+ask on its open questions, never fill an unspecified measurement with a guess.
+
 Then self-review once (PRACTICE §3), both sections, and fix inline. A
 `ui tron` VERIFICATION without the captured frames is unmet (Phase 3). A
 **spike** stops at Phase 1: the probe and a recommendation, nothing kept.

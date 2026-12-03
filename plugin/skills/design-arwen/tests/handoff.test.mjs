@@ -408,3 +408,10 @@ test('Contract Validator: rejects claiming verified runtime behavior instead of 
   assert.strictEqual(result.valid, false, 'Claiming runtime verification in handoff specification must fail');
   assert.ok(result.errors.some(e => e.includes('Specified accessibility expectations must be distinct from verified behavior')));
 });
+
+test('F150: design-arwen and build-jarvis SKILL.md each link references/handoff.md', () => {
+  for (const root of [ARWEN_ROOT, join(ARWEN_ROOT, '..', 'build-jarvis')]) {
+    const skill = readFileSync(join(root, 'SKILL.md'), 'utf8');
+    assert.match(skill, /\]\(references\/handoff\.md\)/, `${root} SKILL.md must link references/handoff.md`);
+  }
+});
