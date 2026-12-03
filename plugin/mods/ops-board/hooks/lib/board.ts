@@ -166,6 +166,14 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
   return { path, mtimeMs, size, tickets, error: null }
 }
 
+// F235: TICKETS-archive.md beside the board - /archive-zordon moves closed rows older than 14 days there.
+// Its closed rows by the board's own parser, marked archived; only what the counts and the Recently closed
+// list read is kept (no line, the title's head), so a long archive stays small in the pane's state (B4).
+export const ARCHIVE_FILE = 'TICKETS-archive.md'
+export const parseArchive = (text: string): Ticket[] =>
+  parseBoard(text, '', 0, 0).tickets.filter(t => t.box === 'x' || t.box === '-')
+    .map(t => ({ ...t, line: '', title: [...t.title].length > 200 ? [...t.title].slice(0, 199).join('') + '…' : t.title, archived: true as const }))
+
 // The short code is a file name, not proof of identity. Only a heartbeat
 // matching the full identity in the owner's record is evidence of liveness.
 export const SESSION_HEARTBEAT_MS = 5 * 60_000

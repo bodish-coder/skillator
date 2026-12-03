@@ -187,7 +187,7 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'filter-field') return !pointerModal(s) || s.filterField ? { state: { ...s, filterField: a.field }, effects: [] } : same
   if (pointerModal(s)) return same
   if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board, s.now) ? openInsight(s, a.key) : same
-  if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent ? openRecent(s, a.id) : same
+  if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent && s.board?.tickets.some(t => t.id === a.id) ? openRecent(s, a.id) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
   if (a.kind !== 'row') return same
   let next = s
@@ -2027,7 +2027,12 @@ function recentKey(s: State, k: Key): Step | null {
   switch (k.name) {
     case 'up': case 'k': return to(sel - 1)
     case 'down': case 'j': return to(sel + 1)
-    case 'return': case 'enter': return rows[sel] ? openRecent(s, rows[sel]!.id) : { state: s, effects: [] }
+    case 'return': case 'enter': {
+      const t = rows[sel]
+      if (!t) return { state: s, effects: [] }
+      // F235: an archived close is in TICKETS-archive.md, not on the Tickets tab
+      return t.archived ? { state: toast(s, `${t.id} is archived (TICKETS-archive.md) - not on the Tickets tab`), effects: [] } : openRecent(s, t.id)
+    }
     case 'w': return { state: { ...s, recent: { days: RECENT_WINDOWS.find(d => d !== r.days) ?? RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
     case 'd': case 'escape': return { state: { ...s, recent: null, toast: null }, effects: [] }
     default: return null

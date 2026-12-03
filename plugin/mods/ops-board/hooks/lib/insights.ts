@@ -11,8 +11,11 @@ import { cells, prefix } from './cells'
 export { insightPriority } from './board'
 // note: a group heading or a sum line - drawn dim, never a link (F223)
 // F227: strong - a Sum or Total note, drawn bold rather than dim
-export type InsightRow = { key: string; label: string; count: number; color?: Color; note?: true; strong?: true }
-export type InsightSection = { id: 'status' | 'priority' | 'owner' | 'app'; title: string; color: Color; rows: InsightRow[]; more: number }
+// F235: archived - how many of count are TICKETS-archive.md rows (not on the Tickets tab); a row is a link
+// only while it counts a ticket on the board (insightLinkable)
+export type InsightRow = { key: string; label: string; count: number; color?: Color; note?: true; strong?: true; archived?: number }
+// F235: Status and App - Priority (open) and Owner (open) are gone; the Open + closed grid covers owners x priorities
+export type InsightSection = { id: 'status' | 'app'; title: string; color: Color; rows: InsightRow[]; more: number }
 // F223: Owner priority - one line per owner (every named one, then Unowned), a cell per priority
 // (P1..P5, then '' for Unranked), the line's total, and a Total line of the column sums (notes).
 // F234: Open + closed - after Total, the owner's closed tickets that carry a Done date (closed) and those
@@ -22,7 +25,6 @@ export type InsightGridLine = { owner: InsightRow; cells: InsightRow[]; total: I
 export type InsightGrid = { title: string; color: Color; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine; since: string | null; from: string }
 export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid }
 
-export const INSIGHT_CAP = 5                                          // named owners drawn; the rest are "+n more" (B47: every app is drawn)
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 export const RECENT_DAYS = 7                                          // F234: the grid's Last 7d window
 
@@ -74,17 +76,24 @@ export function insightLabel(key: string): string {
 }
 
 // `now` dates the grid's Last 7d column (the pane's $.clock.now(), the TUI's s.now).
-export function ticketInsights(board: Board | null, now: number, ownerCap = INSIGHT_CAP): Insights | null {
+// F235: the board's archive (TICKETS-archive.md, its closed rows) counts too - in Status's Closed, Done and
+// Cancelled, the totals' Closed and Total, and the grid's Closed and Last 7d.
+export function ticketInsights(board: Board | null, now: number): Insights | null {
   if (!board || board.error) return null
-  const tickets = board.tickets
-  const row = (key: string, color?: Color): InsightRow =>
-    ({ key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length, ...(color ? { color } : {}) })
+  // an ID still on the board is counted from the board only (an archive run stopped half way, a re-close)
+  const onBoard = new Set(board.tickets.map(t => t.id))
+  const tickets = board.tickets, archive = (board.archive ?? []).filter(t => !onBoard.has(t.id))
+  const row = (key: string, color?: Color): InsightRow => {
+    const archived = archive.filter(t => insightMatch(t, key)).length
+    return { key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length + archived,
+      ...(color ? { color } : {}), ...(archived ? { archived } : {}) }
+  }
   // a tag's named values over open tickets, most tickets first then by name; the unset row after them
-  const ranked = (kind: 'owner' | 'app', values: string[], cap = Infinity) => {
+  const ranked = (kind: 'owner' | 'app', values: string[]) => {
     const named = [...new Set(values)].map(v => row(kind + ':' + v, hueOf(v))).filter(r => r.count > 0)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, undefined, { numeric: true }))
     const unset = row(kind + ':', kind === 'owner' ? 'warning' : undefined)
-    return { rows: [...named.slice(0, cap), ...(unset.count ? [unset] : [])], more: Math.max(0, named.length - cap), all: [...named, unset] }
+    return { rows: [...named, ...(unset.count ? [unset] : [])], all: [...named, unset] }
   }
   const note = (key: string, label: string, count: number): InsightRow => ({ key: 'note:' + key, label, count, note: true })
   const strong = (r: InsightRow): InsightRow => ({ ...r, strong: true })
@@ -98,7 +107,7 @@ export function ticketInsights(board: Board | null, now: number, ownerCap = INSI
     [note('status:' + total, title, row(total).count), ...boxes.map(b => row('box:' + b, paint(b)))]
   const pris = [...(Object.keys(PRIORITIES) as string[]), '']
   const priority = pris.map(p => row('priority:' + p, p ? PRIORITIES[p as Priority].color : undefined))
-  const owner = ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])), ownerCap)
+  const owner = ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])))
   const app = ranked('app', tickets.flatMap(t => t.apps))
   const from = windowFrom(now, RECENT_DAYS)
   const gridLine = (o: InsightRow): InsightGridLine => {
@@ -109,7 +118,7 @@ export function ticketInsights(board: Board | null, now: number, ownerCap = INSI
   }
   // F234: a line per owner with an open ticket or a dated close - named owners by open count, then the
   // ones with closes only (by name), Unowned last
-  const dated = tickets.filter(t => (t.box === 'x' || t.box === '-') && t.done)
+  const dated = [...tickets, ...archive].filter(t => (t.box === 'x' || t.box === '-') && t.done)
   const openers = owner.all.filter(o => o.key !== 'owner:' && o.count > 0)
   const closers = [...new Set(dated.flatMap(t => (t.owner ? [t.owner] : [])))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .filter(h => !openers.some(o => o.key === 'owner:' + h)).map(h => row('owner:' + h, hueOf(h)))
@@ -122,10 +131,8 @@ export function ticketInsights(board: Board | null, now: number, ownerCap = INSI
     sections: [
       { id: 'status', title: 'Status', color: HEADING, more: 0,
         rows: [...state('Open', 'open', OPEN), ...state('Parked', 'deferred', ['>']), ...state('Closed', 'closed', ['x', '-'])] },
-      { id: 'priority', title: 'Priority (open)', color: HEADING, more: 0, rows: [...priority, sum('priority', priority)] },
-      { id: 'owner', title: 'Owner (open)', color: HEADING, more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
       // a ticket can carry several apps, so this sum can pass Open
-      { id: 'app', title: 'App (open)', color: HEADING, more: app.more, rows: [...app.rows, sum('app', app.all)] },
+      { id: 'app', title: 'App (open)', color: HEADING, more: 0, rows: [...app.rows, sum('app', app.all)] },
     ],
     grid: { title: 'Open + closed', color: HEADING, pris, lines, from,
       since: dated.reduce<string | null>((a, t) => (a === null || t.done! < a ? t.done! : a), null),
@@ -140,7 +147,10 @@ export function ticketInsights(board: Board | null, now: number, ownerCap = INSI
 // only when the grid is drawn at that width (insightGridLayout), so the cursor never lands off screen.
 export const insightLinks = (m: Insights, cols?: number): InsightRow[] =>
   [...m.totals, ...m.sections.flatMap(s => s.rows),
-    ...gridLinks(m.grid, cols)].filter(r => r.count > 0 && !r.note)
+    ...gridLinks(m.grid, cols)].filter(insightLinkable)
+// F235: a row is a link when it counts a ticket on the board - archived rows are not on the Tickets tab,
+// so a count made only of them is text (a mixed one opens the board's part)
+export const insightLinkable = (r: InsightRow): boolean => !r.note && r.count - (r.archived ?? 0) > 0
 // F234: the grid's cells line by line, Closed and Last 7d after the priorities - those only while drawn at `cols`
 const gridLinks = (g: InsightGrid, cols?: number): InsightRow[] => {
   const lay = cols === undefined ? null : insightGridLayout(g, cols)
@@ -195,8 +205,8 @@ export const insightFilter = (key: string): Filter => ({
   only: key === 'total' ? null : key,
 })
 
-// Layout both surfaces share: 4 columns from 80, 2 from 36, else 1; two cells between columns.
-export const insightCols = (cols: number): number => (cols >= 80 ? 4 : cols >= 36 ? 2 : 1)
+// Layout both surfaces share: 2 columns from 36, else 1; two cells between columns (F235: two sections left).
+export const insightCols = (cols: number): number => (cols >= 36 ? 2 : 1)
 export const insightWidth = (cols: number): number => {
   const n = insightCols(cols)
   return Math.floor((cols - (n - 1) * 2) / n)
@@ -213,11 +223,13 @@ export function insightText(r: InsightRow, width: number, cut = '…'): string {
 // F234: the Recently closed list - closed tickets dated within the last `days` days (to and with today),
 // newest first; a day's closes by ID number, highest first.
 export const RECENT_WINDOWS = [7, 30] as const
+// F235: the archive's closes too (Ticket.archived), unless the same ID is still on the board.
 export function recentlyClosed(board: Board | null, now: number, days: number): Ticket[] {
   if (!board || board.error) return []
   const from = windowFrom(now, days), today = isoDay(now)   // a stamp dated after today is a typo, not a close
   const num = (id: string) => Number(/\d+/.exec(id)?.[0] ?? 0)
-  return board.tickets.filter(t => (t.box === 'x' || t.box === '-') && !!t.done && t.done >= from && t.done <= today)
+  const onBoard = new Set(board.tickets.map(t => t.id))
+  return [...board.tickets, ...(board.archive ?? []).filter(t => !onBoard.has(t.id))].filter(t => (t.box === 'x' || t.box === '-') && !!t.done && t.done >= from && t.done <= today)
     .sort((a, b) => b.done!.localeCompare(a.done!) || num(b.id) - num(a.id) || a.id.localeCompare(b.id))
 }
 // A row's title without its closing note (the `**Done ..**` stamp onward), so the words that name it show

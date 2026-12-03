@@ -139,10 +139,10 @@ test('F227: owners and apps keep one hue by name; Sum and Total lines are strong
   const board = parseBoard(['# Tickets', '- [ ] F1 — one [owner: @ikran] [app: ops-board] [priority: P1]',
     '- [~] F2 — two [owner: @asha] [app: skillator] [priority: P2]', ''].join('\n'), 'T', 1, 1)
   const m = ticketInsights(board, NOW)!
-  const owner = m.sections.find(s => s.id === 'owner')!
-  assert.equal(owner.rows.find(r => r.label === '@ikran')?.color, hueOf('@ikran'))
-  assert.equal(owner.rows.at(-1)!.strong, true)
-  assert.deepEqual(m.sections.map(s => s.color), [HEADING, HEADING, HEADING, HEADING])
+  const app = m.sections.find(s => s.id === 'app')!   // F235: no Owner section - the grid keeps the owner hue
+  assert.equal(app.rows.find(r => r.label === 'ops-board')?.color, hueOf('ops-board'))
+  assert.equal(app.rows.at(-1)!.strong, true)
+  assert.deepEqual(m.sections.map(s => s.color), [HEADING, HEADING])
   assert.equal(m.grid.color, HEADING)
   assert.equal(m.grid.lines.find(l => l.owner.label === '@ikran')?.owner.color, hueOf('@ikran'))
   assert.ok(m.grid.sums.total.strong)

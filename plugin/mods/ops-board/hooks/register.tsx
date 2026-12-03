@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SiteScroll } from 'claude-code'
-import type { Board, Machine, Member, Usage, Watch } from '../types'
-import { listView, parseBoard, withWorkingStates } from './lib/board'
+import type { Board, Machine, Member, Ticket, Usage, Watch } from '../types'
+import { ARCHIVE_FILE, listView, parseArchive, parseBoard, withWorkingStates } from './lib/board'
 import { meOf, parseGitConfigEmail, parseTeam, sessionTag } from './lib/team'
 import { clean, yodaOf } from './lib/bandlines'
 import type { Yoda } from './lib/bandlines'
@@ -58,6 +58,9 @@ const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
+// F235: TICKETS-archive.md's closed rows, in a state value of their own - a big archive never pushes the
+// board's value over the host's cap (B4); pane.tsx joins them to the board for the Dashboard
+const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])
 
 const MAX_READ = 4 * 1024 * 1024
 const POLL_MS = 2000
@@ -79,6 +82,7 @@ let scriptsNoted = false
 let decidedLine: string | null = null      // the level line relay-morpheus last decided on
 let holdOutcome: string | null = null      // while red: '' held, else why the hold failed; null = not red
 let yodaSeen = ''                           // F219: grayskull.md's path|mtime:size last read
+let archiveSeen = ''                        // F235: TICKETS-archive.md's path|mtime:size last read
 const mainRoots: Record<string, string> = {} // F219: repo root -> its main checkout, resolved once
 
 async function setBoard($: EngineInterface, next: Board, force = false) {
@@ -97,6 +101,19 @@ const notLoaded = (e: unknown) =>
 async function loadBoard($: EngineInterface, path: string, st: { mtimeMs: number; size: number }): Promise<Board> {
   if (st.size > MAX_READ) return failed(path, TOO_BIG)
   try { return parseBoard(await $.fs.read(path), path, st.mtimeMs, st.size) } catch (e) { return failed(path, notLoaded(e)) }
+}
+// F235: TICKETS-archive.md beside the board, re-read when it moved. Missing, over MAX_READ, unreadable or
+// too big for its state value: none - the board loads all the same.
+async function loadArchive($: EngineInterface, root: string, force: boolean) {
+  const path = root + '/' + ARCHIVE_FILE
+  let st: { mtimeMs: number; size: number } | null = null
+  try { st = await $.fs.stat(path) } catch { /* no archive */ }
+  const sig = st ? `${path}|${st.mtimeMs}:${st.size}` : path + '|none'
+  if (!force && sig === archiveSeen) return
+  archiveSeen = sig
+  let rows: Ticket[] = []
+  if (st && st.size <= MAX_READ) { try { rows = parseArchive(await $.fs.read(path)) } catch { rows = [] } }
+  try { await update($, archiveA, () => rows) } catch { await update($, archiveA, () => []).catch(() => {}) }
 }
 
 // B4: the pane holds the board in one $.state value, which the host caps at 4194304
@@ -144,6 +161,7 @@ async function poll($: EngineInterface, force = false) {
       try { await setBoard($, held(await loadBoard($, path, st)), force) } catch (e) { await setBoard($, failed(path, notLoaded(e))) }
     }
   }
+  await loadArchive($, root, force)
   // F219: the band's yoda segment - the level is per repo, so the main checkout's grayskull.md
   // (a worktree shows it too); re-read when it moved; missing is off, a failed read keeps the last
   const gsPath = (await mainRoot($, root)) + '/.skillator/grayskull.md'

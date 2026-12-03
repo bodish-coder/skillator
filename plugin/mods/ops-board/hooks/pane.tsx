@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
-import type { Filter, FilterPicker } from '../types'
+import type { Filter, FilterPicker, Ticket } from '../types'
 import { HEADING, PRIORITIES, STATE_COLOR } from './lib/board'
 import { buildModel, chipsOf, groupKey, headKey, isDecidable, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
 import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
@@ -27,7 +27,7 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, QUICK_WORDS } from './lib/dashboard'
-import { dayText, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from './lib/insights'
+import { dayText, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from './lib/insights'
 import type { InsightRow } from './lib/insights'
 import { cells } from './lib/cells'
 
@@ -71,6 +71,7 @@ const teamViewA = atom({ plugin: 'ops-board', key: 'teamView' } as const, null)
 const openA = atom({ plugin: 'ops-board', key: 'openGroups' } as const, [])
 const byPriorityA = atom({ plugin: 'ops-board', key: 'ticketsByPriority' } as const, false)   // F201
 const recentA = atom({ plugin: 'ops-board', key: 'recentClosed' } as const, null as number | null)   // F234: the Recently closed list's window in days; null - not up
+const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])   // F235: register.tsx reads TICKETS-archive.md into it
 const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws; the rest are "… n more"
 
 // F202: coming back to Tickets from another tab: every group closed, the selection at the top
@@ -410,9 +411,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
     if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
-    const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
-      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
+    const [rawBoard, archived, health, { runs, loaded }, workflow, listener] = await Promise.all([
+      read($, boardA), read($, archiveA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
     ])
+    // F235: the archive's closed rows join the board for the Dashboard's counts and Recently closed
+    const board = rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
     const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener }).map((panel, i) => (
@@ -458,8 +461,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       await update($, openA, () => INSIGHT_OPEN)
       await update($, tabA, () => 'tickets')
     }
-    const insightRow = (r: InsightRow, text: string) => r.count && !r.note
+    // F235: a count only of archived rows keeps its colour but is text (they are not on the Tickets tab)
+    const insightRow = (r: InsightRow, text: string) => insightLinkable(r)
       ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
+      : r.count && !r.note ? <Box key={'insight:' + r.key}><Text color={r.color}>{text}</Text></Box>
       : <Box key={'insight:' + r.key}><Text dimColor={!(r.strong && r.count)} bold={!!(r.strong && r.count)}>{text}</Text></Box>   // the host keeps a Box's key, not a Text's; F227: a Sum or Total bold
     const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
@@ -555,16 +560,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {!recent.length && <Box key="recent:none"><Text dimColor>{`Nothing closed with a Done date in the last ${recentDays} days`}</Text></Box>}
         {recent.slice(0, RECENT_PANE_MAX).map(t => {
           const owner = t.owner ?? ''
-          const titleRoom = Math.max(0, cols - 8 - idW - 2 - (owner ? cells(owner) + 2 : 0) - 2)
+          const tag = t.archived ? '  archived' : ''   // F235: in TICKETS-archive.md - not on the Tickets tab, so text
+          const titleRoom = Math.max(0, cols - 8 - idW - 2 - cells(tag) - (owner ? cells(owner) + 2 : 0) - 2)
           const title = cut(recentTitle(t), titleRoom)
-          return (
-            <Button key={'recent:' + t.id} plain onPress={() => openRecent(t.id)}>
-              <Text dimColor>{dayText(t.done!).padEnd(6) + '  '}</Text>
-              <Text bold>{t.id.padEnd(idW)}</Text>
-              <Text>{'  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title)))}</Text>
-              {owner ? <Text color={hueOf(owner)}>{'  ' + owner}</Text> : null}
-            </Button>
-          )
+          const day = <Text dimColor>{dayText(t.done!).padEnd(6) + '  '}</Text>
+          const id = <Text bold>{t.id.padEnd(idW)}</Text>
+          const text = <Text>{'  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title)))}</Text>
+          const who = owner ? <Text color={hueOf(owner)}>{'  ' + owner}</Text> : null
+          return t.archived
+            ? <Box key={'recent:' + t.id} flexDirection="row">{day}{id}{text}<Text dimColor>{tag}</Text>{who}</Box>
+            : <Button key={'recent:' + t.id} plain onPress={() => openRecent(t.id)}>{day}{id}{text}{who}</Button>
         })}
         {recent.length > RECENT_PANE_MAX && <Box key="recent:more"><Text dimColor>{`${glyphs.more} ${recent.length - RECENT_PANE_MAX} more`}</Text></Box>}
       </Box>

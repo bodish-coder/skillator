@@ -28,7 +28,7 @@ import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
-import { dayText, hueOf, insightCols, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from '../hooks/lib/insights'
+import { dayText, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
@@ -1324,7 +1324,7 @@ function overviewBody(s: State, room: number): Seg[][] {
   })
 }
 
-// F215: the ticket insights block - the totals line, then the four breakdowns in 4, 2 or 1 columns.
+// F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
 // Each line names the insight keys drawn on it, so a window can keep the cursor's line in view.
 function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
   const m = ticketInsights(s.board, s.now)
@@ -1333,8 +1333,10 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   const heading = { segs: actionLine([{ text: 'TICKETS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'tickets' }), keys: [] }
   // an unreadable board says so in amber, as the pane and ticketLine do
   if (!m) return [heading, { segs: [s.board?.error ? { text: 'Board unavailable: ' + s.board.error, color: 'warning' } : dim('Reading TICKETS.md')], keys: [] }]
-  const link = (r: InsightRow, text: string): Seg => r.count && !r.note
+  // F235: a count only of archived rows keeps its colour but is no link (they are not on the Tickets tab)
+  const link = (r: InsightRow, text: string): Seg => insightLinkable(r)
     ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
+    : r.count && !r.note ? { text, color: r.color }
     : r.note && r.strong && r.count ? { text, bold: true } : dim(text)   // F227: a Sum or Total line bold
   // the totals, as many to a line as fit; a narrow terminal takes them on two lines
   const out: { segs: Seg[]; keys: string[] }[] = [heading]
@@ -1381,7 +1383,7 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
     for (const c of lay.cols) {
       const r = insightGridRow(g, l, c.pri)
       segs.push({ text: ' ' }, r ? link(r, insightGridCell(r.count, c.w)) : dim('│'))
-      if (r && r.count && !r.note) keys.push(r.key)
+      if (r && insightLinkable(r)) keys.push(r.key)
     }
     return { segs, keys }
   }
@@ -1408,11 +1410,12 @@ function recentBody(s: State, room: number): Seg[][] {
   const line = (t: Ticket, i: number): Seg[] => {
     const owner = t.owner ?? ''
     const left = `${dayText(t.done!).padEnd(6)}  `
-    const titleRoom = Math.max(0, s.cols - cells(left) - idW - 2 - (owner ? cells(owner) + 2 : 0))
+    const tag = t.archived ? '  archived' : ''   // F235: in TICKETS-archive.md - not on the Tickets tab, so no link
+    const titleRoom = Math.max(0, s.cols - cells(left) - idW - 2 - cells(tag) - (owner ? cells(owner) + 2 : 0))
     const title = cut(recentTitle(t), titleRoom)
     const segs: Seg[] = [dim(left), { text: t.id.padEnd(idW), inverse: i === sel, bold: i === sel }, { text: '  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title))) },
-      ...(owner ? [{ text: '  ' }, { text: owner, color: hueOf(owner) }] : [])]
-    return segs.map(x => ({ ...x, action: { kind: 'recent' as const, id: t.id } }))
+      ...(tag ? [dim(tag)] : []), ...(owner ? [{ text: '  ' }, { text: owner, color: hueOf(owner) }] : [])]
+    return t.archived ? segs : segs.map(x => ({ ...x, action: { kind: 'recent' as const, id: t.id } }))
   }
   const body = room - 1
   if (body <= 0) return [head].slice(0, Math.max(0, room))

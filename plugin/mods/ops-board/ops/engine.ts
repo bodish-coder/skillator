@@ -9,7 +9,7 @@ import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
 import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
-import { parseBoard, withWorkingStates } from '../hooks/lib/board'
+import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
 import { parseRuns, scriptPathOf } from '../hooks/lib/runs'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
@@ -220,7 +220,11 @@ export function makeEngine(o: EngineOpts): Engine {
     const path = root + '/TICKETS.md'
     const st = await host.stat(path)
     if (stopped) return
-    const sig = st ? `${st.mtimeMs}:${st.size}` : 'none'
+    // F235: the archive beside it - its closed rows count on the Dashboard; missing or over MAX_READ, none
+    const archivePath = root + '/' + ARCHIVE_FILE
+    const ast = st ? await host.stat(archivePath).catch(() => null) : null
+    if (stopped) return
+    const sig = (st ? `${st.mtimeMs}:${st.size}` : 'none') + '|' + (ast ? `${ast.mtimeMs}:${ast.size}` : 'none')
     let board = state.board
     let moved = false
     if (force || !board || sig !== boardSig) {
@@ -232,6 +236,10 @@ export function makeEngine(o: EngineOpts): Engine {
         // there but unreadable is its own error, never "no TICKETS.md" (same as the mod's loadBoard)
         try { board = parseBoard(await host.read(path), path, st.mtimeMs, st.size) }
         catch (e) { board = failed(path, `TICKETS.md not loaded: ${String((e as Error)?.message ?? e)} - /archive-zordon moves the closed rows out`) }
+        if (stopped) return
+        if (!board.error && ast && ast.size <= MAX_READ) {
+          try { board = { ...board, archive: parseArchive(await host.read(archivePath)) } } catch { /* an unreadable archive counts none */ }
+        }
       }
     }
     if (stopped) return
