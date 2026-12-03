@@ -161,17 +161,27 @@ thread touched since then, at 20 page reads (channel pages and a thread's furthe
 reply pages alike), or at 20 s - every request, token ones included, is bounded by
 what is left. A cut-short pull keeps what it read, leaves the cursor where it was
 and stores the links still to read; the next pull finishes those first (a link
-Graph no longer takes is dropped and the pull starts over from the cursor). A 401
+Graph no longer takes is dropped and the pull starts over from the cursor). Cut
+short by an error that waiting does not cure (a 403, a 404, a refused sign-in) after
+some pages, the pull still keeps what it read and stores where it stopped, but says
+`result=failed` with the error (and `pulled=`, `partial=`); a stored link that
+answers a 403, a 404 or not JSON next time is dropped like a dead one (a sign-in
+failure keeps it for after `graph signin`). A paging link outside Graph is not
+stored: the cursor goes back to the since it was read for. A 401
 refreshes the token once; 429 / 503 / 504 wait `Retry-After` (up to four times,
 within the deadline). No request follows a redirect. A pull whose stored links run
 out with time left goes on from the top of the channel, so what was posted
-meanwhile comes too; `--days N` keeps a stored continuation older than its window.
+meanwhile comes too (out of time, the top is stored as still to read, not as a
+link). `--days N` keeps a stored continuation older than its window; cut short, the
+two stay apart, each read for its own range, the `--days` one first.
 The listener and every pull re-read the whole inbox file for the id under a lock
 file (`team-inbox.lock`, taken over after 30 s) before appending. A pull waits up
 to 5 s for it and, if it stays held, writes nothing (the next pull redoes the
 read); the listener waits up to 2 s without blocking, then re-reads the file and
-appends without it - so a message could be written twice only if a pull holds the
-lock longer than 2 s while writing that same message. Bodies are never logged.
+appends without it. A pull holding the lock re-reads what was appended since its
+scan right before each append, so a message could be written twice only if the
+pull appends it while the listener, past its wait, is between its own re-read and
+its append. Bodies are never logged.
 
 Set it up once, in your own terminal (it asks; a secret is typed with no echo):
 
