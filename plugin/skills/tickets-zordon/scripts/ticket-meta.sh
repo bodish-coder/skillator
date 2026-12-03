@@ -18,7 +18,8 @@
 #   ticket-meta.sh tested <ID> pass|fail [--no-live system-test|not-possible]
 #                                       pass: [^] -> [x], or [%] -> [x] with --no-live, which writes
 #                                       ` (no live test: planned for system test|not possible)`;
-#                                       fail: [%] or [^] -> [~] (drops a (verified PASS ..) note and tag, A255); the note stays
+#                                       fail: [%] or [^] -> [~]; fail and a --no-live close drop a
+#                                       (verified PASS ..) note and tag (A255); the (testing: ..) note stays
 #   ticket-meta.sh live <ID> @handle    F207: [%] -> [^] live testing, [live-tester: @handle] (a team member
 #                                       with `  role: live-tester`); on [^] it changes the live tester
 #   ticket-meta.sh verify <ID> pass|fail|owner <evidence>  F216/F218: on [c], or a [%] row with a [verified:] tag -
@@ -715,7 +716,7 @@ edit_line() {
           line = setnote(line, " **Done " ENVIRON["DONE_NOTE"] "**", "[ \t]*\\*\\*Done [^*]*\\*\\*")
         # F207: one (no live test: ..) note; live drops it
         if (ENVIRON["DROP_NOLIVE"] != "") sub(/[ \t]*\(no live test:[^()]*\)/, "", line)
-        # A255: a failed test drops a (verified PASS ..) note - no longer true
+        # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
         if (ENVIRON["DROP_VPASS"] != "") {
           sub(/[ \t]*\(verified PASS [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: [^()]*\)/, "", line)
           if (match(line, /[ \t]*\[verified:[ \t]*PASS[^]]*\]/)) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
@@ -1100,6 +1101,7 @@ cmd_tested() {
   [ "$mk" = x ] && [ -z "$nl" ] && need="tested $ID pass"
   dv=''
   [ "$mk" = '~' ] && dv=1
+  [ -n "$nl" ] && dv=1   # A255: a --no-live close drops a (verified PASS ..) note and tag too
   fk='tested fail'; [ "$mk" = x ] && fk='tested pass'; [ -n "$nl" ] && fk='tested pass --no-live'
   SET_MARK=$mk SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} DROP_VPASS=$dv FLOW_KEY=$fk edit_line
 }
@@ -1158,7 +1160,7 @@ cmd_done() {
   need=''
   [ -n "$nl" ] || need="done $ID"
   fk=done; [ -n "$nl" ] && fk='done --no-live'
-  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} FLOW_KEY=$fk edit_line
+  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} DROP_VPASS=${nl:+1} FLOW_KEY=$fk edit_line
 }
 
 # F216/F218: verify-shifu's verdict on a coded [c] ticket (or a verified [%] one) - PASS -> [%], FAIL -> [~],
@@ -1989,6 +1991,7 @@ selftest() {
     printf -- '- [^] F213 %s Done live [live-tester: @vidul]\n' "$D"
     printf -- '- [%%] F214 %s Two roles (testing: unit run)\n' "$D"
     printf -- '- [x] F215 %s Closed [live-tester: @vidul]\n' "$D"
+    printf -- '- [%%] F216 %s Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   commit vidul@ikran.in "F208: work" src/a.txt
@@ -2034,7 +2037,8 @@ selftest() {
   eq "F207: live from legacy [v]" "$(run live F207 @vidul)" "- [^] F207 $D Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
   eq "A255/F218: fail from [%] drops the verified note and tag" "$(run tested F210 fail)" "- [~] F210 $D Verified fails"
   eq "A255: done from [%], planned for system test" "$(run done F211 --no-live system-test)" "- [x] F211 $D Done sys (testing: unit run) (no live test: planned for system test)"
-  eq "A255: done from [%], not possible, evidence" "$(run done F212 --no-live not-possible shipped)" "- [x] F212 $D Done nope (verified PASS 2026-01-01: ok) **Done $(date -u +%Y-%m-%d): shipped** (no live test: not possible)"
+  eq "A255: done from [%], not possible, evidence" "$(run done F212 --no-live not-possible shipped)" "- [x] F212 $D Done nope **Done $(date -u +%Y-%m-%d): shipped** (no live test: not possible)"
+  eq "A255: tested pass --no-live drops the verified note and tag" "$(run tested F216 pass --no-live system-test)" "- [x] F216 $D Tested nolive (testing: unit run) (no live test: planned for system test)"
   eq "A255: done from [^] takes no reason" "$(run done F213)" "- [x] F213 $D Done live [live-tester: @vidul]"
   eq "F216: done from [ ] refused, the box kept" "$(grep ' F204 ' TICKETS.md | tr -d '\r')" "- [ ] F204 $D Not built"
   eq "A255: last role: live-tester wins" "$(run live F214 @dlive)" "- [^] F214 $D Two roles [live-tester: @dlive] (testing: unit run)"

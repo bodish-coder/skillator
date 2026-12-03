@@ -26,7 +26,8 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, QUICK_WORDS } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, quickWords } from './lib/dashboard'
+import { sendQuick } from './band'
 import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from './lib/insights'
 import type { InsightGrid, InsightRow } from './lib/insights'
 import { cells } from './lib/cells'
@@ -58,6 +59,7 @@ const boardA = atom({ plugin: 'ops-board', key: 'board' } as const, null)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const meA = atom({ plugin: 'ops-board', key: 'me' } as const, null)
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
+const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)   // F206: push in the quick row
 const asciiA = atom({ plugin: 'ops-board', key: 'ascii' } as const, false)
 const selectedA = atom({ plugin: 'ops-board', key: 'selected' } as const, null)
 const ticketOffsetA = atom({ plugin: 'ops-board', key: 'ticketOffset' } as const, null)
@@ -440,13 +442,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F206: the words the owner types most, sent to the session as if typed
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
-        {QUICK_WORDS.map(([word, hotkey]) => (
-          <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => {
-            void $.prompt.submit({ text: word }).then(
-              () => { say($, `✓ Sent to session: ${word}`, { timeoutMs: 8000 }) },
-              err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
-            )
-          }}>{word}</Button>
+        {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
+          <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => sendQuick($, word)}>{word}</Button>
         ))}
       </Box>
     )

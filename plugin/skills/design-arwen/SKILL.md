@@ -377,6 +377,10 @@ report format.
 
 ## Compose with these skills (delegate, don't duplicate)
 
+- **Handing a design to an implementer** → [references/handoff.md](references/handoff.md):
+  components/variants/props, tokens, states, responsive rules, content limits, motion,
+  assets, a11y expectations, open questions. Screenshot estimates are labeled; unknown
+  measurements stay unspecified. `build-jarvis` consumes it.
 - **Visual artboards before code** → [references/canvas.md](references/canvas.md) (the
   optional `/design` canvas gate, also used for requested marketing hero concepts).
   It is also skillator's visual companion for *any* design conversation: `PRACTICE.md` §1

@@ -10,7 +10,7 @@ import type { Draft, IntakePaths } from '../hooks/lib/intake'
 import type { View } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
-import { QUICK_WORDS } from '../hooks/lib/dashboard'
+import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
@@ -251,6 +251,7 @@ export type State = {
   rulesPreview?: { busy?: boolean; message?: string; preview?: { token: string; counts: string; rows: string[]; offset: number; warning?: string } }
   explorer: ExState                        // F75: the Explorer tab (ops/explorer.ts)
   dashInsights?: boolean                   // F215: the Dashboard's insights view is up (i)
+  release?: boolean                        // F206: a release commit not yet on the upstream - p push joins the quick words
   insightSel?: string | null               // F215: its cursor, an insight key; unset = the first link row
   recent?: { days: number; sel: number } | null   // F234: the Dashboard's Recently closed list (d) - its window and cursor row
 } & RunState                               // F79: the Run tab's file, row, form, job
@@ -1935,6 +1936,8 @@ const armThen = (call: ArmCall, args: string[] = [], seq = 0): Then => r => x =>
 const armStatus = (seq: number): Effect => run('team-arm-status', [], armThen('team-arm-status', [], seq))
 // F229: the engine's Dashboard read (open on it, and each minute while shown) - none while an arm or disarm runs
 export const dashboardArm = (s: State): Effect | null => (s.armBusy ? null : armStatus(s.armSeq))
+// F206: the release read (open on the Dashboard, entering it, each minute while shown); a failed read is not ready
+export const releaseCheck: Effect = { kind: 'git', args: RELEASE_ARGS, then: r => x => ({ ...x, release: releaseReady(r.code, r.out) }) }
 const ackRun = (url: string, seq: number): Effect => run('team-url-ack', [url], armThen('team-url-ack', [url], seq))
 
 function armRun(s: State, call: 'team-arm' | 'team-disarm'): Step {
@@ -2045,6 +2048,7 @@ function toTab(s: State, tab: Tab): Step {
   if (tab === 'messages' && s.tab !== 'messages') effects.push(showCfg(false), armStatus(s.armSeq))
   // F229: the Dashboard's listener line - read on the first visit; the engine re-reads it each minute while shown
   if (tab === 'dashboard' && s.tab !== 'dashboard' && !s.teamsArm && !s.armBusy) effects.push(armStatus(s.armSeq))
+  if (tab === 'dashboard' && s.tab !== 'dashboard') effects.push(releaseCheck)   // F206
   if (tab === 'explorer' && s.tab !== 'explorer') effects.push(...enterExplorer(s).effects)
   if (tab === 'run' && s.tab !== 'run') effects.push(enterRunEffect())
   if (tab === 'priorities' && s.tab !== 'priorities') return { state: { ...loadingRules(s), tab, help: null }, effects: [...effects, loadRulesEffect()] }
@@ -3352,7 +3356,7 @@ export function reduce(s: State, k: Key): Step {
     else if (k.name === 'd') return { state: { ...s, recent: { days: RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
     if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
-    const word = QUICK_WORDS.find(([, hk]) => hk === k.name)?.[0]
+    const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }
   }
   switch (k.name) {

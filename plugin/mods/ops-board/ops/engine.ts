@@ -7,7 +7,7 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm } from './state'
+import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
@@ -362,6 +362,8 @@ export function makeEngine(o: EngineOpts): Engine {
       if (stopped) return
       if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) await runEffect(e) }   // F229: the listener line
       if (stopped) return
+      if (state.tab === 'dashboard') await runEffect(releaseCheck)   // F206: push when a release is ready
+      if (stopped) return
       if (state.tab === 'help') {
         if (!state.help) await apply(openHelp(state))
         else await runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -378,6 +380,7 @@ export function makeEngine(o: EngineOpts): Engine {
       if (state.tab === 'run') void runEffect(enterRunEffect())
       if (state.tab === 'priorities') void runEffect(loadRulesEffect())
       if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
+      if (state.tab === 'dashboard') void runEffect(releaseCheck)   // F206
       if (state.tab === 'help') {
         if (!state.help) void apply(openHelp(state))
         else void runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -387,7 +390,12 @@ export function makeEngine(o: EngineOpts): Engine {
       timers.push(setInterval(() => { void guarded('slow', pollSlow) }, SLOW_MS))
       timers.push(setInterval(() => { if (state.tab === 'runs') void guarded('runs', pollRuns) }, RUNS_MS))
       // F229: a listener that died shows so within a minute while the Dashboard is up
-      timers.push(setInterval(() => { const e = state.tab === 'dashboard' ? dashboardArm(state) : null; if (e) void runEffect(e) }, ARM_MS))
+      // F206: and whether a release is ready (push in the quick row)
+      timers.push(setInterval(() => {
+        if (state.tab !== 'dashboard') return
+        const e = dashboardArm(state); if (e) void runEffect(e)
+        void runEffect(releaseCheck)
+      }, ARM_MS))
     },
     stop() {
       if (stopped) return

@@ -370,4 +370,7 @@ its own exemptions. A ban restated in a second skill is a ban that drifts.
 
 - `PRACTICE.md` §4-5 — the test-first law and the evidence gate this inherits
 - [references/testing.md](references/testing.md) — the subagent test procedure
+- [references/connectors.md](references/connectors.md) — read when the skill queries an
+  external service: capability categories, discovered/authenticated/read-success/
+  unavailable, fallbacks, no-results versus source-failed
 - `skillator:grayskull-power` — routes here when the deliverable is a skill

@@ -232,6 +232,7 @@ declare module 'claude-code' {
       openTickets: Ticket[]             // F113/A196: open tickets cached for Start Run form
       diagnose: Diagnose | null         // F99: the Diagnose view up in the Workflows tab
       relay: string | null   // F48 band: "RUN-0012 2/4", the first relay run not all done
+      release: boolean       // F206: a release commit not yet on the upstream - the quick rows add push
       teamView: TeamView | null; person: PersonDraft | null
       statusFlight: number | null
       status: StatusDraft | null

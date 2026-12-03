@@ -89,31 +89,32 @@ report)
 review)
   base="${3:-}"; head="${4:-}"
   [ -n "$base" ] && [ -n "$head" ] || usage
-  git rev-parse --verify --quiet "$base" >/dev/null || { echo "bad base: $base" >&2; exit 1; }
-  git rev-parse --verify --quiet "$head" >/dev/null || { echo "bad head: $head" >&2; exit 1; }
-  f="$out/review-$(git rev-parse --short "$base")-$(git rev-parse --short "$head").md"
+  # A193, as taskwork.ps1: peel each ref to a commit (a blob or tree is a bad
+  # ref), check every git exit, write the packet to a temp file and move it in
+  # only when complete; on any failure remove the temp and any stale packet.
+  b=$(git rev-parse --verify --quiet "$base^{commit}") && [ -n "$b" ] || { echo "bad ref: $base" >&2; exit 1; }
+  h=$(git rev-parse --verify --quiet "$head^{commit}") && [ -n "$h" ] || { echo "bad ref: $head" >&2; exit 1; }
+  bs=$(git rev-parse --short "$b") && hs=$(git rev-parse --short "$h") || { echo "bad ref: $base $head" >&2; exit 1; }
+  f="$out/review-$bs-$hs.md"
+  tmp="$f.$$.tmp"
+  fail() { rm -f "$tmp" "$f"; echo "$1" >&2; exit 1; }
   {
     echo "# Review package"
     echo
-    echo "Base: $(git rev-parse "$base")"
-    echo "Head: $(git rev-parse "$head")"
+    echo "Base: $b"
+    echo "Head: $h"
     echo
     echo "## Commits"
     echo '```'
-    git log --oneline "$base..$head"
-    echo '```'
-    echo
-    echo "## Stat"
-    echo '```'
-    git diff --stat "$base" "$head"
-    echo '```'
-    echo
-    echo "## Diff"
-    echo '```diff'
-    # -U8: reviewers judge hunks in context; 3 lines is not enough context.
-    git diff -U8 "$base" "$head"
-    echo '```'
-  } > "$f"
+  } > "$tmp" || fail "cannot write $tmp"
+  git log --oneline "$b..$h" >> "$tmp" || fail "git log failed: $b..$h"
+  printf '%s\n' '```' '' '## Stat' '```' >> "$tmp" || fail "cannot write $tmp"
+  git diff --stat "$b" "$h" >> "$tmp" || fail "git diff --stat failed: $b $h"
+  printf '%s\n' '```' '' '## Diff' '```diff' >> "$tmp" || fail "cannot write $tmp"
+  # -U8: reviewers judge hunks in context; 3 lines is not enough context.
+  git diff -U8 "$b" "$h" >> "$tmp" || fail "git diff failed: $b $h"
+  echo '```' >> "$tmp" || fail "cannot write $tmp"
+  mv -f "$tmp" "$f" || fail "cannot write $f"
   echo "$f"
   ;;
 *) usage ;;

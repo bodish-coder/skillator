@@ -3,6 +3,8 @@ import type { Color, EngineInterface, RenderElement, RenderInput } from 'claude-
 import { bandSegs, countsOf, NARROW_COLUMNS } from './lib/bandlines'
 import type { BandInput, Seg } from './lib/bandlines'
 import { pendingHandoffOf } from './lib/inbox'
+import { quickWords } from './lib/dashboard'
+import { say } from './logtab'
 export { bandLines, bandSegs, countsOf, NARROW_COLUMNS, statusText } from './lib/bandlines'
 export type { BandInput, Counts, Seg } from './lib/bandlines'
 
@@ -23,6 +25,15 @@ const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null)
+const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
+
+// F206: a quick word sent to the session as if typed - the Dashboard row and the band's row.
+export function sendQuick($: EngineInterface, word: string) {
+  void $.prompt.submit({ text: word }).then(
+    () => { say($, `✓ Sent to session: ${word}`, { timeoutMs: 8000 }) },
+    err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
+  )
+}
 
 // The AbovePrompt hook's body: the band, then the notes, each with its own [ ok ].
 export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt'>): Promise<RenderElement> {
@@ -55,5 +66,14 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
       </Box>
     )
   })
-  return <Box flexDirection="column">{lines}{noteEls}</Box>
+  // F206: the quick words under the band - press only, no hotkeys: the band sits above the prompt,
+  // where a letter is typing; push joins them when a release is ready
+  const quick = (
+    <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
+      {quickWords(await read($, releaseA)).map(([word]) => (
+        <Button key={'band-quick:' + word} plain dimColor onPress={() => sendQuick($, word)}>{word}</Button>
+      ))}
+    </Box>
+  )
+  return <Box flexDirection="column">{lines}{quick}{noteEls}</Box>
 }

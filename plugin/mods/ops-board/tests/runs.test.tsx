@@ -146,6 +146,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('process.run', async ($, e) => {
     const a = e.argv
     if (a.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
+    if (a.includes('@{upstream}..HEAD')) return { value: ran('', 128, 'no upstream') }   // F206: the band's release read, not a tab's
     w.runs.push(a)
     const win = a[5] === RELAY + '.ps1'                       // Windows: -Mode at 7, -Id's value at 9
     if ((a[1] === RELAY + '.sh' && a[2] === 'list') || (win && a[7] === 'list')) return { value: ran(w.list) }

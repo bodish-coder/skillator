@@ -59,6 +59,14 @@ const LEVEL: Record<string, Color> = { green: 'success', amber: 'warning', red: 
 export const DASHBOARD_WIDE = 72
 // F206: the words the owner types most, with their Dashboard hotkeys (free on that tab in pane and TUI)
 export const QUICK_WORDS = [['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['go', 'g'], ['status', 's']] as const
+// F206: `push` joins them when a release is ready - HEAD is ahead of its upstream and is a release
+// commit (`release: ..`, as the release flow writes it). One read-only git call: it prints HEAD's subject
+// only when HEAD is not yet on the upstream; no upstream (exit 128) or a failed read is not ready.
+export const PUSH_WORD = ['push', 'p'] as const
+export const RELEASE_ARGS = ['log', '-1', '--format=%s', '@{upstream}..HEAD']
+export const releaseReady = (code: number | null, out: string): boolean => code === 0 && /^release\b/i.test(out.trim())
+export const quickWords = (ready: boolean): ReadonlyArray<readonly [string, string]> =>
+  (ready ? [...QUICK_WORDS, PUSH_WORD] : QUICK_WORDS)
 
 // F220: `skillator <v> · ops-board <v>` from the manifests beside the ops-board plugin at `root`:
 // skillator at root/../../.claude-plugin (repo checkout), else the highest root/../../skillator/<v>/ that has a manifest

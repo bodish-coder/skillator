@@ -344,6 +344,19 @@ test('Health tab exposes refresh, resume, resume-cli and force buttons with hotk
   expect(btnForce).toBeTruthy()
   expect(btnForce?.props.hotkey).toBe('f')
 
+  // F172 (1): the actions show once - one row of buttons, each hotkey once, and the
+  // old ACTIONS heading and its '[r refresh]  [u resume] ..' text line are gone
+  const rows = (await ui.findAll({ type: 'Box' })).filter(b => b.key === 'keys')
+  expect(rows.length).toBe(1)
+  const hotkeys = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(k => ['r', 'u', 'c', 'f'].includes(k))
+  expect(hotkeys.sort()).toEqual(['c', 'f', 'r', 'u'])
+  expect(await ui.find({ key: 'actions' })).toBeFalsy()
+  expect(await ui.find({ key: 'h:actions' })).toBeFalsy()
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).not.toContain('[r refresh]')
+  expect(drawn).not.toContain('[f force resume]')
+  expect(drawn).not.toContain('ACTIONS')
+
   await ui.press({ key: 'key:health-refresh' })
   await ui.press({ key: 'key:resume-cli' })
   await ui.unmount()

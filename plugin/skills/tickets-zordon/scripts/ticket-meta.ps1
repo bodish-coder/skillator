@@ -656,7 +656,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.done) { $line = Set-Note $line (' **Done ' + $o.done + '**') '[ \t]*\*\*Done [^*]*\*\*' }
     # F207: one (no live test: ..) note; live drops it
     if ($o.dropnolive) { $line = ([regex]'[ \t]*\(no live test:[^()]*\)').Replace($line, '', 1) }
-    # A255: a failed test drops a (verified PASS ..) note - no longer true
+    # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
     if ($o.dropvpass) {
       $line = ([regex]'[ \t]*\(verified PASS [0-9]{4}-[0-9]{2}-[0-9]{2}: [^()]*\)').Replace($line, '', 1)
       $line = ([regex]'[ \t]*\[verified:[ \t]*PASS[^\]]*\]').Replace($line, '', 1)
@@ -1095,7 +1095,7 @@ function Do-Done([string[]]$a) {
   $apps = [string]::Join(', ', @(Get-AppsFrom $info))
   $by = [string]::Join(', ', @(Get-ByFrom $info))
   $need = ''; $fk = 'done --no-live'; if ($nl -eq '') { $need = "done $id"; $fk = 'done' }
-  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done'; flow = $fk })
+  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($nl -ne ''); cmd = 'done'; flow = $fk })
 }
 
 # F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`. F216: from [ ] or [~].
@@ -1131,7 +1131,7 @@ function Do-Tested([string[]]$a) {
   }
   $need = ''; if ($mk -ceq 'x' -and $nl -eq '') { $need = "tested $id pass" }
   $fk = 'tested fail'; if ($mk -ceq 'x') { $fk = 'tested pass' }; if ($nl -ne '') { $fk = 'tested pass --no-live' }
-  return (Edit-Line $id @{ mark = $mk; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~'); cmd = 'tested'; flow = $fk })
+  return (Edit-Line $id @{ mark = $mk; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~' -or $nl -ne ''); cmd = 'tested'; flow = $fk })
 }
 
 # F207: --no-live <reason> -> the (no live test: ..) note; $tu is the caller's usage.
@@ -2242,7 +2242,8 @@ function Invoke-Selftest {
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
       "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [%] F210 $dash Verified fails [verified: PASS 2026-01-01] (verified PASS 2026-01-01: ok)`n" +
       "- [%] F211 $dash Done sys (testing: unit run)`n- [%] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
-      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n")
+      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n" +
+      "- [%] F216 $dash Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
     $board = "$L/TICKETS.md"
@@ -2292,7 +2293,8 @@ function Invoke-Selftest {
     Eq 'F207: live from legacy [v]' (Run live F207 '@vidul') "- [^] F207 $dash Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
     Eq 'A255/F218: fail from [%] drops the verified note and tag' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
     Eq 'A255: done from [%], planned for system test' (Run done F211 '--no-live' 'system-test') "- [x] F211 $dash Done sys (testing: unit run) (no live test: planned for system test)"
-    Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope (verified PASS 2026-01-01: ok) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: tested pass --no-live drops the verified note and tag' (Run tested F216 pass '--no-live' 'system-test') "- [x] F216 $dash Tested nolive (testing: unit run) (no live test: planned for system test)"
     Eq 'A255: done from [^] takes no reason' (Run done F213) "- [x] F213 $dash Done live [live-tester: @vidul]"
     Eq 'F216: done from [ ] refused, the box kept' ([regex]::Match($Utf8.GetString([System.IO.File]::ReadAllBytes($board)), '(?m)^.* F204 .*$').Value) "- [ ] F204 $dash Not built"
     Eq 'A255: last role: live-tester wins' (Run live F214 '@dlive') "- [^] F214 $dash Two roles [live-tester: @dlive] (testing: unit run)"

@@ -6,6 +6,7 @@ import type { State } from '../state'
 import type { Box } from '../../types'
 import { parseBoard } from '../../hooks/lib/board'
 import { BOARD } from '../../tests/fixtures'
+import { RELEASE_ARGS } from '../../hooks/lib/dashboard'
 
 const ALL: Box[] = ['~', '%', '!', '?', ' ', '>', 'x', '-']
 const fresh = onBoard(initial(80, 24, 0), parseBoard(BOARD, 'T', 1, 1), [{ handle: '@asha', emails: [] }, { handle: '@vidul', emails: [] }], null)
@@ -27,8 +28,8 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
       assert.ok(initialFrame.hits.some(h => h.action.kind === 'tab' && h.action.tab === tab), `${tab} is clickable at ${cols}`)
     }
     const selected = reduce({ ...withRuns, cols, rows: 18 }, { name: '1' })
-    // F229: the first Dashboard visit reads the Teams status for its listener line, nothing else
-    assert.deepEqual(selected.effects.map(e => (e as { call?: string }).call), ['team-arm-status'])
+    // F229: the first Dashboard visit reads the Teams status for its listener line; F206: and whether a release is ready
+    assert.deepEqual(selected.effects.map(e => (e as { call?: string }).call ?? e.kind), ['team-arm-status', 'git'])
     const { lines } = screen(selected.state, { ...P, ascii: true })
     const contents = lines.slice(2).join('\n')
     assert.doesNotMatch(contents, /open \/ \d+ blocked/)   // F224: no Tickets panel
@@ -73,6 +74,27 @@ test('F206: Dashboard quick row copies each word and its badges fit 40 columns',
     assert.ok(hit, `${k} badge is clickable at 40 columns`)
     assert.equal(sc.lines[hit.y - 1]!.slice(hit.x - 1, hit.x - 1 + hit.width), `[${k} ${word}]`)
   }
+  sc.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
+})
+
+test('F206: push joins the quick row only when a release is ready, and p copies it', () => {
+  const d: State = { ...withRuns, tab: 'dashboard', cols: 40, rows: 18 }
+  assert.deepEqual(reduce(d, { name: 'p' }).effects.filter(e => e.kind === 'copy'), [], 'no push word before a release')
+  assert.ok(!screen(d, P).lines.join('\n').includes('[p push]'))
+  // the read: HEAD's subject, printed only while HEAD is ahead of its upstream
+  const read = reduce({ ...withRuns, tab: 'tickets' }, { name: '1' }).effects.find(e => e.kind === 'git')!
+  assert.deepEqual((read as { args: string[] }).args, RELEASE_ARGS)
+  const then = (read as { then: (r: { code: number; out: string; err: string; argv: string[] }) => (s: State) => State }).then
+  const ready = then({ code: 0, out: 'release: skillator 4.41.0\n', err: '', argv: [] })(d) as State
+  assert.equal(ready.release, true)
+  assert.equal((then({ code: 0, out: '', err: '', argv: [] })(d) as State).release, false, 'nothing ahead: not ready')
+  assert.equal((then({ code: 0, out: 'F206: work\n', err: '', argv: [] })(d) as State).release, false, 'not a release commit')
+  assert.equal((then({ code: 128, out: '', err: 'no upstream', argv: [] })(d) as State).release, false, 'no upstream: not ready')
+  assert.deepEqual(reduce(ready, { name: 'p' }).effects.map(e => e.kind === 'copy' ? e.text : e.kind), ['push'])
+  const sc = screen(ready, P)
+  const hit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 'p')
+  assert.ok(hit, 'p badge is clickable at 40 columns')
+  assert.equal(sc.lines[hit.y - 1]!.slice(hit.x - 1, hit.x - 1 + hit.width), '[p push]')
   sc.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
 })
 
