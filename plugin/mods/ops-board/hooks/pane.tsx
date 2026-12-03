@@ -27,8 +27,8 @@ import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAc
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, QUICK_WORDS } from './lib/dashboard'
-import { dayText, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from './lib/insights'
-import type { InsightRow } from './lib/insights'
+import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from './lib/insights'
+import type { InsightGrid, InsightRow } from './lib/insights'
 import { cells } from './lib/cells'
 
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
@@ -473,20 +473,38 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
       : []
-    // F223: the Owner priority grid under the bands, once there is an open ticket to place
-    const grid = bands.length > 0 && insights!.grid.lines.length > 0 ? insightGridLayout(insights!.grid, cols) : null
     // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link to
     // the Tickets tab as theirs are (F195), kept over an unread or broken board too (as ops/draw.ts)
-    // F234: the grid's title with, dim beside it, the date its closed counts run from; the Recently closed key under it
-    const since = insights ? sinceNote(insights.grid) : ''
     const bar1 = ascii ? '|' : '│'
-    const gridTitle = insights && (
-      <Box key="insight:grid:title" flexDirection="row" gap={2}>
-        <Text bold color={insights.grid.color}>{insights.grid.title}</Text>
-        {since ? <Text dimColor>{since}</Text> : null}
-      </Box>
-    )
     const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => { void update($, recentA, () => RECENT_WINDOWS[0]) }}>recently closed</Button>
+    // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
+    // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
+    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
+      const lay = insightGridLayout(g, cols), since = sinceNote(g)
+      return (
+        <Box key={'insight:' + id} flexDirection="column">
+          <Box key={'insight:' + id + ':title'} flexDirection="row" gap={2}>
+            <Text bold color={g.color}>{g.title}</Text>
+            {since ? <Text dimColor>{since}</Text> : null}
+          </Box>
+          {!lay && <Box key={'insight:' + id + ':narrow'}><Text dimColor>needs a wider pane</Text></Box>}
+          {lay && <Box key={'insight:' + id + ':head'}><Text dimColor>{' '.repeat(lay.lw) + lay.cols.map(c => ' ' + (c.pri === 'sep' ? bar1 : c.head).padStart(c.w)).join('')}</Text></Box>}
+          {lay && [...g.lines, g.sums].map(l => (
+            <Box key={'insight:' + id + ':' + l.owner.key} flexDirection="row">
+              <Text color={l.owner.strong || l.owner.key === 'owner:' ? undefined : l.owner.color} dimColor={!l.owner.strong && (!l.owner.color || l.owner.key === 'owner:')} bold={l.owner.strong}>{insightGridLabel(l.owner.label, lay.lw, glyphs.cut)}</Text>
+              {lay.cols.map(c => {
+                const r = insightGridRow(g, l, c.pri)
+                // F234: the '│' between Total and the closed counts
+                if (!r) return <Box key={'sep:' + l.owner.key} flexDirection="row"><Text dimColor>{' ' + bar1}</Text></Box>
+                return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>
+              })}
+            </Box>
+          ))}
+          {foot}
+        </Box>
+      )
+    }
+    const fails = insights ? failNote(insights.testers) : ''
     const ticketsHeading = <Box key="insight:heading"><Button key="insight:tickets" plain onPress={() => switchTab('tickets')}><Text bold underline color={HEADING}>TICKETS</Text></Button></Box>
     const insightBlock = insights && (
       <Box key="insights" flexDirection="column" gap={1}>
@@ -509,31 +527,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
             ))}
           </Box>
         ))}
-        {bands.length > 0 && insights.grid.lines.length > 0 && !grid && (
-          <Box key="insight:grid" flexDirection="column">
-            {gridTitle}
-            <Box key="insight:grid:narrow"><Text dimColor>needs a wider pane</Text></Box>
-            {recentHint}
-          </Box>
-        )}
-        {grid && (
-          <Box key="insight:grid" flexDirection="column">
-            {gridTitle}
-            <Box key="insight:grid:head"><Text dimColor>{' '.repeat(grid.lw) + grid.cols.map(c => ' ' + (c.pri === 'sep' ? bar1 : c.head).padStart(c.w)).join('')}</Text></Box>
-            {[...insights.grid.lines, insights.grid.sums].map(l => (
-              <Box key={'insight:grid:' + l.owner.key} flexDirection="row">
-                <Text color={l.owner.strong || l.owner.key === 'owner:' ? undefined : l.owner.color} dimColor={!l.owner.strong && (!l.owner.color || l.owner.key === 'owner:')} bold={l.owner.strong}>{insightGridLabel(l.owner.label, grid.lw, glyphs.cut)}</Text>
-                {grid.cols.map(c => {
-                  const r = insightGridRow(insights.grid, l, c.pri)
-                  // F234: the '│' between Total and the closed counts
-                  if (!r) return <Box key={'sep:' + l.owner.key} flexDirection="row"><Text dimColor>{' ' + bar1}</Text></Box>
-                  return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>
-                })}
-              </Box>
-            ))}
-            {recentHint}
-          </Box>
-        )}
+        {bands.length > 0 && insights.grid.lines.length > 0 && gridBlock(insights.grid, 'grid', [recentHint])}
+        {bands.length > 0 && gridBlock(insights.testers, 'testers', [
+          ...(fails ? [<Box key="insight:testers:fails"><Text dimColor>{fails}</Text></Box>] : []),
+          <Box key="insight:testers:hint"><Text dimColor>{TESTER_HINT}</Text></Box>,
+        ])}
       </Box>
     )
     // F234: the Recently closed list in place of the ticket numbers - newest first, a row opens its ticket

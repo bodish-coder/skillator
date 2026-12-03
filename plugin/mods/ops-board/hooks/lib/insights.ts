@@ -1,6 +1,7 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority, Ticket } from '../../types'
-import { GROUPS, HEADING, HEX, insightMatch, OPEN, paint, PRIORITIES, STATE_NAME } from './board'
+import { GROUPS, HEADING, HEX, insightMatch, OPEN, paint, PRIORITIES, STATE_NAME, testerOf } from './board'
+import type { TesterCol } from './board'
 import { cells, prefix } from './cells'
 
 // F215: the Dashboard's ticket insights - totals and counts by status, priority, owner and app.
@@ -22,8 +23,18 @@ export type InsightSection = { id: 'status' | 'app'; title: string; color: Color
 // closed in the last 7 days (recent); since is the earliest Done date on the board (null: none dated),
 // from the first day of the Last 7d window
 export type InsightGridLine = { owner: InsightRow; cells: InsightRow[]; total: InsightRow; closed: InsightRow; recent: InsightRow }
-export type InsightGrid = { title: string; color: Color; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine; since: string | null; from: string }
-export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid }
+// F237: kind 'tester' is the Testers grid - the same shape: a line per tester (owner is the tester's row),
+// pris its columns (coded, pass, owner, fail, live), total a link (ts:<tester>/), closed/recent its closes
+export type InsightGrid = { title: string; color: Color; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine; since: string | null; from: string; kind?: 'tester' }
+export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid; testers: InsightGrid }
+
+// F237: the Testers columns - heading, its short form, and the count's colour (board.ts HEX)
+export const TESTER_COLS: { col: TesterCol; head: string; short: string; color: Color }[] = [
+  { col: 'coded', head: 'Coded', short: 'Cod', color: HEX.yellow }, { col: 'pass', head: 'Pass', short: 'Pas', color: HEX.green },
+  { col: 'owner', head: 'Owner', short: 'Own', color: HEX.violet }, { col: 'fail', head: 'Fail', short: 'Fai', color: HEX.red },
+  { col: 'live', head: 'Live', short: 'Liv', color: HEX.cyan },
+]
+const TESTER_NAME: Record<string, string> = { coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', '': 'in testing' }
 
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 export const RECENT_DAYS = 7                                          // F234: the grid's Last 7d window
@@ -66,6 +77,14 @@ export function insightLabel(key: string): string {
   if (kind === 'cl') {   // F234
     const slash = value.lastIndexOf('/'), from = value.slice(slash + 1).split('..')[0]
     return `${value.slice(0, slash) || 'Unowned'} closed${from ? ' since ' + dayText(from) : ''}`
+  }
+  if (kind === 'ts') {   // F237: '@asha failed', 'Unassigned coded'
+    const slash = value.lastIndexOf('/'), col = value.slice(slash + 1)
+    return `${value.slice(0, slash) || 'Unassigned'} ${TESTER_NAME[col] ?? col}`
+  }
+  if (kind === 'tcl') {   // F237: '@asha tested, closed since 27 Nov'
+    const slash = value.lastIndexOf('/'), from = value.slice(slash + 1).split('..')[0]
+    return `${value.slice(0, slash) || 'Unassigned'} tested, closed${from ? ' since ' + dayText(from) : ''}`
   }
   if (kind === 'op') {
     const slash = value.lastIndexOf('/')
@@ -124,8 +143,19 @@ export function ticketInsights(board: Board | null, now: number): Insights | nul
     .filter(h => !openers.some(o => o.key === 'owner:' + h)).map(h => row('owner:' + h, hueOf(h)))
   const lines = [...openers, ...closers, owner.all.find(o => o.key === 'owner:')!].map(gridLine)
     .filter(l => l.owner.count > 0 || l.closed.count > 0)
-  const sumOf = (key: string, label: string, pick: (l: InsightGridLine) => InsightRow) =>
-    strong(note(key, label, lines.reduce((n, l) => n + pick(l).count, 0)))
+  const sumOf = (key: string, label: string, pick: (l: InsightGridLine) => InsightRow, of = lines) =>
+    strong(note(key, label, of.reduce((n, l) => n + pick(l).count, 0)))
+  const since = dated.reduce<string | null>((a, t) => (a === null || t.done! < a ? t.done! : a), null)
+  // F237: Testers - a line per tester with a count, by name; Unassigned last and always drawn. A ticket with
+  // no tester was not closed through testing, so Unassigned's Closed and Last 7d are never counted (the mock)
+  const testerLine = (h: string): InsightGridLine => {
+    const total = row(`ts:${h}/`), none = (id: string) => note(`ts-none:${id}`, '', 0)
+    return { owner: { key: 'tester:' + h, label: h || 'Unassigned', count: total.count, note: true, ...(h ? { color: hueOf(h) } : {}) },
+      cells: TESTER_COLS.map(c => row(`ts:${h}/${c.col}`, c.color)), total,
+      closed: h ? row(`tcl:${h}/`, HEX.green) : none('closed'), recent: h ? row(`tcl:${h}/${from}..${isoDay(now)}`, HEX.green) : none('recent') }
+  }
+  const testers = [...new Set([...tickets, ...archive].flatMap(t => testerOf(t) ?? []))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const tLines = [...testers.map(testerLine).filter(l => l.total.count > 0 || l.closed.count > 0), testerLine('')]
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
@@ -134,11 +164,15 @@ export function ticketInsights(board: Board | null, now: number): Insights | nul
       // a ticket can carry several apps, so this sum can pass Open
       { id: 'app', title: 'App (open)', color: HEADING, more: 0, rows: [...app.rows, sum('app', app.all)] },
     ],
-    grid: { title: 'Open + closed', color: HEADING, pris, lines, from,
-      since: dated.reduce<string | null>((a, t) => (a === null || t.done! < a ? t.done! : a), null),
+    grid: { title: 'Open + closed', color: HEADING, pris, lines, from, since,
       sums: { owner: strong(note('op-sum', 'Total', 0)), cells: priority.map(p => strong(note('op-sum:' + p.key, p.label, p.count))),
         total: strong(note('op-sum:total', 'Total', row('open').count)),
         closed: sumOf('op-sum:closed', 'Closed', l => l.closed), recent: sumOf('op-sum:recent', 'Last 7d', l => l.recent) } },
+    testers: { title: 'Testers', color: HEADING, pris: TESTER_COLS.map(c => c.col), lines: tLines, from, since, kind: 'tester',
+      sums: { owner: strong(note('ts-sum', 'Total', 0)),
+        cells: TESTER_COLS.map((c, i) => sumOf('ts-sum:' + c.col, c.head, l => l.cells[i]!, tLines)),
+        total: sumOf('ts-sum:total', 'Total', l => l.total, tLines),
+        closed: sumOf('ts-sum:closed', 'Closed', l => l.closed, tLines), recent: sumOf('ts-sum:recent', 'Last 7d', l => l.recent, tLines) } },
   }
 }
 
@@ -147,16 +181,17 @@ export function ticketInsights(board: Board | null, now: number): Insights | nul
 // only when the grid is drawn at that width (insightGridLayout), so the cursor never lands off screen.
 export const insightLinks = (m: Insights, cols?: number): InsightRow[] =>
   [...m.totals, ...m.sections.flatMap(s => s.rows),
-    ...gridLinks(m.grid, cols)].filter(insightLinkable)
+    ...gridLinks(m.grid, cols), ...gridLinks(m.testers, cols)].filter(insightLinkable)
 // F235: a row is a link when it counts a ticket on the board - archived rows are not on the Tickets tab,
 // so a count made only of them is text (a mixed one opens the board's part)
 export const insightLinkable = (r: InsightRow): boolean => !r.note && r.count - (r.archived ?? 0) > 0
 // F234: the grid's cells line by line, Closed and Last 7d after the priorities - those only while drawn at `cols`
+// F237: Total between them (a link on Testers; Open + closed's is a note, so insightLinkable drops it)
 const gridLinks = (g: InsightGrid, cols?: number): InsightRow[] => {
   const lay = cols === undefined ? null : insightGridLayout(g, cols)
   if (cols !== undefined && !lay) return []
   const closed = !lay || lay.cols.some(c => c.pri === 'closed')
-  return g.lines.flatMap(l => [...l.cells, ...(closed ? [l.closed, l.recent] : [])])
+  return g.lines.flatMap(l => [...l.cells, l.total, ...(closed ? [l.closed, l.recent] : [])])
 }
 // The row a grid column draws on a line; null for the separator.
 export const insightGridRow = (g: InsightGrid, l: InsightGridLine, pri: string): InsightRow | null =>
@@ -170,8 +205,13 @@ export const insightGridRow = (g: InsightGrid, l: InsightGridLine, pri: string):
 export type InsightGridCol = { pri: string; head: string; w: number }   // pri 'total' is the Total column
 export function insightGridLayout(g: InsightGrid, cols: number): { lw: number; cols: InsightGridCol[] } | null {
   const zero = (i: number) => g.sums.cells[i]!.count === 0
+  // F237: a Testers column is its heading wide, plus one
+  const tester = (p: string, short: boolean) => {
+    const c = TESTER_COLS.find(x => x.col === p)!, head = short ? c.short : c.head
+    return { head, w: head.length + 1 }
+  }
   const fit = (short: boolean, drop: boolean, closed: boolean): InsightGridCol[] => [
-    ...g.pris.map((p, i) => ({ pri: p, head: p || (short ? 'Unr' : 'Unranked'), w: p ? 4 : short ? 5 : 9, i }))
+    ...g.pris.map((p, i) => ({ pri: p, ...(g.kind === 'tester' ? tester(p, short) : { head: p || (short ? 'Unr' : 'Unranked'), w: p ? 4 : short ? 5 : 9 }), i }))
       .filter(c => !(drop && (c.pri === 'P4' || c.pri === 'P5') && zero(c.i))).map(({ i: _i, ...c }) => c),
     { pri: 'total', head: short ? 'Tot' : 'Total', w: short ? 5 : 6 },
     ...(closed ? [{ pri: 'sep', head: '│', w: 1 }, { pri: 'closed', head: 'Closed', w: 6 }, { pri: 'recent', head: 'Last 7d', w: 8 }] : []),
@@ -195,6 +235,7 @@ export const insightGridLabel = (label: string, w: number, cut = '…'): string 
 // The rows only closed tickets match: hiding done empties their list, so hiding done drops them.
 export const insightClosedOnly = (key: string | null | undefined): boolean =>
   key === 'closed' || key === 'box:x' || key === 'box:-' || !!key?.startsWith('cl:') || !!key?.startsWith('id:')   // F234: cl:<owner>/<from>..<to>; id: a Recently closed row
+  || !!key?.startsWith('tcl:')   // F237: a tester's closes
 // The rows no open ticket matches: their count line counts the tickets shown, not the open ones.
 export const insightNotOpen = (key: string | null | undefined): boolean => insightClosedOnly(key) || key === 'deferred' || key === 'box:>'
 
@@ -237,4 +278,12 @@ export const recentTitle = (t: Ticket): string => t.title.replace(/\s*\*\*Done \
 // The heading's dim half: 'last 7 days · 18'
 export const recentNote = (days: number, n: number): string => `last ${days} days · ${n}`
 // The Open + closed title's dim note: 'closed since 1 Dec 2026'; '' when no closed line is dated
-export const sinceNote = (g: InsightGrid): string => (g.since ? 'closed since ' + dayText(g.since, true) : '')
+// F237: the Testers title's - 'verified since 1 Dec 2026', the same date
+export const sinceNote = (g: InsightGrid): string => (g.since ? (g.kind === 'tester' ? 'verified' : 'closed') + ' since ' + dayText(g.since, true) : '')
+// F237: under the Testers grid - Testing rows whose latest verdict is FAIL (they belong back In progress), then
+// how a tester is assigned (t is the Dashboard's team key, so the grid has no key of its own)
+export const failNote = (g: InsightGrid): string => {
+  const n = g.sums.cells[g.pris.indexOf('fail')]?.count ?? 0
+  return n ? `${n} failed still in Testing` : ''
+}
+export const TESTER_HINT = 'assign testers from Tickets (a, tester)'

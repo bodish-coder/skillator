@@ -219,13 +219,26 @@ export function insightPriority(t: Ticket): Priority | null {
   return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(prose)?.[1] as Priority | undefined) ?? null
 }
 
+// F237: the tester a ticket is counted under on the Testers grid - its [live-tester: @x] while in live testing
+// [^] (closed: the last tester to hold it, live first), else its [tester: @x]; null is Unassigned
+export const testerOf = (t: Ticket): string | null =>
+  (t.box === '^' || t.box === 'x' || t.box === '-' ? t.liveTester || t.tester : t.tester) || null
+// F237: a Testing row's verdict - the LATEST [verified: PASS|OWNER|FAIL] tag on the line (Ticket.verified is the
+// first one); none is 'owner' - nothing has passed it, so a person has to look
+export type TesterCol = 'coded' | 'pass' | 'owner' | 'fail' | 'live'
+export const verdictOf = (t: Ticket): 'pass' | 'owner' | 'fail' =>
+  ([...t.line.matchAll(/\[verified:\s*(PASS|OWNER|FAIL)\b/gi)].at(-1)?.[1]?.toLowerCase() as 'pass' | 'owner' | 'fail' | undefined) ?? 'owner'
+// F237: the Testers column a ticket sits in - [c] coded, [%] by its verdict, [^] live; null outside testing
+export const testerCol = (t: Ticket): TesterCol | null =>
+  t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === '^' ? 'live' : null
+
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
 // F234: cl:<handle>/<from>..<to> - closed ([x] or [-]) tickets of that owner that carry a Done date, from <from>
 // to <to> (YYYY-MM-DD, both kept; cl:<handle>/ is any date) - the Open + closed grid's Closed and Last 7d cells;
-// id:<ID> - one ticket.
+// id:<ID> - one ticket. F237: ts:<tester>/<column> and tcl:<tester>/<from>..<to> - the Testers grid's cells.
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
   const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
@@ -248,6 +261,15 @@ export function insightMatch(t: Ticket, key: string): boolean {
         && (!from || t.done >= from) && (!to || t.done <= to)
     }
     case 'id': return t.id === value
+    case 'ts': {   // F237: ts:<tester>/<column> - a Testers cell (coded, pass, owner, fail, live; '' is the line's Total)
+      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), col = value.slice(slash + 1), in_ = testerCol(t)
+      return slash >= 0 && in_ !== null && (!col || in_ === col) && (who ? testerOf(t) === who : !testerOf(t))
+    }
+    case 'tcl': {   // F237: tcl:<tester>/<from>..<to> - that tester's dated closes, as cl: is an owner's
+      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
+      return slash >= 0 && (t.box === 'x' || t.box === '-') && !!t.done && (who ? testerOf(t) === who : !testerOf(t))
+        && (!from || t.done >= from) && (!to || t.done <= to)
+    }
     default: return false
   }
 }
