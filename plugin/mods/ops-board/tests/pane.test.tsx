@@ -3,6 +3,7 @@ import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { INSIGHT_BOARD } from './fixtures'
 import { HEADING, HEX } from '../hooks/lib/board'
+import { dayText, isoDay } from '../hooks/lib/insights'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
 const OPEN = `# Tickets
@@ -1220,10 +1221,10 @@ test('F223: the pane draws the Owner priority grid, its cells open Tickets; a na
   await clock.settle()
   for (const bodyColumns of [60, 100]) {
     const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
-    expect(await ui.find({ type: 'Text', text: 'Owner priority (open)' })).toBeDefined()
-    expect((await ui.find({ key: 'insight:grid:head' }))?.text).toMatch(/P1 +P2 +P3 +P4 +P5 +Unranked +Total$/)
-    expect((await ui.find({ key: 'insight:grid:owner:@asha' }))?.text).toMatch(/^@asha +1 +1 +1 +· +· +· +3$/)
-    expect((await ui.find({ key: 'insight:grid:note:op-sum' }))?.text).toMatch(/^Total +2 +2 +2 +· +1 +3 +10$/)
+    expect(await ui.find({ type: 'Text', text: 'Open + closed' })).toBeDefined()
+    expect((await ui.find({ key: 'insight:grid:head' }))?.text).toMatch(/P1 +P2 +P3 +P4 +P5 +Unranked +Total( │ Closed  Last 7d)?$/)
+    expect((await ui.find({ key: 'insight:grid:owner:@asha' }))?.text).toMatch(/^@asha +1 +1 +1 +· +· +· +3( │ +· +·)?$/)
+    expect((await ui.find({ key: 'insight:grid:note:op-sum' }))?.text).toMatch(/^Total +2 +2 +2 +· +1 +3 +10( │ +· +·)?$/)
     for (const key of ['insight:grid:head', 'insight:grid:owner:@asha', 'insight:grid:note:op-sum']) {
       expect((await ui.find({ key }))!.text.length).toBeLessThanOrEqual(bodyColumns)
     }
@@ -1247,9 +1248,80 @@ test('F223: a pane too narrow for every grid column shows the title and says it 
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40 })
-  expect(await ui.find({ type: 'Text', text: 'Owner priority (open)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Open + closed' })).toBeDefined()
   expect((await ui.find({ key: 'insight:grid:narrow' }))?.text).toBe('needs a wider pane')
   expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:op:'))).toBe(false)
+  await ui.unmount()
+})
+
+// F234: Open + closed - Closed and Last 7d after the bar, dated by the pane's clock (mock: 1_000_000 ms)
+const PANE_NOW = 1_000_000
+const closedBoard = () => [
+  '- [ ] F1 — open one [priority: P1] [owner: @asha]',
+  `- [x] F10 — closed today **Done ${isoDay(PANE_NOW)}** [owner: @asha]`,
+  `- [x] F11 — closed ten days back **Done ${isoDay(PANE_NOW, 10)}** [owner: @asha]`,
+  `- [-] F12 — cancelled today **Done ${isoDay(PANE_NOW)}**`,
+  '- [x] F13 — closed with no date [owner: @asha]',
+  '',
+].join('\n')
+test('F234: the pane grid shows Closed and Last 7d per owner, each a link, and the closed-since date', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': closedBoard() })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  expect(await ui.find({ type: 'Text', text: 'Open + closed' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'closed since ' + dayText(isoDay(PANE_NOW, 10), true) })).toBeDefined()
+  expect((await ui.find({ key: 'insight:grid:head' }))?.text).toMatch(/Total │ Closed  Last 7d$/)
+  expect((await ui.find({ key: 'insight:grid:owner:@asha' }))?.text).toMatch(/ 1 │ +2 +1$/)
+  expect((await ui.find({ key: 'insight:grid:owner:' }))?.text).toMatch(/ · │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:grid:note:op-sum' }))?.text).toMatch(/ 1 │ +3 +2$/)
+  const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+  const from = isoDay(PANE_NOW, 6) + '..' + isoDay(PANE_NOW)
+  for (const k of ['insight:cl:@asha/', `insight:cl:@asha/${from}`, 'insight:cl:/', `insight:cl:/${from}`]) expect([k, buttons.includes(k)]).toEqual([k, true])
+  expect(buttons.some(k => k.startsWith('insight:note:op-sum'))).toBe(false)   // the Total line is text
+  expect((await ui.find({ key: 'insight:recent' }))?.props.hotkey).toBe('d')
+  await ui.press({ key: 'insight:cl:@asha/' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await rowKeys(ui)).toEqual(['row:F10', 'row:F11'])   // F13 has no date: in no column
+  await ui.unmount()
+  // a narrow pane drops the closed columns first and keeps the open ones
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 54 })
+  expect((await narrow.find({ key: 'insight:grid:head' }))?.text).toMatch(/Total$/)
+  expect((await narrow.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:cl:'))).toBe(false)
+  expect(await narrow.find({ key: 'insight:recent' })).toBeDefined()
+  await narrow.unmount()
+})
+
+test('F234: recently closed opens a newest-first list, switches 7/30 days, a row opens its ticket, back returns', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': closedBoard() })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:recent' })
+  expect((await ui.find({ key: 'recent:head' }))?.text).toMatch(/^Recently closed\s*last 7 days · 2/)
+  expect(await ui.find({ key: 'insight:grid:head' })).toBeUndefined()
+  const rows = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('recent:F'))
+  expect(await rows()).toEqual(['recent:F12', 'recent:F10'])
+  expect((await ui.find({ key: 'recent:F10' }))?.text).toMatch(new RegExp(`^${dayText(isoDay(PANE_NOW))} +F10 +closed today +@asha$`))
+  expect((await ui.find({ key: 'recent:back' }))?.props.hotkey).toBe('d')
+  expect((await ui.find({ key: 'recent:window' }))?.props.hotkey).toBe('w')
+  await ui.press({ key: 'recent:window' })
+  expect((await ui.find({ key: 'recent:head' }))?.text).toMatch(/last 30 days · 3/)
+  expect(await rows()).toEqual(['recent:F12', 'recent:F10', 'recent:F11'])
+  await ui.press({ key: 'recent:F11' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await state($, 'expanded')).toBe('F11')
+  expect(await rowKeys(ui)).toEqual(['row:F11'])
+  await ui.press({ key: 'tab:dashboard' })
+  expect(await ui.find({ key: 'recent:head' })).toBeUndefined()   // the list closed as the ticket opened
+  await ui.press({ key: 'insight:recent' })
+  await ui.press({ key: 'recent:back' })
+  expect(await ui.find({ key: 'recent:head' })).toBeUndefined()
+  expect(await ui.find({ key: 'insight:grid:head' })).toBeDefined()
   await ui.unmount()
 })
 

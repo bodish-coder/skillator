@@ -144,8 +144,12 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     // A253/F217/F221: only beside a priority; any case; N, critical, depends-on or default - the markers queue.mjs writes
     const mark = /\[priority-rule:\s*(\d+|critical|depends-on|default)\s*\]/i.exec(body)?.[1]?.toLowerCase()
     const rule = mark && /^\d+$/.test(mark) ? Number(mark) : mark as 'critical' | 'depends-on' | 'default' | undefined
+    // F234: the closed date - the latest `**Done YYYY-MM-DD` (or a cancel's `**Cancelled YYYY-MM-DD`) stamp on
+    // the line, so a reopened ticket dates by its last close; a bare "Done <date>" is prose
+    const done = [...body.matchAll(/\*\*(?:Done|Cancelled) (\d{4}-\d{2}-\d{2})/g)].map(x => x[1]!).sort().at(-1)
     const t: Ticket = {
       ...(ranked ? { priority: priority as Priority } : {}),
+      ...(done ? { done } : {}),
       ...(ranked && rule ? { rule } : {}),
       id: m[3]!, box: boxOf(m[2]!), title, line, parent: stack.length ? stack[stack.length - 1]!.id : null,
       indent, section,
@@ -211,6 +215,9 @@ export function insightPriority(t: Ticket): Priority | null {
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
+// F234: cl:<handle>/<from>..<to> - closed ([x] or [-]) tickets of that owner that carry a Done date, from <from>
+// to <to> (YYYY-MM-DD, both kept; cl:<handle>/ is any date) - the Open + closed grid's Closed and Last 7d cells;
+// id:<ID> - one ticket.
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
   const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
@@ -227,6 +234,12 @@ export function insightMatch(t: Ticket, key: string): boolean {
       const slash = value.lastIndexOf('/'), owner = value.slice(0, slash), p = value.slice(slash + 1)
       return slash >= 0 && isOpen(t) && (owner ? t.owner === owner : !t.owner) && (p ? insightPriority(t) === p : !insightPriority(t))
     }
+    case 'cl': {   // F234: the dates sit in the key, so a count and its link agree whatever the clock says later
+      const slash = value.lastIndexOf('/'), owner = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
+      return slash >= 0 && (t.box === 'x' || t.box === '-') && !!t.done && (owner ? t.owner === owner : !t.owner)
+        && (!from || t.done >= from) && (!to || t.done <= to)
+    }
+    case 'id': return t.id === value
     default: return false
   }
 }

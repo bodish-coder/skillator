@@ -12,6 +12,7 @@ export type Ticket = {
   workingSession?: string | null
   workingState?: 'active' | 'ended' | 'stale' | 'unknown'
   assignedSession?: string | null                        // F178: [session: cc-1ir0] - the session the ticket is for
+  done?: string                                          // F234: YYYY-MM-DD of the line's `**Done YYYY-MM-DD` stamp
 }
 export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null }
 export type Member = { handle: string; emails: string[]; name?: string; lead?: true; roles?: string[] }   // name: the `  name:` line under it; lead: the `lead:` line names it; F207 roles: the `  role: a, b` line
