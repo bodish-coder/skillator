@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { combine, configureApps, listApps, report, runApp, selectTickets, snapshot, storeResult } from './shifu.mjs';
+import { combine, configureApps, listApps, parseSequence, report, runApp, selectTickets, sequence, snapshot, storeResult } from './shifu.mjs';
 import registerShifuCompletion, { shifuSuggestions } from './shifu-pi.mjs';
 
 const board = '- [%] F190 — Testing. Done = run checks.\n- [v] F191 — Verified. Done = inspect behavior.\n- [x] F192 — Done.\n';
@@ -198,4 +198,53 @@ test('F216/F218: select verify takes coded rows, and a verified testing row when
   assert.deepEqual(picked.tickets.map(t => t.id), ['F1', 'F5']);
   assert.deepEqual(picked.unavailable, ['F2', 'F3']);
   assert.deepEqual(selectTickets(board, 'analyse').tickets.map(t => [t.id, t.state]), [['F1', 'Coded'], ['F2', 'Testing'], ['F3', 'Testing'], ['F5', 'Testing']]);
+});
+
+test('F228: no .skillator/verify.md resolves to the default sequence', t => {
+  const repo = project(t);
+  const resolved = sequence(repo);
+  assert.equal(resolved.source, 'default');
+  assert.equal(resolved.mode, 'run-all');
+  assert.deepEqual(resolved.steps.map(s => `${s.n} ${s.step} ${s.on ? 'on' : 'off'}`), ['0 pre-check on', '1 done-list on', '2 gates on', '3 tests on',
+    '4 code-review off', '5 code-vader off', '6 evidence on', '7 record on']);
+  assert.deepEqual(resolved.steps[2].gates, [{ name: 'build', auto: true }, { name: 'ticket-meta', auto: true }]);
+  assert.equal(sequence(repo, { deep: true }).steps[5].on, true);
+  mkdirSync(join(repo, '.skillator'));
+  writeFileSync(join(repo, '.skillator', 'verify.md'), '# verify\nmode: stop-first\n');
+  assert.equal(sequence(repo).source, '.skillator/verify.md');
+  assert.equal(sequence(repo).mode, 'stop-first');
+});
+
+test('F228: verify.md mode and toggles parse; unknown or fixed steps are refused', () => {
+  assert.equal(parseSequence('mode: stop-first').mode, 'stop-first');
+  assert.throws(() => parseSequence('mode: sometimes'), /stop-first or run-all/);
+  const on = Object.fromEntries(parseSequence('tests: off\ncode-review: on\ncode-vader: on\r\ngates: off').steps.map(s => [s.step, s.on]));
+  assert.deepEqual([on.tests, on['code-review'], on['code-vader'], on.gates, on.record], [false, true, true, false, true]);
+  assert.throws(() => parseSequence('code-vader: yes'), /on or off/);
+  assert.throws(() => parseSequence('record: off'), /always runs/);
+  assert.throws(() => parseSequence('ake: on'), /line 1: unknown step ake/);
+  assert.throws(() => parseSequence('just words'), /unknown line/);
+  assert.throws(() => parseSequence('tests: on\ntests: off'), /line 2: tests is already set/);
+  assert.equal(parseSequence('```\nmode: stop-first\n```').mode, 'stop-first');
+});
+
+test('F228: custom gates parse after the auto gates; a bad gate is refused', () => {
+  const gates = parseSequence('gate: lint run="npm run lint -- --max-warnings 0" pass=/0 problems|^$/').steps[2].gates;
+  assert.deepEqual(gates.at(-1), { name: 'lint', run: 'npm run lint -- --max-warnings 0', pass: '0 problems|^$' });
+  assert.throws(() => parseSequence('gate: lint run="x" pass=/(/'), /bad pass regex/);
+  assert.throws(() => parseSequence('gate: lint run=x pass=/ok/'), /gate: <name> run=/);
+  assert.throws(() => parseSequence('gate: build run="make" pass=/ok/'), /already defined/);
+  assert.throws(() => parseSequence('gate: a run="x" pass=/ok/\ngate: a run="y" pass=/ok/'), /line 2: gate a is already defined/);
+});
+
+test('F228: the report shows per-step results and refuses an unknown step', t => {
+  const repo = project(t);
+  const steps = [{ step: 'pre-check', result: 'PASS', evidence: 'row eligible' }, { step: 'tests', result: 'FAIL', evidence: '<2 failed>' }, { step: 'code-vader', result: 'OFF' }];
+  const output = readFileSync(report(repo, { results: [{ id: 'F190', verdict: 'FAIL', previous: 'Coded', evidence: 'tests failed', steps }] }), 'utf8');
+  assert.match(output, /<td>0 pre-check<\/td><td class="pass">PASS<\/td><td>row eligible<\/td>/);
+  assert.match(output, /<td>3 tests<\/td><td class="fail">FAIL<\/td><td>&lt;2 failed&gt;<\/td>/);
+  assert.match(output, /<td>5 code-vader<\/td><td class="off">OFF<\/td>/);
+  assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'bite', result: 'PASS' }] }] }), /Invalid report row/);
+  assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'tests', result: 'FAIL' }] }] }), /Invalid report row/);
+  assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'evidence', result: 'OWNER' }] }] }), /Invalid report row/);
 });

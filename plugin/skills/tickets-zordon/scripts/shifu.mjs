@@ -17,6 +17,7 @@ const usage = `Shifu commands
 /verify-shifu --deep F190 F191 | /verify-shifu --deep
 /analyse-shifu [IDs] | /analyse-shifu --configure
 node shifu.mjs select verify|analyse [IDs]    List eligible tickets
+node shifu.mjs sequence [--deep]    Resolve .skillator/verify.md (or the default) to the verify steps
 node shifu.mjs apps [available-host-apps.json]    List available and saved app IDs
 node shifu.mjs configure <available-host-apps.json|-> <app IDs>    Save the repo choice
 node shifu.mjs test <app ID>    Run a built-in app check now
@@ -219,6 +220,56 @@ export function combine(repo, { id, owner, apps }) {
     checks: checks.map(check => `${check.verdict} ${check.evidence}`) };
 }
 
+// F228: the verify sequence, per project in .skillator/verify.md; absent -> this default
+const verifyFile = '.skillator/verify.md';
+const steps = ['pre-check', 'done-list', 'gates', 'tests', 'code-review', 'code-vader', 'evidence', 'record'];
+const switchable = { gates: true, tests: true, 'code-review': false, 'code-vader': false };
+const stepResults = ['PASS', 'FAIL', 'OWNER', 'SKIP', 'OFF'];
+
+export function parseSequence(text = '', { deep = false } = {}) {
+  const on = { ...switchable };
+  let mode = 'run-all';
+  const gates = [];
+  const seen = new Set();
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('```')) return;
+    const where = `${verifyFile} line ${index + 1}`;
+    const gate = /^gate:\s*(.*)$/.exec(line);
+    if (gate) {
+      const match = /^([a-z][a-z0-9-]*)\s+run="([^"]+)"\s+pass=\/(.+)\/$/.exec(gate[1]);
+      if (!match) throw new Error(`${where}: write a gate as gate: <name> run="<cmd>" pass=/<re>/`);
+      const [, name, run, pass] = match;
+      try { new RegExp(pass); } catch (error) { throw new Error(`${where}: gate ${name} has a bad pass regex: ${error.message}`); }
+      if (['build', 'ticket-meta', ...gates.map(g => g.name)].includes(name)) throw new Error(`${where}: gate ${name} is already defined`);
+      gates.push({ name, run, pass });
+      return;
+    }
+    const pair = /^([a-z-]+):\s*(\S+)$/.exec(line);
+    if (!pair) throw new Error(`${where}: unknown line: ${line}`);
+    const [, key, value] = pair;
+    if (seen.has(key)) throw new Error(`${where}: ${key} is already set`);
+    seen.add(key);
+    if (key === 'mode') {
+      if (!['stop-first', 'run-all'].includes(value)) throw new Error(`${where}: mode is stop-first or run-all, not ${value}`);
+      mode = value;
+    } else if (key in switchable) {
+      if (!['on', 'off'].includes(value)) throw new Error(`${where}: ${key} is on or off, not ${value}`);
+      on[key] = value === 'on';
+    } else if (steps.includes(key)) throw new Error(`${where}: ${key} always runs and cannot be switched`);
+    else throw new Error(`${where}: unknown step ${key} - known: ${steps.join(', ')}`);
+  });
+  if (deep) on['code-vader'] = true;
+  return { mode, steps: steps.map((step, n) => ({ n, step, on: on[step] ?? true,
+    ...(step === 'gates' ? { gates: [{ name: 'build', auto: true }, { name: 'ticket-meta', auto: true }, ...gates] } : {}),
+    ...(step === 'code-review' || step === 'code-vader' ? { failAt: 'high' } : {}) })) };
+}
+
+export function sequence(repo, options) {
+  const path = join(repo, verifyFile);
+  return { source: existsSync(path) ? verifyFile : 'default', ...parseSequence(existsSync(path) ? readFileSync(path, 'utf8') : '', options) };
+}
+
 const html = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 export function report(repo, { command = 'verify-shifu', deep = false, results, unavailable = [] }) {
@@ -226,13 +277,15 @@ export function report(repo, { command = 'verify-shifu', deep = false, results, 
   const counts = { PASS: 0, FAIL: 0, OWNER: 0 };
   const states = new Set(['Coded', 'Testing', 'In progress']);
   const current = new Map(boardRows(readFileSync(join(repo, 'TICKETS.md'), 'utf8')).map(row => [row.id, row.state]));
-  const rows = results.map(({ id, verdict, previous, evidence, checks = [] }) => {
-    if (!ticketId.test(id) || !verdicts.includes(verdict) || !Array.isArray(checks)) throw new Error(`Invalid report row: ${id}`);
+  const rows = results.map(({ id, verdict, previous, evidence, checks = [], steps: ran = [] }) => {
+    if (!ticketId.test(id) || !verdicts.includes(verdict) || !Array.isArray(checks) || !Array.isArray(ran) ||
+      ran.some(row => !steps.includes(row?.step) || !stepResults.includes(row?.result)) ||
+      (ran.some(row => row.result === 'FAIL') ? verdict !== 'FAIL' : ran.some(row => row.result === 'OWNER') && verdict !== 'OWNER')) throw new Error(`Invalid report row: ${id}`);
     const state = current.get(id) ?? 'Missing from board';
     states.add(state);
     counts[verdict]++;
     const transition = previous && previous !== state ? `${previous} → ${state}` : state;
-    return `<details data-verdict="${verdict}" data-state="${state}"><summary><strong>${html(id)}</strong><span class="${verdict.toLowerCase()}">${verdict}</span><span>${html(transition)}</span></summary><div class="evidence">${html(evidence)}${checks.length ? `<ul>${checks.map(check => `<li>${html(check)}</li>`).join('')}</ul>` : ''}</div></details>`;
+    return `<details data-verdict="${verdict}" data-state="${state}"><summary><strong>${html(id)}</strong><span class="${verdict.toLowerCase()}">${verdict}</span><span>${html(transition)}</span></summary><div class="evidence">${html(evidence)}${ran.length ? `<table><tr><th>Step</th><th>Result</th><th>Evidence</th></tr>${ran.map(row => `<tr><td>${steps.indexOf(row.step)} ${row.step}</td><td class="${row.result.toLowerCase()}">${row.result}</td><td>${html(row.evidence)}</td></tr>`).join('')}</table>` : ''}${checks.length ? `<ul>${checks.map(check => `<li>${html(check)}</li>`).join('')}</ul>` : ''}</div></details>`;
   });
   const date = new Date().toISOString();
   const path = join(repo, reports, `${command}-${date.replace(/[:.]/g, '-')}-${randomUUID()}.html`);
@@ -240,7 +293,7 @@ export function report(repo, { command = 'verify-shifu', deep = false, results, 
   const page = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${command} report</title>
 <style>
-  body{font:1rem/1.55 system-ui,sans-serif;background:#f7f8fa;color:#172033;max-width:55rem;padding:2rem 1rem;margin:auto}h1{margin-bottom:0}p{margin:.35rem 0 1rem}.controls{display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0}input,select{font:inherit;padding:.2rem .45rem}details{border:1px solid #ccd3de;border-radius:.4rem;background:white;margin:.5rem 0}summary{cursor:pointer;padding:.65rem 1rem}summary span{margin-left:1rem}.evidence{padding:.5rem 1rem 1rem;border-top:1px solid #ccd3de;white-space:pre-wrap;overflow-wrap:anywhere}.pass{color:#176443}.fail{color:#a02222}.owner{color:#73550d}
+  body{font:1rem/1.55 system-ui,sans-serif;background:#f7f8fa;color:#172033;max-width:55rem;padding:2rem 1rem;margin:auto}h1{margin-bottom:0}p{margin:.35rem 0 1rem}.controls{display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0}input,select{font:inherit;padding:.2rem .45rem}details{border:1px solid #ccd3de;border-radius:.4rem;background:white;margin:.5rem 0}summary{cursor:pointer;padding:.65rem 1rem}summary span{margin-left:1rem}.evidence{padding:.5rem 1rem 1rem;border-top:1px solid #ccd3de;white-space:pre-wrap;overflow-wrap:anywhere}.pass{color:#176443}.fail{color:#a02222}.owner{color:#73550d}.off,.skip{color:#5c6677;font-style:italic}table{border-collapse:collapse;margin:.5rem 0;white-space:normal}td,th{border:1px solid #ccd3de;padding:.2rem .5rem;text-align:left;vertical-align:top}
 </style>
 <main><h1>${command} report</h1><p>${date}${deep ? ' · Deep verification' : ''}</p><p>${rows.length} selected · ${counts.PASS} PASS · ${counts.FAIL} FAIL · ${counts.OWNER} OWNER</p>
 ${unavailable.length ? `<p>Unavailable IDs: ${html(unavailable.join(', '))}</p>` : ''}
@@ -270,6 +323,7 @@ function main([action, target, ...args]) {
   const repo = git(process.cwd(), 'rev-parse', '--show-toplevel').toString().trim();
   const json = value => console.log(JSON.stringify(value, null, 2));
   if (action === 'select') json(selectTickets(readFileSync(join(repo, 'TICKETS.md'), 'utf8'), target, args));
+  else if (action === 'sequence') json(sequence(repo, { deep: target === '--deep' }));
   else if (action === 'apps') json(listApps(repo, target && target !== '-' ? readJson(target) : []));
   else if (action === 'configure') json(configureApps(repo, target === '-' ? [] : readJson(target), args));
   else if (action === 'test') {
