@@ -110,6 +110,31 @@ BEGIN {
   MDOT = sprintf("%c%c", 194, 183)
   # A ticket line, as ticket-meta reads it: `[indent]- [<box>] <ID> [alias] <dash> ...`.
   TRE = "^[ \t]*- \\[.\\][ \t]+[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?([ \t]+\\(was[ \t]+[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?\\))?[ \t]*(" EMD "|" ENDASH "|-)"
+  AREA_TAG = "^\\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^]]*\\]$"
+  AREA_WORD = "(\\*\\*(Done|Cancelled) ([^*]|\\*[^*])*\\*\\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\\.?)$"
+}
+# B52: the value of the first [<key>: ..] tag in the tag area of a line - the trailing run of tags, (..) notes,
+# **Done ..** stamps, @handles and Plan: S<n>, each standing alone (ticket-meta area(), board.ts lineTags);
+# "" without. Example tags in the description are text.
+function areaval(s, key,    e, b, i, d, c, t, v) {
+  v = ""; e = length(s)
+  while (1) {
+    while (e > 0 && substr(s, e, 1) ~ /[ \t\r]/) e--
+    if (e == 0) break
+    c = substr(s, e, 1); b = 0; t = ""
+    if (c == "]") {
+      for (i = e - 1; i > 0 && substr(s, i, 1) != "["; i--) ;
+      if (i > 0 && tolower(substr(s, i, e - i + 1)) ~ AREA_TAG) { b = i; t = substr(s, i + 1, e - i - 1) }
+    } else if (c == ")") {
+      d = 0
+      for (i = e; i > 0; i--) { c = substr(s, i, 1); if (c == ")") d++; else if (c == "(" && --d == 0) break }
+      b = i
+    } else if (match(substr(s, 1, e), AREA_WORD)) b = RSTART
+    if (b == 0 || (b > 1 && substr(s, b - 1, 1) !~ /[ \t]/)) break
+    if (t != "" && tolower(substr(t, 1, index(t, ":") - 1)) == key) { v = substr(t, index(t, ":") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v) }
+    e = b - 1
+  }
+  return v
 }
 function ascii(s) {
   gsub(/[\001-\037\177]/, " ", s)
@@ -156,9 +181,9 @@ board() {
       }
       r = ascii(r); sub(/^[ \t]*-+[ \t]*/, "", r)
       tag = ""
-      if (match(r, /\[owner:[^]]*\]/)) tag = trim(substr(r, RSTART + 7, RLENGTH - 8))
-      if (m == "?" && match(r, /\[decide:[^]]*\]/)) { v = trim(substr(r, RSTART + 8, RLENGTH - 9)); if (v != "") tag = tag (tag == "" ? "" : " ") "decide " v }
-      if (m == "^" && match(r, /\[live-tester:[^]]*\]/)) { v = trim(substr(r, RSTART + 13, RLENGTH - 14)); if (v != "") tag = tag (tag == "" ? "" : " ") "live " v }
+      tag = areaval(r, "owner")
+      if (m == "?") { v = areaval(r, "decide"); if (v != "") tag = tag (tag == "" ? "" : " ") "decide " v }
+      if (m == "^") { v = areaval(r, "live-tester"); if (v != "") tag = tag (tag == "" ? "" : " ") "live " v }
       s = r; v = ""
       while (match(s, /\(@[^() ]+\)/)) { v = substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
       if (v != "") tag = tag (tag == "" ? "" : " ") v
@@ -575,7 +600,7 @@ selftest() {
   board() {
     printf '%s\n' "# Tickets" "" "## Bugs" \
     "- [~] B1 $D cart drawer keeps items (@cc-aaaaaa)" \
-    "- [!] B2 $D orders 500 past page 3 [owner: @vidul]. The GREEN is owed" \
+    "- [!] B2 $D orders 500 past page 3 (B52: see the [owner: @x] example). The GREEN is owed [owner: @vidul]" \
     "- [?] F1 $D pick the chart library [decide: @asha]" \
     "- [>] F2 $D later thing" \
     "- [%] F4 $D built, under test (testing: live check)" \

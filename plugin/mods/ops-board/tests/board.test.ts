@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { parseBoard, listView, countLine, visible, HEX, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions } from '../hooks/lib/board'
+import { parseBoard, listView, countLine, visible, HEX, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions, verdictOf } from '../hooks/lib/board'
 import { parseTeam, meOf } from '../hooks/lib/team'
 import { BOARD, BY_TYPE, BY_STATUS } from './fixtures'
 
@@ -170,4 +170,24 @@ test('F178: the [session:] tag parsed beside [owner:], left off the title', () =
   const t = parseBoard('- [ ] F9 — Wip [owner: @asha] [session: CC-1ir0] (@cc-k7q2:asha:run)\n', 'T', 0, 0).tickets[0]!
   expect([t.title, t.owner, t.assignedSession, t.session]).toEqual(['Wip', '@asha', 'cc-1ir0', '@cc-k7q2:asha:run'])
   expect(parseBoard('- [ ] F8 — Ask\n', 'T', 0, 0).tickets[0]!.assignedSession).toBe(null)
+})
+// B52: example tags in a ticket's own words - backticked, or bare mid-text - are text, not tags. Tags
+// count only in the line's tag area: the trailing run of tags, notes and handles after the description.
+test('B52: example tags in the description are text; only the tag area counts', () => {
+  const b = parseBoard([
+    '- [%] F901 — Tester grid. The ticket\'s `[live-tester: @x]` else its `[tester: @y]`; `[owner: @asha]` too. [app: ops-board] [priority: P3] @ikran [owner: @sher] [verified: PASS 2026-12-03] (verified PASS 2026-12-03: ok) (@cc-x4f1:sher:direct)',
+    '- [^] F902 — Rows: the ticket\'s [live-tester: @x] when live, its [owner: @user] and [verified: FAIL 2026-01-01] otherwise, said here. [app: web] (@cc-k7q2:asha:run)',
+    '- [ ] F903 — Plain [app: web] [owner: @asha] [by: @asha, @vidul] **Done 2026-12-01: x**',
+  ].join('\n') + '\n', 'T', 0, 0)
+  const [a, c, d] = b.tickets
+  expect([a!.owner, a!.tester, a!.liveTester, a!.verified, a!.apps, a!.priority]).toEqual(['@sher', null, null, 'PASS 2026-12-03', ['ops-board'], 'P3'])
+  expect(a!.title).toBe('Tester grid. The ticket\'s `[live-tester: @x]` else its `[tester: @y]`; `[owner: @asha]` too.')
+  expect([c!.owner, c!.liveTester, c!.verified, c!.apps]).toEqual([null, null, null, ['web']])
+  expect(c!.title).toBe('Rows: the ticket\'s [live-tester: @x] when live, its [owner: @user] and [verified: FAIL 2026-01-01] otherwise, said here.')
+  expect(verdictOf(c!)).toBe('owner')
+  expect([d!.owner, d!.by, d!.apps]).toEqual(['@asha', ['@asha', '@vidul'], ['web']])
+  expect(visible(b, { ...NOFILTER, who: '@x' }, null)).toEqual([])
+  expect(visible(b, { ...NOFILTER, who: '@user' }, null)).toEqual([])
+  expect(visible(b, { ...NOFILTER, who: '@asha' }, null).map(t => t.id)).toEqual(['F903'])
+  expect(priorityFilterOptions(b, true).find(f => f.key === 'owner')!.values).toEqual(['@asha', '@sher'])
 })

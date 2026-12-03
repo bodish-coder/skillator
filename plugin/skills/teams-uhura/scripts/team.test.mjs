@@ -642,6 +642,9 @@ test('F207 statusText: live promotion, the no-live reason, the live tester on a 
   assert.equal(statusText('tested', ['F12', 'pass'], null, 'shop'), 'shop: F12 tested: pass')
   assert.deepEqual(mentions(statusText('live', ['F12', '@sher'], line, 'shop'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
   assert.deepEqual(mentions(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode [live-tester: @sher]', 'shop', '^'), TEAM_F205).entities.map(e => e.mentioned.id), ['sher@ikran.in'])
+  // B52: an example tag in the ticket's words is text - not the live tester, never mentioned
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode, see `[live-tester: @x]` and [live-tester: @y] in the text', 'shop', '^'), 'shop: F12 tested: fail - Dark mode, see `[live-tester: @x]` and')
+  assert.equal(statusText('tested', ['F12', 'fail'], '- [~] F12 — Dark mode, not [live-tester: @y] here [live-tester: @sher] (@cc-k7q2:asha:run)', 'shop', '^'), 'shop: F12 tested: fail - Dark mode, not (live tester @sher)')
 })
 
 // F207: an indented `role:` line sits beside `name:` in either order; it keeps the member's block

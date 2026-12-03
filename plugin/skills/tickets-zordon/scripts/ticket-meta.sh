@@ -467,10 +467,70 @@ flow_allowed() {
   printf '%s\n' "$fa_out"
 }
 
+# B52: the tag area of a line - the trailing run of known [key: value] tags, (..) notes and the
+# (@sid..) trailer, **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>" pointer,
+# each standing alone (blank or line start before it). Scanned from the end, the first other token
+# ends it, so example tags in the description - backticked, or bare mid-text - are text. Every tag
+# read and write goes through it. ticket-meta.ps1 Get-AreaTags and the ops board lineTags (board.ts)
+# keep this same rule.
+# area(line): NT tags, TS/TE (first and last char of each) and TK (key, lower case), in line order.
+# tagval(line, key): the value of the first tag of that key, "" without.
+AREA_AWK='
+    function area(line,    e, b, i, d, c, t, k, n) {
+      n = 0; e = length(line)
+      while (1) {
+        while (e > 0 && substr(line, e, 1) ~ /[ \t\r]/) e--
+        if (e == 0) break
+        c = substr(line, e, 1); b = 0; k = ""
+        if (c == "]") {
+          for (i = e - 1; i > 0 && substr(line, i, 1) != "["; i--) ;
+          if (i > 0) { t = tolower(substr(line, i, e - i + 1)); if (t ~ /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^]]*\]$/) { b = i; k = substr(t, 2, index(t, ":") - 2) } }
+        } else if (c == ")") {
+          d = 0
+          for (i = e; i > 0; i--) { c = substr(line, i, 1); if (c == ")") d++; else if (c == "(" && --d == 0) break }
+          b = i
+        } else if (match(substr(line, 1, e), /(\*\*(Done|Cancelled) ([^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/)) b = RSTART
+        if (b == 0 || (b > 1 && substr(line, b - 1, 1) !~ /[ \t]/)) break
+        if (k != "") { n++; AS[n] = b; AE[n] = e; AK[n] = k }
+        e = b - 1
+      }
+      for (i = 1; i <= n; i++) { TS[i] = AS[n + 1 - i]; TE[i] = AE[n + 1 - i]; TK[i] = AK[n + 1 - i] }
+      NT = n
+      return e + 1
+    }
+    function tagval(line, key,    i, v) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == key) {
+        v = substr(line, TS[i], TE[i] - TS[i] + 1); v = substr(v, index(v, ":") + 1); sub(/\]$/, "", v)
+        gsub(/^[ \t]+|[ \t]+$/, "", v); return v
+      }
+      return ""
+    }
+'
+# B52: the value of the first [<key>: ..] tag in the tag area of line $1, empty without.
+line_tag() { printf '%s\n' "$1" | K=$2 awk "$AREA_AWK"'{ print tagval($0, ENVIRON["K"]) }'; }
+
 # settag - awk shared by edit_line and migrate-verified (F218).
-SETTAG_AWK='
-    function find(line, key) { return match(line, "[ \t]*\\[" key ":[ \t]*[^]]*\\]") }
-    # A tag goes where it is, else before the next tag in ORD,
+SETTAG_AWK="$AREA_AWK"'
+    # B52: the first [key: ..] tag of the tag area, with the blanks before it (RSTART, RLENGTH); 0 without.
+    function find(line, key,    i, s) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == key) {
+        s = TS[i]; while (s > 1 && substr(line, s - 1, 1) ~ /[ \t]/) s--
+        RSTART = s; RLENGTH = TE[i] - s + 1; return s
+      }
+      RSTART = 0; RLENGTH = -1; return 0
+    }
+    # A255/B52: the line without its tag area first [verified: PASS ..] (and the blanks before it).
+    function droppass(line,    i, s) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == "verified" && substr(line, TS[i], TE[i] - TS[i] + 1) ~ /:[ \t]*PASS/) {
+        s = TS[i]; while (s > 1 && substr(line, s - 1, 1) ~ /[ \t]/) s--
+        return substr(line, 1, s - 1) substr(line, TE[i] + 1)
+      }
+      return line
+    }
+    # A tag goes where it is in the tag area, else before the area next tag in ORD,
     # else before the trailing (..) groups and a bare "Plan: S<n>" before them
     # (check-tickets must still see that pointer as bare).
     function settag(line, key, val,    i, pos, head) {
@@ -482,7 +542,7 @@ SETTAG_AWK='
         if (find(line, ORD[i]) && (pos == 0 || RSTART < pos)) pos = RSTART
       if (pos == 0) {
         pos = length(line) + 1
-        if (match(line, /([ \t]*\([^()]*\))+[ \t]*$/)) pos = RSTART
+        if (match(line, /([ \t]+\([^()]*\))+[ \t]*$/)) pos = RSTART   # B52: a note stands alone, so the tag lands in the tag area
         head = substr(line, 1, pos - 1)
         if (match(head, /[ \t]*Plan: S[0-9]+\.?$/)) pos = RSTART
       }
@@ -526,13 +586,13 @@ edit_line() {
     fi
   fi
   if [ -n "${WORKING:-}" ]; then
-    old_worker=$(printf '%s\n' "$cur" | sed -n 's/.*\[working: \([a-z0-9_]*-[a-z0-9_-]*\)\].*/\1/p')
+    old_worker=$(worker_of "$cur")
     if [ -n "${EXPECTED_WORKER:-}" ] && [ "$old_worker" != "$EXPECTED_WORKER" ]; then
       die "$ID: working session is '$old_worker'; refresh before transferring work"
     fi
     WORK_HISTORY=''
     if [ -n "$old_worker" ] && [ "$old_worker" != "$WORKING" ]; then
-      WORK_HISTORY=$(printf '%s\n' "$cur" | sed -n 's/.*\[work-history: \([^]]*\)\].*/\1/p')
+      WORK_HISTORY=$(line_tag "$cur" work-history)
       WORK_HISTORY="${WORK_HISTORY:+$WORK_HISTORY, }$old_worker"
     fi
     export WORKING WORK_HISTORY
@@ -542,7 +602,7 @@ edit_line() {
     body=$(printf '%s\n' "$cur" | sed 's/^[ \t]*- \[.\][ \t]*//')
     [ "[$mk] $body" = "$EXPECT_ROW" ] || die "$ID: board changed since displayed; reopen status and reselect the change"
     me_of || :; lead_of
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     [ -z "$ow" ] || may_take "$ow" || die "$ID is owned by $ow - only its owner or lead may change status (you: ${ME:-$ME_WHY})"
   fi
   if [ -n "${NEED_MARK:-}" ] && [ "$mk" != "$NEED_MARK" ]; then
@@ -565,7 +625,7 @@ edit_line() {
       decide) case $mk in '~') SET_DECIDE_FROM='~' ;; ' ') DROP_DECIDE_FROM=1 ;; esac ;;
       # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
       decided)
-        if printf '%s\n' "$cur" | grep -Eq '\[decide-from:[[:space:]]*~[[:space:]]*\]'; then SET_MARK='~'; KEEP_SESSION=1; else SET_MARK=' '; fi
+        if [ "$(line_tag "$cur" decide-from)" = '~' ]; then SET_MARK='~'; KEEP_SESSION=1; else SET_MARK=' '; fi
         DROP_DECIDE_FROM=1 ;;
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
       assign) [ "$mk" != '~' ] || KEEP_SESSION=1 ;;
@@ -573,7 +633,7 @@ edit_line() {
       'verify fail') KEEP_SESSION=1 ;;
     esac
     # F218: re-verify on [%] only once verified
-    case $FLOW_KEY in 'verify '*) [ "$mk" != '%' ] || printf '%s\n' "$cur" | grep -q '\[verified:' ||
+    case $FLOW_KEY in 'verify '*) [ "$mk" != '%' ] || printf '%s\n' "$cur" | awk "$SETTAG_AWK"'{ exit !find($0, "verified") }' ||
       die "$ID is [%] testing with no [verified: ..] tag - $FLOW_KEY is allowed from: [c] coded, or [%] testing once verified" ;; esac
     export SET_MARK SET_DECIDE_FROM DROP_DECIDE_FROM
   fi
@@ -598,8 +658,7 @@ edit_line() {
     board_unlock; printf '%s\n' "$cur"; echo "no change: $ID is already [$mk] ($NOTE_KEY: $NOTE_VAL)"; return 0
   fi
   if [ -n "${SAME_KEY:-}" ]; then
-    v=$(printf '%s\n' "$cur" | K=$SAME_KEY awk '{ if (match($0, "\\[" ENVIRON["K"] ":[ \t]*[^]]*\\]")) {
-          v = substr($0, RSTART, RLENGTH); sub(/^\[[^:]*:[ \t]*/, "", v); sub(/[ \t]*\]$/, "", v); print v } }')
+    v=$(line_tag "$cur" "$SAME_KEY")
     # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
     if [ "$WAS_MARK" != v ] && [ "$v" = "$SAME_VAL" ] && { [ "$mk" = "${SET_MARK:-}" ] || [ -z "${SET_MARK:-}" ]; }; then
       board_unlock
@@ -612,7 +671,7 @@ edit_line() {
   # hand (ME, LEAD from the caller). A team convention, not security.
   # F131: once a lead is assigned, only the lead can change the assignment.
   if [ -n "${OWN_CHECK:-}" ]; then
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     if [ -n "$ow" ]; then
       if [ -n "$LEAD" ]; then
         if [ "$(lc "$LEAD")" != "$(lc "$ME")" ]; then
@@ -630,7 +689,7 @@ edit_line() {
   # F106: a start claims an unowned ticket to me; another's is left alone and said.
   CLAIM_NOTE=''
   if [ -n "${CLAIM_FREE:-}" ]; then
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     if [ -z "$ow" ] && [ -n "$ME" ]; then SET_OWNER=$ME
     elif [ -z "$ow" ]; then CLAIM_NOTE="note: $ID not claimed - $ME_WHY"
     elif [ "$(lc "$ow")" != "$(lc "$ME")" ]; then CLAIM_NOTE="note: $ID is owned by $ow - not claimed (you: ${ME:-$ME_WHY})"
@@ -719,7 +778,7 @@ edit_line() {
         # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
         if (ENVIRON["DROP_VPASS"] != "") {
           sub(/[ \t]*\(verified PASS [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: [^()]*\)/, "", line)
-          if (match(line, /[ \t]*\[verified:[ \t]*PASS[^]]*\]/)) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
+          line = droppass(line)   # B52: the tag area first [verified: PASS ..]
         }
         if (ENVIRON["NOLIVE_NOTE"] != "")
           line = setnote(line, " (no live test: " ENVIRON["NOLIVE_NOTE"] ")", "[ \t]*\\(no live test:[^()]*\\)")
@@ -1023,14 +1082,15 @@ cmd_pick() {
     ME=''; you='- (no .skillator/team.md: every ticket)'
   fi
   rows=''
-  [ ! -f "$bf" ] || rows=$(tr -d '\r' < "$bf" | awk '
+  # B52: owner, priority and verdict from the tag area only
+  [ ! -f "$bf" ] || rows=$(tr -d '\r' < "$bf" | awk "$AREA_AWK"'
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
-      mk = substr($0, index($0, "- [") + 3, 1); o = ""; p = ""
-      if (match($0, /\[owner:[ \t]*[^]]*\]/)) { o = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", o) }
-      if (match(tolower($0), /\[priority:[ \t]*p[1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
+      mk = substr($0, index($0, "- [") + 3, 1); o = tagval($0, "owner"); p = tolower(tagval($0, "priority"))
+      if (p ~ /^p[1-5]$/) p = "P" substr(p, 2, 1)
       else if (match($0, /\. P[1-5][;,.]/)) p = substr($0, RSTART + 2, 2)
-      print id "\t" mk "\t" o "\t" p "\t" ($0 ~ /\[verified:[ \t]*PASS/ ? "v" : "") }')
+      else p = ""
+      print id "\t" mk "\t" o "\t" p "\t" (tagval($0, "verified") ~ /^PASS/ ? "v" : "") }')
   echo "you: $you"
   ROWS=$rows IDS=$ids ME=$ME TEAM=$team PRI=$PRI OWN=$OWN PERMIT=$PERMIT awk 'BEGIN {
     n = split(ENVIRON["ROWS"], R, "\n")
@@ -1251,7 +1311,7 @@ holder_state() {
 }
 
 # F238: the [working: <code>] of a row, empty without
-worker_of() { printf '%s\n' "$1" | sed -n 's/.*\[working: \([a-z0-9_]*-[a-z0-9_-]*\)\].*/\1/p'; }
+worker_of() { line_tag "$1" working | grep -E '^[a-z0-9_]*-[a-z0-9_-]*$' || :; }
 
 # F238: holder <ID> - `<code> <state>` of the row's [working:], `- none` when it has none.
 cmd_holder() {
@@ -1566,15 +1626,15 @@ team_remove() {
   echo "removed: $TH"
   b="$MAIN/TICKETS.md"
   [ -f "$b" ] || return 0
-  ids=$(tr -d '\r' < "$b" | H=$TH awk '
+  ids=$(tr -d '\r' < "$b" | H=$TH awk "$AREA_AWK"'
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1)
       if (mk != " " && mk != "~" && mk != "c" && mk != "v" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
-      s = $0; hit = 0
-      while (match(s, /\[(owner|decide|tester|live-tester|by):[^]]*\]/)) {
-        t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-        sub(/^\[[a-z-]+:/, "", t); sub(/\]$/, "", t)
+      hit = 0; area($0)   # B52: the tag area only
+      for (j = 1; j <= NT; j++) {
+        if (TK[j] !~ /^(owner|decide|tester|live-tester|by)$/) continue
+        t = substr($0, TS[j], TE[j] - TS[j] + 1); sub(/^\[[^:]*:/, "", t); sub(/\]$/, "", t)
         n = split(t, p, ",")
         for (i = 1; i <= n; i++) { x = p[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == ENVIRON["H"]) hit = 1 }
       }
@@ -2815,6 +2875,24 @@ selftest() {
   eq "F82: behind and clean - fast-forwarded, then written" "$(run start F1)" "- [~] F1 $D One"
   eq "F82: written on the upstream's tip, committed" "$(git log -2 --format=%s | tr '\n' ' ')" "board: start F1 other "
 
+  # B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags count
+  # only in the line's tag area (the trailing run of tags, notes and handles); writes go there.
+  mkdir -p "$T/b52/.skillator" && cd "$T/b52" && git init -q .
+  git config user.email asha@x.com
+  printf -- '- @asha: asha@x.com\n- @vidul: vidul@x.com\n' > .skillator/team.md
+  printf -- '- [ ] F401 %s Backticked `[owner: @vidul]` and `[working: cc-zzzz]` stay text. More words [app: web]\n' "$D" > TICKETS.md
+  printf -- "- [ ] F402 %s The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web]\n" "$D" >> TICKETS.md
+  printf -- '- [~] F403 %s Holder text says [working: cc-zzzz] here [owner: @asha]\n' "$D" >> TICKETS.md
+  printf -- '- [%%] F404 %s Says [verified: PASS 2026-01-01] in text [app: web]\n' "$D" >> TICKETS.md
+  commit asha@x.com "board: b52 rows"
+  eq 'B52 start: the backticked owner and worker are text' "$(SKILLATOR_SESSION=@cc-o0kb run start F401)" \
+    "- [~] F401 $D Backticked \`[owner: @vidul]\` and \`[working: cc-zzzz]\` stay text. More words [app: web] [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)"
+  eq 'B52 pick: a mid-text owner is not the owner' "$(run pick F402)" "you: @asha pick F402"
+  eq 'B52 assign: written to the tag area' "$(run assign F402 @asha)" \
+    "- [ ] F402 $D The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web] [owner: @asha]"
+  eq 'B52 holder: a mid-text worker holds nothing' "$(run holder F403)" "- none"
+  sh "$self" verify F404 pass ok > /dev/null 2>&1 && { echo 'FAIL: B52: a [verified:] example in the text let a re-verify through'; fail=1; }
+
   cd "$T/.." || true
   [ "$fail" = 0 ] || exit 1
   echo ok
@@ -2901,7 +2979,7 @@ cmd_migrate_verified() {
           tag = "PASS " ENVIRON["TODAY"]
           if (match(line, "\\(verified PASS " dp ":")) tag = "PASS " substr(line, RSTART + 15, 10)
           line = substr(line, 1, index(line, "- [") + 2) "%" substr(line, index(line, "- [") + 4)
-        } else if (line !~ /\[verified:/ && match(line, "\\(verified (PASS|FAIL|OWNER) " dp ":"))
+        } else if (!find(line, "verified") && match(line, "\\(verified (PASS|FAIL|OWNER) " dp ":"))
           tag = substr(line, RSTART + 10, RLENGTH - 11)
         if (tag != "") {
           line = settag(line, "verified", tag)   # ord_count 0: verified is last in ORD, so only the (..) / Plan: S<n> rule applies

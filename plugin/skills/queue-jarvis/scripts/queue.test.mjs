@@ -622,6 +622,17 @@ test('F221 review: the default lands before depends-on, so an unranked blocker r
   assert.match(readFileSync(path, 'utf8'), /F1 — Base \[priority: P3\] \[priority-rule: depends-on\]/);
 });
 
+test('B52: example tags in the text are not tags - backticked or bare mid-text; the write goes to the tag area', t => {
+  const board = '# TICKETS\n\n- [ ] F1 — Says `[priority: P1]` and [app: a] in its words [app: b]\n';
+  const { cwd, board: path } = autoFixture(t, board, '- P2: app=a\n- P4: app=b\n');
+  assert.deepEqual(auto(cwd, 'log', 'F1'), ['PRIORITY F1 unranked -> P4 rule 2']);
+  assert.equal(readFileSync(path, 'utf8'), board.replace('[app: b]', '[app: b] [priority: P4] [priority-rule: 2]'));
+  assert.match(run(cwd, 'list').stdout, /F1 .*Says `\[priority: P1\]` and \[app: a\] in its words/);
+  // review: an unclosed `[owner:` in the text does not swallow the real tag after it
+  writeFileSync(path, '# TICKETS\n\n- [ ] F2 — fix the `[owner: parser [app: b]\n');
+  assert.deepEqual(auto(cwd, 'log', 'F2'), ['PRIORITY F2 unranked -> P4 rule 2']);
+});
+
 test('B49: a lone CR inside a row - auto log ranks it, rules preview lists it, other rows keep their bytes', t => {
   const board = '# TICKETS\n\n- [ ] B1 — Stray\r [LANDED] [app: a]\n- [ ] B2 — Also stray\r here [app: b]\n';
   const { cwd, board: path } = autoFixture(t, board, '- P2: app=a\n- P4: app=b\n');

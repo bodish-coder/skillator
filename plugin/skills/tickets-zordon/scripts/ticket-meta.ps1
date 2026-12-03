@@ -353,11 +353,61 @@ function Get-AppsFrom($info) {
   return (Sort-C (Map-Paths ([string[]]$info.p.ToArray())))
 }
 
-function Find-Tag([string]$line, [string]$key) {
-  return [regex]::Match($line, '[ \t]*\[' + $key + ':[ \t]*[^\]]*\]')
+# B52: the tags of a line's tag area, in line order - each @{ k (lower-case key); v (trimmed value);
+# i (index of its [); n (length) }. The area is the trailing run of known [key: value] tags, (..) notes
+# and the (@sid..) trailer, **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>"
+# pointer, each standing alone; scanned from the end, the first other token ends it. Example tags in
+# the description - backticked, or bare mid-text - are text. ticket-meta.sh area() and board.ts
+# lineTags keep this same rule.
+function Get-AreaTags([string]$s) {
+  $tags = New-Object System.Collections.ArrayList
+  $e = $s.Length
+  while ($true) {
+    while ($e -gt 0 -and " `t`r".Contains([string]$s[$e - 1])) { $e-- }
+    if ($e -eq 0) { break }
+    $c = $s[$e - 1]; $b = -1; $t = $null
+    if ($c -eq [char]']') {
+      $i = $s.LastIndexOf([char]'[', $e - 1)
+      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
+    } elseif ($c -eq [char]')') {
+      $d = 0
+      for ($i = $e - 1; $i -ge 0; $i--) { if ($s[$i] -eq [char]')') { $d++ } elseif ($s[$i] -eq [char]'(') { $d--; if ($d -eq 0) { $b = $i; break } } }
+    } else {
+      $m = [regex]::Match($s.Substring(0, $e), '(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$')
+      if ($m.Success) { $b = $m.Index }
+    }
+    if ($b -lt 0 -or ($b -gt 0 -and $s[$b - 1] -ne [char]' ' -and $s[$b - 1] -ne [char]"`t")) { break }
+    if ($null -ne $t) { $tags.Insert(0, @{ k = $t.Groups[1].Value.ToLowerInvariant(); v = $t.Groups[2].Value.Trim(' ', "`t"); i = $b; n = $e - $b }) }
+    $e = $b
+  }
+  return ,$tags.ToArray()
 }
 
-# A tag goes where it is, else before the next tag in metadata order, else
+# B52: the first [key: ..] tag of the tag area, with the blanks before it (Index, Length; Success false without).
+function Find-Tag([string]$line, [string]$key) {
+  foreach ($t in (Get-AreaTags $line)) {
+    if ($t.k -cne $key) { continue }
+    $s = $t.i
+    while ($s -gt 0 -and ($line[$s - 1] -eq [char]' ' -or $line[$s - 1] -eq [char]"`t")) { $s-- }
+    return [pscustomobject]@{ Success = $true; Index = $s; Length = $t.i + $t.n - $s; Value = $line.Substring($s, $t.i + $t.n - $s) }
+  }
+  return [pscustomobject]@{ Success = $false; Index = -1; Length = 0; Value = '' }
+}
+
+# B52: the value of the first [key: ..] tag of the tag area, '' without.
+function Get-TagVal([string]$line, [string]$key) {
+  foreach ($t in (Get-AreaTags $line)) { if ($t.k -ceq $key) { return $t.v } }
+  return ''
+}
+
+# F238: the [working: <code>] of a row (its tag area), '' without or when not a session code.
+function Get-Worker([string]$line) {
+  $w = Get-TagVal $line 'working'
+  if ($w -cmatch '\A[a-z0-9_]+-[a-z0-9_-]+\z') { return $w }
+  return ''
+}
+
+# A tag goes where it is in the tag area (B52), else before the area's next tag in metadata order, else
 # before the trailing (..) groups and a bare "Plan: S<n>" before them
 # (check-tickets must still see that pointer as bare).
 function Set-Tag([string]$line, [string]$key, [string]$val) {
@@ -372,7 +422,7 @@ function Set-Tag([string]$line, [string]$key, [string]$val) {
   }
   if ($pos -lt 0) {
     $pos = $line.Length
-    $m = [regex]::Match($line, '([ \t]*\([^()]*\))+[ \t]*$')
+    $m = [regex]::Match($line, '([ \t]+\([^()]*\))+[ \t]*$')   # B52: a note stands alone, so the tag lands in the tag area
     if ($m.Success) { $pos = $m.Index }
     $m = [regex]::Match($line.Substring(0, $pos), '[ \t]*Plan: S[0-9]+\.?$')
     if ($m.Success) { $pos = $m.Index }
@@ -481,7 +531,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
     if ($mk -ceq 'v') { $mk = '%'; if (-not $o.mark) { $o.mark = '%' } }
     # F238: start on a [~] row is the claim - no box move; the row's own holder decides
-    $holder = [regex]::Match($line, '\[working: ([a-z0-9_]+-[a-z0-9_-]+)\]').Groups[1].Value
+    $holder = Get-Worker $line
     if ($o.startclaim -and $mk -ceq '~') {
       $o.flow = $null; $o.mark = $null; $script:ClaimedOnly = $true
       if (-not $o.working) { return @($line, "no change: $id is [~] and this session has no tag to claim it with") }
@@ -497,9 +547,9 @@ function Edit-Line([string]$id, [hashtable]$o) {
       $body = [regex]::Replace($line, '^[ \t]*- \[.\][ \t]+', '')
       if (-not [string]::Equals("[$mk] $body", [string]$o.expected, [StringComparison]::Ordinal)) { Fail "${id}: board changed since displayed; reopen status and reselect the change" }
       $me = Get-Me; $o.me = $me.me; $o.mewhy = $me.why; $o.lead = Get-Lead
-      $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      if ($om.Success -and $om.Groups[1].Value -ne '' -and -not (Test-MayTake $om.Groups[1].Value $o.me $o.lead)) {
-        Fail "$id is owned by $($om.Groups[1].Value) - only its owner or lead may change status (you: $($o.me))"
+      $ow = Get-TagVal $line 'owner'
+      if ($ow -ne '' -and -not (Test-MayTake $ow $o.me $o.lead)) {
+        Fail "$id is owned by $ow - only its owner or lead may change status (you: $($o.me))"
       }
     }
     if ($o.need -and $mk -cne $o.need) { Fail "$id is [$mk], not [$($o.need)] - nothing to change" }
@@ -520,7 +570,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($o.flow -ceq 'decide') { if ($mk -ceq '~') { $o.decidefrom = '~' } elseif ($mk -ceq ' ') { $o.dropdecidefrom = $true } }
       # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
       if ($o.flow -ceq 'decided') {
-        if ($line -cmatch '\[decide-from:[ \t]*~[ \t]*\]') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
+        if ((Get-TagVal $line 'decide-from') -ceq '~') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
         $o.dropdecidefrom = $true
       }
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
@@ -528,7 +578,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       # O3: a failed verify hands the row back to its worker - the worker's session tag stays
       if ($o.flow -ceq 'verify fail') { $o.keepsession = $true }
       # F218: re-verify on [%] only once verified
-      if ($o.flow.StartsWith('verify ') -and $mk -ceq '%' -and -not $line.Contains('[verified:')) {
+      if ($o.flow.StartsWith('verify ') -and $mk -ceq '%' -and -not (Find-Tag $line 'verified').Success) {
         Fail "$id is [%] testing with no [verified: ..] tag - $($o.flow) is allowed from: [c] coded, or [%] testing once verified"
       }
     }
@@ -552,9 +602,9 @@ function Edit-Line([string]$id, [hashtable]$o) {
       }
     }
     if ($o.samekey) {
-      $m = [regex]::Match($line, '\[' + $o.samekey + ':[ \t]*([^\]]*?)[ \t]*\]')
+      $m = Find-Tag $line $o.samekey
       # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
-      if ($script:WasMark -cne 'v' -and $m.Success -and $m.Groups[1].Value -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
+      if ($script:WasMark -cne 'v' -and $m.Success -and (Get-TagVal $line $o.samekey) -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
         return @($line, "no change: $id already has [$($o.samekey): $($o.sameval)]")
       }
     }
@@ -563,9 +613,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # hand ($o.me, $o.lead from the caller). A team convention, not security.
     # F131: once a lead is assigned, only the lead can change the assignment.
     if ($o.owncheck) {
-      $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      $ow = ''
-      if ($om.Success) { $ow = $om.Groups[1].Value.Trim() }
+      $ow = Get-TagVal $line 'owner'
       $you = $o.me
       if (-not $you) { $you = $o.mewhy }
       if ($ow -ne '') {
@@ -585,7 +633,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # F106: a start claims an unowned ticket to me; another's is left alone and said.
     $claimNote = ''
     if ($o.claimfree) {
-      $ow = ''; $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*)\]'); if ($om.Success) { $ow = $om.Groups[1].Value.Trim() }
+      $ow = Get-TagVal $line 'owner'
       if ($ow -eq '' -and $o.me) { $o.owner = $o.me }
       elseif ($ow -eq '') { $claimNote = "note: $id not claimed - $($o.mewhy)" }
       elseif ($ow.ToLowerInvariant() -cne ([string]$o.me).ToLowerInvariant()) {
@@ -604,10 +652,10 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $tagText = ''
     if (-not $moved -and -not $o.src) { $tagText = Get-TagText ([string]$o.me) }
     if ($o.working) {
-      $oldWorker = [regex]::Match($line, '\[working: ([a-z0-9_]+-[a-z0-9_-]+)\]').Groups[1].Value
+      $oldWorker = Get-Worker $line
       if ($o.expectedworker -and $oldWorker -cne $o.expectedworker) { Fail "${id}: working session is '$oldWorker'; refresh before transferring work" }
       if ($oldWorker -and $oldWorker -cne $o.working) {
-        $history = [regex]::Match($line, '\[work-history: ([^\]]+)\]').Groups[1].Value
+        $history = Get-TagVal $line 'work-history'
         $line = Set-Tag $line 'work-history' (@($history, $oldWorker).Where({ $_ }) -join ', ')
       }
       $line = Set-Tag $line 'working' $o.working
@@ -627,7 +675,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($k -ceq 'app' -and $o.fillapp -and (Find-Tag $line 'app').Success) { continue }
       if ($o[$k]) { $line = Set-Tag $line $k $o[$k] }
     }
-    if ($o.dropsession) { $m = Find-Tag $line 'session'; $line = $line.Remove($m.Index, $m.Length) }
+    if ($o.dropsession) { $m = Find-Tag $line 'session'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     if ($o.dropdecide) { $m = Find-Tag $line 'decide'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     # F216: [decide-from: ~] - where a [?] ticket returns on decided
     if ($o.dropdecidefrom) { $m = Find-Tag $line 'decide-from'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
@@ -659,7 +707,12 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
     if ($o.dropvpass) {
       $line = ([regex]'[ \t]*\(verified PASS [0-9]{4}-[0-9]{2}-[0-9]{2}: [^()]*\)').Replace($line, '', 1)
-      $line = ([regex]'[ \t]*\[verified:[ \t]*PASS[^\]]*\]').Replace($line, '', 1)
+      foreach ($vt in (Get-AreaTags $line)) {   # B52: the tag area's first PASS verdict, with the blanks before it
+        if ($vt.k -ceq 'verified' -and $vt.v -cmatch '\APASS') {
+          $vs = $vt.i; while ($vs -gt 0 -and ($line[$vs - 1] -eq [char]' ' -or $line[$vs - 1] -eq [char]"`t")) { $vs-- }
+          $line = $line.Remove($vs, $vt.i + $vt.n - $vs); break
+        }
+      }
     }
     if ($o.nolive) { $line = Set-Note $line (' (no live test: ' + $o.nolive + ')') '[ \t]*\(no live test:[^()]*\)' }
     # F72/F167: one verify note - it drops every earlier dated one, new
@@ -998,14 +1051,12 @@ function Do-Pick([string[]]$a) {
       $id = $m.Groups[2].Value
       if ($mk.ContainsKey($id)) { continue }
       $mk[$id] = $m.Groups[1].Value
-      $om = [regex]::Match($bl, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      $ow[$id] = ''
-      if ($om.Success) { $ow[$id] = $om.Groups[1].Value }
-      $pm = [regex]::Match($bl, '(?i)\[priority:[ \t]*p([1-5])[ \t]*\]')
+      $ow[$id] = Get-TagVal $bl 'owner'   # B52: tags of the tag area only
+      $pm = [regex]::Match((Get-TagVal $bl 'priority'), '(?i)\Ap([1-5])\z')
       if (-not $pm.Success) { $pm = [regex]::Match($bl, '\. P([1-5])[;,.]') }
       $pr[$id] = ''
       if ($pm.Success) { $pr[$id] = 'P' + $pm.Groups[1].Value }
-      $vf[$id] = $bl -cmatch '\[verified:[ \t]*PASS'
+      $vf[$id] = (Get-TagVal $bl 'verified') -cmatch '\APASS'
       [void]$ord.Add($id)
     }
   }
@@ -1195,7 +1246,7 @@ function Do-MigrateVerified([string[]]$a) {
         $m = [regex]::Match($line, '\(verified PASS (' + $dp + '):')
         if ($m.Success) { $tag = 'PASS ' + $m.Groups[1].Value }
         $line = $line.Substring(0, $b) + '%' + $line.Substring($b + 1)
-      } elseif (-not $line.Contains('[verified:')) {
+      } elseif (-not (Find-Tag $line 'verified').Success) {
         $m = [regex]::Match($line, '\(verified ((PASS|FAIL|OWNER) ' + $dp + '):')
         if ($m.Success) { $tag = $m.Groups[1].Value }
       }
@@ -1308,7 +1359,7 @@ function Do-Holder([string[]]$a) {
   $re = '^[ \t]*- \[.\][ \t]+' + $id + '[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
   foreach ($l in $Utf8.GetString([System.IO.File]::ReadAllBytes($f)).Split([char]10)) {
     if ($l -cmatch $re) {
-      $h = [regex]::Match($l, '\[working: ([a-z0-9_]+-[a-z0-9_-]+)\]').Groups[1].Value
+      $h = Get-Worker $l
       if ($h) { return "$h $(Get-HolderState $h)" }
       return '- none'
     }
@@ -1632,8 +1683,9 @@ function Do-TeamRemove([string[]]$a) {
     if (-not $m.Success) { continue }
     if (@(' ', '~', 'c', 'v', '!', '?', '%', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
     $hit = $false
-    foreach ($tg in [regex]::Matches($bl, '\[(owner|decide|tester|live-tester|by):([^\]]*)\]')) {
-      foreach ($x in ($tg.Groups[2].Value -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
+    foreach ($tg in (Get-AreaTags $bl)) {   # B52: the tag area only
+      if (@('owner', 'decide', 'tester', 'live-tester', 'by') -cnotcontains $tg.k) { continue }
+      foreach ($x in ($tg.v -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
     }
     if ($hit) { [void]$ids.Add($m.Groups[2].Value) }
   }
@@ -3004,6 +3056,25 @@ function Invoke-Selftest {
         Write-Output "FAIL: $name board line endings or bytes"; $script:fail = 1
       }
     }
+
+    # --- B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags
+    # count only in the line's tag area (the trailing run of tags, notes and handles); writes go there.
+    Init-Repo "$T/b52"
+    $R = "$T/b52"; $board = "$R/TICKETS.md"
+    & git config user.email asha@x.com
+    W "$R/.skillator/team.md" "- @asha: asha@x.com`n- @vidul: vidul@x.com`n"
+    W $board ("- [ ] F401 $dash Backticked ``[owner: @vidul]`` and ``[working: cc-zzzz]`` stay text. More words [app: web]`n" +
+      "- [ ] F402 $dash The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web]`n" +
+      "- [~] F403 $dash Holder text says [working: cc-zzzz] here [owner: @asha]`n" +
+      "- [%] F404 $dash Says [verified: PASS 2026-01-01] in text [app: web]`n")
+    Commit 'asha@x.com' 'board: b52 rows'
+    Eq 'B52 start: the backticked owner and worker are text' @(AsSess '' '@cc-o0kb' { Run start F401 })[0] `
+      "- [~] F401 $dash Backticked ``[owner: @vidul]`` and ``[working: cc-zzzz]`` stay text. More words [app: web] [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)"
+    Eq 'B52 pick: a mid-text owner is not the owner' (Run pick F402) 'you: @asha pick F402'
+    Eq 'B52 assign: written to the tag area' (Run assign F402 '@asha') `
+      "- [ ] F402 $dash The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web] [owner: @asha]"
+    Eq 'B52 holder: a mid-text worker holds nothing' (Run holder F403) '- none'
+    if (-not (Refused verify F404 pass ok)) { Write-Output 'FAIL: B52: a [verified:] example in the text let a re-verify through'; $script:fail = 1 }
 
     # --- F82: a stale board is never written. Behind the upstream with a local commit:
     # refused (exit 2), the board as it was; behind and clean: fast-forwarded, then written.
