@@ -445,6 +445,27 @@ const titleOf = line => {
   return m ? m[1].split(/\s+(?:\[|\(|\*\*)/)[0].trim() : ''
 }
 
+// B52: the [live-tester: @x] of a ticket line's tag area - the trailing run of known tags, (..) notes,
+// **Done ..** stamps, @handles and Plan: S<n>, each standing alone (the ops board's lineTags, ticket-meta
+// area()); an example tag in the description is text, never a tester to mention.
+const AREA_TAG = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$/i
+const AREA_WORD = /(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/
+export function areaTag(s, key) {
+  let v = null
+  for (let e = s.length; ;) {
+    while (e > 0 && ' \t\r'.includes(s[e - 1])) e--
+    if (!e) break
+    let b = -1, t = null
+    if (s[e - 1] === ']') { const i = s.lastIndexOf('[', e - 1); if (i >= 0 && (t = AREA_TAG.exec(s.slice(i, e)))) b = i }
+    else if (s[e - 1] === ')') { for (let i = e - 1, d = 0; i >= 0; i--) { if (s[i] === ')') d++; else if (s[i] === '(' && --d === 0) { b = i; break } } }
+    else b = AREA_WORD.exec(s.slice(0, e))?.index ?? -1
+    if (b < 0 || (b > 0 && s[b - 1] !== ' ' && s[b - 1] !== '\t')) break
+    if (t && t[1].toLowerCase() === key) v = t[2].trim()
+    e = b
+  }
+  return v
+}
+
 export function statusText(sub, args, line, repo, was) {
   const [id = '?', ...rest] = args
   const noLive = { 'system-test': 'planned for system test', 'not-possible': 'not possible' }
@@ -459,7 +480,7 @@ export function statusText(sub, args, line, repo, was) {
   // their own result, the box [^] before the edit (`was`), not a dev-team fail under a stale tag
   const reason = sub === 'tested' && rest[1] === '--no-live' ? noLive[rest[2]] : undefined
   const tested = reason ? `${rest[0]} (no live test: ${reason})` : detail
-  const liveTester = sub === 'tested' && !reason && was === '^' ? /\[live-tester:\s*(@[^\]\s]+)\s*\]/.exec(line ?? '')?.[1] : undefined
+  const liveTester = sub === 'tested' && !reason && was === '^' ? /^(@[^\]\s]+)$/.exec(areaTag(line ?? '', 'live-tester') ?? '')?.[1] : undefined
   const verbs = { done: doneReason ? `done (no live test: ${doneReason})` : 'done', testing: 'in testing', tested: `tested: ${tested}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
   const verb = verbs[sub] ?? sub
   const withDetail = !['tested', 'live', 'assign', 'verify'].includes(sub) && detail

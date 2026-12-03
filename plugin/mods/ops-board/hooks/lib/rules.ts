@@ -1,5 +1,5 @@
 import type { Box, Priority, Rule, RulesPreview, Ticket } from '../../types'
-import { PRIORITY_FILTERS, isOpen } from './board'
+import { PRIORITY_FILTERS, isOpen, lineTags } from './board'
 
 // F203: the queue-jarvis `rules` output, read by the pane and the standalone TUI. Pure.
 // Rule and RulesPreview are declared in types/index.d.ts (the self-contained types contract).
@@ -50,8 +50,8 @@ function fieldOf(t: Ticket, key: string): string {
   if (key === 'id') return t.id
   if (key === 'status') return STATUS[t.box]
   if (key === 'type') return TYPE[/^[A-Z]+/.exec(t.id)?.[0] ?? ''] ?? ''
-  // the last tag wins, as queue.mjs's new Map(tags) does
-  return [...t.line.matchAll(new RegExp('\\[' + key + ':[ \\t]*([^\\]\\r\\n]*)\\]', 'gi'))].at(-1)?.[1] ?? ''
+  // the last tag wins, as queue.mjs's new Map(tags) does; B52: tags of the line's tag area only
+  return lineTags(t.line).filter(x => x.key === key).at(-1)?.value ?? ''
 }
 export function ruleMatchLine(tickets: readonly Ticket[], values: Record<string, string[]>): string {
   const chosen = Object.entries(values).filter(([, v]) => v.length)
