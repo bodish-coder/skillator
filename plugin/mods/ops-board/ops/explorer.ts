@@ -345,12 +345,15 @@ export function explorerKey(s: State, k: Key): Step {
     if (activeAction.conflictAi && activeAction.result) {
       if (k.name === 'a') return abortExplorerConflict(s)
       if (k.name === 'm') {
+        // F153/F154: this app has no Claude session to hand off to - said as blocked, with the
+        // prompt to run there; the conflict is left exactly as git left it
         const cp = buildConflictResolutionPlan(x, activeAction)
+        const msg = `▲ merge-smith handoff is blocked here (no Claude session) - run in Claude Code: ${cp.prompt}`
         return {
           state: {
             ...s,
-            toast: cp.prompt,
-            explorer: { ...s.explorer, action: null, x: withActionNotice(x, cp.prompt) },
+            toast: msg,
+            explorer: { ...s.explorer, action: null, x: withActionNotice(x, msg) },
           },
           effects: [],
         }

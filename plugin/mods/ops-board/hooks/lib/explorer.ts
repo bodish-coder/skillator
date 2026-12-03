@@ -413,6 +413,21 @@ export async function reviewStagedCommitAsync(
   }
 }
 
+// F153: git's unmerged states (porcelain DD AU UD UA DU AA UU)
+export const isUnmerged = (f: WorkTreeFile) => f.staged === 'U' || f.unstaged === 'U' || (f.staged === f.unstaged && (f.staged === 'A' || f.staged === 'D'))
+
+// F153: the files whose staged diff adds a conflict marker line (<<<<<<< or >>>>>>>; a bare
+// ======= alone is a Markdown heading rule as often as a marker, so it is not counted)
+export function conflictMarkers(diff: string): string[] {
+  const files = new Set<string>()
+  let file = ''
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('+++ ')) file = l.slice(4).replace(/^b\//, '')
+    else if (/^\+(<{7}|>{7})( |$)/.test(l)) files.add(file)
+  }
+  return [...files]
+}
+
 // F151: verify HEAD, branch, non-empty staged set, and staged signature before committing
 export function verifyCommitPreconditions(
   plan: Action,
@@ -423,6 +438,9 @@ export function verifyCommitPreconditions(
 ): string | null {
   const staged = (currentWorktree ?? []).filter(f => f.staged !== null)
   if (staged.length === 0) return 'no staged files to commit.'
+  // F153: a resolution that still carries conflict markers is rejected, never committed
+  const marked = conflictMarkers(currentDiff)
+  if (marked.length) return `conflict markers left in ${marked.join(', ')} - resolve them before committing.`
   const stale = staleAction(plan, currentHead !== null || currentBranch !== null
     ? { branch: currentBranch ?? '', sha: currentHead ?? '', dirty: 0 }
     : null)
@@ -643,8 +661,8 @@ export function buildConflictResolutionPlan(
   plan: Action,
   opts?: { diff?: string; delegate?: ExplorerAiDelegate | null }
 ): { prompt: string; conflictedFiles: string[]; abortArgs: string[]; review: AiReviewResult } {
-  const fromWt = (x.worktree ?? []).filter(f => f.staged === 'U' || f.unstaged === 'U').map(f => f.path)
-  const fromPlan = (plan.files ?? []).filter(f => f.staged === 'U' || f.unstaged === 'U').map(f => f.path)
+  const fromWt = (x.worktree ?? []).filter(isUnmerged).map(f => f.path)
+  const fromPlan = (plan.files ?? []).filter(isUnmerged).map(f => f.path)
   const conflictedFiles = [...new Set([...fromWt, ...fromPlan])]
   const targetRef = plan.targetRef ?? (plan.args.length ? plan.args[plan.args.length - 1] : undefined) ?? (x.upstream && x.upstream !== 'none' ? x.upstream.name : 'target')
   const abortArgs = abortConflictArgs(plan.kind)
@@ -874,7 +892,14 @@ export function planAction(
   // a local commit only: an incoming one is not in HEAD's history, there is nothing to revert
   if (kind === 'revert' && !sel.startsWith('xc:')) return { refused: 'select a commit first' }
   if (kind !== 'fetch' && branch === 'HEAD') return { refused: `HEAD is detached - git ${kind} needs a branch; check one out first` }
-  if (kind !== 'fetch' && ctx.inProgress)
+  // F153: a merge or revert stopped on conflicts is concluded by a commit once nothing is left
+  // unmerged - the staged resolution reviewed like any commit (F151) before it is made
+  const concluding = kind === 'commit' && (ctx.inProgress === 'MERGE_HEAD' || ctx.inProgress === 'REVERT_HEAD')
+  if (concluding) {
+    const unmerged = (x.worktree ?? []).filter(isUnmerged).map(f => f.path)
+    if (unmerged.length) return { refused: `${unmerged.length} file(s) still conflicted (${unmerged.join(', ')}) - resolve and stage them, or abort` }
+  }
+  if (kind !== 'fetch' && ctx.inProgress && !concluding)
     return { refused: `${ctx.inProgress} exists in the git dir - a merge, revert, cherry-pick or rebase is in progress; finish it or --abort it first` }
   if (NEEDS_CLEAN.includes(kind) && dirty > 0)
     return { refused: `working tree has ${dirty} uncommitted changes - git would refuse or stop half way; commit or stash first` }
@@ -888,6 +913,7 @@ export function planAction(
     const warned = staged.filter(f => !!f.warning).map(f => `${f.path} (${f.warning})`)
     const warn = [...(ctx.warn ?? [])]
     if (warned.length > 0) warn.push(`⚠ staging ${warned.length} sensitive/unwanted file(s): ${warned.join(', ')}`)
+    if (concluding) warn.push(`concludes the ${ctx.inProgress === 'MERGE_HEAD' ? 'merge' : 'revert'} in progress with the resolution staged`)
     return { action: { kind, args: ACTION_ARGS.commit(draft), warn, pick: null, message: draft, files: staged, ...on } }
   }
 
