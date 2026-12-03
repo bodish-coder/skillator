@@ -1284,12 +1284,15 @@ export function helpBody(s: State, room: number): Seg[][] {
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
 function overviewBody(s: State, room: number): Seg[][] {
-  const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2), cellRoom = wide ? half : s.cols
+  // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide (as Status | Priority)
+  const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)
+  const cellRoom = (i: number) => (wide && i ? half : s.cols)
   const source = dashboardPanels({
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
     listener: s.teamsArm,
+    ...(wide ? { cell: half } : {}),
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
     [...actionLine([{ text: panel.title.toUpperCase(), color: panel.color ?? HEADING, bold: true, underline: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
@@ -1298,7 +1301,7 @@ function overviewBody(s: State, room: number): Seg[][] {
     titleRow(panel, i),
     // F226: an ordered body when the panel gives one (Health's two-column pairs, joined when the cell is narrow)
     ...(panel.lines
-      ? panel.lines.map(l => fitParts(l, cellRoom).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
+      ? panel.lines.map(l => fitParts(l, cellRoom(i)).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
   // F226 review: a cramped board keeps each panel's title and summary - Health's hold word or RAM | Disk, never the versions
@@ -1309,18 +1312,16 @@ function overviewBody(s: State, room: number): Seg[][] {
     if (room < contentRows) return short.flat()
     return room < contentRows + panels.length - 1 ? panels.flat() : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
   }
-  // two to a row; F224: three panels, so the second row has Messages alone
-  const starts = panels.map((_, i) => i).filter(i => i % 2 === 0)
-  const contentRows = starts.reduce((n, i) => n + Math.max(panels[i]!.length, panels[i + 1]?.length ?? 0), 0)
+  // Health alone, then Workflows | Messages two to a row; under four rows, one line a panel
+  if (room < 4) return short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols))
+  const contentRows = panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
   const cramped = room < contentRows, shown = cramped ? short : panels
-  return starts.flatMap(i => {
-    const left = shown[i]!, right = shown[i + 1] ?? []
-    const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
-      const l = fitSegs(left[row] ?? [], half)
-      return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
-    })
-    return i && room > contentRows ? [[], ...pair] : pair
+  const left = shown[1]!, right = shown[2]!
+  const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
+    const l = fitSegs(left[row] ?? [], half)
+    return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
+  return [...shown[0]!.map(r => fitSegs(r, s.cols)), ...(room > contentRows ? [[]] : []), ...pair]
 }
 
 // F215: the ticket insights block - the totals line, then the four breakdowns in 4, 2 or 1 columns.

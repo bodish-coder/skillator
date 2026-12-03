@@ -163,3 +163,30 @@ test('F229: the listener line - up green with the tunnel, down amber when the tu
   const text = frame({ ...initial(100, 30, 0), tab: 'dashboard', teamsArm: arm(true, false) }, { color: false, ascii: false, plain: true }).join('\n')
   assert.match(text, /● listener up :3978 · tunnel down/)
 })
+
+// owner 2026-12-03: Health alone on its row, Workflows | Messages side by side (as Status | Priority);
+// Disk and Planned in one column
+test('Dashboard layout: Health alone, then Workflows | Messages; Disk over Planned', () => {
+  const machine = { at: 0, drive: 'C:', diskFree: 77 * 2 ** 30, diskTotal: 500 * 2 ** 30, memFree: 2.2 * 2 ** 30, locks: [], hold: null }
+  // F233 review: a long cached usage figure and the listener with its tunnel warning, at the narrowest side-by-side width
+  const w = (pct: number) => ({ pct, resetsAt: null, source: 'watch-cortana' as const, at: 0 })
+  const usage = { five: w(45), seven: w(12), spendLimitPct: null, costUsd: null, decision: null }
+  const teamsArm = { result: 'status' as const, why: '', devtunnel: true, login: true, form: true, tunnel: true, hosted: false, listener: true,
+    port: 3978, url: null, urlChanged: false, expires: null, note: null }
+  for (const cols of [72, 76, 100]) {
+    for (const extra of [{}, { usage, teamsArm, now: 12 * 60_000 }]) {
+      const lines = frame({ ...initial(cols, 30, 0), tab: 'dashboard', machine, runsRead: true, runs: [], ...extra }, { color: false, ascii: false, plain: true })
+      const tag = `${cols}${'usage' in extra ? ' cached' : ''}`
+      assert.ok(lines.some(l => /^HEALTH$/.test(l.trimEnd())), `${tag}: HEALTH alone`)
+      assert.ok(lines.some(l => /^WORKFLOWS +MESSAGES$/.test(l.trimEnd())), `${tag}: Workflows | Messages on one row`)
+      const disk = lines.find(l => l.includes('Disk'))!.indexOf('Disk'), planned = lines.find(l => l.includes('Planned'))!.indexOf('Planned')
+      assert.equal(disk, planned, `${tag}: Disk over Planned`)
+      if ('usage' in extra) assert.ok(lines.some(l => l.includes('listener up :3978 · tunnel down')), `${tag}: the tunnel warning whole`)
+    }
+  }
+  const narrow = frame({ ...initial(60, 40, 0), tab: 'dashboard', machine, runsRead: true, runs: [] }, { color: false, ascii: false, plain: true })
+  assert.ok(narrow.some(l => /^WORKFLOWS$/.test(l.trimEnd())) && narrow.some(l => /^MESSAGES$/.test(l.trimEnd())), 'below 72 columns they stack')
+  // F233 review: a short board keeps one line a panel, never more rows than it has
+  const short = frame({ ...initial(80, 9, 0), tab: 'dashboard', machine, runsRead: true, runs: [] }, { color: false, ascii: false, plain: true })
+  assert.ok(short.length <= 9)
+})

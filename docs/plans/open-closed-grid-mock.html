@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Mock - Open + closed grid (ops board Dashboard)</title>
+<style>
+  body{margin:0;background:#15151c;color:#c9c9e3;font:14px/1.45 "Cascadia Mono",Consolas,monospace;padding:28px}
+  h1{font:600 18px system-ui,sans-serif;color:#e6e6f0;margin:0 0 4px}
+  p.note{font:13px system-ui,sans-serif;color:#9a9ab5;margin:0 0 22px;max-width:980px}
+  .row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+  .card{background:#0c0c10;border:1px solid #2a2a38;border-radius:8px;padding:14px 18px;min-width:560px}
+  .cap{font:600 12px system-ui,sans-serif;color:#9a9ab5;text-transform:uppercase;letter-spacing:.06em;margin:0 0 10px}
+  pre{margin:0;white-space:pre}
+  .h{color:#87afd7;font-weight:700}.hu{color:#87afd7;font-weight:700;text-decoration:underline}
+  .d{color:#6a6a80}.b{font-weight:700;color:#e6e6f0}
+  .p1{color:#ff5f5f}.p2{color:#d7af00}.p3{color:#00afd7}
+  .o1{color:#5fafaf}.o2{color:#ffaf87}.o3{color:#af87af}.o4{color:#afafd7}
+  .g{color:#5faf5f}.sel{background:#5f87ff;color:#fff;font-weight:700}
+  .new{outline:1px dashed #5faf5f;outline-offset:2px}
+  ul{font:13px system-ui,sans-serif;color:#b8b8d0;max-width:980px;margin:22px 0 0;padding-left:18px}
+  li{margin:4px 0}
+</style></head><body>
+<h1>Open + closed - the Dashboard grid (was "Owner priority (open)")</h1>
+<p class="note">Mock only, nothing built. Numbers are illustrative. New parts outlined in green. Closed counts come from each
+closed ticket's own <code>**Done YYYY-MM-DD**</code> stamp on the board, so nothing extra has to be stored; the start date
+("closed since") is the one setting.</p>
+
+<div class="row">
+<div class="card"><div class="cap">1 · default view</div>
+<pre><span class="hu">TICKETS</span>
+Open 188 · Deferred 2 · Closed 261 · Total 451
+
+<span class="h">Open + closed</span>                     <span class="d new">closed since 1 Dec 2026</span>
+<span class="d">            P1  P2  P3  P4  P5  Unranked  Total</span><span class="d new"> │ Closed  Last 7d</span>
+<span class="o1">@sher</span>        <span class="p1">2</span>   <span class="p2">3</span>   <span class="p3">5</span>   <span class="d">·   ·</span>        80     90<span class="new"> <span class="d">│</span>     <span class="g">14</span>        <span class="g">6</span></span>
+<span class="o2">@ikran</span>       <span class="d">·   ·   ·   ·   ·</span>         7      7<span class="new"> <span class="d">│</span>      <span class="g">9</span>        <span class="g">9</span></span>
+<span class="o3">@sabre</span>       <span class="d">·   ·   ·   ·   ·</span>         6      6<span class="new"> <span class="d">│</span>      <span class="g">2</span>        <span class="d">·</span></span>
+<span class="o4">@h</span>           <span class="d">·   ·   ·   ·   ·</span>         1      1<span class="new"> <span class="d">│</span>      <span class="d">·</span>        <span class="d">·</span></span>
+<span class="d">Unowned</span>     <span class="p1">27</span>  <span class="p2">19</span>   <span class="d">·   ·   ·</span>        37     84<span class="new"> <span class="d">│</span>      <span class="g">5</span>        <span class="g">3</span></span>
+<span class="b">Total       29  22   5   ·   ·       131    188</span><span class="new"> <span class="d">│</span>     <span class="b">30       18</span></span>
+<span class="d new">r recently closed</span></pre></div>
+
+<div class="card"><div class="cap">2 · after pressing r (or clicking "recently closed")</div>
+<pre><span class="h">Recently closed</span>  <span class="d">last 7 days · 18</span>          <span class="d">r back · 7/30 window</span>
+<span class="d">3 Dec</span>  <span class="sel">F232</span>  Ops board state colours read apart     <span class="o2">@ikran</span>
+<span class="d">3 Dec</span>  F230  Teams: pull older and unread messages  <span class="o2">@ikran</span>
+<span class="d">2 Dec</span>  F229  Dashboard shows the listener status   <span class="o1">@sher</span>
+<span class="d">2 Dec</span>  F227  Dashboard colour                      <span class="o1">@sher</span>
+<span class="d">2 Dec</span>  F226  Health panel in two columns           <span class="o1">@sher</span>
+<span class="d">1 Dec</span>  B49   Stray CR in board writes             <span class="o3">@sabre</span>
+<span class="d">1 Dec</span>  F222  Every ticket gets an owner            <span class="o1">@sher</span>
+<span class="d">     … 11 more · ↓ to scroll · enter opens the ticket</span></pre></div>
+</div>
+
+<ul>
+<li><b>Closed</b>: tickets each owner closed (Done or Cancelled) on or after the start date. <b>Last 7d</b>: closed in the last 7 days (30 with the window key).</li>
+<li>Each number is a link, like the open cells: it opens Tickets filtered to that owner's closed tickets in that range.</li>
+<li>The start date shows beside the title so the numbers always say "as of when".</li>
+<li>Closed tickets with no <code>Done</code> date (80 older lines on the board today) count only toward the board total, never toward "since".</li>
+<li>Same on the pane and the terminal board.</li>
+</ul>
+</body></html>

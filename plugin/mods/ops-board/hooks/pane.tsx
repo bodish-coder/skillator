@@ -410,9 +410,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
       read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
     ])
+    // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide
     const wide = cols >= DASHBOARD_WIDE
-    const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener }).map((panel, i) => (
+    const half = wide ? Math.floor((cols - 4) / 2) : cols
+    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) }).map((panel, i) => {
+      const room = i ? half : cols
+      return (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
@@ -426,7 +429,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
             ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
       </Box>
-    ))
+      )
+    })
     // F206: the words the owner types most, sent to the session as if typed
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
@@ -516,8 +520,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {quick}
         <Text> </Text>
         {wide ? <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row" gap={4}>{panels.slice(0, 2)}</Box>
-          <Box flexDirection="row" gap={4}>{panels.slice(2)}</Box>
+          {panels[0]}
+          <Box flexDirection="row" gap={4}>{panels.slice(1)}</Box>
         </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
         <Text> </Text>
         {insightBlock || (

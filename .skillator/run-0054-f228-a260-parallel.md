@@ -1,0 +1,18 @@
+# RUN-0054 — F228 and A260 in parallel
+
+Started 2026-12-03. Owner: "f228 and a260 do parallel with agents".
+
+## Stages
+1. F228 implementer (worktree) — verify-shifu generic, configurable sequence. Files: plugin/commands/verify-shifu.md
+   (+ generated host-commands), plugin/skills/tickets-zordon/scripts/shifu.mjs (+ test), grayskull-power arming
+   reference for the first-run question.
+2. A260 implementer (worktree) — the four F230 follow-ups. Files: plugin/skills/teams-uhura/scripts/graph.mjs,
+   team.mjs (+ graph.test.mjs).
+3. Review each diff (/code-review, 3-pass cap), merge into main, board: coded.
+
+## Rulings
+- Ruling: parallel, not serial - owner asked for it (overrides the one-agent default); file-disjoint, so safe.
+- Ruling: each implementer works in its own worktree and commits there; main merges after review. No push in this run
+  without asking.
+- Ruling: TICKETS.md on main carries 10 local dummy tickets (DMY1-10, F231 colour check); implementers do not edit
+  TICKETS.md - the board moves happen on main.
