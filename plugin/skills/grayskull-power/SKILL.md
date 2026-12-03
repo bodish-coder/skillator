@@ -95,6 +95,9 @@ the long tail.
   Everything else is a `Ruling:` in `.skillator/run.md`, written **before**
   dispatch (`relay-morpheus`, `tasks-sentinels`).
 - **Ticket first, code second.** `[~]` on start, `[c]` when it lands, `[x]` only after testing.
+  **Claim first (F238):** whatever route takes a ticket for work, its first step is
+  `ticket-meta start <ID>` (another session's: `takeover <ID> --from <code>`, history
+  kept), then `ticket-meta progress <ID> <done - left>` after each commit (tickets-zordon).
 - **Blocked → `AskUserQuestion`**, never prose. Too big for a chip → build a
   local artifact, then ask.
 - Re-announce the state line only when it changes.

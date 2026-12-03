@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { initial, reduce, runsCursor, onBoard, onMachine, onUsage, onRuns, dialogLines, decideLines, formLines, personArgs, personError, reconcileLines, viewOf, startHandle, settle, afterRun, point, activeUser, openHelp, filteredSkills, SKILLS, COMMANDS, HELP_ITEMS, startRunCommand, openStartRun, startRunLines } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
-import { DECIDE_FROM, parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
+import { DECIDE_FROM, holderChips, parseBoard, priorityFilterOptions, withWorkingStates } from '../../hooks/lib/board'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { decideQuestionsPrompt, holoTicketCmd } from '../../hooks/lib/calls'
@@ -1687,6 +1687,31 @@ test('F178: This session section lists open tickets tagged with the app session 
   const items = buildModel(viewOf(s)).items
   assert.deepEqual(items.slice(0, 2), ['head:session', 'session:F1'])
   assert.ok(!items.includes('session:F2'))
+})
+
+// F238 repro: the '0' on This session. relay-morpheus's `board <ID> ~` flip (box, claim, stamp) leaves a [~] row
+// with the session only in its trailing (@sid:owner:run) tag - no [working:] - so the section counted 0 while that
+// session ran it. ticket-meta start on a [~] row now writes [working: <code>]: the row counts, the right code.
+test('F238: a flipped [~] row counts 0 on This session until start claims it', () => {
+  const flipped = parseBoard('- [~] F1 — Work [owner: @asha] (@cc-x4f1:asha:run)\n', 'T', 1, 1)
+  assert.equal(flipped.tickets[0]!.workingSession, null)
+  assert.equal(sessionTickets(flipped.tickets, 'cc-x4f1').length, 0)   // the '0'
+  const claimed = parseBoard('- [~] F1 — Work [owner: @asha] [working: cc-x4f1] (@cc-x4f1:asha:run)\n', 'T', 1, 1)
+  assert.deepEqual(sessionTickets(claimed.tickets, 'cc-x4f1').map(t => t.id), ['F1'])
+  assert.equal(sessionTickets(claimed.tickets, 'cc-zzzz').length, 0)
+})
+
+// F238: holder, live/stale, partial progress and take over on the chips; out of [~] the last worker
+test('F238: holder chips - working state, take over, partial, last worker', () => {
+  const b = parseBoard('- [~] F1 — Work [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: abc1234 stage 2 - tests left] (@cx-aaaa:asha:direct)\n- [c] F2 — Done [working: cx-bbbb]\n', 'T', 1, 1)
+  const [t1, t2] = b.tickets
+  assert.equal(t1!.title, 'Work')
+  assert.equal(t1!.progress, 'abc1234 stage 2 - tests left')
+  assert.deepEqual(holderChips(t1!), [['working', 'cx-bbbb'], ['partial', 'abc1234 stage 2 - tests left']])
+  assert.deepEqual(holderChips({ ...t1!, workingState: 'stale' })[0], ['working', 'cx-bbbb (stale, take over)'])
+  assert.deepEqual(holderChips({ ...t1!, workingState: 'ended' })[0], ['working', 'cx-bbbb (ended, take over)'])
+  assert.deepEqual(holderChips({ ...t1!, workingState: 'active' })[0], ['working', 'cx-bbbb (active)'])
+  assert.deepEqual(holderChips(t2!), [['last', 'cx-bbbb']])
 })
 
 // F180: a fresh board opens with every section and status group collapsed - headers only

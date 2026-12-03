@@ -134,7 +134,7 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     let session: string | null = null
     const s = SESSION_TAIL.exec(body)
     if (s) { session = s[1]!; body = body.slice(0, s.index) }
-    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|working|work-history|tester|live-tester|verified|by):/)
+    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|working|work-history|progress|tester|live-tester|verified|by):/)
     if (cut < 0) cut = body.search(/ \([^()]*\)\s*$/)
     const baseTitle = (cut < 0 ? body : body.slice(0, cut)).trim()
     const title = al ? `${al} ${baseTitle}` : baseTitle
@@ -159,6 +159,7 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
       verified: tag(body, 'verified'),
       workingSession: tag(body, 'working')?.toLowerCase() ?? null,
       assignedSession: tag(body, 'session')?.toLowerCase() ?? null,
+      progress: tag(body, 'progress') || null,
     }
     tickets.push(t)
     stack.push(t)
@@ -207,6 +208,17 @@ export async function withWorkingStates(
     return { ...t, workingState }
   })
   return changed ? { ...board, tickets } : board
+}
+
+// F238: the holder chips both surfaces draw, [key, value]. In progress: `working: <code> (<state>)` - a stale
+// or ended holder adds `take over` (ticket-meta takeover <ID> --from <code>) - and `partial: <progress>`.
+// Ruling: out of [~] the [working:] tag stays on the line as the last worker (A143), drawn `last: <code>`.
+export function holderChips(t: Ticket): [string, string][] {
+  if (!t.workingSession) return []
+  if (t.box !== '~') return [['last', t.workingSession]]
+  const st = t.workingState
+  const w = t.workingSession + (st ? ' (' + st + (st === 'stale' || st === 'ended' ? ', take over' : '') + ')' : '')
+  return t.progress ? [['working', w], ['partial', t.progress]] : [['working', w]]
 }
 
 // F215 (orchestrator ruling): the priority an insight row counts - the [priority: Pn] tag, else the

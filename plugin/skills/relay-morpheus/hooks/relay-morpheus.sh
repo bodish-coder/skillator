@@ -940,6 +940,9 @@ cmd_board() {
   _md=run; [ -n "${RUN:-}" ] && [ -f "$RUN" ] && [ "$(hdr_mode 2>/dev/null)" = workflow ] && _md=workflow
   if [ "$mk" = '~' ]; then
     ( SKILLATOR_MODE=$_md; export SKILLATOR_MODE; tmeta_at "$_bm" claim "$bid" ) >/dev/null 2>"$_bf.claim.$$" || sed 's/^/note: claim refused - /' "$_bf.claim.$$" >&2
+    # F238: and the session claim - [working: <this session>] (ticket-meta start on a [~] row), so the board
+    # names its holder; another session's row is refused with the takeover line, a note - the flip stands
+    ( SKILLATOR_MODE=$_md; export SKILLATOR_MODE; tmeta_at "$_bm" start "$bid" ) >/dev/null 2>>"$_bf.claim.$$" || sed -n '$s/^/note: session claim refused - /p' "$_bf.claim.$$" >&2
     rm -f "$_bf.claim.$$"
   fi
   case "$_bo$mk" in '~~'|'~c'|[!~]?)
@@ -2835,8 +2838,9 @@ f80_selftest() {
   cp "$d8/.skillator/team.md" "$d9/.skillator/team.md"; printf -- '%s\n' '# TICKETS' "- [ ] F6 $em fresh" > "$d9/TICKETS.md"
   git -C "$d9" add TICKETS.md; git -C "$d9" commit -qm init
   ( cd "$d9" && RUN= && CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_ME=@asha cmd_board F6 '~' >/dev/null 2>&1 ) || die "F109: board ~ on a committed board failed"
-  grep -q "^- \[~\] F6 $em fresh \[owner: @asha\] (@cc-o0kb:asha:run)\$" "$d9/TICKETS.md" || die "F109: board ~ not stamped run: $(grep F6 "$d9/TICKETS.md")"
-  [ "$(git -C "$d9" rev-list --count HEAD)" = 3 ] || die "F109: board ~ is not flip + claim (2 commits): $(git -C "$d9" log --format=%s)"
+  # F238: the flip claims the session too - [working: cc-o0kb] - a third commit (start), the run stamp kept
+  grep -q "^- \[~\] F6 $em fresh \[owner: @asha\] \[working: cc-o0kb\] (@cc-o0kb:asha:run)\$" "$d9/TICKETS.md" || die "F109/F238: board ~ not stamped run with the holder: $(grep F6 "$d9/TICKETS.md")"
+  [ "$(git -C "$d9" rev-list --count HEAD)" = 4 ] || die "F109: board ~ is not flip + claim + start (3 commits): $(git -C "$d9" log --format=%s)"
   # F216: an undrawn move is refused naming where the box may go; a move drawn only under a key that writes
   # notes or tags names that ticket-meta command; either way no byte, no commit. [~] -> c (coded) is board's.
   f216_refused() {   # <mark> <want>

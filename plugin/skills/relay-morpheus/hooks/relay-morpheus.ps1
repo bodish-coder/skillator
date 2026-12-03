@@ -1827,6 +1827,11 @@ function DoBoard {
     $pm = $env:SKILLATOR_MODE; $env:SKILLATOR_MODE = $md
     try { $r = TMetaAt $m (@('claim', $Ticket)) } finally { $env:SKILLATOR_MODE = $pm }
     if ($r -and $r.code -ne 0) { foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ })) { [Console]::Error.WriteLine("note: claim refused - $l") } }
+    # F238: and the session claim - [working: <this session>] (ticket-meta start on a [~] row), so the board
+    # names its holder; another session's row is refused with the takeover line, a note - the flip stands
+    $pm = $env:SKILLATOR_MODE; $env:SKILLATOR_MODE = $md
+    try { $r = TMetaAt $m (@('start', $Ticket)) } finally { $env:SKILLATOR_MODE = $pm }
+    if ($r -and $r.code -ne 0) { foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ }) | Select-Object -Last 1) { [Console]::Error.WriteLine("note: session claim refused - $l") } }
   }
   # a move out of [~] keeps the worker's tag (A143); [~] -> [c] stamps as ticket-meta coded does
   if ($old -cne '~' -or $Mark -ceq '~' -or $Mark -ceq 'c') {
@@ -4091,9 +4096,10 @@ function F80Selftest($d) {
     Push-Location -LiteralPath $d9; $env:SKILLATOR_ME = '@asha'; $env:CLAUDE_CODE_SESSION_ID = '0a1b-4c5d-AB12CD'; $script:Ticket = 'F6'; $script:Mark = '~'
     try { $script:Run = ''; DoBoard | Out-Null } finally { Pop-Location; $script:Run = $sr; $env:SKILLATOR_ME = $null; $env:CLAUDE_CODE_SESSION_ID = $null; $script:Ticket = ''; $script:Mark = $null }
     $board = [IO.File]::ReadAllText($tb9, $u8)
-    if ($board -notmatch "(?m)^- \[~\] F6 $em fresh \[owner: @asha\] \(@cc-o0kb:asha:run\)$") { Die "F109: board ~ not stamped run: $board" }
+    # F238: the flip claims the session too - [working: cc-o0kb] - a third commit (start), the run stamp kept
+    if ($board -notmatch "(?m)^- \[~\] F6 $em fresh \[owner: @asha\] \[working: cc-o0kb\] \(@cc-o0kb:asha:run\)$") { Die "F109/F238: board ~ not stamped run with the holder: $board" }
     $nc = @(GitOut @('-C', $d9, 'rev-list', '--count', 'HEAD'))[0]
-    if ("$nc".Trim() -ne '3') { Die "F109: board ~ is not flip + claim (2 commits): $(@(GitOut @('-C', $d9, 'log', '--format=%s')) -join ' | ')" }
+    if ("$nc".Trim() -ne '4') { Die "F109: board ~ is not flip + claim + start (3 commits): $(@(GitOut @('-C', $d9, 'log', '--format=%s')) -join ' | ')" }
     # F216: an undrawn move is refused naming where the box may go; a move drawn only under a key that writes
     # notes or tags names that ticket-meta command; either way no byte, no commit. [~] -> c (coded) is board's.
     $b9 = {   # mark: DoBoard on F6 in $d9; '' or the refusal

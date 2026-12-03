@@ -36,7 +36,10 @@ option and stop.
    plan` and `chain dispatch` claim each ticket for you (`ticket-meta claim`); a refused claim is
    said in the report. Every
    prompt says: work and commit in the run worktree (or the stage worktree dispatch names), never
-   the main checkout, never push, never edit TICKETS.md.
+   the main checkout, never push, never edit TICKETS.md by hand - its first step is the claim (F238)
+   `ticket-meta start <ID>` (another session's row: `ticket-meta takeover <ID> --from <code>`, it was
+   handed over), and after each commit `ticket-meta progress <ID> <commit - what is left>`; those
+   two are its only board writes.
    With grayskull-power on (`.skillator/grayskull.md` present) every prompt opens with this line, and without it does not: `Load skillator:code-yoda first (restraint, full): the smallest diff that meets the ticket - no speculative abstraction, no new dependency, no refactor outside the ticket, no ceremony; run its review lens on your diff before /code-review and cut what it flags.`
 3. **Dispatch** - one fresh implementer per ticket (tasks-sentinels): <!-- host-section:delegate -->the Agent tool<!-- /host-section:delegate -->, given only that
    stage's stored prompt, no session history. `chain decide`, then `chain dispatch <n>` before

@@ -11,6 +11,7 @@ export type Ticket = {
   session: string | null                                 // "(@cc-4ae496)" or F109 "(@cc-k7q2:asha:run)" tag, without parens
   workingSession?: string | null
   workingState?: 'active' | 'ended' | 'stale' | 'unknown'
+  progress?: string | null                               // F238: [progress: ..] - the holder's last commit or stage, what is left
   assignedSession?: string | null                        // F178: [session: cc-1ir0] - the session the ticket is for
   done?: string                                          // F234: YYYY-MM-DD of the line's `**Done YYYY-MM-DD` stamp
   archived?: true                                        // F235: a row of TICKETS-archive.md, not of the board

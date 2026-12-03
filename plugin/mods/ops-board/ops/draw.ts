@@ -19,7 +19,7 @@ import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hook
 import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
-import { HEADING, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
+import { HEADING, holderChips, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
@@ -490,7 +490,7 @@ function chipLine(t: Ticket): Seg[] {
   const groups: Seg[][] = []
   if (t.apps.length) groups.push(t.apps.flatMap((a, i) => [...(i ? [{ text: ' ' }] : []), ...chip('app', a)]))
   if (t.owner) groups.push(chip('owner', t.owner))
-  if (t.box === '~' && t.workingSession) groups.push(chip('working', t.workingSession + (t.workingState ? ' (' + t.workingState + ')' : '')))
+  for (const [k, v] of holderChips(t)) groups.push(chip(k, v))   // F238
   if (t.assignedSession) groups.push(chip('session', t.assignedSession))
   if (t.decide) groups.push(chip('decide', t.decide))
   if (t.tester) groups.push(chip('tester', t.tester))
@@ -507,7 +507,8 @@ function chipLine(t: Ticket): Seg[] {
 
 // The tag a row carries at its right: the session working it (only while [~], [c] or [%] - A143
 // keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
-const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+// F238: a [~] row names its holder ([working:]) - the trailing tag is whoever touched the line last.
+const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' && t.workingSession ? '@' + t.workingSession : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'
