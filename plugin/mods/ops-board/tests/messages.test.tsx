@@ -41,7 +41,8 @@ const KV = (o: Record<string, string> = {}) => Object.entries({ result: 'status'
   hosted: '0', listener: 'down', port: '3978', url: '', url_changed: '0', expires: '', ...o }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n'
 const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1 }
 
-type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult }
+type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult
+  graph?: string; graphSave?: ProcessRunResult; signin?: ProcessRunResult; waits?: (ProcessRunResult | Promise<ProcessRunResult>)[] }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -96,6 +97,12 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
       if (a[2] === 'config' && a[3] === 'save') return { value: w.save }
       if (a[2] === 'config' && a[3] === 'clear') return { value: w.clear ?? ran('cleared: /h/.skillator/teams.json\n') }
       if (a[2] === 'inbox' && a[3] === 'tail') return { value: ran(INBOX) }
+      // F240: the Graph part of the form
+      if (a[2] === 'graph' && a[3] === 'show') return { value: w.graph ? ran(w.graph) : ran('', 1, 'not in this test') }
+      if (a[2] === 'graph' && a[3] === 'save') return { value: w.graphSave ?? ran('saved: /h/.skillator/teams.json (graph app, this user only)\n') }
+      if (a[2] === 'graph' && a[4] === '--start') return { value: w.signin ?? ran('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\n') }
+      if (a[2] === 'graph' && a[4] === '--wait') return { value: await (w.waits?.shift() ?? ran('result=signedin\n')) }
+      if (a[2] === 'graph' && a[4] === '--cancel') return { value: ran('result=cancelled\n') }
       if (a[2] === 'pull') return { value: w.pull ?? ran(['result=pulled', 'pulled=2', 'dropped=0', 'partial=0', ''].join('\n')) }
       if (a[2] === 'inbox' && a[3] === 'mark-read') { w.files[commonGitDir + '/skillator/team-inbox.read'] = a[5] + '\n'; return { value: ran(`read up to ${a[5]}\n`) } }
     }
@@ -772,5 +779,111 @@ test('A235 8: an exit 0 from config clear without its line is not a clear', asyn
   await ui.press({ key: 'setup:clear-yes' })
   await clock.settle()
   expect(w.toasts.at(-1)).toContain('✓ Teams settings cleared - nothing saved at /h/.skillator/teams.json')
+  await ui.unmount()
+})
+
+// --- F240: the Graph backfill set up and signed in from the form, never typed ---
+const G_NONE = '{"configured":false,"missing":"team id: a GUID (paste the channel link: it carries it)","mode":"delegated","tenant":"organizations","clientId":"14d82eec-204b-4c2f-b7e8-296a70dab67e","teamId":null,"channelId":null,"clientSecret":false,"certPath":null,"signedIn":false}\n'
+const G_DELEGATED = '{"configured":true,"missing":null,"mode":"delegated","tenant":"organizations","clientId":"14d82eec-204b-4c2f-b7e8-296a70dab67e","teamId":"t","channelId":"c","clientSecret":false,"certPath":null,"signedIn":false}\n'
+const G_SIGNED = G_DELEGATED.replace('"signedIn":false', '"signedIn":true')
+const G_LINK = 'https://teams.microsoft.com/l/channel/19%3aa1b2c3d4e5f6%40thread.tacv2/General?groupId=0f9a1c2e-1111-4000-8000-00000000beef&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47'
+const G_SECRET = 'zz-Graph-Secret-zz'
+
+test('F240: Graph from the form - status, app mode saved over stdin with the secret masked, never echoed', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.graph = G_NONE
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  await ui.press({ key: 'key:setup' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-status' }))?.text).toContain('Graph backfill: not set up - team id')
+  expect(await ui.find({ key: 'setup:g-secret' })).toBeUndefined()   // delegated: no secret
+  await ui.press({ key: 'setup:g-mode' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-mode' }))?.text).toContain('(•) app')
+  await ui.input({ key: 'setup:g-link', text: G_LINK, kind: 'change' })
+  await ui.input({ key: 'setup:g-client', text: '0f9a1c2e-2222-4000-8000-00000000beef', kind: 'change' })
+  await ui.input({ key: 'setup:g-secret', text: G_SECRET, kind: 'change' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-secret' }))?.text).toBe('•'.repeat(G_SECRET.length))
+  w.graph = G_DELEGATED.replace('"mode":"delegated"', '"mode":"app"').replace('"clientSecret":false', '"clientSecret":true')
+  await ui.press({ key: 'setup:g-save' })
+  await clock.settle()
+  const save = w.runs.find(r => r.argv[2] === 'graph' && r.argv[3] === 'save')!
+  expect(save.argv).toEqual([NODE, TEAM_JS, 'graph', 'save'])
+  expect(JSON.parse(save.stdin!)).toEqual({ mode: 'app', link: G_LINK, clientId: '0f9a1c2e-2222-4000-8000-00000000beef', clientSecret: G_SECRET, clearCert: true })
+  expect(w.toasts.at(-1)).toContain('✓ Graph settings saved')
+  expect((await ui.find({ key: 'setup:g-secret' }))?.text).toBe('')
+  expect((await ui.find({ key: 'setup:g-secret' }))?.props.placeholder).toBe('(saved - type to replace)')
+  expect((await ui.find({ key: 'setup:g-status' }))?.text).toContain('configured · app')
+  for (const r of w.runs) expect(r.argv.join(' ')).not.toContain(G_SECRET)
+  for (const t of w.toasts) expect(t).not.toContain(G_SECRET)
+  // a refusal: the form's line and a toast
+  w.graphSave = ran('', 1, 'team: client id: a GUID')
+  await ui.press({ key: 'setup:g-save' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:result' }))?.text).toContain('client id: a GUID')
+  expect(w.toasts.at(-1)).toContain('✗ Graph settings not saved')
+  await ui.unmount()
+})
+
+test('F240: sign in from the form - the URL and code shown and copyable while it waits, then signed in or the error', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.graph = G_DELEGATED
+  w.files['/usr/bin/pbcopy'] = 'ELF'
+  let answer: (r: ProcessRunResult) => void = () => {}
+  w.waits = [ran('result=waiting\n'), new Promise<ProcessRunResult>(res => { answer = res })]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  await ui.press({ key: 'key:setup' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-status' }))?.text).toContain('configured · delegated · not signed in')
+  await ui.press({ key: 'setup:g-signin' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-signin-message' }))?.text).toContain('Open https://microsoft.com/devicelogin and enter the code ABCD-1234')
+  expect(w.runs.filter(r => r.argv[4] === '--wait').length).toBe(2)   // waiting: run again
+  await ui.press({ key: 'setup:g-signin' })                          // one at a time
+  await clock.settle()
+  expect(w.runs.filter(r => r.argv[4] === '--start').length).toBe(1)
+  await ui.press({ key: 'setup:g-copy' })
+  await clock.settle()
+  expect(w.runs.find(r => r.argv[0] === '/usr/bin/pbcopy')?.stdin).toBe('ABCD-1234')
+  w.graph = G_SIGNED
+  answer(ran('result=signedin\n'))
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-signin-message' }))?.text).toContain('✓ signed in to Microsoft Graph')
+  expect((await ui.find({ key: 'setup:g-status' }))?.text).toContain('signed in')
+  expect(await ui.find({ key: 'setup:g-copy' })).toBeUndefined()
+  // a refused sign-in says why
+  w.waits = [ran('result=failed\nwhy=sign-in not finished (access_denied)\n', 1)]
+  await ui.press({ key: 'setup:g-signin' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:g-signin-message' }))?.text).toContain('✗ sign-in not finished (access_denied)')
+  await ui.unmount()
+})
+
+test('F240: closing the form while a sign-in waits cancels it', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.graph = G_DELEGATED
+  let answer: (r: ProcessRunResult) => void = () => {}
+  w.waits = [new Promise<ProcessRunResult>(res => { answer = res })]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  await ui.press({ key: 'key:setup' })
+  await clock.settle()
+  await ui.press({ key: 'setup:g-signin' })
+  await clock.settle()
+  await ui.press({ key: 'setup:cancel' })
+  await clock.settle()
+  expect(w.runs.some(r => r.argv[4] === '--cancel')).toBe(true)
+  answer(ran('result=cancelled\n'))
+  await clock.settle()
+  expect(await ui.find({ key: 'setup:g-signin-message' })).toBeUndefined()
   await ui.unmount()
 })

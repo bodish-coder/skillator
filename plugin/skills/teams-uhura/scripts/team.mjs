@@ -38,7 +38,7 @@ import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:pat
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
-import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID } from './graph.mjs'
+import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, deviceStart, devicePoll, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID } from './graph.mjs'
 
 export const BODY_MAX = 64 * 1024
 export const MSG_TEXT_MAX = 8000
@@ -487,6 +487,46 @@ export function tokenStore(path) {
   }
 }
 
+// --- F240: the device-code sign-in from the ops board, in two calls with no terminal:
+// `graph signin --start` asks for a code and prints url= / code= (never the device code,
+// which waits in graph-device.json, this user only); `graph signin --wait` waits for the
+// owner to enter it - result=signedin | waiting (its time cap reached: run --wait again)
+// | cancelled | failed + why=. `--cancel` drops the pending code; a --wait running sees it
+// gone at its next poll and ends. ---
+export const graphDevicePath = (env = process.env) => join(stateDir(env), 'graph-device.json')
+const sameSignin = (p, g) => p && p.mode === g.mode && p.clientId === g.clientId && p.tenant === g.tenant
+
+export async function graphSigninStart({ env = process.env, fetch: f = fetch, now = Date.now } = {}) {
+  const g = graphOf(env)
+  const bad = validateGraph(g)
+  if (bad) return { result: 'failed', why: `Graph not set up (${bad}) - save the Graph settings first` }
+  if (g.mode !== 'delegated') return { result: 'app', why: 'app mode: no sign-in - it uses the app registration\'s secret or certificate' }
+  let d
+  try { d = await deviceStart(g, { fetch: f, now }) } catch (e) { return { result: 'failed', why: String(e?.message ?? e) } }
+  writePrivate(graphDevicePath(env), JSON.stringify({ mode: g.mode, clientId: g.clientId, tenant: g.tenant, deviceCode: d.deviceCode,
+    intervalMs: d.intervalMs, expiresAt: d.expiresAt }) + '\n')
+  return { result: 'code', url: d.uri, code: d.userCode, expires: new Date(d.expiresAt).toISOString() }
+}
+
+export async function graphSigninWait({ env = process.env, fetch: f = fetch, now = Date.now, sleep, capMs = 540_000 } = {}) {
+  const path = graphDevicePath(env)
+  const p = readConfigFile(path)
+  if (typeof p.deviceCode !== 'string' || !p.deviceCode) return { result: 'failed', why: 'no sign-in waiting - start it again' }
+  const g = graphOf(env)
+  if (!sameSignin(p, g)) { rmSync(path, { force: true }); return { result: 'failed', why: 'the Graph settings changed - start the sign-in again' } }
+  const stillMine = () => readConfigFile(path).deviceCode === p.deviceCode
+  try {
+    const r = await devicePoll(g, tokenStore(graphTokenPath(env)), p, { fetch: f, now, ...(sleep ? { sleep } : {}), until: now() + capMs, keepGoing: stillMine })
+    if (r === 'waiting') return { result: 'waiting' }
+    if (r === 'cancelled') return { result: 'cancelled' }
+    if (stillMine()) rmSync(path, { force: true })
+    return { result: 'signedin' }
+  } catch (e) {
+    if (stillMine()) rmSync(path, { force: true })
+    return { result: 'failed', why: String(e?.message ?? e) }
+  }
+}
+
 const tidyPlain = s => linesOf(String(s).replace(/\t/g, ' ')).map(l => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
 
 // A Graph chatMessage's text as the listener would keep it: a bot's @mention out, people as
@@ -620,7 +660,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   lockWaitMs = 5000, lockSleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const g = graphOf(env)
   const bad = validateGraph(g)
-  if (bad) return { result: 'off', why: `Graph backfill not set up (${bad}) - run: node team.mjs graph setup` }
+  if (bad) return { result: 'off', why: `Graph backfill not set up (${bad}) - ops board: Messages, s (setup), Graph; or: node team.mjs graph setup` }
   const box = inboxDir(root)
   if (!box) return { result: 'failed', why: 'not inside a git repo - the inbox lives in its git dir' }
   const st = store ?? tokenStore(graphTokenPath(env))
@@ -1143,7 +1183,8 @@ const signedIn = g => {
 // graph show | save (JSON on stdin) | setup (asks, in the owner's terminal) | signin | signout
 async function cmdGraph(argv) {
   const sub = argv[0] ?? 'show'
-  if (argv.length > 1) { err('usage: graph show|save|setup|signin|signout'); return 2 }
+  const flag = sub === 'signin' && argv.length === 2 ? argv[1] : null
+  if (argv.length > 1 && !['--start', '--wait', '--cancel'].includes(flag)) { err('usage: graph show|save|setup|signin [--start|--wait|--cancel]|signout'); return 2 }
   if (sub === 'show') {
     const j = readConfigFile(configPath()).graph
     out(JSON.stringify(graphView(j, signedIn(graphOf()))))
@@ -1157,6 +1198,14 @@ async function cmdGraph(argv) {
     return 0
   }
   if (sub === 'signout') { tokenStore(graphTokenPath()).clear(); out('signed out: the Graph token cache is removed'); return 0 }
+  if (sub === 'signin' && flag) {
+    // F240: key=value lines for the ops board; never the device code, never a token
+    const kv = o => { for (const [k, v] of Object.entries(o)) out(`${k}=${String(v).replace(/[\r\n]+/g, ' ')}`) }
+    if (flag === '--cancel') { rmSync(graphDevicePath(), { force: true }); kv({ result: 'cancelled' }); return 0 }
+    const r = flag === '--start' ? await graphSigninStart() : await graphSigninWait()
+    kv(r)
+    return r.result === 'failed' ? 1 : 0
+  }
   if (sub === 'signin') {
     const g = graphOf()
     const bad = validateGraph(g)
@@ -1215,6 +1264,7 @@ async function cmdConfig(argv) {
   if (sub === 'show') { out(JSON.stringify(configView())); return 0 }
   if (sub === 'clear') {
     tokenStore(graphTokenPath()).clear()   // F230: the Graph sign-in goes with the settings
+    rmSync(graphDevicePath(), { force: true })
     out(clearConfig(path) ? `cleared: ${path}` : `nothing saved at ${path}`); return 0
   }
   if (sub === 'save') {

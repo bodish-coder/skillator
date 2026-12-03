@@ -173,12 +173,25 @@ read); the listener waits up to 2 s without blocking, then re-reads the file and
 appends without it - so a message could be written twice only if a pull holds the
 lock longer than 2 s while writing that same message. Bodies are never logged.
 
-Set it up once, in your own terminal (it asks; a secret is typed with no echo):
+Set it up once **from the ops board (F240), nothing typed in a terminal**: Messages
+tab, `s` (setup) - in the Claude Code pane the **Graph backfill** section of the form,
+in the terminal board the **[ Graph backfill ]** row (Enter opens its page; Esc goes
+back). Pick the mode, paste the channel link, change the tenant / client id if needed
+(app mode: a client secret - drawn as bullets, only ever "saved" afterwards - or a
+certificate PEM path), then **Save** (`graph save`, the JSON on stdin) and, delegated,
+**Sign in to Microsoft Graph**: the board shows "open <url> and enter the code <code>"
+(**Copy** puts the code on the clipboard), waits (`graph signin --start`, then
+`--wait`), then says signed in or why not. Closing the form cancels a sign-in still
+waiting. The form's status line is `graph show`: configured or what is missing, the
+mode, signed in. Then `p` pulls.
+
+Or in your own terminal (it asks; a secret is typed with no echo):
 
 ```sh
 node <SKILL>/scripts/team.mjs graph setup      # mode, the channel link, tenant, client id; delegated: sign in now
 node <SKILL>/scripts/team.mjs graph show       # what is saved: ids, mode, secret set / not set, signed in
 node <SKILL>/scripts/team.mjs graph signin     # delegated: the device-code sign-in again
+node <SKILL>/scripts/team.mjs graph signin --start|--wait|--cancel   # the board's: url= code= / result= lines
 node <SKILL>/scripts/team.mjs graph signout    # forget the cached tokens
 ```
 

@@ -1,12 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, RenderInput, TextProps } from 'claude-code'
-import type { Msg, SetupView, TeamsCfgView } from '../types'
+import type { GraphView, Msg, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
 import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, parseInbox, plainText, pullToast, READ_FILE, unreadCount } from './lib/inbox'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
+import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
+import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { say } from './logtab'
 
 // F66: the Messages tab (teams-uhura's Teams inbox) and the Teams setup form, drawn in
@@ -27,6 +29,7 @@ const msgExpandedA = atom({ plugin: 'ops-board', key: 'msgExpanded' } as const, 
 const teamsCfgA = atom({ plugin: 'ops-board', key: 'teamsCfg' } as const, null)
 const setupA = atom({ plugin: 'ops-board', key: 'setup' } as const, null)
 const armA = atom({ plugin: 'ops-board', key: 'teamsArm' } as const, null)
+const graphCfgA = atom({ plugin: 'ops-board', key: 'graphCfg' } as const, null)
 
 const quote = (a: string) => (/[\s"]/.test(a) || a === '' ? '"' + a.replace(/"/g, '\\"') + '"' : a)
 const ran = (argv: string[]) => 'ran: ' + argv.map(quote).join(' ')
@@ -138,6 +141,88 @@ async function refreshCfg($: EngineInterface, _auto = false) {
   if (draft && !touched) { draft = freshSetup(cfg); await bump($) }
 }
 
+// --- F240: the Graph backfill part of the form. Its values live here, as `draft` does: the
+// client secret is drawn as bullets, never back, and goes to `graph save` on stdin only. The
+// sign-in is `graph signin --start` (the URL and code shown, copyable), then `--wait` until it
+// says signed in or why not - one at a time; the form closing cancels it. ---
+let graph: GraphValues = freshGraph(null)
+let graphTouched = false
+let graphRead: string | null = null                // why the last `graph show` failed, or null
+let signin: GraphSignin = NO_SIGNIN
+
+async function refreshGraph($: EngineInterface) {
+  const r = await runCall($, 'team-graph-show', [])
+  const view = r.code === 0 ? parseGraphView(r.out) : null
+  graphRead = view ? null : r.code === 0 ? 'unexpected output from teams-uhura graph show' : why(r)
+  if (view) await update($, graphCfgA, () => view)
+  if (draft && view && !graphTouched) graph = freshGraph(view)
+  if (draft) await bump($)
+}
+
+function editGraph($: EngineInterface, patch: Partial<GraphValues>) {
+  if (!draft || login.confirm) return
+  graph = { ...graph, ...patch }
+  graphTouched = true
+  touched = true
+  void bump($, { result: null })
+}
+
+async function saveGraph($: EngineInterface) {
+  if (!draft || login.confirm) return
+  const form = generation
+  const view = await read($, graphCfgA)
+  const bad = graphError(graph, view)
+  if (bad) { await bump($, { result: bad }); return }
+  const r = await runCall($, 'team-graph-save', [], graphJson(graph, view))
+  if (form !== generation || !draft) return
+  const said = resultLine(r.out, SAVED_LINE, 'saved')
+  const failed = r.code !== 0 ? why(r) : said.bad
+  if (failed) {
+    say($, [`✗ Graph settings not saved: ${failed}`, ran(r.argv)].join('\n'), { timeoutMs: 8000 })
+    await bump($, { result: failed })
+    return
+  }
+  say($, [`✓ Graph settings saved - ${said.line}`, ran(r.argv)].join('\n'), { timeoutMs: 8000 })
+  graph = { ...graph, secret: '' }
+  graphTouched = false
+  await bump($, { result: null })
+  await refreshGraph($)
+}
+
+async function signIn($: EngineInterface) {
+  if (!draft || login.confirm) return
+  if (signin.busy) { say($, 'Graph: a sign-in is already waiting'); return }
+  if (graphTouched) { await bump($, { result: 'save the Graph settings first (Save Graph)' }); return }
+  const form = generation
+  const live = () => form === generation && !!draft
+  signin = { ...NO_SIGNIN, busy: true, message: 'Asking Microsoft for a sign-in code…' }
+  await bump($, { result: null })
+  let r = await runCall($, 'team-graph-signin', [])
+  for (;;) {
+    if (!live()) return
+    const o = parseSignin(r.out)
+    if (o.result === 'code' && o.url && o.code) {
+      signin = { busy: true, url: o.url, code: o.code, message: signinPrompt(o.url, o.code) }
+      await bump($)
+    } else if (o.result !== 'waiting') {
+      signin = { ...NO_SIGNIN, message: o.result === 'signedin' ? '✓ signed in to Microsoft Graph - p on Messages pulls'
+        : o.result === 'cancelled' ? 'sign-in cancelled'
+        : o.result === 'app' ? (o.why ?? 'app mode: no sign-in')
+        : `✗ ${o.why ?? `sign-in: ${why(r)}`}` }
+      await bump($)
+      if (o.result === 'signedin') await refreshGraph($)
+      return
+    }
+    r = await runCall($, 'team-graph-wait', [])
+  }
+}
+
+async function copyCode($: EngineInterface) {
+  if (!signin.code) return
+  const c = await copyHost($, signin.code)
+  say($, c.code !== 0 ? `✗ not copied: ${c.err.trim() || 'clipboard unavailable'} - read the code in the form` : '✓ sign-in code copied - paste it on the Microsoft page')
+}
+
 // Entering the tab: the config read and the Teams status (setup --status, a read). Setup
 // opens, and Teams connects, only through their explicit keys.
 export async function enterMessages($: EngineInterface) {
@@ -156,6 +241,9 @@ async function bump($: EngineInterface, patch: Partial<SetupView> = {}) {
 export async function openSetup($: EngineInterface) {
   generation++
   login = freshLogin()
+  graph = freshGraph(await read($, graphCfgA))
+  graphTouched = false
+  signin = NO_SIGNIN
   await update($, actionFocusA, () => null)
   draft = freshSetup(await read($, teamsCfgA))
   touched = false
@@ -173,6 +261,9 @@ export async function closeSetup($: EngineInterface) {
   if (login.confirm && draft) { await cancelLogin($); return }
   generation++
   login = freshLogin()
+  if (signin.busy) void runCall($, 'team-graph-cancel', [])   // F240: its --wait sees the code gone and ends
+  signin = NO_SIGNIN
+  graphTouched = false
   draft = null
   touched = false
   check = NO_CHECK
@@ -339,7 +430,7 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number): P
       <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>copy URL</Button>
       <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>mark all read</Button>
       <Button key="key:pull" plain dimColor hotkey="p" onPress={() => { void pullNow($) }}>pull</Button>
-      <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false) })() }}>setup</Button>
+      <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>setup</Button>
     </Box>,
   )
   return out
@@ -356,8 +447,10 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
   const cfg: TeamsCfgView | null = await read($, teamsCfgA)
   const focus = await read($, actionFocusA)
   const confirming = sv.confirmClear || check.confirm || check.walkConfirm || login.confirm
-  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status']).includes(focus)
+  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status', 'setup:g-mode', 'setup:g-save', 'setup:g-signin', 'setup:g-copy']).includes(focus)
   const d = draft
+  const g = graph
+  const gview: GraphView | null = await read($, graphCfgA)
   const edit = (k: 'token' | 'url' | 'port') => (v: string) => {
     if (!draft || login.confirm) return
     draft = { ...draft, [k]: k === 'token' ? unmask(draft.token, v) : v }
@@ -413,6 +506,29 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
         <Text color="warning" wrap="wrap">Sign in to Dev Tunnels? A terminal and browser may open. This signs in your local Dev Tunnels account.</Text>
         <Button key="setup:login-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runLogin($, false) }}>Sign in</Button>
         <Button key="setup:login-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void cancelLogin($) }}>Cancel</Button>
+      </Box>}
+      <Text> </Text>
+      <Box key="graph:title"><Text bold>Graph backfill</Text><Text dimColor>{'  what the channel said while the listener was down (p pulls)'}</Text></Box>
+      <Box key="setup:g-status"><Text dimColor wrap="wrap">{graphRead ? `Graph backfill: status not read - ${graphRead}` : graphStatus(gview)}</Text></Box>
+      {!login.confirm && <Box key="g-mode" flexDirection="row" flexWrap="wrap">{label('Mode          ')}
+        <Button key="setup:g-mode" plain onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
+          {g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}</Button>
+      </Box>}
+      {Input && [
+        <Input key="setup:g-link" label="Channel link  " placeholder={g.link ? '' : linkShown(g, gview)} value={g.link} onInput={v => editGraph($, { link: v })} onSubmit={v => editGraph($, { link: v })} />,
+        <Input key="setup:g-tenant" label="Tenant        " placeholder={g.tenant ? '' : tenantShown(g, gview)} value={g.tenant} onInput={v => editGraph($, { tenant: v })} onSubmit={v => editGraph($, { tenant: v })} />,
+        <Input key="setup:g-client" label="Client id     " placeholder={g.clientId ? '' : clientShown(g, gview)} value={g.clientId} onInput={v => editGraph($, { clientId: v })} onSubmit={v => editGraph($, { clientId: v })} />,
+        ...(g.mode === 'app' ? [
+          <Input key="setup:g-secret" label="Client secret " placeholder={g.secret ? '' : secretShown(g, gview)}
+            value={'•'.repeat([...g.secret].length)} onInput={v => editGraph($, { secret: unmask(graph.secret, v) })} onSubmit={v => editGraph($, { secret: unmask(graph.secret, v) })} />,
+          <Input key="setup:g-cert" label="Certificate   " placeholder={g.certPath ? '' : certShown(g, gview)} value={g.certPath} onInput={v => editGraph($, { certPath: v })} onSubmit={v => editGraph($, { certPath: v })} />,
+        ] : []),
+      ]}
+      {signin.message && <Box key="setup:g-signin-message"><Text wrap="wrap">{signin.message}</Text></Box>}
+      {!login.confirm && <Box key="g-actions" flexDirection="row" flexWrap="wrap" gap={4}>
+        <Button key="setup:g-save" plain onPress={() => { void saveGraph($) }}>Save Graph</Button>
+        {g.mode === 'delegated' && <Button key="setup:g-signin" plain onPress={() => { void signIn($) }}>Sign in to Microsoft Graph</Button>}
+        {signin.code && <Button key="setup:g-copy" plain onPress={() => { void copyCode($) }}>Copy the code</Button>}
       </Box>}
       <Text> </Text>
       {!login.confirm && <Box flexDirection="row" flexWrap="wrap" gap={4}>

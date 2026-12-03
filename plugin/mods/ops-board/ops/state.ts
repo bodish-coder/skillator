@@ -27,7 +27,9 @@ import type { RunsSection } from '../hooks/lib/runlines'
 import { moveSel, parseInbox, pullToast, selectedOf, unreadCount } from '../hooks/lib/inbox'
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
-import type { SetupField, SetupValues } from '../hooks/lib/teamsconfig'
+import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
+import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
+import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
 import { enterExplorer, EX0, explorerKey, pickExplorerBranch } from './explorer'
@@ -167,7 +169,7 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'setup-field') {
     if (!s.setup || s.setup.confirmClear || s.setup.confirmLogin || s.setup.confirmCheck || s.setup.confirmWalk) return same
     const next = { ...s, setupField: a.field }
-    return a.field === 'posts' ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
+    return a.field === 'posts' || a.field === 'gMode' ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'gSave', 'gSignin', 'gCopy'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
   }
   if (s.person || s.setup) return same
   if (a.kind === 'decide-ticket-field') return s.decide ? { state: { ...s, decide: { ...s.decide, field: 'ticket' } }, effects: [] } : same
@@ -234,6 +236,7 @@ export type State = {
   // values live only in this process; the token is drawn masked, never logged.
   messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
   teamsCfg: TeamsCfgView | null
+  graphCfg: GraphView | null                   // F240: what `graph show` last said (never the secret)
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
   ackAfter: string | null                      // A235: the URL y copied while an arm was in flight
   armSeq: number                               // A235: bumped as each arm / disarm starts; a read started before is stale
@@ -255,6 +258,9 @@ export type Setup = SetupValues & {
   result: string | null; confirmClear: boolean; touched: boolean; formId: object
   confirmLogin: boolean; loginBusy: boolean; loginMessage: string | null
   confirmCheck?: boolean; confirmWalk?: boolean; setupBusy?: boolean; setupOut?: string | null; setupWalkCmd?: string | null
+  // F240: the Graph backfill page - its values as typed (the secret masked when drawn), typed
+  // since the last save, the sign-in (its code while --wait runs)
+  page?: 'graph'; graph: GraphValues; graphTouched?: boolean; signin: GraphSignin
 }
 
 // F203: the rule form - n null for a new rule; option set while a field's picker is open
@@ -290,7 +296,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   ...RUN_INITIAL,
@@ -1707,6 +1713,8 @@ const openSetup = (s: State): State => ({
     setupBusy: false,
     setupOut: null,
     setupWalkCmd: null,
+    graph: freshGraph(s.graphCfg),
+    signin: NO_SIGNIN,
   },
   setupField: 'token',
 })
@@ -1721,6 +1729,128 @@ const cfgThen: Then = r => x => {
   return y
 }
 const showCfg = (_auto = false): Effect => run('team-config-show', [], cfgThen)
+
+// --- F240: the Graph backfill page of the setup form: saved through `graph save` (JSON on
+// stdin, the client secret never on argv), signed in through `graph signin --start` (the URL
+// and code drawn, Copy puts the code on the clipboard) then `--wait`, run again while it says waiting. ---
+const graphThen: Then = r => x => {
+  const view = r.code === 0 ? parseGraphView(r.out) : null
+  if (!view) return x
+  const y: State = { ...x, graphCfg: view }
+  if (y.setup && !y.setup.graphTouched) return { ...y, setup: { ...y.setup, graph: freshGraph(view) } }
+  return y
+}
+const showGraph: Effect = run('team-graph-show', [], graphThen)
+
+// The page's fields in order: app mode has the secret and certificate, delegated the sign-in.
+export function graphFields(v: Setup): GraphField[] {
+  const f: GraphField[] = ['gMode', 'gLink', 'gTenant', 'gClient']
+  if (v.graph.mode === 'app') f.push('gSecret', 'gCert')
+  f.push('gSave')
+  if (v.graph.mode === 'delegated') f.push('gSignin')
+  if (v.signin.code) f.push('gCopy')
+  return f
+}
+const GRAPH_TEXT: Partial<Record<GraphField, 'link' | 'tenant' | 'clientId' | 'secret' | 'certPath'>> = { gLink: 'link', gTenant: 'tenant', gClient: 'clientId', gSecret: 'secret', gCert: 'certPath' }
+
+function saveGraph(s: State): Step {
+  const v = s.setup!
+  const bad = graphError(v.graph, s.graphCfg)
+  if (bad) return { state: { ...s, setup: { ...v, result: bad } }, effects: [] }
+  const then: Then = r => x => {
+    if (x.setup?.formId !== v.formId) return x
+    const said = resultLine(r.out, SAVED_LINE, 'saved')
+    const failed = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+    if (failed) return { ...x, setup: { ...x.setup, result: failed } }
+    return { state: toast({ ...x, setup: { ...x.setup, graph: { ...x.setup.graph, secret: '' }, graphTouched: false, result: null } }, '✓ Graph settings saved'), effects: [showGraph] }
+  }
+  return { state: { ...s, setup: { ...v, result: null } }, effects: [run('team-graph-save', [], then, graphJson(v.graph, s.graphCfg))] }
+}
+
+const signinThen = (formId: object): Then => r => x => {
+  if (x.setup?.formId !== formId || !x.setup.signin.busy) return x
+  const o = parseSignin(r.out)
+  const end = (message: string): State => ({ ...x, setup: { ...x.setup!, signin: { ...NO_SIGNIN, message } } })
+  if (o.result === 'code' && o.url && o.code) {
+    return { state: { ...x, setup: { ...x.setup, signin: { busy: true, url: o.url, code: o.code, message: signinPrompt(o.url, o.code) } } }, effects: [run('team-graph-wait', [], signinThen(formId))] }
+  }
+  if (o.result === 'waiting') return { state: x, effects: [run('team-graph-wait', [], signinThen(formId))] }
+  if (o.result === 'signedin') return { state: end('✓ signed in to Microsoft Graph - p on Messages pulls'), effects: [showGraph] }
+  if (o.result === 'cancelled') return end('sign-in cancelled')
+  if (o.result === 'app' || o.result === 'failed') return end(`${o.result === 'app' ? '' : '✗ '}${o.why ?? 'sign-in failed'}`)
+  return end(`✗ sign-in: ${timedOut(r) ? 'teams-uhura did not answer in time' : why(r, 'teams-uhura').replace(/^team: /, '')}`)
+}
+
+function startSignin(s: State): Step {
+  const v = s.setup!
+  if (v.signin.busy) return { state: toast(s, 'Graph: a sign-in is already waiting'), effects: [] }
+  if (v.graphTouched) return { state: { ...s, setup: { ...v, result: 'save the Graph settings first (enter on Save)' } }, effects: [] }
+  return { state: { ...s, setup: { ...v, result: null, signin: { ...NO_SIGNIN, busy: true, message: 'Asking Microsoft for a sign-in code…' } } }, effects: [run('team-graph-signin', [], signinThen(v.formId))] }
+}
+
+function copyCode(s: State): Step {
+  const code = s.setup?.signin.code
+  if (!code) return { state: s, effects: [] }
+  const then: Then = r => x => toast(x, r.code !== 0 ? `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read the code in the form` : '✓ sign-in code copied - paste it on the Microsoft page')
+  return { state: s, effects: [{ kind: 'copy', text: code, then }] }
+}
+
+// The form goes; a sign-in still waiting is cancelled (its --wait sees the code gone and ends).
+function closeSetup(s: State): Step {
+  return { state: { ...s, setup: null }, effects: s.setup?.signin.busy ? [run('team-graph-cancel', [], () => x => x)] : [] }
+}
+
+function graphKey(s: State, k: Key): Step {
+  const v = s.setup!
+  const same = { state: s, effects: [] }
+  const fields = graphFields(v)
+  const f = (fields as SetupField[]).includes(s.setupField) ? s.setupField as GraphField : fields[0]!
+  const move = (by: number): Step => ({ state: { ...s, setupField: fields[(fields.indexOf(f) + by + fields.length) % fields.length]! }, effects: [] })
+  const set = (patch: Partial<GraphValues>): Step => ({ state: { ...s, setupField: f, setup: { ...v, graph: { ...v.graph, ...patch }, result: null, touched: true, graphTouched: true } }, effects: [] })
+  const tf = GRAPH_TEXT[f]
+  const act = k.name === 'return' || k.name === 'enter' || (k.name === 'space' && !tf)
+  if (f === 'gMode' && (act || k.name === 'left' || k.name === 'right')) return set({ mode: v.graph.mode === 'app' ? 'delegated' : 'app' })
+  if (act) {
+    if (f === 'gSignin') return startSignin({ ...s, setupField: f })
+    if (f === 'gCopy') return copyCode(s)
+    return saveGraph({ ...s, setupField: f })
+  }
+  switch (k.name) {
+    case 'escape': return { state: { ...s, setupField: 'graph', setup: { ...v, page: undefined, result: null } }, effects: [] }
+    case 'tab': return move(k.shift ? -1 : 1)
+    case 'up': return move(-1)
+    case 'down': return move(1)
+    case 'backspace': return tf ? set({ [tf]: [...v.graph[tf]].slice(0, -1).join('') }) : same
+  }
+  const ch = k.sequence
+  if (tf && !k.ctrl && ch && [...ch].length === 1 && ch > ' ' && ch !== '\x7f' && [...v.graph[tf]].length < 2000) return set({ [tf]: v.graph[tf] + ch })
+  return same
+}
+
+// The Graph page as text: the secret masked (one bullet a character; a saved one only
+// "saved"). Never the secret, never a token, never the device code.
+function graphPageLines(s: State): string[] {
+  const v = s.setup!
+  const g = v.graph, view = s.graphCfg
+  const cur = (f: SetupField) => (s.setupField === f ? '› ' : '  ')
+  const caret = (f: SetupField) => (s.setupField === f ? '_' : '')
+  const row: Record<GraphField, string> = {
+    gMode: `${cur('gMode')}Mode           ${g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}`,
+    gLink: `${cur('gLink')}Channel link   ${linkShown(g, view)}${caret('gLink')}`,
+    gTenant: `${cur('gTenant')}Tenant         ${tenantShown(g, view)}${caret('gTenant')}`,
+    gClient: `${cur('gClient')}Client id      ${clientShown(g, view)}${caret('gClient')}`,
+    gSecret: `${cur('gSecret')}Client secret  ${secretShown(g, view)}${caret('gSecret')}`,
+    gCert: `${cur('gCert')}Certificate    ${certShown(g, view)}${caret('gCert')}`,
+    gSave: `${cur('gSave')}[ Save Graph settings ]`,
+    gSignin: `${cur('gSignin')}[ Sign in to Microsoft Graph ]`,
+    gCopy: `${cur('gCopy')}[ Copy the sign-in code ]`,
+  }
+  const out = ['Teams setup · Graph backfill', ...graphFields(v).map(f => row[f]), `  ${graphStatus(view)}`]
+  if (v.signin.message) out.push(`  ${v.signin.message}`)
+  if (v.result) out.push(`  ${v.result}`)
+  out.push('  tab next field · space mode · enter save/activate · esc back')
+  return out
+}
 
 // Enter: checked here first (the same rules teams-uhura applies again), then `config
 // save` with the values on stdin. Done: the form goes, a toast, the view read again.
@@ -1816,6 +1946,7 @@ function runSetupScript(s: State, call: 'team-setup-check' | 'team-setup-walk'):
 function setupKey(s: State, k: Key): Step {
   const v = s.setup!
   const same = { state: s, effects: [] }
+  if (v.page === 'graph') return graphKey(s, k)
   if (v.confirmLogin) {
     if (k.name === 'y') return runLogin(s, 'team-login')
     return k.name === 'n' || k.name === 'escape' ? { state: { ...s, setupField: 'login', setup: { ...v, confirmLogin: false } }, effects: [] } : same
@@ -1844,6 +1975,9 @@ function setupKey(s: State, k: Key): Step {
     return f === 'loginStatus' ? runLogin(s, 'team-login-status')
       : { state: { ...s, setup: { ...v, confirmClear: false, confirmCheck: false, confirmWalk: false, confirmLogin: true } }, effects: [] }
   }
+  if ((k.name === 'return' || k.name === 'enter' || k.name === 'space') && f === 'graph') {
+    return { state: { ...s, setupField: 'gMode', setup: { ...v, page: 'graph', result: null, confirmClear: false } }, effects: [showGraph] }
+  }
   if ((k.name === 'return' || k.name === 'enter' || k.name === 'space') && (f === 'setupCheck' || f === 'setupWalk')) {
     if (v.setupBusy || v.loginBusy) return same
     return f === 'setupCheck'
@@ -1851,7 +1985,7 @@ function setupKey(s: State, k: Key): Step {
       : { state: { ...s, setup: { ...v, confirmClear: false, confirmLogin: false, confirmCheck: false, confirmWalk: true, result: null } }, effects: [] }
   }
   switch (k.name) {
-    case 'escape': return { state: { ...s, setup: null }, effects: [] }
+    case 'escape': return closeSetup(s)
     case 'tab': return field(k.shift ? -1 : 1)
     case 'up': return field(-1)
     case 'down': return field(1)
@@ -1871,6 +2005,7 @@ function setupKey(s: State, k: Key): Step {
 export function setupLines(s: State): string[] {
   const v = s.setup
   if (!v) return []
+  if (v.page === 'graph') return graphPageLines(s)
   const cur = (f: SetupField) => (s.setupField === f ? '› ' : '  ')
   const caret = (f: SetupField) => (s.setupField === f ? '_' : '')
   const cfg = s.teamsCfg
@@ -1884,6 +2019,7 @@ export function setupLines(s: State): string[] {
     `${cur('login')}[ Sign in to Dev Tunnels ]`,
     `${cur('loginStatus')}[ Refresh status ]`,
     `${cur('setupCheck')}[ Setup check ]  ${cur('setupWalk')}[ First-time setup ]`,
+    `${cur('graph')}[ Graph backfill ] ${graphStatus(s.graphCfg).replace(/^Graph backfill: /, '')}`,
     `  ${v.loginMessage ?? 'Sign-in status has not been checked.'}`]
   if (v.setupOut) {
     const summary = v.setupOut.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 2).join(' · ')
@@ -1968,7 +2104,7 @@ function messagesKey(s: State, k: Key): Step {
       if (k.ctrl || k.meta) return { state: s, effects: [] }
       if (s.pullBusy) return { state: toast(s, 'Teams: still pulling - one moment'), effects: [] }
       return { state: toast({ ...s, pullBusy: true }, 'Pulling Teams messages…'), effects: [run('team-pull', [], r => x => toast({ ...x, pullBusy: false }, pullToast(r)))] }
-    case 's': return { state: openSetup(s), effects: [showCfg(false)] }
+    case 's': return { state: openSetup(s), effects: [showCfg(false), showGraph] }
     case 'c': case 'd': case 'y':
       if (k.ctrl || k.meta) return { state: s, effects: [] }   // ctrl+d / alt+c are not c, d or y
       return k.name === 'y' ? copyUrl(s) : armRun(s, k.name === 'c' ? 'team-arm' : 'team-disarm')
@@ -3283,7 +3419,7 @@ export function reduce(s: State, k: Key): Step {
     if (s.decide) return { state: { ...s, decide: null }, effects: [] }
     if (s.intake) return intakeKey(s, k)
     if (s.startRun) return { state: { ...s, startRun: null }, effects: [] }
-    if (s.setup?.touched) return { state: { ...s, setup: null }, effects: [] }
+    if (s.setup?.touched) return closeSetup(s)
     if (s.runForm?.mode === 'rename' && s.tab === 'run') return { state: { ...s, runForm: null }, effects: [] }
     return s.person && (s.person.handle || s.person.name || s.person.emails) ? personKey(s, { name: 'escape' }) : quit
   }

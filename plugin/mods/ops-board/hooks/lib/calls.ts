@@ -11,6 +11,7 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'relay-stage-landed'
   | 'usage-level' | 'ops-status'
   | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull'
+  | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel'
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
 
@@ -39,7 +40,7 @@ export const up = (p: string, n: number) => {
 // [@handle, name, emails comma-joined]; meta-team-remove / meta-team-lead [@handle]; relay-resume and
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
-type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-login' | 'team-login-status'>
+type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -105,6 +106,13 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'team-config-clear': { script: TEAM_JS, args: () => ['config', 'clear'] },
   'team-inbox-tail': { script: TEAM_JS, args: () => ['inbox', 'tail'] },     // the newest 200 records of an inbox too big to read whole
   'team-pull': { script: TEAM_JS, args: () => ['pull'] },                    // F230: the Graph backfill (the Messages tab's p)
+  // F240: the Graph part of the setup form - save takes its JSON on stdin (the client secret
+  // never on argv); the sign-in is --start (the URL and code) then --wait (up to 9 min a run)
+  'team-graph-show': { script: TEAM_JS, args: () => ['graph', 'show'] },
+  'team-graph-save': { script: TEAM_JS, args: () => ['graph', 'save'] },
+  'team-graph-signin': { script: TEAM_JS, args: () => ['graph', 'signin', '--start'] },
+  'team-graph-wait': { script: TEAM_JS, args: () => ['graph', 'signin', '--wait'] },
+  'team-graph-cancel': { script: TEAM_JS, args: () => ['graph', 'signin', '--cancel'] },
   'holo-ticket': { script: 'holo-r2d2/scripts/holo.mjs', args: a => ['--ticket', a[0] ?? '', '--html'] },
 }
 
