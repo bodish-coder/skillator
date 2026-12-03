@@ -1360,6 +1360,49 @@ test('F235: the archive counts on the Dashboard; archived-only counts and rows a
   await ui.unmount()
 })
 
+// F237: the Testers grid below Open + closed - a line per tester, its counts links; an archived-only close is text
+test('F237: the pane draws the Testers grid, its cells open Tickets filtered to that tester and column', WITH, async ($, on) => {
+  const board = [
+    '- [c] F1 — coded [owner: @asha] [tester: @ben]',
+    '- [%] F3 — passed then failed [tester: @ben] [verified: PASS 2026-11-30] [verified: FAIL 2026-12-01]',
+    '- [%] F4 — an owner check [verified: OWNER 2026-12-01]',
+    '- [^] F5 — live [tester: @ben] [live-tester: @dee]',
+    `- [x] F10 — closed today **Done ${isoDay(PANE_NOW)}** [tester: @ben]`,
+    '',
+  ].join('\n')
+  const archive = `- [x] F20 — archived close **Done ${isoDay(PANE_NOW, 2)}** [tester: @fay]\n`
+  const [, clock] = world(on, { '/r/TICKETS.md': board, '/r/TICKETS-archive.md': archive })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  expect(await ui.find({ type: 'Text', text: 'Testers' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'verified since ' + dayText(isoDay(PANE_NOW, 2), true) })).toBeDefined()
+  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Coded +Pass +Owner +Fail +Live +Total │ Closed +Last 7d$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +1 +· +· +1 +· +2 │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +· +· +· +· +1 +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay +· +· +· +· +· +· │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:' }))?.text).toMatch(/^Unassigned +· +· +1 +· +· +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:note:ts-sum' }))?.text).toMatch(/^Total +1 +· +1 +1 +1 +4 │ +2 +2$/)
+  expect((await ui.find({ key: 'insight:testers:fails' }))?.text).toBe('1 failed still in Testing')
+  expect((await ui.find({ key: 'insight:testers:hint' }))?.text).toBe('assign testers from Tickets (a, tester)')
+  const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+  for (const k of ['insight:ts:@ben/coded', 'insight:ts:@ben/fail', 'insight:ts:@ben/', 'insight:tcl:@ben/', 'insight:ts:@dee/live', 'insight:ts:/owner']) expect([k, buttons.includes(k)]).toEqual([k, true])
+  expect(buttons.includes('insight:tcl:@fay/')).toBe(false)   // archived only: text
+  expect(buttons.some(k => k.startsWith('insight:note:ts-sum'))).toBe(false)   // the Total line is text
+  await ui.press({ key: 'insight:ts:@ben/fail' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await rowKeys(ui)).toEqual(['row:F3'])
+  await ui.unmount()
+  // a narrow pane drops the closed columns first; every open column stays
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 54 })
+  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toMatch(/Coded +Pass +Owner +Fail +Live +Total$/)
+  expect((await narrow.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:tcl:'))).toBe(false)
+  await narrow.unmount()
+})
+
 // F195: each Dashboard panel title is a press target that opens its tab, as the TUI's titles do
 test('F195: pressing each Dashboard panel title switches to its tab', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })

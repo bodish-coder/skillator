@@ -28,8 +28,8 @@ import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, QUICK_WORDS } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
-import { dayText, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, ticketInsights } from '../hooks/lib/insights'
-import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
+import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from '../hooks/lib/insights'
+import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
 const hot = (text: string, name: string, shift = false, isDim = false): Seg => ({
@@ -1369,29 +1369,34 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   }
   // F223: Owner priority - a line per owner, a cell per priority column, the Total line last
   // too narrow for every column: the title says so, and insightLinks leaves the cells out of the walk
-  const g = m.grid, lay = insightGridLayout(g, s.cols)
-  if (!g.lines.length) return out
-  out.push({ segs: [], keys: [] })
-  // F234: the title, and dim beside it the date the closed counts run from
-  const since = sinceNote(g), title = cut(g.title, s.cols)
-  out.push({ segs: [{ text: title, color: g.color, bold: true }, ...(since && cells(title) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
-  if (!lay) return [...out, { segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }, recentHint(s)]
-  const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
-    // F227: the owner in its own hue (as in Owner), the Total line bold
-    const label = insightGridLabel(l.owner.label, lay.lw, '..')
-    const segs: Seg[] = [l.owner.strong ? { text: label, bold: true } : l.owner.color && l.owner.key !== 'owner:' ? { text: label, color: l.owner.color } : dim(label)]   // Unowned stays dim
-    const keys: string[] = []
-    for (const c of lay.cols) {
-      const r = insightGridRow(g, l, c.pri)
-      segs.push({ text: ' ' }, r ? link(r, insightGridCell(r.count, c.w)) : dim('│'))
-      if (r && insightLinkable(r)) keys.push(r.key)
+  // F237: the Open + closed grid, then the Testers grid below it, each with its own lines under it
+  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[]) => {
+    const lay = insightGridLayout(g, s.cols)
+    out.push({ segs: [], keys: [] })
+    // F234: the title, and dim beside it the date the closed counts run from
+    const since = sinceNote(g), title = cut(g.title, s.cols)
+    out.push({ segs: [{ text: title, color: g.color, bold: true }, ...(since && cells(title) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
+    if (!lay) { out.push({ segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }, ...foot); return }
+    const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
+      // F227: the owner (F237: tester) in its own hue, the Total line bold; Unowned and Unassigned stay dim
+      const label = insightGridLabel(l.owner.label, lay.lw, '..')
+      const segs: Seg[] = [l.owner.strong ? { text: label, bold: true } : l.owner.color && l.owner.key !== 'owner:' ? { text: label, color: l.owner.color } : dim(label)]
+      const keys: string[] = []
+      for (const c of lay.cols) {
+        const r = insightGridRow(g, l, c.pri)
+        segs.push({ text: ' ' }, r ? link(r, insightGridCell(r.count, c.w)) : dim('│'))
+        if (r && insightLinkable(r)) keys.push(r.key)
+      }
+      return { segs, keys }
     }
-    return { segs, keys }
+    out.push({ segs: [dim(' '.repeat(lay.lw) + lay.cols.map(c => ' ' + c.head.padStart(c.w)).join(''))], keys: [] })
+    for (const l of g.lines) out.push(gridLine(l))
+    out.push(gridLine(g.sums), ...foot)
   }
-  out.push({ segs: [dim(' '.repeat(lay.lw) + lay.cols.map(c => ' ' + c.head.padStart(c.w)).join(''))], keys: [] })
-  for (const l of g.lines) out.push(gridLine(l))
-  out.push(gridLine(g.sums))
-  return [...out, recentHint(s)]
+  if (m.grid.lines.length) block(m.grid, [recentHint(s)])
+  const fails = failNote(m.testers)
+  block(m.testers, [...(fails ? [{ segs: [dim(cut(fails, s.cols))], keys: [] }] : []), { segs: [dim(cut(TESTER_HINT, s.cols))], keys: [] }])
+  return out
 }
 
 // F234: the key to the Recently closed list, under the grid
