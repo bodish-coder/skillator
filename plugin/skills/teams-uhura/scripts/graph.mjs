@@ -285,7 +285,8 @@ const isRepliesLink = u => { try { return /\/replies$/.test(new URL(u).pathname)
 // The first page is never handed back as a link: `top` says it is still to read (and
 // `top` in says so for a resumed read: read after `start`, for the same `sinceMs`).
 // Cut short after reading something - any error - partial, with the error (the failing
-// link heads the queue); before reading anything: the error is thrown.
+// link heads the queue); before reading anything: the error is thrown. A thread's replies
+// link found by this read answering 403/404 is skipped, not an error (`skipped` counts them).
 export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = null, top = false, thenSinceMs = sinceMs } = {}) {
   const out = []
   const TOP = firstPage(g)
@@ -295,15 +296,24 @@ export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = 
   const resumed = links.length > 0 || topLeft
   let queue = resumed ? [...links, ...(topLeft ? [TOP] : [])] : [TOP]
   let since = sinceMs, fromTop = !links.length   // a stored top: from the top once it is reached
-  let pages = 0, error = null
+  let pages = 0, skipped = 0, error = null
   try {
     for (;;) {
       if (!queue.length && !fromTop) { queue = [firstPage(g)]; since = thenSinceMs; fromTop = true }
-      if (!queue.length || pages >= maxPages) break
+      if (!queue.length || pages + skipped >= maxPages) break
       const sinceMs = since
       const url = queue[0]
       if (url === TOP) fromTop = true
-      const page = await graphGet(url, ctx)
+      let page
+      try { page = await graphGet(url, ctx) } catch (e) {
+        // A261: a thread's replies link this read found that Graph refuses (403/404) answers
+        // the same every time - skipped (counted), so the read and the cursor go on. A stored
+        // one (an expired $skiptoken?) stays an error: the range is read again for a fresh link.
+        if (!isRepliesLink(url) || links.includes(url) || !['forbidden', 'not-found'].includes(e?.code)) throw e
+        queue = queue.slice(1)
+        skipped++
+        continue
+      }
       queue = queue.slice(1)
       pages++
       const items = Array.isArray(page?.value) ? page.value : []
@@ -331,5 +341,5 @@ export async function channelMessages(g, ctx, { sinceMs, maxPages = 20, start = 
     error = e
   }
   if (!queue.length && !fromTop) { queue = [TOP]; since = thenSinceMs }   // the resumed links done, no budget for the top
-  return { messages: out, pages, partial: queue.length > 0, queue: queue.filter(u => u !== TOP), top: queue.includes(TOP), queueSince: since, error }
+  return { messages: out, pages, skipped, partial: queue.length > 0, queue: queue.filter(u => u !== TOP), top: queue.includes(TOP), queueSince: since, error }
 }

@@ -728,6 +728,44 @@ test('A260 review: an old cursor with a link and the top - a dead link is still 
   assert.equal(pieces[3].since, oldest.since)
 })
 
+test('A261: a thread\'s replies link that answers 403/404 every time is skipped - the read goes on and the cursor moves', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  const since = new Date(Date.now() - 86_400_000).toISOString()
+  const t = new Date(Date.now() - 600_000).toISOString()
+  const DEAD = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/x/messages/900/replies?$skiptoken=1`
+  const GONE = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/x/messages/902/replies?$skiptoken=1`
+  const routes = () => ({
+    [BASE]: [() => json({ value: [msg('900', t, { 'replies@odata.nextLink': DEAD }), msg('902', t, { 'replies@odata.nextLink': GONE })], '@odata.nextLink': P(70) })],
+    [DEAD]: [() => json({ error: { code: 'Forbidden' } }, 403)],      // GONE: no route, 404
+    [P(70)]: [() => json({ value: [msg('901', t)] })],
+  })
+  putCursor(r, { channel: CHANNEL, since })
+  const one = await pull(r, e, fakeFetch(routes()))
+  assert.equal(one.result, 'pulled')
+  assert.equal(one.skipped, 2)                                        // told once, in the result
+  assert.equal(one.partial, false)
+  assert.deepEqual(readInbox(box).map(x => x.id), ['900', '902', '901'])
+  assert.equal(cursorOf(r).resume, undefined)                         // nothing left to resume...
+  assert.ok(Date.parse(cursorOf(r).since) > Date.parse(since))        // ...and the cursor moved on
+  const two = await pull(r, e, fakeFetch(routes()))                   // no failed / link-dropped swing
+  assert.equal(two.result, 'pulled')
+  // a stored replies link that is dead (an expired $skiptoken) is not skipped: dropped, the
+  // range read again for a fresh link - and that pull, finding it dead too, skips it and moves on
+  const longAgo = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, since, resume: { queue: [DEAD, P(70)], since: longAgo, newest: since } })
+  assert.equal((await pull(r, e, fakeFetch(routes()))).result, 'failed')
+  assert.deepEqual(cursorOf(r), { channel: CHANNEL, since: longAgo })
+  const three = await pull(r, e, fakeFetch(routes()))
+  assert.equal(three.result, 'pulled')
+  assert.equal(three.skipped, 2)
+  assert.equal(cursorOf(r).resume, undefined)
+  assert.ok(Date.parse(cursorOf(r).since) > Date.parse(since))
+  // the channel's own page answering 403 is not skipped: that is a real failure
+  putCursor(r, { channel: CHANNEL, since })
+  assert.equal((await pull(r, e, fakeFetch({ [BASE]: [() => json({}, 403)] }))).result, 'failed')
+})
+
 test('dedupe under the lock sees the whole inbox, not only its last 4 MiB', async () => {
   const r = repo(), e = env()
   const box = join(r, '.git', 'skillator')

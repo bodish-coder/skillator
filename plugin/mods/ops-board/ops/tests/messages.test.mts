@@ -91,6 +91,24 @@ test('F230: p pulls through teams-uhura and toasts pulled N; refusals, garbled r
   assert.equal(runs(reduce(s, { name: 'p', ctrl: true }).effects).length, 0)
 })
 
+test('A261: a pull that failed after some pages says what it kept and that p reads on; skipped replies are told', () => {
+  const s = { ...s0, tab: 'messages' as const }
+  const st = reduce(s, { name: 'p' })
+  const [e] = runs(st.effects)
+  const fail = (out: string) => afterRun(e!, { code: 1, out, err: '', argv: ['node'] }, st.state, 0).state.toast
+  // the terminal board and the pane share pullToast (hooks/lib/inbox.ts): one text for both
+  assert.equal(fail('result=failed\npulled=4\npartial=1\nwhy=Graph said 404 - check the team id (4 pulled before it)\n'),
+    '✗ pull: Graph said 404 - check the team id (4 pulled before it) - more to read - p again')
+  assert.equal(fail('result=failed\npulled=0\npartial=1\nwhy=Graph said 403\n'), '✗ pull: Graph said 403 - more to read - p again')
+  assert.equal(fail('result=failed\npulled=2\npartial=0\nwhy=Graph said 403 (2 pulled before it)\n'), '✗ pull: Graph said 403 (2 pulled before it)')
+  // a why without the count (an older teams-uhura): pulled= says it
+  assert.equal(fail('result=failed\npulled=3\npartial=1\nwhy=Graph said 403\n'), '✗ pull: Graph said 403 (3 pulled before it) - more to read - p again')
+  assert.equal(fail('result=failed\nwhy=Graph said 403\n'), '✗ pull: Graph said 403')
+  assert.equal(afterRun(e!, ok('result=pulled\npulled=5\ndropped=0\npartial=0\nskipped=2\n'), st.state, 0).state.toast, '✓ pulled 5 (replies unreadable in 2 threads)')
+  assert.equal(afterRun(e!, ok('result=pulled\npulled=5\nskipped=1\npartial=1\n'), st.state, 0).state.toast, '✓ pulled 5 (replies unreadable in 1 thread; more to read - p again)')
+  assert.equal(fail('result=failed\npulled=3\npartial=1\nskipped=1\nwhy=Graph said 403 (3 pulled before it)\n'), '✗ pull: Graph said 403 (3 pulled before it); replies unreadable in 1 thread - more to read - p again')
+})
+
 test('Enter opens a message whole; m marks all read through teams-uhura, then the count goes', () => {
   let s = press({ ...s0, tab: 'messages' }, 'down', 'return')
   assert.match(text(s), /build is red\n    second line/)

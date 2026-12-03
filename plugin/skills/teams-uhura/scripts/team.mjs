@@ -748,8 +748,9 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const e = got.error
   // an error a later pull does not simply outlast (a 403, a 404, a refused token): failed -
   // what was read before it is kept, and the next pull goes on from where it stopped
-  if (e && !TRANSIENT.has(e.code)) return { result: 'failed', why: oneLine(`${e.message} (${pulled} pulled before it)`), code: e.code ?? 'error', pulled, dropped, partial: got.partial, pages: got.pages }
-  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, why: e ? oneLine(e.message) : '' }
+  const skipped = got.skipped ?? 0   // A261: dead replies links passed over
+  if (e && !TRANSIENT.has(e.code)) return { result: 'failed', why: oneLine(`${oneLine(e.message).slice(0, 170)} (${pulled} pulled before it)`), code: e.code ?? 'error', pulled, dropped, partial: got.partial, pages: got.pages, skipped }
+  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, skipped, why: e ? oneLine(e.message) : '' }
 }
 const TRANSIENT = new Set(['deadline', 'throttled', 'network', 'server'])
 
@@ -1166,6 +1167,7 @@ async function cmdPull(argv) {
     out(`pulled=${r.pulled}`)
     out(`partial=${r.partial ? 1 : 0}`)
   }
+  if (r.skipped) out(`skipped=${r.skipped}`)   // A261: threads whose further replies Graph refused (403/404)
   if (r.why) out(`why=${r.why}`)
   return r.result === 'pulled' ? 0 : 1
 }
