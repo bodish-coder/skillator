@@ -29,3 +29,9 @@ Dispatched: F238 worktree implementer; 3 read-only verifier batches.
 Owner: complete the 16 with agents; an agent runs verify-shifu.
 Dispatched: W1 easy batch (A188 F146 F148 F150 F93 A193 A255 F172 F206), W2 Explorer (F151-F156), W3 A182, V verifier (A261 F236 F237 F238). Worktrees file-disjoint; board writes stay on main.
 Ruling: implementers do not run ticket-meta in worktrees (TICKETS.md merge conflicts); claims and progress done on main by the dispatcher.
+
+## P2 pending: B50 B51 B52 + verify 16 coded (2026-12-03)
+Owner: "solve all p2 from pending" (supersedes "dont work on it yet" for B50/B51).
+Merged: easy batch 5d05521, Explorer 5864b77 (ops 450/0, pane 590/0).
+Dispatched: Q (B50+B51, quota/status), T (B52, ticket-meta + board.ts parse), V verifier for A182 A188 F146 F148 F150 A193 F93 A255 F172 F206 F151-F156.
+Ruling: F239 (P3, same file as B50/B51) stays parked.
