@@ -122,6 +122,11 @@ prompt: |
 
   Work from: [DIRECTORY]
 
+  0. [A board ticket only - F238, claim first:] `ticket-meta start [ID]`
+     (tickets-zordon) before anything else; another session's row:
+     `ticket-meta takeover [ID] --from <code>` - it was handed to you.
+     After each commit: `ticket-meta progress [ID] <commit - what is left>`.
+     These are your only board writes.
   1. Implement exactly what the task specifies.
   2. Write the tests (test-first if the task says so).
   3. Verify it works.
