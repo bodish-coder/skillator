@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -220,3 +220,55 @@ test('valid refs agree across shell and PowerShell when sh is available', (t) =>
   const shBytes = readFileSync(shPacket);
   assert.ok(psBytes.equals(shBytes), 'PowerShell review packet must agree byte-for-byte with shell packet');
 });
+
+// A193: the shell port fails the same inputs the PowerShell port does - bad,
+// blob and tree refs and injected git log/diff failures exit nonzero and leave
+// no review packet (a stale one is removed), so the two ports agree.
+function shAvailable() {
+  return spawnSync('sh', ['-c', 'exit 0'], { encoding: 'utf8' }).status === 0;
+}
+
+// A `git` earlier on PATH that fails one subcommand and runs the real git otherwise.
+function injectGitSh(ctx, sub) {
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { cwd: ctx.repo, env: ctx.env, encoding: 'utf8' }).stdout.trim();
+  const dir = mkdtempSync(join(tmpdir(), `inject-sh-git-${sub}-`));
+  writeFileSync(join(dir, 'git'),
+    `#!/bin/sh\nif [ "$1" = "${sub}" ]; then echo "injected git ${sub} failure" >&2; exit 128; fi\nexec "${realGit}" "$@"\n`);
+  chmodSync(join(dir, 'git'), 0o755);
+  return { PATH: `${dir}${delimiter}${process.env.PATH}` };
+}
+
+for (const [name, refs] of [
+  ['bad base', ctx => ['nosuchbase', ctx.headSha]],
+  ['bad head', ctx => [ctx.baseSha, 'nosuchhead']],
+  ['blob head', ctx => [ctx.baseSha, ctx.blobSha]],
+  ['HEAD~1 and blob', ctx => ['HEAD~1', ctx.blobSha]],
+  ['tree base', ctx => [ctx.treeSha, ctx.headSha]],
+]) {
+  test(`A193: ${name} - both ports exit nonzero and write no review packet`, (t) => {
+    if (!shAvailable()) { t.skip('sh is not available'); return; }
+    const ctx = setupRepo();
+    const sh = runSh(ctx, ['review', ctx.designFile, ...refs(ctx)]);
+    assert.notEqual(sh.status, 0, `sh must exit nonzero: ${sh.stdout}`);
+    assert.match(sh.stderr, /bad ref/);
+    assert.deepEqual(listReviewFiles(ctx.taskworkDir), [], 'sh: no review packet');
+    const ps = runPs1(ctx, ['review', ctx.designFile, ...refs(ctx)]);
+    assert.notEqual(ps.status, 0, 'ps1 must exit nonzero');
+    assert.deepEqual(listReviewFiles(ctx.taskworkDir), [], 'ps1: no review packet');
+  });
+}
+
+for (const sub of ['log', 'diff']) {
+  test(`A193: injected git ${sub} failure - sh exits nonzero, removes the stale packet, leaves no temp`, (t) => {
+    if (!shAvailable()) { t.skip('sh is not available'); return; }
+    const ctx = setupRepo();
+    const target = join(ctx.taskworkDir, `review-${ctx.baseShort}-${ctx.headShort}.md`);
+    mkdirSync(ctx.taskworkDir, { recursive: true });
+    writeFileSync(target, 'stale content that must be purged on error\n');
+    const res = runSh(ctx, ['review', ctx.designFile, ctx.baseSha, ctx.headSha], injectGitSh(ctx, sub));
+    assert.notEqual(res.status, 0, `sh must exit nonzero when git ${sub} fails: ${res.stderr}`);
+    assert.match(res.stderr, new RegExp(`git ${sub}`));
+    assert.ok(!existsSync(target), 'stale packet removed');
+    assert.deepEqual(readdirSync(ctx.taskworkDir), [], 'no packet and no temp file left');
+  });
+}
