@@ -166,7 +166,9 @@ short by an error that waiting does not cure (a 403, a 404, a refused sign-in) a
 some pages, the pull still keeps what it read and stores where it stopped, but says
 `result=failed` with the error (and `pulled=`, `partial=`); a stored link that
 answers a 403, a 404 or not JSON next time is dropped like a dead one (a sign-in
-failure keeps it for after `graph signin`). A paging link outside Graph is not
+failure keeps it for after `graph signin`). A thread's further-replies link found in
+the same pull that answers 403 or 404 is skipped and the read goes on (`skipped=N`;
+the toast says so), so one unreadable thread never holds the cursor back. A paging link outside Graph is not
 stored: the cursor goes back to the since it was read for. A 401
 refreshes the token once; 429 / 503 / 504 wait `Retry-After` (up to four times,
 within the deadline). No request follows a redirect. A pull whose stored links run

@@ -161,9 +161,12 @@ export function messageLines(v: MessagesView): Line[] {
 export const selectedOf = (msgs: Msg[], selected: string | null): string | null =>
   selected && msgs.some(m => m.id === selected) ? selected : msgs.at(-1)?.id ?? null
 
-// F230: teams-uhura `pull`'s key=value reply as the toast the p key shows. Only result=,
-// pulled=, dropped=, partial= and why= are read; a key twice is a garbled reply.
+// F230: teams-uhura `pull`'s key=value reply as the toast the p key shows (the pane and
+// the terminal board alike). Only result=, pulled=, dropped=, partial=, skipped= and why=
+// are read; a key twice is a garbled reply.
 const NOT_ON_TEAM = new Set(['sender-unlinked', 'sender-not-on-team', 'sender-no-aad'])
+const MORE = 'more to read - p again'
+const unreadable = (k: number) => (k ? `replies unreadable in ${k} thread${k === 1 ? '' : 's'}` : '')
 export function pullToast(r: { code: number; out: string; err: string }): string {
   const kv: Record<string, string> = Object.create(null)
   for (const l of r.out.split(/\r?\n/)) {
@@ -183,10 +186,18 @@ export function pullToast(r: { code: number; out: string; err: string }): string
       if (m) { if (NOT_ON_TEAM.has(m[1]!)) team += Number(m[2]); else other += Number(m[2]) }
     }
     if (team + other !== n('dropped')) { team = 0; other = n('dropped') }
-    const extra = [team ? `${team} from senders not on the team` : '', other ? `${other} skipped` : '', kv.partial === '1' ? 'more to read - p again' : ''].filter(Boolean)
+    const extra = [team ? `${team} from senders not on the team` : '', other ? `${other} skipped` : '',
+      unreadable(n('skipped')), kv.partial === '1' ? MORE : ''].filter(Boolean)
     return `✓ pulled ${n('pulled')}${extra.length ? ` (${extra.join('; ')})` : ''}`
   }
-  if (kv.result === 'off' || kv.result === 'failed') return `✗ pull: ${kv.why || 'teams-uhura said ' + kv.result}`
+  if (kv.result === 'off') return `✗ pull: ${kv.why || 'teams-uhura said off'}`
+  if (kv.result === 'failed') {
+    // A261: failed after some pages - what was kept (unless why= says it) and that p reads on
+    const why = kv.why || 'teams-uhura said failed'
+    const kept = n('pulled') && !/pulled before it\)$/.test(why) ? ` (${n('pulled')} pulled before it)` : ''
+    const skipped = unreadable(n('skipped'))
+    return `✗ pull: ${why}${kept}${skipped ? '; ' + skipped : ''}${kv.partial === '1' ? ' - ' + MORE : ''}`
+  }
   const said = plainText((r.err.trim() || r.out.trim()).split(/\r?\n/)[0] ?? '').replace(/^team: /, '').slice(0, 200)
   return `✗ pull: ${said || `teams-uhura exited ${r.code}`}`
 }
