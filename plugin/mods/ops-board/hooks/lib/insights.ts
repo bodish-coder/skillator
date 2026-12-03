@@ -1,6 +1,6 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority } from '../../types'
-import { GROUPS, insightMatch, OPEN, paint, PRIORITIES, STATE_NAME } from './board'
+import { GROUPS, HEADING, insightMatch, OPEN, paint, PRIORITIES, STATE_NAME } from './board'
 import { cells, prefix } from './cells'
 
 // F215: the Dashboard's ticket insights - totals and counts by status, priority, owner and app.
@@ -26,7 +26,9 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // F227: an owner or app keeps one theme hue by its name - the same in Owner, App and Owner priority;
 // never a status hue (success, warning, error), so a name never reads as done or in trouble
-export const HUES: Color[] = ['permission', 'suggestion', 'autoAccept', 'claude']
+// F232: soft raw tints spread round the wheel - teal, peach, mauve, lavender grey (xterm 73, 216, 139, 146) -
+// apart from each other, the saturated state colours (board.ts HEX) and the steel-blue HEADING (110)
+export const HUES: Color[] = ['#5fafaf', '#ffaf87', '#af87af', '#afafd7']
 export const hueOf = (name: string): Color => {
   let h = 0
   for (const ch of name.toLowerCase()) h = (h * 31 + ch.codePointAt(0)!) >>> 0
@@ -82,14 +84,14 @@ export function ticketInsights(board: Board | null, ownerCap = INSIGHT_CAP): Ins
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
-      { id: 'status', title: 'Status', color: 'suggestion', more: 0,
+      { id: 'status', title: 'Status', color: HEADING, more: 0,
         rows: [...state('Open', 'open', OPEN), ...state('Parked', 'deferred', ['>']), ...state('Closed', 'closed', ['x', '-'])] },
-      { id: 'priority', title: 'Priority (open)', color: 'error', more: 0, rows: [...priority, sum('priority', priority)] },
-      { id: 'owner', title: 'Owner (open)', color: 'permission', more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
+      { id: 'priority', title: 'Priority (open)', color: HEADING, more: 0, rows: [...priority, sum('priority', priority)] },
+      { id: 'owner', title: 'Owner (open)', color: HEADING, more: owner.more, rows: [...owner.rows, sum('owner', owner.all)] },
       // a ticket can carry several apps, so this sum can pass Open
-      { id: 'app', title: 'App (open)', color: 'claude', more: app.more, rows: [...app.rows, sum('app', app.all)] },
+      { id: 'app', title: 'App (open)', color: HEADING, more: app.more, rows: [...app.rows, sum('app', app.all)] },
     ],
-    grid: { title: 'Owner priority (open)', color: 'autoAccept', pris,
+    grid: { title: 'Owner priority (open)', color: HEADING, pris,
       lines: owner.all.filter(o => o.count > 0).map(gridLine),
       sums: { owner: strong(note('op-sum', 'Total', 0)), cells: priority.map(p => strong(note('op-sum:' + p.key, p.label, p.count))),
         total: strong(note('op-sum:total', 'Total', row('open').count)) } },

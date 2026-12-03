@@ -4,7 +4,7 @@ import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { bandLines, bandSegs, countsOf, statusText } from '../hooks/band'
 import type { BandInput } from '../hooks/band'
 import { classify, parseMachine, usageFrom, STALE_MS } from '../hooks/lib/facts'
-import { parseBoard } from '../hooks/lib/board'
+import { HEX, parseBoard } from '../hooks/lib/board'
 
 // F48: the band above the prompt (always on, green when fine), the watchdog hold on
 // red, /ops resume, the status line and the CLAUDE.md restore at session end.
@@ -162,7 +162,7 @@ test('countsOf: [%] testing counts as open; the narrow band dots it after in pro
   expect(c).toEqual({ open: 4, progress: 1, coded: 0, testing: 2, live: 0, blocked: 1, decision: 0 })
   const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
   const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
-  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●2', 'suggestion'], ['●1', 'error']])
+  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', HEX.yellow], ['●2', HEX.cyan], ['●1', HEX.red]])
 })
 
 // F216: [c] coded is open; the narrow band dots it right after in progress, in its colour.
@@ -171,7 +171,7 @@ test('F216 countsOf: [c] coded counts as open; the narrow band shows its count a
   expect(c).toMatchObject({ open: 3, progress: 1, coded: 1, blocked: 1 })
   const segs = bandSegs(input(GREEN_KV, { narrow: true, cols: 96, counts: c }))[0]!
   const dots = segs.filter(s => s.text.startsWith('●') && s.text.length > 1)
-  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', 'warning'], ['●1', 'permission'], ['●1', 'error']])   // F231: coded purple, apart from in progress
+  expect(dots.map(s => [s.text, s.color])).toEqual([['●1', HEX.yellow], ['●1', HEX.violet], ['●1', HEX.red]])   // F231: coded purple, apart from in progress (F232: hex)
 })
 
 // ---- the engine: polls, hold, resume, status line, restore ----

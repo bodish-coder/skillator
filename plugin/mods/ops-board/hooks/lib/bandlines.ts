@@ -21,7 +21,7 @@ export type BandInput = {
   model?: string | null             // F222: the session's model id ($.session.model), none null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
-export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; drop?: 1 | 2 | 3 }
+export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; underline?: boolean; drop?: 1 | 2 | 3 }
 // Control bytes out of text a file or a program supplied (a tab is a space): no ESC reaches
 // the pane or the terminal, no newline makes a row two. The pane, the ops app and git's parse.
 export const clean = (t: string) => t.replace(/\t/g, ' ').replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, '')

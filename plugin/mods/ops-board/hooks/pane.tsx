@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker } from '../types'
-import { PRIORITIES, STATE_COLOR } from './lib/board'
+import { HEADING, PRIORITIES, STATE_COLOR } from './lib/board'
 import { buildModel, chipsOf, groupKey, headKey, isDecidable, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
 import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
@@ -33,6 +33,11 @@ import type { InsightRow } from './lib/insights'
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
 import { loadRules, renderRuleForm, renderRules } from './rules'
 let versions: Promise<string | null> | null = null   // F220: read once per load
+// the plugin versions line - on the Health tab since 2026-12-03 (was the Dashboard's Health panel)
+function readVersions($: EngineInterface): Promise<string | null> {
+  versions ??= pluginVersions($.plugin.root, p => $.fs.read(p), d => $.fs.list(d).then(es => es.map(x => x.name))).catch(() => null)
+  return versions
+}
 let armReadAt = -Infinity                     // F229: the last listener status read the Dashboard started
 const ARM_READ_MS = 60_000
 
@@ -402,18 +407,17 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
     if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
-    versions ??= pluginVersions($.plugin.root, p => $.fs.read(p), d => $.fs.list(d).then(es => es.map(x => x.name))).catch(() => null)
-    const [board, health, { runs, loaded }, workflow, versionText, listener] = await Promise.all([
-      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), versions, readArm($),
+    const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
+      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
     ])
     const wide = cols >= DASHBOARD_WIDE
     const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, versions: versionText, listener }).map((panel, i) => (
+    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener }).map((panel, i) => (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
           <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
-            <Text bold color={panel.color ?? 'suggestion'}>{panel.title}</Text></Button>
+            <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
         {panel.lines
@@ -458,10 +462,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       : []
     // F223: the Owner priority grid under the bands, once there is an open ticket to place
     const grid = bands.length > 0 && insights!.grid.lines.length > 0 ? insightGridLayout(insights!.grid, cols) : null
+    // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link to
+    // the Tickets tab as theirs are (F195), kept over an unread or broken board too (as ops/draw.ts)
+    const ticketsHeading = <Box key="insight:heading"><Button key="insight:tickets" plain onPress={() => switchTab('tickets')}><Text bold underline color={HEADING}>TICKETS</Text></Button></Box>
     const insightBlock = insights && (
       <Box key="insights" flexDirection="column" gap={1}>
-        <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
-          {insights.totals.map(r => insightRow(r, `${r.label} ${r.count}`))}
+        <Box key="insight:top" flexDirection="column">
+          {ticketsHeading}
+          <Box key="insight:totals" flexDirection="row" flexWrap="wrap" gap={2}>
+            {insights.totals.map(r => insightRow(r, `${r.label} ${r.count}`))}
+          </Box>
         </Box>
         {!insights.totals[3]!.count && <Box key="insight:empty"><Text dimColor>No tickets on the board</Text></Box>}
         {bands.map((band, i) => (
@@ -512,7 +522,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text> </Text>
         {insightBlock || (
           // F224 review: no Tickets panel, so an unread or broken board says so here
-          <Box key="insight:board"><Text color={board?.error ? 'warning' : undefined} dimColor={!board?.error}>
+          <Box key="insight:board" flexDirection="column">{ticketsHeading}<Text color={board?.error ? 'warning' : undefined} dimColor={!board?.error}>
             {board?.error ? 'Board unavailable: ' + board.error : 'Reading TICKETS.md'}</Text></Box>
         )}
       </Box>
@@ -568,7 +578,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Box flexDirection="column">
         {bar}
         <Text> </Text>
-        {HealthTab(els, { ...(await readHealth($, { models: true })), profile: { name: profile } })}
+        {HealthTab(els, { ...(await readHealth($, { models: true })), profile: { name: profile }, versions: await readVersions($) })}
         <Text> </Text>
         {/* F87: register.tsx takes this press (ui.press) - /ops resume force */}
         <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>

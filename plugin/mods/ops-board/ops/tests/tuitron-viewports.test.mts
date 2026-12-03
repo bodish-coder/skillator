@@ -33,7 +33,9 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
     const contents = lines.slice(2).join('\n')
     assert.doesNotMatch(contents, /open \/ \d+ blocked/)   // F224: no Tickets panel
     assert.match(contents, /Machine facts unavailable/)
-    assert.match(contents, /2 running \/ 0 planned \/ 0 completed/)
+    // F232: Workflows as Health is - label then figure, in pairs (a narrow cell joins them with ' . ')
+    assert.match(contents, /Running 2( {2,}| \. )Planned 0/)
+    assert.match(contents, /Completed 0/)
     assert.match(contents, /0 unread/)
     assert.doesNotMatch(contents, /[^\x20-\x7e\n]/)
     const overview = screen({ ...selected.state, rows: 24 }, { ...P, ascii: true })
@@ -47,15 +49,15 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
 
 test('Dashboard in a short split pane: the ticket line, then the three panels (F224)', () => {
   const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 12 }, P).slice(2).join('\n')
-  assert.match(lines, /^Tickets {2}7 open · 1 blocked · 1 decide$/m)
+  assert.match(lines, /^TICKETS {2}7 open · 1 blocked · 1 decide$/m)
   // review: a body too short for the line keeps one line a panel and never overflows its room
   for (const rows of [5, 6, 7, 8, 9, 10]) {
     const short = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows }, P)
     assert.equal(short.length, rows, `${rows} rows`)
   }
-  assert.match(lines, /^Health {2}Machine facts unavailable/m)
-  assert.match(lines, /^Workflows {2}2 running/m)
-  assert.match(lines, /^Messages {2}0 unread/m)
+  assert.match(lines, /^HEALTH {2}Machine facts unavailable/m)
+  assert.match(lines, /^WORKFLOWS {2}Running 2/m)
+  assert.match(lines, /^MESSAGES {2}0 unread/m)
 })
 
 test('F206: Dashboard quick row copies each word and its badges fit 40 columns', () => {

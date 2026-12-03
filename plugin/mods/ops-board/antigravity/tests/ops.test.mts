@@ -54,6 +54,13 @@ test('html: SGR runs become classed spans, text is escaped, other escapes are dr
   assert.equal(htmlOf(['a \x1b[33;1mwarn\x1b[0m b']), 'a <span class="c33 b">warn</span> b')
   assert.equal(htmlOf(['\x1b[7msel\x1b[0m', '\x1b[2mdim']), '<span class="i">sel</span>\n<span class="d">dim</span>')
   assert.equal(htmlOf(['x\x1b[Ky\x07z']), 'xyz')
+  // F232: a 256-colour run is one colour class (never 38, 5 and N apart), underline its own class, CSS for each
+  assert.equal(htmlOf(['\x1b[38;5;110;1;4mTICKETS\x1b[0m']), '<span class="x110 b u">TICKETS</span>')
+  assert.equal(htmlOf(['\x1b[38;5;33mcube 33\x1b[0m']), '<span class="x33">cube 33</span>')
+  // any other extended colour is skipped whole, never read as codes (2 is not dim, 1 not bold)
+  assert.equal(htmlOf(['\x1b[38;2;1;2;7;4mx\x1b[0m', '\x1b[48;5;31;1my\x1b[0m']), '<span class="u">x</span>\n<span class="b">y</span>')
+  assert.match(pageHtml('n', 'c'), /\.x110\{color:#87afd7\}/)
+  assert.match(pageHtml('n', 'c'), /\.u\{text-decoration:underline\}/)
   assert.equal(htmlOf(['\x1b[1;97;44msel\x1b[0m']), '<span class="b i">sel</span>')   // F89: draw.ts's highlight
 })
 

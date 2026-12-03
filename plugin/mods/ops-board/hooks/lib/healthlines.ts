@@ -9,7 +9,8 @@ import type { Limits } from './facts'
 // health.tsx draws them.
 
 export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean }; yoda?: Yoda | null
-  models?: { name: string; pct: number; at: number }[] }   // F225: per-model 7-day windows (watch-cortana's quota cache)
+  models?: { name: string; pct: number; at: number }[]   // F225: per-model 7-day windows (watch-cortana's quota cache)
+  versions?: string | null }   // `skillator <v> · ops-board <v>` (dashboard.ts pluginVersions) - moved here from the Dashboard 2026-12-03
 export type Line = { key: string; segs: Seg[] }
 
 // Relay's own thresholds (relay-morpheus chain decide): the 5-hour hold and the
@@ -177,6 +178,7 @@ export function healthLines(v: HealthView): Line[] {
   // F225: one label width for every bar - a model name longer than '5-hour ' widens them all (and the profile line), a space kept before each bar
   const lw = Math.max(LABEL, ...(v.models ?? []).map(m => m.name.length + 1))
   lines.push(profileLine(v, lw))
+  if (v.versions) lines.push({ key: 'versions', segs: [{ text: 'plugins'.padEnd(lw) }, { text: v.versions, dim: true }] })
   if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] }, { key: '', segs: [] })   // F219: as the band; F225: a blank line before the bars
   lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT, lw))
   lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT, lw))

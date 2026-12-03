@@ -4,7 +4,7 @@ import { ansi, frame, frameSegs, fit, cells, glyph, plain, paintScreen, screen }
 import { COMMANDS, filteredSkills, HELP_ITEMS, initial, onBoard, onInbox, onMachine, onRuns, onUsage, openHelp, openStartRun, reduce, SKILLS } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
-import { listView, parseBoard } from '../../hooks/lib/board'
+import { HEX, listView, parseBoard } from '../../hooks/lib/board'
 import { parseInbox, pendingHandoffOf } from '../../hooks/lib/inbox'
 import { headKey } from '../../hooks/lib/ticketsmodel'
 import { BOARD } from '../../tests/fixtures'
@@ -25,7 +25,10 @@ const sized = (x: State) => {
   for (const l of f) { assert.ok(cells(l) <= x.cols, `${cells(l)} > ${x.cols}: ${l}`); assert.doesNotMatch(l, /\x1b/) }
   return f
 }
-const RED_HELD = 'DRIVE=C:\nDISK_FREE=90000000000\nDISK_TOTAL=1\nMEM_FREE=500000000\nHOLD=2026-10-20T03:29Z mem 0.5 GB\n'
+// F232: a state's raw hex as the 24-bit SGR draw.ts writes
+// F232: a HEX colour's SGR - the xterm-256 cube index (every HEX value is an exact cube colour)
+const rgb = (h: string) => { const [r, g, b] = [1, 3, 5].map(i => [0, 95, 135, 175, 215, 255].indexOf(parseInt(h.slice(i, i + 2), 16))); return `38;5;${16 + 36 * r! + 6 * g! + b!}` }
+const RED_HELD ='DRIVE=C:\nDISK_FREE=90000000000\nDISK_TOTAL=1\nMEM_FREE=500000000\nHOLD=2026-10-20T03:29Z mem 0.5 GB\n'
 
 test('a frame is rows × ≤cols, tab bar first, band last, no escapes without colour', () => {
   const f = sized(s)
@@ -41,7 +44,7 @@ test('a frame is rows × ≤cols, tab bar first, band last, no escapes without c
 })
 test('colour on: dot carries the state colour, selected row highlighted', () => {
   const f = frame(s, { color: true, ascii: false })
-  assert.match(f.find(l => l.includes('B2  CSV'))!, /› \x1b\[33m●\x1b\[0m\x1b\[1;97;44m/)
+  assert.match(f.find(l => l.includes('B2  CSV'))!, new RegExp(`› \\x1b\\[${rgb(HEX.yellow)}m●\\x1b\\[0m\\x1b\\[1;97;44m`))
   for (const l of f) assert.ok(cells(l.replace(/\x1b\[[0-9;]*m/g, '')) <= 80, l)
 })
 test('F200: ticket priority dots use the Priorities tab colors', () => {
@@ -49,10 +52,10 @@ test('F200: ticket priority dots use the Priorities tab colors', () => {
   const tickets = { ...s, board }
   assert.equal(board.tickets[0]?.priority, 'P1')
   const row = frameSegs(tickets).find(line => line.some(seg => seg.text.includes('Example ticket')))
-  assert.equal(row?.find(seg => seg.text === '●')?.color, 'error')
+  assert.equal(row?.find(seg => seg.text === '●')?.color, HEX.red)
   const legend = frameSegs({ ...tickets, tab: 'priorities' })
   assert.deepEqual(legend.flat().filter(seg => /^● P[1-5]$/.test(seg.text)).map(seg => [seg.text, seg.color]), [
-    ['● P1', 'error'], ['● P2', 'warning'], ['● P3', 'suggestion'], ['● P4', 'permission'], ['● P5', 'inactive'],
+    ['● P1', HEX.red], ['● P2', HEX.yellow], ['● P3', HEX.cyan], ['● P4', HEX.violet], ['● P5', 'inactive'],
   ])
 })
 test('F200: the Auto-assign popup keeps its scope and review controls visible', () => {
@@ -257,12 +260,12 @@ test('F218 a legacy [v] counts as testing, no verified status anywhere, the veri
 })
 
 // F62: [%] testing - its own group between In progress and Blocked, cyan, named in the count line.
-test('[%] testing: group after in progress, cyan dot, counted open', () => {
+test('[%] testing: group after in progress, its own hex cyan dot (F232), counted open', () => {
   const t = opened(onBoard(initial(80, 24, 0), parseBoard('- [!] B1 — stuck\n- [%] F7 — built thing (testing: owner live check)\n- [~] F8 — working\n', 'T', 1, 1), [], null))
   const f = text(t)
   assert.match(f, /▾ In progress \(1\)\n[› ] ● F8 +working[^\n]*\n\n?  ▾ Testing \(1\)\n[› ] ● F7 +built thing[^\n]*\n\n?  ▾ Blocked \(1\)/)
   assert.match(f, /^3 open \(0 pending · 1 in progress · 1 testing · 1 blocked · 0 decide\)$/m)
-  assert.match(frame(t, { color: true, ascii: false }).find(l => l.includes('built thing'))!, /\x1b\[36m●\x1b\[0m\x1b\[36;1m F7  \x1b\[0mbuilt thing/)
+  assert.match(frame(t, { color: true, ascii: false }).find(l => l.includes('built thing'))!, new RegExp(`\\x1b\\[${rgb(HEX.cyan)}m●\\x1b\\[0m\\x1b\\[${rgb(HEX.cyan)};1m F7  \\x1b\\[0mbuilt thing`))
   assert.doesNotMatch(text(s), /testing/)          // none under test: the count line stays as it was
 })
 test('toast and the dialog result show; control characters never reach the terminal', () => {
@@ -324,14 +327,14 @@ test('F76: a status dot on every run and stage row, coloured as the Tickets tab'
   const segs = frameSegs({ ...r, rows: 40 })
   const line = (re: RegExp) => segs.find(l => re.test(l.map(x => x.text).join('')))
   const dot = (re: RegExp) => line(re)?.find(x => x.text === '●')?.color
-  assert.equal(dot(/RUN-0012  board sweep/), 'warning')     // dispatched, not all landed: in progress
-  assert.equal(dot(/RUN-0011  older run/), 'success')       // all landed: completed
-  assert.equal(dot(/RUN-0014  planned one/), 'claude')      // planned: not started, pending orange
-  assert.equal(dot(/^    ●  1  F1 /), 'success')
-  assert.equal(dot(/^    ●  2  F2 /), 'error')                // failed keeps its red
-  assert.equal(dot(/^    ●  3  F3 /), 'warning')
-  assert.equal(dot(/^    ●  4  B2 /), 'claude')
-  assert.equal(line(/▾ Runs \(3\)/)?.find(x => /Runs/.test(x.text))?.color, 'warning')
+  assert.equal(dot(/RUN-0012  board sweep/), HEX.yellow)     // dispatched, not all landed: in progress
+  assert.equal(dot(/RUN-0011  older run/), HEX.green)       // all landed: completed
+  assert.equal(dot(/RUN-0014  planned one/), HEX.orange)      // planned: not started, pending orange
+  assert.equal(dot(/^    ●  1  F1 /), HEX.green)
+  assert.equal(dot(/^    ●  2  F2 /), HEX.red)                // failed keeps its red
+  assert.equal(dot(/^    ●  3  F3 /), HEX.yellow)
+  assert.equal(dot(/^    ●  4  B2 /), HEX.orange)
+  assert.equal(line(/▾ Runs \(3\)/)?.find(x => /Runs/.test(x.text))?.color, HEX.yellow)
 })
 // F99: a finished run sorts after the active ones and draws dim whole, its done dot kept.
 test('F99: finished runs after the active ones, their rows dim', () => {
@@ -342,7 +345,7 @@ test('F99: finished runs after the active ones, their rows dim', () => {
   assert.ok(i12 >= 0 && i11 > i12, f.join('\n'))
   const segs = frameSegs({ ...r, rows: 40 })
   const line = segs.find(l => /RUN-0011  older run/.test(l.map(x => x.text).join('')))!
-  assert.equal(line.find(x => x.text === '●')?.color, 'success')
+  assert.equal(line.find(x => x.text === '●')?.color, HEX.green)
   assert.ok(line.filter(x => x.text !== '●' && x.text.trim()).every(x => x.dim), JSON.stringify(line))
 })
 // T7a, as the mock's "Add person" frame and Team view (the mock wins over the block's
@@ -486,7 +489,7 @@ test('F61: every group starts collapsed - one header per group with its count, t
   // colour: the glyph and the words in the state's colour, the selected header highlighted (F89)
   const c = frame(fresh, { color: true, ascii: false })
   assert.match(c.find(l => l.includes('In progress'))!, /\x1b\[1;97;44m▸ In progress \(1\)/)
-  assert.match(c.find(l => l.includes('Blocked'))!, /\x1b\[31;1m▸ Blocked \(1\)/)
+  assert.match(c.find(l => l.includes('Blocked'))!, new RegExp(`\\x1b\\[${rgb(HEX.red)};1m▸ Blocked \\(1\\)`))
 })
 
 test('F61: Enter opens a group under its header, ▾; the keys line says what Enter does on a header', () => {
@@ -558,8 +561,8 @@ test('F76: with colour off or --ascii a stage row keeps its state glyph', () => 
   assert.match(ascii, /^    \.  4  B2 /m)
   // colour on: the owner's dots, each in its status colour
   const col = frame(r, { color: true, ascii: false }).join('\n')
-  assert.match(col, /^    \x1b\[32m●\x1b\[0m  1  /m)
-  assert.match(col, /^    \x1b\[31m●\x1b\[0m  2  /m)
+  assert.match(col, new RegExp(`^    \\x1b\\[${rgb(HEX.green)}m●\\x1b\\[0m  1  `, 'm'))
+  assert.match(col, new RegExp(`^    \\x1b\\[${rgb(HEX.red)}m●\\x1b\\[0m  2  `, 'm'))
 })
 
 // F128: Ops board Tickets: collapsible Assigned and Decide sections draw
@@ -1000,16 +1003,16 @@ test('F161: standalone ops board rich semantic colors across tab bar, buttons, t
 
   // Ticket rows: unselected ticket IDs bold colored, decide tag in pink (F170), owner tag in cyan
   const f3Line = c.find(l => l.includes('Pick the chart library'))!
-  assert.match(f3Line, /\x1b\[95m●\x1b\[0m\x1b\[95;1m F3  \x1b\[0mPick the chart library/)
+  assert.match(f3Line, new RegExp(`\\x1b\\[${rgb(HEX.pink)}m●\\x1b\\[0m\\x1b\\[${rgb(HEX.pink)};1m F3  \\x1b\\[0mPick the chart library`))
   assert.match(f3Line, /\x1b\[95m +decide @asha\x1b\[0m$/)
 
-  // Count line: open bold, in progress amber, blocked red, decide pink
+  // Count line: open bold; F232: each state word in its dot's colour (HEX)
   const cntLine = c.find(l => l.includes('7 open'))!
   assert.match(cntLine, /\x1b\[1m7 open\x1b\[0m/)
-  assert.match(cntLine, /\x1b\[33m1 in progress\x1b\[0m/)
-  assert.match(cntLine, /\x1b\[31m1 blocked\x1b\[0m/)
-  assert.match(cntLine, /\x1b\[95m1 decide\x1b\[0m/)
-  assert.match(cntLine, /\x1b\[38;5;208m4 pending\x1b\[0m/)
+  assert.ok(cntLine.includes(`\x1b[${rgb(HEX.yellow)}m1 in progress\x1b[0m`))
+  assert.ok(cntLine.includes(`\x1b[${rgb(HEX.red)}m1 blocked\x1b[0m`))
+  assert.ok(cntLine.includes(`\x1b[${rgb(HEX.pink)}m1 decide\x1b[0m`))
+  assert.ok(cntLine.includes(`\x1b[${rgb(HEX.orange)}m4 pending\x1b[0m`))
 
   // Footer keys: cyan button badges
   const keysLine1 = c.find(l => l.includes('[a assign]'))!

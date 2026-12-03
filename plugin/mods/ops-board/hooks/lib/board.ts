@@ -1,11 +1,21 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority, Ticket } from '../../types'
 
+// F232: raw colours, not theme keys - a theme may draw permission, suggestion and ide in one hue
+// (owner 2026-12-03: coded, testing and live testing all read lavender). Mid tones; the terminal
+// board draws them as 256-colour SGR - each is an exact xterm-256 cube colour (draw.ts sgrOf).
+export const HEX = {
+  orange: '#ff8700', yellow: '#d7af00', violet: '#af5fff', cyan: '#00afd7',
+  blue: '#5f87ff', red: '#ff5f5f', pink: '#ff5fd7', green: '#5faf5f',
+} as const
+// F232: the Dashboard's one heading colour - no element is drawn in it
+export const HEADING: Color = '#87afd7'   // owner 2026-12-03: a subtle steel blue, not white - reads on dark and light
+
 export const PRIORITIES: Record<Priority, { color: Color; label: string }> = {
-  P1: { color: 'error', label: 'Critical · address immediately' },
-  P2: { color: 'warning', label: 'High · address next' },
-  P3: { color: 'suggestion', label: 'Normal · schedule with planned work' },
-  P4: { color: 'permission', label: 'Low · address as capacity allows' },
+  P1: { color: HEX.red, label: 'Critical · address immediately' },
+  P2: { color: HEX.yellow, label: 'High · address next' },
+  P3: { color: HEX.cyan, label: 'Normal · schedule with planned work' },
+  P4: { color: HEX.violet, label: 'Low · address as capacity allows' },
   P5: { color: 'inactive', label: 'Lowest · revisit when higher priorities are clear' },
 }
 
@@ -15,9 +25,9 @@ export const STATE_COLOR: Record<Box, StateColor> = {
   // F231: in progress amber, coded purple, testing cyan, live testing blue - each state its own
   '~': 'amber', c: 'purple', '%': 'cyan', '^': 'blue', '!': 'red', '?': 'pink', ' ': 'orange', '>': 'dim', 'x': 'green', '-': 'dim',
 }
-// Theme keys follow the person's theme on every surface; dim states are drawn dim.
+// F232: each state its own raw colour (HEX); dim states stay the theme's inactive.
 export const PAINT: Record<StateColor, Color> = {
-  amber: 'warning', cyan: 'suggestion', red: 'error', pink: 'autoAccept', orange: 'claude', dim: 'inactive', green: 'success', purple: 'permission', blue: 'ide',
+  amber: HEX.yellow, cyan: HEX.cyan, red: HEX.red, pink: HEX.pink, orange: HEX.orange, dim: 'inactive', green: HEX.green, purple: HEX.violet, blue: HEX.blue,
 }
 export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
 // Open = [ ] [~] [c] [%] [^] [!] [?] (tickets-zordon, pending); deferred and closed are not.

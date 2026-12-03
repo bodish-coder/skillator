@@ -71,7 +71,13 @@ export function keyFromDom(e: DomKey): Key | null {
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 // F89: draw.ts's highlight (1;97;44) shows as the inverse class here, in the IDE theme's colours
-const CLASS: Record<string, string> = { '1': 'b', '2': 'd', '7': 'i', '44': 'i', '31': 'c31', '32': 'c32', '33': 'c33', '35': 'c35', '36': 'c36' }
+const CLASS: Record<string, string> = { '1': 'b', '2': 'd', '4': 'u', '7': 'i', '44': 'i', '31': 'c31', '32': 'c32', '33': 'c33', '35': 'c35', '36': 'c36' }
+// F232: a class per xterm-256 cube colour (16-231), the CSS the page carries - CSP allows no inline style
+const CUBE = [0, 95, 135, 175, 215, 255]
+const cubeCss = Array.from({ length: 216 }, (_, i) => {
+  const hex = [Math.floor(i / 36), Math.floor(i / 6) % 6, i % 6].map(v => CUBE[v]!.toString(16).padStart(2, '0')).join('')
+  return `.x${16 + i}{color:#${hex}}`
+}).join('')
 
 // draw.ts's lines (SGR runs: `ESC[<codes>m text ESC[0m`) as HTML: each run a span with a
 // class per code, text escaped, any other escape dropped. One line per frame row.
@@ -85,7 +91,14 @@ export function htmlOf(lines: string[]): string {
       out += text(line.slice(at, m.index))
       at = re.lastIndex
       if (open) { out += '</span>'; open = false }
-      const cls = m[1]!.split(';').map(c => CLASS[c]).filter(Boolean)
+      // F232: '38;5;N' (a board.ts HEX colour, draw.ts sgrOf) is one colour - class xN - never three codes
+      const codes = m[1]!.split(';'), cls: string[] = []
+      for (let i = 0; i < codes.length; i++) {
+        if (codes[i] === '38' && codes[i + 1] === '5' && codes[i + 2]) { cls.push('x' + codes[i + 2]); i += 2 }
+        // any other extended colour (48;5;N, 38;2;r;g;b, 48;2;r;g;b) is skipped whole - its numbers are not codes
+        else if ((codes[i] === '38' || codes[i] === '48') && (codes[i + 1] === '5' || codes[i + 1] === '2')) i += codes[i + 1] === '5' ? 2 : 4
+        else if (CLASS[codes[i]!]) cls.push(CLASS[codes[i]!]!)
+      }
       if (cls.length) { out += `<span class="${cls.join(' ')}">`; open = true }
     }
     out += text(line.slice(at))
@@ -103,7 +116,7 @@ export function pageHtml(nonce: string, cspSource: string): string {
 html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground)}
 pre{margin:0;padding:8px;font-family:var(--vscode-editor-font-family),monospace;font-size:var(--vscode-editor-font-size,13px);line-height:1.25;white-space:pre}
 #m{position:absolute;visibility:hidden;white-space:pre}
-.b{font-weight:bold}.d{opacity:.6}.i{background:var(--vscode-editor-foreground);color:var(--vscode-editor-background)}
+.b{font-weight:bold}.d{opacity:.6}.u{text-decoration:underline}${cubeCss}.i{background:var(--vscode-editor-foreground);color:var(--vscode-editor-background)}
 .c31{color:var(--vscode-terminal-ansiRed)}.c32{color:var(--vscode-terminal-ansiGreen)}.c33{color:var(--vscode-terminal-ansiYellow)}
 .c35{color:var(--vscode-terminal-ansiMagenta)}.c36{color:var(--vscode-terminal-ansiCyan)}
 </style></head><body><pre id="f"></pre><pre id="m">MMMMMMMMMM</pre>

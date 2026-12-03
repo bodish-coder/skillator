@@ -2,6 +2,7 @@ import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { INSIGHT_BOARD } from './fixtures'
+import { HEADING, HEX } from '../hooks/lib/board'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
 const OPEN = `# Tickets
@@ -531,7 +532,7 @@ test('Testing is its own open group in its colour; a legacy [v] joins it, no Ver
   await openAll(ui)
   expect(await heads(ui)).toEqual(['IN PROGRESS  1', 'TESTING  2', 'BLOCKED  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F7' }))?.text).toMatch(/^▌  F7  built thing/)
-  expect(((await ui.find({ key: 'head:%' }))!.children[0] as { props: { color?: string } }).props.color).toBe('suggestion')
+  expect(((await ui.find({ key: 'head:%' }))!.children[0] as { props: { color?: string } }).props.color).toBe(HEX.cyan)
   expect((await ui.find({ key: 'row:F10' }))?.text).toMatch(/^▌  F10  checked/)
   expect((await ui.find({ key: 'row:F10' }))?.text).not.toContain('[verified')
   expect(await ui.find({ key: 'head:v' })).toBeUndefined()
@@ -615,8 +616,17 @@ test('/ops dashboard shows health, missing relay facts and unread summaries; F22
     expect(await ui.find({ type: 'Text', text: /^5h \S.* {5,}7d \S/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'Relay runs unavailable' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '0 unread' })).toBeDefined()
+    // F232: a TICKETS heading over the counts, in the one heading colour
+    expect((await ui.find({ type: 'Text', text: /^TICKETS$/ }))?.props.color).toBe(HEADING)
+    // owner 2026-12-03: the plugin versions live on the Health tab, not the Dashboard
+    expect(await ui.find({ type: 'Text', text: /skillator \S+ · ops-board|^skillator / })).toBeUndefined()
     await ui.unmount()
   }
+  // F232: the TICKETS heading opens its tab, as the other panel headings do (F195)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:tickets' })
+  expect((await ui.find({ key: 'tab:tickets' }))?.props.variant).toBe('primary')
+  await ui.unmount()
 })
 
 const QUICK = ['next', 'continue', 'resume', 'go', 'status']
@@ -1137,7 +1147,7 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
   await openAll(ui)
   expect(await heads(ui)).toEqual(['TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
-  expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe('ide')   // F231: live testing blue, apart from testing
+  expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe(HEX.blue)   // F231: live testing blue, apart from testing (F232: hex)
   expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
   await ui.unmount()
 })
@@ -1248,7 +1258,7 @@ test('F195: pressing each Dashboard panel title switches to its tab', WITH, asyn
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   await start($, clock)
   for (const bodyColumns of [60, 100]) {
-    for (const [title, tab] of [['Health', 'health'], ['Workflows', 'runs'], ['Messages', 'messages']] as const) {   // F224: no Tickets panel
+    for (const [title, tab] of [['HEALTH', 'health'], ['WORKFLOWS', 'runs'], ['MESSAGES', 'messages']] as const) {   // F224: no Tickets panel; F232: titles drawn uppercase
       await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
       await clock.settle()
       const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })

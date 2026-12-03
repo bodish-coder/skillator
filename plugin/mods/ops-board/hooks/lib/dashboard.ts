@@ -1,9 +1,10 @@
 import type { Color } from 'claude-code'
 import type { AgentRow, ArmView, RunView, WorkflowRow } from '../../types'
+import { HEADING } from './board'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
 import { FIVE_HOLD_PCT, usageColor, WEEKLY_STOP_PCT } from './healthlines'
 import type { HealthView } from './healthlines'
-import { runStatus } from './runlines'
+import { runStatus, statusColor } from './runlines'
 import { workflowStatus } from './agents'
 import { norm, up } from './calls'
 
@@ -12,7 +13,6 @@ type DashboardView = {
   runs: RunView[] | null
   unread: number
   workflow?: { agents: AgentRow[]; workflows: WorkflowRow[] }
-  versions?: string | null
   listener?: ArmView | null   // F229: what teams-uhura setup --status last said; null - not read yet
 }
 
@@ -76,7 +76,7 @@ export async function pluginVersions(root: string, read: (path: string) => Promi
   return `skillator ${skillator} · ops-board ${await version(norm(root))}`
 }
 
-export function dashboardPanels({ health, runs, unread, workflow, versions, listener }: DashboardView): DashboardPanel[] {
+export function dashboardPanels({ health, runs, unread, workflow, listener }: DashboardView): DashboardPanel[] {
   // F224: no Tickets panel - its counts are the ticket insights' Status rows (insights.ts), drawn under these
   const { machine, usage, now, relay } = health
   const usageText = (w: NonNullable<HealthView['usage']>['five']) =>
@@ -88,27 +88,25 @@ export function dashboardPanels({ health, runs, unread, workflow, versions, list
   const disk = figure(machine?.diskFree ?? null, DISK)
   const hold = machine?.hold ? 'Watchdog hold' : usage?.decision?.startsWith('HOLD ') ? 'Relay hold' : null
   const watchdog = machine?.watchdogOff ? 'Watchdog off' : machine?.mute ? 'Watchdog muted' : null
-  // F226: the title alone, then pairs - versions, RAM | Disk, 5h | 7d - a hold or watchdog word first, amber
+  // F226: the title alone, then pairs - RAM | Disk, 5h | 7d - a hold or watchdog word first, amber
   const machineAmber = !!machine && classify(machine).level !== 'green'
   // F87: while muted, memory red reads amber (classify) - the figure says the same
   const fig = (label: string, f: { level: string | null; text: string }, muted = false): DashboardPart[] =>
     [{ text: label + ' ' }, { text: f.text, ...(f.level ? { color: LEVEL[muted && f.level === 'red' ? 'amber' : f.level] } : { dim: true }) }, { text: ' free' }]
+  // owner 2026-12-03: the plugin versions and the per-model 7-day rows live on the Health tab, not here
   const rows: [DashboardPart[], DashboardPart[]][] = [
-    ...(versions ? [[[{ text: versions.split(' · ')[0] ?? versions, color: 'suggestion' }],
-      [{ text: versions.split(' · ').slice(1).join(' · '), color: 'claude' }]] as [DashboardPart[], DashboardPart[]]] : []),
     machine ? [fig('RAM', mem, !!machine.mute), fig('Disk', disk)] : [[{ text: 'Machine facts unavailable', dim: true }], []],
     [usageParts('5h', usage?.five ?? null, FIVE_HOLD_PCT), usageParts('7d', usage?.seven ?? null, WEEKLY_STOP_PCT)],
   ]
-  const [ver, mach, use] = versions ? pairs(rows) : [null, ...pairs(rows)]
+  const [mach, use] = pairs(rows)
   // summary: the one line a cramped board keeps (draw.ts overviewBody) - the hold or watchdog word, else RAM | Disk
   const healthPanel: DashboardPanel = {
     title: 'Health',
-    color: hold || machineAmber ? 'warning' : 'success',   // F227 review: green only when all is well
+    color: HEADING,   // F232: one heading colour; the hold or reason line under it carries the amber
     summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.map(plain).join(' · ') : mach!.text),
     warning: !!hold || machineAmber,
     lines: [
       ...(hold || watchdog ? [{ text: (hold ?? watchdog)!, warning: !!hold || machineAmber }] : []),
-      ...(ver ? [ver] : []),
       mach!,
       // F227 review: amber for a reason no figure shows (a stale lock, a hold still set) - its words, amber
       ...(machineAmber && !hold && !watchdog && mem.level !== 'amber' && mem.level !== 'red' && disk.level !== 'amber' && disk.level !== 'red'
@@ -127,23 +125,28 @@ export function dashboardPanels({ health, runs, unread, workflow, versions, list
     ...(active ? [`${active.id} ${active.done}/${active.total} stages`] : relay ? [relay] : []),
     ...(workflowCount !== undefined && workflow?.workflows.length ? [`${workflowCount} live session workflows`] : []),
   ]
-  // F227: running amber, planned blue, completed green - a zero count dim
-  const count = (n: number, word: string, color: Color): DashboardPart => ({ text: `${n} ${word}`, ...(n ? { color } : { dim: true }) })
+  // F232: laid out as Health is - label then figure, in lined-up pairs: Running | Planned, then Completed;
+  // each count in the colour the Runs tab gives a run of that status (statusColor), a zero dim; the
+  // active run and any live workflows on their own dim lines under them, never cut by a narrow pair
+  const count = (word: string, n: number, color: Color): DashboardPart[] => [{ text: word + ' ' }, { text: String(n), ...(n ? { color } : { dim: true }) }]
+  const runRows: [DashboardPart[], DashboardPart[]][] = [
+    [count('Running', running, statusColor('running')), count('Planned', planned, statusColor('pending'))],
+    [count('Completed', completed, statusColor('completed')), []],
+  ]
   const runPanel: DashboardPanel = {
     title: 'Workflows',
-    color: 'permission',
-    summary: runs ? `${running} running / ${planned} planned / ${completed} completed` : 'Relay runs unavailable',
+    color: HEADING,
+    summary: runs ? `Running ${running} · Planned ${planned} · Completed ${completed}` : 'Relay runs unavailable',   // F232: as the pairs read
     details,
     lines: [
-      runs ? line([count(running, 'running', 'warning'), { text: ' / ' }, count(planned, 'planned', 'suggestion'), { text: ' / ' }, count(completed, 'completed', 'success')])
-        : line([{ text: 'Relay runs unavailable' }]),
+      ...(runs ? pairs(runRows) : [line([{ text: 'Relay runs unavailable' }])]),
       ...details.map(d => line([{ text: d }], { dim: true })),
     ],
   }
 
   return [healthPanel, runPanel, {
     title: 'Messages',
-    color: 'claude',
+    color: HEADING,
     // F229 review: a tunnel hosted without its listener stays in view on a cramped board too
     summary: `${unread} unread${listener?.hosted && !listener.listener ? ' · listener down' : ''}`,
     warning: !!listener?.hosted && !listener.listener,

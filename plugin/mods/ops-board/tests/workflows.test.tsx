@@ -1,5 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { agentWorld, mountTab, RUN, spawnIn, start, SURFACES } from './agentworld'
+import { HEX } from '../hooks/lib/board'
 
 // F53: the Workflows tab - F76: the Workflows section of the Runs tab. A run from the Workflow tool's answer (name, runId) and
 // agent.spawn's workflow.runId; its agents done / running / failed from their spawns
@@ -60,13 +61,13 @@ for (const surface of SURFACES) {
     await clock.settle()
     const ui = await mountTab($, surface, 'workflows', 96)
     const dot = async (key: string) => dotColor(await ui.find({ key }))
-    expect(await dot('wf:wf_done')).toBe('success')       // every agent ended, none failed: completed
-    expect(await dot('wf:wf_run')).toBe('warning')        // an agent running
-    expect(await dot('wf:wf_new')).toBe('claude')         // no agent started yet: pending
-    expect(await dot('wf:wf_bad')).toBe('error')          // its agents ended, one failed
-    expect(await dot('wf:call:tu-broken')).toBe('error')  // the call failed its check
+    expect(await dot('wf:wf_done')).toBe(HEX.green)       // every agent ended, none failed: completed
+    expect(await dot('wf:wf_run')).toBe(HEX.yellow)        // an agent running
+    expect(await dot('wf:wf_new')).toBe(HEX.orange)         // no agent started yet: pending
+    expect(await dot('wf:wf_bad')).toBe(HEX.red)          // its agents ended, one failed
+    expect(await dot('wf:call:tu-broken')).toBe(HEX.red)  // the call failed its check
     const head = (await ui.find({ key: 'sect:workflows' }))?.children[0] as { props?: { color?: string } } | undefined
-    expect(head?.props?.color).toBe('warning')            // one under way: the header is amber
+    expect(head?.props?.color).toBe(HEX.yellow)            // one under way: the header is amber
     await ui.unmount()
   })
 }

@@ -1,6 +1,7 @@
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
+import { HEX } from '../hooks/lib/board'
 
 // F50: the Runs tab (mock m-plan). relay-morpheus list + chain status per open run;
 // a planned run's stage table, what runs in parallel, its parked decisions, ticket
@@ -226,8 +227,8 @@ for (const surface of SURFACES) {
     expect(await text('dec:RUN-0014:0')).toBe('parked  Q1 ● F49 credit source? - planning waits on it')
     expect(await text('edit:RUN-0014')).toBe('Edit in chat: /skillator:plan-runs F46 F47 F48')
     // Ticket state is colour, never a bracket code: F48 in progress is amber, F49 pink.
-    expect(JSON.stringify(await ui.find({ key: 'stage:RUN-0014:3' }))).toContain('"color":"warning"')
-    expect(JSON.stringify(await ui.find({ key: 'dec:RUN-0014:0' }))).toContain('"color":"autoAccept"')
+    expect(JSON.stringify(await ui.find({ key: 'stage:RUN-0014:3' }))).toContain(`"color":"${HEX.yellow}"`)
+    expect(JSON.stringify(await ui.find({ key: 'dec:RUN-0014:0' }))).toContain(`"color":"${HEX.pink}"`)
     expect(await text('stage:RUN-0014:3')).not.toContain('[~]')
     // a dispatched run: no Start, its stage open
     expect(await text('run:RUN-0012')).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
@@ -339,15 +340,15 @@ for (const surface of SURFACES) {
     const ui = await runsTab($, surface)
     const dot = async (key: string) => dotColor(await ui.find({ key }))
     expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
-    expect(await dot('run:RUN-0012')).toBe('warning')          // dispatched, not all landed: in progress
-    expect(await dot('run:RUN-0014')).toBe('claude')           // planned, not started: pending
-    expect(await dot('stage:RUN-0013:1')).toBe('success')      // landed
-    expect(await dot('stage:RUN-0013:2')).toBe('error')        // failed keeps its red
-    expect(await dot('stage:RUN-0013:3')).toBe('warning')      // in flight
-    expect(await dot('stage:RUN-0013:4')).toBe('claude')       // not started
-    expect(await dot('stage:RUN-0014:1')).toBe('claude')       // a planned run's stage
+    expect(await dot('run:RUN-0012')).toBe(HEX.yellow)          // dispatched, not all landed: in progress
+    expect(await dot('run:RUN-0014')).toBe(HEX.orange)           // planned, not started: pending
+    expect(await dot('stage:RUN-0013:1')).toBe(HEX.green)      // landed
+    expect(await dot('stage:RUN-0013:2')).toBe(HEX.red)        // failed keeps its red
+    expect(await dot('stage:RUN-0013:3')).toBe(HEX.yellow)      // in flight
+    expect(await dot('stage:RUN-0013:4')).toBe(HEX.orange)       // not started
+    expect(await dot('stage:RUN-0014:1')).toBe(HEX.orange)       // a planned run's stage
     expect((await ui.find({ key: 'stage:RUN-0013:1' }))?.text).toStartWith('● 1    ')
-    expect(await headColor(ui, 'sect:runs')).toBe('warning')   // a run under way: the header is amber
+    expect(await headColor(ui, 'sect:runs')).toBe(HEX.yellow)   // a run under way: the header is amber
     await ui.unmount()
   })
 }
@@ -1015,7 +1016,7 @@ test('F99 pure: isFinished, orderRuns, finishedLine, stampAge, engageOf refuses 
   expect(orderRuns([a, b, c]).map(r => r.id)).toEqual(['RUN-0012', 'RUN-0013', 'RUN-0011'])
   const l = finishedLine(a)
   expect(l.key).toBe('run:RUN-0011')
-  expect(l.segs[0]).toEqual({ text: '●', color: 'success' })
+  expect(l.segs[0]).toEqual({ text: '●', color: HEX.green })
   expect(l.segs.slice(1).every(s => s.dim)).toBe(true)
   expect(l.segs.map(s => s.text).join('')).toBe('● RUN-0011  t RUN-0011  3/3 done')
   expect(stampAge(stampAgo(5), NOW)).toBe(5)

@@ -19,7 +19,7 @@ import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hook
 import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
-import { isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
+import { HEADING, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
@@ -47,6 +47,18 @@ type Mono = Seg & { mono?: string }
 
 // Theme names → SGR (CONSTRAINTS); 'text' and any other name draw in the default colour.
 const SGR: Record<string, string> = { warning: '33', error: '31', permission: '35', autoAccept: '95', claude: '38;5;208', success: '32', suggestion: '36', inactive: '2', ide: '94' }
+// F232: a raw '#rrggbb' (board.ts HEX, HEADING) as the nearest xterm-256 cube colour - 256 colours
+// draw everywhere (macOS Terminal, tmux without Tc), 24-bit does not; any other unknown name, the default
+const CUBE = [0, 95, 135, 175, 215, 255]
+const sgrOf = (c: string): string | undefined => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c)
+  if (!m) return SGR[c]
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map(h => {
+    const v = parseInt(h, 16)
+    return CUBE.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(CUBE[best]! - v) ? i : best), 0)
+  }) as [number, number, number]
+  return `38;5;${16 + 36 * r + 6 * g + b}`
+}
 const HIGHLIGHT = ['1', '97', '44']
 
 // --ascii: the design's map, plus the arrows, marks, dashes and box lines a raster console
@@ -83,9 +95,10 @@ export function ansi(segs: Seg[], p: Paint): string {
     // blue - plain inverse reads poorly on coloured text and some themes; colour off keeps inverse
     if (p.color && s.inverse) HIGHLIGHT.forEach(add)
     else {
-      add(p.color && s.color ? SGR[s.color] : undefined)
+      add(p.color && s.color ? sgrOf(s.color) : undefined)
       add(s.dim ? '2' : undefined)
       add(s.bold ? '1' : undefined)
+      add(s.underline ? '4' : undefined)
       add(s.inverse ? '7' : undefined)
     }
     return codes.length ? `\x1b[${codes.join(';')}m${text}\x1b[0m` : text
@@ -202,18 +215,18 @@ function countLine(s: State, m: Model): Seg[] {
   const segs: Seg[] = [
     { text: `${open} open`, bold: true },
     dim(' ('),
-    { text: `${n(' ')} pending`, color: n(' ') ? 'claude' : undefined },
+    { text: `${n(' ')} pending`, color: n(' ') ? paint(' ') : undefined },
     dim(' · '),
-    { text: `${n('~')} in progress`, color: n('~') ? 'warning' : undefined, dim: !n('~') },
+    { text: `${n('~')} in progress`, color: n('~') ? paint('~') : undefined, dim: !n('~') },
   ]
   if (n('c')) segs.push(dim(' · '), { text: `${n('c')} coded`, color: paint('c') })
   if (n('%')) segs.push(dim(' · '), { text: `${n('%')} testing`, color: paint('%') })
   if (n('^')) segs.push(dim(' · '), { text: `${n('^')} live`, color: paint('^') })
-  segs.push(dim(' · '), { text: `${n('!')} blocked`, color: n('!') ? 'error' : undefined, dim: !n('!') })
-  segs.push(dim(' · '), { text: `${n('?')} decide`, color: n('?') ? 'autoAccept' : undefined, dim: !n('?') })
+  segs.push(dim(' · '), { text: `${n('!')} blocked`, color: n('!') ? paint('!') : undefined, dim: !n('!') })
+  segs.push(dim(' · '), { text: `${n('?')} decide`, color: n('?') ? paint('?') : undefined, dim: !n('?') })
   segs.push(dim(')'))
   if (n('>')) segs.push(dim(' · '), dim(`${n('>')} deferred`))
-  if (withClosed) segs.push(dim(' · '), { text: `${n('x') + n('-')} closed`, color: 'success' })
+  if (withClosed) segs.push(dim(' · '), { text: `${n('x') + n('-')} closed`, color: paint('x') })
   return segs
 }
 
@@ -760,6 +773,7 @@ function healthBody(s: State, room: number): Seg[][] {
   const out: Seg[][] = [
     [{ text: 'Usage'.padEnd(15), bold: true }, dim('from watch-cortana usage-watch level')],
     profileRow(s),
+    ...(s.versions ? [row('Plugins', [dim(s.versions)])] : []),   // moved here from the Dashboard 2026-12-03
     usageRow('5-hour', u?.five ?? null, FIVE_HOLD_PCT, s.now),
     usageRow('7-day', u?.seven ?? null, WEEKLY_STOP_PCT, s.now),
     relayRow(u, s.now),
@@ -1275,11 +1289,10 @@ function overviewBody(s: State, room: number): Seg[][] {
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
-    versions: s.versions,
     listener: s.teamsArm,
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
-    [...actionLine([{ text: panel.title, color: panel.color ?? 'suggestion', bold: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
+    [...actionLine([{ text: panel.title.toUpperCase(), color: panel.color ?? HEADING, bold: true, underline: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
   const summaryRow = (panel: typeof source[number]): Seg[] => [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }]
   const panels = source.map((panel, i) => [
     titleRow(panel, i),
@@ -1314,14 +1327,19 @@ function overviewBody(s: State, room: number): Seg[][] {
 // Each line names the insight keys drawn on it, so a window can keep the cursor's line in view.
 function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
   const m = ticketInsights(s.board)
-  if (!m) return [{ segs: [dim(s.board?.error ?? 'Reading TICKETS.md')], keys: [] }]
+  // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link
+  // to the Tickets tab as theirs are (F195), kept over an unread or broken board too
+  const heading = { segs: actionLine([{ text: 'TICKETS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'tickets' }), keys: [] }
+  // an unreadable board says so in amber, as the pane and ticketLine do
+  if (!m) return [heading, { segs: [s.board?.error ? { text: 'Board unavailable: ' + s.board.error, color: 'warning' } : dim('Reading TICKETS.md')], keys: [] }]
   const link = (r: InsightRow, text: string): Seg => r.count && !r.note
     ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
     : r.note && r.strong && r.count ? { text, bold: true } : dim(text)   // F227: a Sum or Total line bold
   // the totals, as many to a line as fit; a narrow terminal takes them on two lines
-  const out: { segs: Seg[]; keys: string[] }[] = []
-  for (const r of m.totals) {
-    const seg = link(r, `${r.label} ${r.count}`), last = out[out.length - 1]
+  const out: { segs: Seg[]; keys: string[] }[] = [heading]
+  for (const [i, r] of m.totals.entries()) {
+    // the first total starts its own line - never joined onto the heading
+    const seg = link(r, `${r.label} ${r.count}`), last = i ? out[out.length - 1] : undefined
     if (last && width(last.segs) + 3 + cells(seg.text) <= s.cols) { last.segs.push({ text: ' · ' }, seg); last.keys.push(r.key) }
     else out.push({ segs: [seg], keys: [r.key] })
   }
@@ -1372,7 +1390,8 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
 function insightBody(s: State, room: number, sel: string | null): Seg[][] {
   const lines = insightLines(s, sel)
   if (lines.length <= room) return lines.map(l => l.segs)
-  if (room <= 1) return lines.slice(0, Math.max(0, room)).map(l => l.segs)
+  // F232: one row keeps the numbers, not the TICKETS heading over them
+  if (room <= 1) return lines.slice(1, 1 + Math.max(0, room)).map(l => l.segs)
   const at = Math.max(0, lines.findIndex(l => sel !== null && l.keys.includes(sel)))
   const top = Math.max(0, Math.min(at - (room - 2), lines.length - room))
   const shown = lines.slice(top, top + room).map(l => l.segs)
@@ -1392,7 +1411,7 @@ function dashboardBody(s: State, room: number): Seg[][] {
 }
 
 function ticketLine(s: State): Seg[] {
-  const title = actionLine([{ text: 'Tickets', color: 'suggestion', bold: true }], { kind: 'tab', tab: 'tickets' })
+  const title = actionLine([{ text: 'TICKETS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'tickets' })   // F232
   const b = s.board
   if (!b || b.error) return [...title, { text: '  ' }, { text: b ? 'Board unavailable: ' + b.error : 'Reading TICKETS.md', color: b ? 'warning' : undefined }]
   const n = (box: string) => b.tickets.filter(t => t.box === box).length

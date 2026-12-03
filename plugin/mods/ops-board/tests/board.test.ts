@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { parseBoard, listView, countLine, visible, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions } from '../hooks/lib/board'
+import { parseBoard, listView, countLine, visible, HEX, STATE_COLOR, STATE_NAME, GROUPS, isOpen, paint, priorityFilterOptions } from '../hooks/lib/board'
 import { parseTeam, meOf } from '../hooks/lib/team'
 import { BOARD, BY_TYPE, BY_STATUS } from './fixtures'
 
@@ -23,7 +23,7 @@ test('[%] testing parses, is open, groups and lists between in progress and bloc
   expect(isOpen(t)).toBe(true)
   expect(STATE_NAME['%']).toBe('testing')
   expect(STATE_COLOR['%']).toBe('cyan')
-  expect(paint('%')).toBe('suggestion')
+  expect(paint('%')).toBe(HEX.cyan)
   expect(GROUPS.map(g => g.box).slice(0, 5)).toEqual(['~', 'c', '%', '^', '!'])
   expect(GROUPS.find(g => g.box === '%')!.title).toBe('TESTING')
   expect(countLine(b.tickets)).toBe('4 open (1 pending · 1 in-progress · 1 testing · 1 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 4 total')
@@ -40,8 +40,8 @@ test('F207 [^] live testing parses, is open, groups after testing, carries its l
   expect(isOpen(t)).toBe(true)
   expect(STATE_NAME['^']).toBe('live testing')
   expect(STATE_COLOR['^']).toBe('blue')   // F231: live testing apart from testing (cyan)
-  expect(paint('^')).toBe('ide')
-  expect([paint('~'), paint('c'), paint('%')]).toEqual(['warning', 'permission', 'suggestion'])   // F231: in progress, coded, testing
+  expect(paint('^')).toBe(HEX.blue)
+  expect([paint('~'), paint('c'), paint('%')]).toEqual([HEX.yellow, HEX.violet, HEX.cyan])   // F231: in progress, coded, testing (F232: raw hex)
   expect(GROUPS.map(g => g.box).slice(0, 6)).toEqual(['~', 'c', '%', '^', '!', '?'])
   expect(b.tickets.find(x => x.id === 'F9')).toMatchObject({ box: '%', title: 'checked', verified: 'PASS 2026-11-30' })
   expect(GROUPS.find(g => g.box === '^')!.title).toBe('LIVE TESTING')
@@ -124,8 +124,8 @@ test('state colours', () => {
   expect(STATE_COLOR['~']).toBe('amber')
   expect(STATE_COLOR['x']).toBe('green')
   // F168: pending is orange, decide is pink
-  expect(paint(' ')).toBe('claude')
-  expect(paint('?')).toBe('autoAccept')
+  expect(paint(' ')).toBe(HEX.orange)
+  expect(paint('?')).toBe(HEX.pink)
 })
 
 // Review fix: ticket-meta and pending take an em dash, an en dash or a plain `-` after the id.
