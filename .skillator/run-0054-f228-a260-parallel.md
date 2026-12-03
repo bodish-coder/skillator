@@ -20,3 +20,7 @@ Started 2026-12-03. Owner: "f228 and a260 do parallel with agents".
 ## F237 (2026-12-03)
 Dispatched: one worktree implementer, off main a292482+.
 Ruling: no t key on the Testers grid - t is the Dashboard team key; testers assigned via the existing Tickets assign dialog (F135).
+
+## F238 + re-verify 26 FAIL-in-Testing (2026-12-03)
+Owner: log and build F238 now; re-verify the 26 Testing rows whose latest verdict is FAIL; hold the push.
+Dispatched: F238 worktree implementer; 3 read-only verifier batches.
