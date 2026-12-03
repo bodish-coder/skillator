@@ -211,7 +211,7 @@ test('width matrix 80 / 110 / 140: the Messages tab with Teams armed and a chang
     assert.ok(f.some(l => l.startsWith(`  ${U2}  y copies`)), `${cols}: the URL line`)
     assert.ok(f.some(l => l.startsWith('▲ tunnel URL changed - update the Teams outgoing webhook callback to')), `${cols}: the warning`)
     assert.ok(f.some(l => l.trimEnd() === U2 || l.trimEnd().endsWith('callback to ' + U2)), `${cols}: the new URL whole`)
-    for (const k of ['c connect', 'd disconnect', 'y copy URL', 'm mark all read', 's setup']) assert.ok(t.includes(k), `${cols}: ${k}`)
+    for (const k of ['c connect', 'd disconnect', 'y copy URL', 'm mark all read', 'p pull', 's setup']) assert.ok(t.includes(k), `${cols}: ${k}`)
     assert.doesNotMatch(t, /[\uFFFD]|Γö/, `${cols}: mojibake`)
   }
   // 40 columns: nothing overflows (the status line is cut, the keys wrap)

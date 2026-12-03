@@ -24,7 +24,7 @@ import { parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
-import { moveSel, parseInbox, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { moveSel, parseInbox, pullToast, selectedOf, unreadCount } from '../hooks/lib/inbox'
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { SetupField, SetupValues } from '../hooks/lib/teamsconfig'
@@ -237,6 +237,7 @@ export type State = {
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
   ackAfter: string | null                      // A235: the URL y copied while an arm was in flight
   armSeq: number                               // A235: bumped as each arm / disarm starts; a read started before is stale
+  pullBusy: boolean                            // F230: a Graph pull (p) in flight - one at a time
   profiles: string | null; profilesBusy: boolean  // F176: the last `ops --status --refresh` table (p on Health); one in flight
   setup: Setup | null; setupField: SetupField
   help: HelpState | null                       // F127: Help & Skills guide viewer
@@ -289,7 +290,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   ...RUN_INITIAL,
@@ -1963,6 +1964,10 @@ function messagesKey(s: State, k: Key): Step {
       return expanded ? markRead(next, expanded) : { state: next, effects: [] }
     }
     case 'm': return markRead(s)
+    case 'p':   // F230: the Graph backfill; the inbox poll draws what it appended, unread
+      if (k.ctrl || k.meta) return { state: s, effects: [] }
+      if (s.pullBusy) return { state: toast(s, 'Teams: still pulling - one moment'), effects: [] }
+      return { state: toast({ ...s, pullBusy: true }, 'Pulling Teams messages…'), effects: [run('team-pull', [], r => x => toast({ ...x, pullBusy: false }, pullToast(r)))] }
     case 's': return { state: openSetup(s), effects: [showCfg(false)] }
     case 'c': case 'd': case 'y':
       if (k.ctrl || k.meta) return { state: s, effects: [] }   // ctrl+d / alt+c are not c, d or y

@@ -3,7 +3,7 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import type { Msg, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
-import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, parseInbox, plainText, READ_FILE, unreadCount } from './lib/inbox'
+import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, parseInbox, plainText, pullToast, READ_FILE, unreadCount } from './lib/inbox'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
@@ -249,6 +249,19 @@ async function markRead($: EngineInterface, opened?: string) {
   await update($, msgReadA, () => id)
 }
 
+// F230: p pulls what the channel said while the listener was down (teams-uhura pull, Graph);
+// the inbox poll then draws the new messages as unread. One pull at a time.
+let pullBusy = false
+export async function pullNow($: EngineInterface) {
+  if (pullBusy) { say($, 'Teams: still pulling - one moment'); return }
+  pullBusy = true
+  say($, 'Pulling Teams messages…')
+  try {
+    const r = await runCall($, 'team-pull', [])
+    say($, pullToast(r), { timeoutMs: 8000 })
+  } finally { pullBusy = false }
+}
+
 // --- F177: connect Teams. c runs setup --arm, d setup --disarm, y copies the URL. Only the
 // owner's key press reaches team-arm; entering the tab runs --status (a read). ---
 let armBusy = false
@@ -325,6 +338,7 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number): P
       <Button key="key:disconnect" plain dimColor hotkey="d" onPress={() => { void runArm($, 'team-disarm') }}>disconnect</Button>
       <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>copy URL</Button>
       <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>mark all read</Button>
+      <Button key="key:pull" plain dimColor hotkey="p" onPress={() => { void pullNow($) }}>pull</Button>
       <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false) })() }}>setup</Button>
     </Box>,
   )

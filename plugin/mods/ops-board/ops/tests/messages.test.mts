@@ -49,9 +49,46 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(rows[i2]!, /^  ● 10-23 09:11Z  @vidul +build is red$/)
   assert.doesNotMatch(t, /second line/)                      // collapsed until Enter
   const foot = frame({ ...s0, tab: 'messages' }, P), at = foot.findIndex(l => l.includes('m mark'))   // F177: at 80 the keys wrap to two rows
-  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
+  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
   for (const l of frame(st.state, P)) assert.ok(cells(l) <= 80, l)
   assert.doesNotMatch(frame(onInbox(s0, INBOX, '3'), P)[0]!, /\(\d+\)/)  // all read: no count
+})
+
+test('F230: p pulls through teams-uhura and toasts pulled N; refusals, garbled replies and ctrl+p are handled', () => {
+  const s = { ...s0, tab: 'messages' as const }
+  assert.match(text(s), /p pull/)
+  const st = reduce(s, { name: 'p' })
+  assert.equal(st.state.toast, 'Pulling Teams messages…')
+  const [e] = runs(st.effects)
+  assert.equal(e!.call, 'team-pull')
+  assert.deepEqual(e!.args, [])
+  const done = afterRun(e!, ok('result=pulled\npulled=3\ndropped=1\npartial=1\n'), st.state, 0).state
+  assert.equal(done.toast, '✓ pulled 3 (1 skipped; more to read - p again)')
+  assert.equal(done.pullBusy, false)
+  // review 8: dropped_why says which drops were senders not on the team
+  const why = afterRun(e!, ok('result=pulled\npulled=1\ndropped=4\ndropped_why=sender-unlinked:2,not-a-person:1,deleted:1\npartial=0\n'), st.state, 0).state
+  assert.equal(why.toast, '✓ pulled 1 (2 from senders not on the team; 2 skipped)')
+  // nit 9: a long dropped_why (past 200 characters) still adds up
+  const many = ['sender-unlinked:5', ...Array.from({ length: 20 }, (_, i) => `reason-${String.fromCharCode(97 + i)}:1`)].join(',')
+  assert.ok(many.length > 200)
+  assert.equal(afterRun(e!, ok(`result=pulled\npulled=0\ndropped=25\ndropped_why=${many}\n`), st.state, 0).state.toast, '✓ pulled 0 (5 from senders not on the team; 20 skipped)')
+  // review 10: a key named like an Object.prototype member is not a duplicate
+  assert.equal(afterRun(e!, ok('constructor=x\n__proto__=y\nresult=pulled\npulled=2\n'), st.state, 0).state.toast, '✓ pulled 2')
+  // review 5: a second p while one is in flight runs nothing
+  assert.equal(st.state.pullBusy, true)
+  const again = reduce(st.state, { name: 'p' })
+  assert.equal(runs(again.effects).length, 0)
+  assert.equal(again.state.toast, 'Teams: still pulling - one moment')
+  assert.equal(runs(reduce(done, { name: 'p' }).effects).length, 1)   // and once it is back, p pulls again
+  const none = afterRun(e!, ok('result=pulled\npulled=0\ndropped=0\npartial=0\n'), st.state, 0).state
+  assert.equal(none.toast, '✓ pulled 0')
+  const off = afterRun(e!, { code: 1, out: 'result=off\nwhy=Graph backfill not set up (team id: a GUID) - run: node team.mjs graph setup\n', err: '', argv: ['node'] }, st.state, 0).state
+  assert.match(off.toast ?? '', /^✗ pull: Graph backfill not set up/)
+  const twice = afterRun(e!, ok('result=pulled\npulled=1\npulled=9\n'), st.state, 0).state
+  assert.equal(twice.toast, '✗ pull: unexpected output from teams-uhura')
+  const died = afterRun(e!, { code: 1, out: '', err: 'team: boom', argv: ['node'] }, st.state, 0).state
+  assert.equal(died.toast, '✗ pull: boom')
+  assert.equal(runs(reduce(s, { name: 'p', ctrl: true }).effects).length, 0)
 })
 
 test('Enter opens a message whole; m marks all read through teams-uhura, then the count goes', () => {
