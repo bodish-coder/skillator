@@ -35,3 +35,7 @@ Owner: "solve all p2 from pending" (supersedes "dont work on it yet" for B50/B51
 Merged: easy batch 5d05521, Explorer 5864b77 (ops 450/0, pane 590/0).
 Dispatched: Q (B50+B51, quota/status), T (B52, ticket-meta + board.ts parse), V verifier for A182 A188 F146 F148 F150 A193 F93 A255 F172 F206 F151-F156.
 Ruling: F239 (P3, same file as B50/B51) stays parked.
+
+## B53 + F239 (2026-12-03)
+Owner: "solve b53 f 239". Merged B50+B51 b1725eb (status 31/0, a216 73/0).
+Dispatched: B53 (ops-board hooks worker signal), F239 (grok profiles in status.ts). B52 agent resumed in parallel (board.ts/rules.ts/ticket-meta).
