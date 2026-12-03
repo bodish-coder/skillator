@@ -307,8 +307,17 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, 
 }
 
 function loggedIn(p: Profile, darwin: boolean): boolean {
-  const cred = p.cli === 'claude' ? '.credentials.json' : (p.cli === 'agy' ? 'antigravity-oauth-token' : 'auth.json')
-  return (darwin && p.cli === 'claude') || existsSync(`${p.dir}/${cred}`) || (p.cli === 'agy' && existsSync(`${p.dir}/oauth_credentials.json`))
+  if (p.cli === 'agy') return agyLoggedIn(p.dir)
+  const cred = p.cli === 'claude' ? '.credentials.json' : 'auth.json'
+  return (darwin && p.cli === 'claude') || existsSync(`${p.dir}/${cred}`)
+}
+
+// B51: a named agy launcher's profile is its own home, its token in the nested
+// .gemini/antigravity-cli. A .gemini/antigravity-cli dir (the default) may hold its login in
+// the OS keyring, which no file shows - usage-watch's read says when it does not.
+function agyLoggedIn(dir: string): boolean {
+  return existsSync(`${dir}/antigravity-oauth-token`) || existsSync(`${dir}/oauth_credentials.json`) ||
+    existsSync(`${dir}/.gemini/antigravity-cli/antigravity-oauth-token`) || /\/\.gemini\/antigravity-cli\/?$/.test(norm(dir))
 }
 
 const FRESH_MS = 3 * 3600 * 1000

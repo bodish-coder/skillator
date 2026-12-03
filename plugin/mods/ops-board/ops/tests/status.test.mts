@@ -157,6 +157,26 @@ test('F118: agy and muse live quota sources show % used; not logged in and curso
   assert.deepEqual(museRow, ['muse-work', '-', '-', 'not logged in'])
 })
 
+// B51: a named agy launcher's token sits under its own .gemini/antigravity-cli; the default
+// ~/.gemini/antigravity-cli logs in through the OS keyring (no file). Each gets its own read.
+test('B51: two agy profiles, each read on its own dir: nested token and default keyring are logged in', async () => {
+  const h = home()
+  const def = dir(h, '.gemini/antigravity-cli')
+  const raz = dir(h, '.agy-raz/.gemini/antigravity-cli', 'antigravity-oauth-token').replace(/\/\.gemini\/antigravity-cli$/, '')
+  const ksk = dir(h, '.agy-ksk/.gemini/antigravity-cli').replace(/\/\.gemini\/antigravity-cli$/, '')
+  const waits: string[] = []
+  const read: Reader = async (e, ms) => {
+    if (e.SKILLATOR_QUOTA_REFRESH_WAIT === '1') { waits.push(e.SKILLATOR_PROFILE_DIR!); return NONE(e, ms) }
+    if (e.AGY_CONFIG_DIR === raz) return said('src=agy 5h=1.0 7d=20.0 ctx=- max=20.0\n')(e, ms)
+    if (e.AGY_CONFIG_DIR === def) return said('src=agy 5h=2.0 7d=42.0 ctx=- max=42.0\n')(e, ms)
+    return NONE(e, ms)
+  }
+  const out: string[][] = []
+  for (const p of discover(h).filter(p => p.cli === 'agy')) out.push(...await profileRows(p, read, {}, false, true))
+  assert.deepEqual(waits.sort(), [def, raz].sort(), 'a forced read for each logged-in agy profile, not the tokenless one')
+  assert.deepEqual(out, [['agy', '2%', '42%', ''], ['agy-ksk', '-', '-', 'not logged in'], ['agy-raz', '1%', '20%', '']])
+})
+
 test('~/.skillator/profiles renames, adds and hides; the table is aligned', async () => {
   const h = home()
   dir(h, '.claude-one')

@@ -368,7 +368,7 @@ if [ "$mode" = refresh ]; then
   # A236: the refresh start, sub-second where date has %N (GNU), else whole seconds.
   parsed=""; turned=""; started_at=$(date +%s.%N 2>/dev/null)
   case $started_at in *[!0-9.]*|.*|*.|'') started_at=$(now_epoch) ;; esac
-  raw=""
+  raw=""; agy_note=""
   # F176: each claude call is capped (secs, function); on expiry its whole process
   # tree is killed, so no read outlives the lock.
   # Parent first (its children listed beforehand), so nothing it runs gets to finish.
@@ -420,17 +420,29 @@ if [ "$mode" = refresh ]; then
       ;;
     agy)
       src_name=agy
-      # Named launchers use a profile home with nested Gemini and CLI data directories.
+      # Named launchers use a profile home with nested Gemini and CLI data directories; a
+      # .gemini/antigravity-cli dir is itself the CLI data (the default ~/.gemini/antigravity-cli).
       agy_app=${target_dir%/}
       agy_home=$agy_app
-      if [ -d "$agy_home/.gemini/antigravity-cli" ]; then
-        agy_app="$agy_home/.gemini/antigravity-cli"
-      else
-        case $agy_app in */.gemini/antigravity-cli) agy_home=${agy_app%/.gemini/antigravity-cli} ;; esac
+      case $agy_app in
+        */.gemini/antigravity-cli) agy_home=${agy_app%/.gemini/antigravity-cli} ;;
+        *) [ ! -d "$agy_home/.gemini/antigravity-cli" ] || agy_app="$agy_home/.gemini/antigravity-cli" ;;
+      esac
+      # B51: agy keeps its login in the OS keyring - one entry, the default account - unless
+      # SSH_CONNECTION is set: then it reads <app>/antigravity-oauth-token. The agy-<name>
+      # launchers set it (agy-isolated-profile); without it every named profile read the
+      # default account. A profile home other than HOME with no token of its own is not read.
+      lc_dir() { ( cd "$1" 2>/dev/null && pwd -P ) | tr '[:upper:]' '[:lower:]'; }
+      agy_own=""
+      if [ "$(lc_dir "$agy_home")" != "$(lc_dir "${USERPROFILE:-${HOME:-}}")" ]; then
+        if [ -f "$agy_app/antigravity-oauth-token" ]; then agy_own=1
+        else agy_note="not logged in - no own antigravity-oauth-token, sign in with its launcher"; fi
       fi
       # B27: MSYS_NO_PATHCONV - Git Bash rewrites "/usage" to a path, a paid prompt.
-      raw=$(MSYS_NO_PATHCONV=1 AGY_CONFIG_DIR="$target_dir" HOME="$agy_home" USERPROFILE="$agy_home" \
-        ANTIGRAVITY_GEMINI_DIR="$agy_home/.gemini" ANTIGRAVITY_APP_DATA_DIR="$agy_app" agy -p "/usage" --output-format json 2>/dev/null)
+      [ -n "$agy_note" ] || raw=$(
+        if [ -n "$agy_own" ]; then SSH_CONNECTION=${SSH_CONNECTION:-agy-isolated-profile}; export SSH_CONNECTION; fi
+        MSYS_NO_PATHCONV=1 AGY_CONFIG_DIR="$target_dir" HOME="$agy_home" USERPROFILE="$agy_home" \
+          ANTIGRAVITY_GEMINI_DIR="$agy_home/.gemini" ANTIGRAVITY_APP_DATA_DIR="$agy_app" agy -p "/usage" --output-format json 2>/dev/null)
       if [ -n "$raw" ]; then
         if command -v node >/dev/null 2>&1; then
           parsed=$(node -e '
@@ -604,7 +616,9 @@ except Exception:
   if [ -n "$parsed" ]; then
     printf '%s' "$parsed" > "$cache"
   else
-    if case $raw in *[Nn]"ot logged in"*) true ;; *) false ;; esac; then
+    if [ -n "$agy_note" ]; then
+      fail_note=$agy_note
+    elif case $raw in *[Nn]"ot logged in"*) true ;; *) false ;; esac; then
       fail_note="not logged in"
     elif [ "$cli" = claude ] && printf '%s' "$raw" | grep -qi 'session expired\|Failed to authenticate'; then
       fail_note="login expired - run claude /login"

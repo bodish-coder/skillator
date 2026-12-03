@@ -387,11 +387,11 @@ if ($Mode -eq 'refresh') {
   $cache = Join-Path $Dir 'quota-cache.json'
   $oldAgy = $env:AGY_CONFIG_DIR; $oldApp = $env:ANTIGRAVITY_APP_DATA_DIR
   $oldGemini = $env:ANTIGRAVITY_GEMINI_DIR
-  $oldHome = $env:HOME; $oldUserProfile = $env:USERPROFILE
+  $oldHome = $env:HOME; $oldUserProfile = $env:USERPROFILE; $oldSsh = $env:SSH_CONNECTION
   $oldCfg = $env:CLAUDE_CONFIG_DIR; $oldMuse = $env:MUSE_CONFIG_DIR
   try {
     New-Item $Dir -ItemType Directory -Force | Out-Null
-    $res = $null; $raw = ''; $verdict = ''
+    $res = $null; $raw = ''; $verdict = ''; $agyNote = ''
     $isNum = { param($v) $v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal] }
     # The cache as found after the CLI call (as sh reads it): 'missing', 'corrupt', or the record.
     $readPrev = {
@@ -417,18 +417,31 @@ if ($Mode -eq 'refresh') {
     } elseif ($Cli -eq 'agy') {
       $env:AGY_CONFIG_DIR = $Dir
       $env:ANTIGRAVITY_APP_DATA_DIR = $Dir
-      # Named launchers use a profile home with nested Gemini and CLI data directories.
+      # Named launchers use a profile home with nested Gemini and CLI data directories; a
+      # .gemini/antigravity-cli dir is itself the CLI data (the default ~/.gemini/antigravity-cli).
       $agyHome = Convert-Path -LiteralPath $Dir
-      $agyApp = Join-Path $agyHome '.gemini/antigravity-cli'
-      if ([IO.Directory]::Exists($agyApp)) {
+      $agyApp = $agyHome
+      if ($agyHome -match '[\\/]\.gemini[\\/]antigravity-cli[\\/]?$') {
+        $agyHome = Split-Path -Parent (Split-Path -Parent $agyApp)
+      } elseif ([IO.Directory]::Exists((Join-Path $agyHome '.gemini/antigravity-cli'))) {
+        $agyApp = Join-Path $agyHome '.gemini\antigravity-cli'
         $env:ANTIGRAVITY_APP_DATA_DIR = $agyApp
-      } elseif ($agyHome -match '[\\/]\.gemini[\\/]antigravity-cli$') {
-        $agyHome = Split-Path -Parent (Split-Path -Parent $agyHome)
+      }
+      # B51: agy keeps its login in the OS keyring - one entry, the default account - unless
+      # SSH_CONNECTION is set: then it reads <app>/antigravity-oauth-token. The agy-<name>
+      # launchers set it (agy-isolated-profile); without it every named profile read the
+      # default account. A profile home other than HOME with no token of its own is not read.
+      $full = { param($p) try { [IO.Path]::GetFullPath($p).TrimEnd('\', '/') } catch { '' } }
+      $realHome = if ($oldUserProfile) { $oldUserProfile } else { $oldHome }
+      if ((& $full $agyHome) -ne (& $full $realHome)) {
+        if (Test-Path -LiteralPath (Join-Path $agyApp 'antigravity-oauth-token') -PathType Leaf) {
+          if (-not $env:SSH_CONNECTION) { $env:SSH_CONNECTION = 'agy-isolated-profile' }
+        } else { $agyNote = 'not logged in - no own antigravity-oauth-token, sign in with its launcher' }
       }
       $env:HOME = $agyHome
       $env:USERPROFILE = $agyHome
       $env:ANTIGRAVITY_GEMINI_DIR = Join-Path $agyHome '.gemini'
-      try { $raw = & agy -p "/usage" --output-format json 2>$null | Out-String } catch { $raw = '' }
+      if (-not $agyNote) { try { $raw = & agy -p "/usage" --output-format json 2>$null | Out-String } catch { $raw = '' } }
       if ($raw) {
         $parsed = try { ConvertFrom-Json $raw -ErrorAction Stop } catch { $null }
         $h = $null; $wk = $null; $models = @()
@@ -562,7 +575,8 @@ if ($Mode -eq 'refresh') {
       # Re-read at write time, as sh's carry does: a reading stored during the turn is carried.
       $prev = & $readPrev
       $srcName = if ($Cli -eq 'claude') { 'claude-code' } else { $Cli }
-      $failNote = if ($raw -and $raw -match 'not logged in') { 'not logged in' }
+      $failNote = if ($agyNote) { $agyNote }
+                  elseif ($raw -and $raw -match 'not logged in') { 'not logged in' }
                   elseif ($Cli -eq 'claude' -and $raw -and $raw -match 'session expired|Failed to authenticate') { 'login expired - run claude /login' }
                   elseif ($verdict -eq 'NOLOGIN') { 'not logged in - run claude /login' }
                   elseif ($verdict -eq 'NOAUTH') { 'no usage reading - login may have expired, run claude /login' }
@@ -612,7 +626,7 @@ if ($Mode -eq 'refresh') {
   } finally {
     $env:AGY_CONFIG_DIR = $oldAgy; $env:ANTIGRAVITY_APP_DATA_DIR = $oldApp
     $env:ANTIGRAVITY_GEMINI_DIR = $oldGemini
-    $env:HOME = $oldHome; $env:USERPROFILE = $oldUserProfile
+    $env:HOME = $oldHome; $env:USERPROFILE = $oldUserProfile; $env:SSH_CONNECTION = $oldSsh
     $env:CLAUDE_CONFIG_DIR = $oldCfg; $env:MUSE_CONFIG_DIR = $oldMuse
     Remove-Item -LiteralPath $lock -ErrorAction SilentlyContinue
   }
