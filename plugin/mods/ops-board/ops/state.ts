@@ -271,7 +271,8 @@ export type Then = (r: RunResult) => (s: State) => State | Step
 export type Effect = { kind: 'run'; call: Call; args: string[]; then: Then; stdin?: string }
   | { kind: 'poll'; what: 'board' | 'slow' | 'runs' } | { kind: 'quit' }
   | { kind: 'runfile'; scanIfMissing: boolean } | { kind: 'job'; argv: string[]; cwd: string } | { kind: 'stop' }   // F79
-  | { kind: 'git'; args: string[]; then: Then }       // F75: read-only git, the host's absolute git
+  | { kind: 'git'; args: string[]; then: Then; env?: Record<string, string>; timeoutMs?: number   // F75: git by the host's absolute path; F154: an action's env and time limit
+      stream?: (stream: 'stdout' | 'stderr', text: string) => (s: State) => State }             // F156: each piece of output folded in as it comes
   | { kind: 'mute'; text: string; then?: Then }       // F87: write the watchdog mute file ('' = unmuted); code 1 + err when it failed
   | { kind: 'skill-doc'; skillId: string; then: Then } // A198: read-only bounded SKILL.md load
   | { kind: 'copy'; text: string; label?: string; then?: Then } // A198 / F160: clipboard write
