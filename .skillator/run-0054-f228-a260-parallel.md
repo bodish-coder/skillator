@@ -24,3 +24,8 @@ Ruling: no t key on the Testers grid - t is the Dashboard team key; testers assi
 ## F238 + re-verify 26 FAIL-in-Testing (2026-12-03)
 Owner: log and build F238 now; re-verify the 26 Testing rows whose latest verdict is FAIL; hold the push.
 Dispatched: F238 worktree implementer; 3 read-only verifier batches.
+
+## Fix the 16 re-verify FAILs + verify coded (2026-12-03)
+Owner: complete the 16 with agents; an agent runs verify-shifu.
+Dispatched: W1 easy batch (A188 F146 F148 F150 F93 A193 A255 F172 F206), W2 Explorer (F151-F156), W3 A182, V verifier (A261 F236 F237 F238). Worktrees file-disjoint; board writes stay on main.
+Ruling: implementers do not run ticket-meta in worktrees (TICKETS.md merge conflicts); claims and progress done on main by the dispatcher.
