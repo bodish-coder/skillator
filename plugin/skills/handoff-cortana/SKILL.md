@@ -72,6 +72,10 @@ structure and section-by-section guidance. Rules for the output:
   rationale, gotchas, and resume steps; terse on boilerplate.
 - **No invention.** If something is unknown, write "UNKNOWN — needs checking",
   never a plausible guess. A confident wrong handoff is worse than an honest gap.
+- **An outage or failed deploy is open?** Record it with
+  [references/incidents.md](references/incidents.md) — severity, owner, timestamped
+  facts, uncertainty, mitigation, resolution evidence, follow-up ticket IDs. Never
+  page, post or open a channel on your own.
 
 ## Output location & naming
 

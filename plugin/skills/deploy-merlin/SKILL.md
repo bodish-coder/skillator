@@ -107,6 +107,11 @@ against the server, or write any secret. Confirm before each write if overwritin
 
 ## Step 3 — Manual handoff checklist and deployment runbook
 
+When a deploy fails or the app is down, keep an incident record per
+[references/incidents.md](references/incidents.md) (severity, owner, timestamped facts,
+uncertainty, mitigation, resolution evidence, follow-up ticket IDs; no automatic paging
+or posting).
+
 Print an ordered, repeatable **deployment runbook** (see `references/runbooks.md` for
 template and schema) with the user's non-secret values filled in (secrets as placeholders /
 env references). Each runbook specifies:
