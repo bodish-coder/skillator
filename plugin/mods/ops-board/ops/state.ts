@@ -11,7 +11,7 @@ import type { View } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { QUICK_WORDS } from '../hooks/lib/dashboard'
-import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, ticketInsights } from '../hooks/lib/insights'
+import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
@@ -89,6 +89,7 @@ export type PointerAction =
   | { kind: 'rule-option'; index: number }   // a value in the rule form's picker
   | { kind: 'tab'; tab: Tab }
   | { kind: 'insight'; key: string }         // F215: a Dashboard insight row (an insight key)
+  | { kind: 'recent'; id: string }           // F234: a Recently closed row (a ticket ID)
   | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team'; id: string }
   | { kind: 'person'; index: number }
   | { kind: 'reconcile'; index: number }
@@ -185,7 +186,8 @@ export function point(s: State, a: PointerAction): Step {
     ? reduce({ ...s, reconcile: { ...s.reconcile, index: a.index } }, { name: 'space' }) : same
   if (a.kind === 'filter-field') return !pointerModal(s) || s.filterField ? { state: { ...s, filterField: a.field }, effects: [] } : same
   if (pointerModal(s)) return same
-  if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board) ? openInsight(s, a.key) : same
+  if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board, s.now) ? openInsight(s, a.key) : same
+  if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent && s.board?.tickets.some(t => t.id === a.id) ? openRecent(s, a.id) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
   if (a.kind !== 'row') return same
   let next = s
@@ -250,6 +252,7 @@ export type State = {
   explorer: ExState                        // F75: the Explorer tab (ops/explorer.ts)
   dashInsights?: boolean                   // F215: the Dashboard's insights view is up (i)
   insightSel?: string | null               // F215: its cursor, an insight key; unset = the first link row
+  recent?: { days: number; sel: number } | null   // F234: the Dashboard's Recently closed list (d) - its window and cursor row
 } & RunState                               // F79: the Run tab's file, row, form, job
 export type Setup = SetupValues & {
   result: string | null; confirmClear: boolean; touched: boolean; formId: object
@@ -1981,7 +1984,7 @@ function messagesKey(s: State, k: Key): Step {
 
 // The cursor in force: the stored key while it is still a link row, else the first one.
 export const insightCursor = (s: State): string | null => {
-  const m = ticketInsights(s.board)
+  const m = ticketInsights(s.board, s.now)
   const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   return s.insightSel != null && keys.includes(s.insightSel) ? s.insightSel : keys[0] ?? null
 }
@@ -1993,7 +1996,7 @@ function openInsight(s: State, key: string): Step {
 }
 
 function insightKey(s: State, k: Key): Step | null {
-  const m = ticketInsights(s.board)
+  const m = ticketInsights(s.board, s.now)
   const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   const cur = insightCursor(s)
   const at = cur === null ? -1 : keys.indexOf(cur)
@@ -2003,6 +2006,35 @@ function insightKey(s: State, k: Key): Step | null {
     case 'down': case 'j': return to(at + 1)
     case 'return': case 'enter': return cur ? openInsight(s, cur) : { state: s, effects: [] }
     case 'escape': return { state: { ...s, dashInsights: false, toast: null }, effects: [] }
+    default: return null
+  }
+}
+
+// --- F234: the Dashboard's Recently closed list (d) ---
+
+// A row's ticket opened as the Tickets tab opens one: that ticket alone, closed shown, selected and expanded.
+function openRecent(s: State, id: string): Step {
+  return { state: { ...s, tab: 'tickets', help: null, filter: insightFilter('id:' + id), filterField: null,
+    open: INSIGHT_OPEN, selected: id, expanded: id, showTeam: false, recent: null }, effects: [] }
+}
+
+function recentKey(s: State, k: Key): Step | null {
+  const r = s.recent
+  if (!r) return null
+  const rows = recentlyClosed(s.board, s.now, r.days)
+  const sel = Math.max(0, Math.min(rows.length - 1, r.sel))
+  const to = (i: number): Step => ({ state: { ...s, recent: { ...r, sel: Math.max(0, Math.min(Math.max(0, rows.length - 1), i)) } }, effects: [] })
+  switch (k.name) {
+    case 'up': case 'k': return to(sel - 1)
+    case 'down': case 'j': return to(sel + 1)
+    case 'return': case 'enter': {
+      const t = rows[sel]
+      if (!t) return { state: s, effects: [] }
+      // F235: an archived close is in TICKETS-archive.md, not on the Tickets tab
+      return t.archived ? { state: toast(s, `${t.id} is archived (TICKETS-archive.md) - not on the Tickets tab`), effects: [] } : openRecent(s, t.id)
+    }
+    case 'w': return { state: { ...s, recent: { days: RECENT_WINDOWS.find(d => d !== r.days) ?? RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
+    case 'd': case 'escape': return { state: { ...s, recent: null, toast: null }, effects: [] }
     default: return null
   }
 }
@@ -3316,7 +3348,9 @@ export function reduce(s: State, k: Key): Step {
     if (k.name === 'p') return readProfiles(s)
   }
   if (s.tab === 'dashboard' && !k.ctrl && !k.meta) {   // F206: the TUI cannot reach a Claude session, so the quick row copies the word
-    if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights }, effects: [] }   // F215
+    if (s.recent) { const step = recentKey(s, k); if (step) return step }   // F234
+    else if (k.name === 'd') return { state: { ...s, recent: { days: RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
+    if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
     const word = QUICK_WORDS.find(([, hk]) => hk === k.name)?.[0]
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }

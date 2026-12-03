@@ -9,6 +9,7 @@ import { frame } from '../draw'
 import { initial } from '../state'
 
 // F220: the Health panel title carries the skillator and ops-board versions
+const NOW = 0   // F234: ticketInsights dates its Last 7d column from a clock
 const manifest = (dir: string, version: string) => {
   mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
   writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'x', version }))
@@ -137,11 +138,11 @@ test('F227: owners and apps keep one hue by name; Sum and Total lines are strong
   const { parseBoard } = await import('../../hooks/lib/board')
   const board = parseBoard(['# Tickets', '- [ ] F1 — one [owner: @ikran] [app: ops-board] [priority: P1]',
     '- [~] F2 — two [owner: @asha] [app: skillator] [priority: P2]', ''].join('\n'), 'T', 1, 1)
-  const m = ticketInsights(board)!
-  const owner = m.sections.find(s => s.id === 'owner')!
-  assert.equal(owner.rows.find(r => r.label === '@ikran')?.color, hueOf('@ikran'))
-  assert.equal(owner.rows.at(-1)!.strong, true)
-  assert.deepEqual(m.sections.map(s => s.color), [HEADING, HEADING, HEADING, HEADING])
+  const m = ticketInsights(board, NOW)!
+  const app = m.sections.find(s => s.id === 'app')!   // F235: no Owner section - the grid keeps the owner hue
+  assert.equal(app.rows.find(r => r.label === 'ops-board')?.color, hueOf('ops-board'))
+  assert.equal(app.rows.at(-1)!.strong, true)
+  assert.deepEqual(m.sections.map(s => s.color), [HEADING, HEADING])
   assert.equal(m.grid.color, HEADING)
   assert.equal(m.grid.lines.find(l => l.owner.label === '@ikran')?.owner.color, hueOf('@ikran'))
   assert.ok(m.grid.sums.total.strong)
