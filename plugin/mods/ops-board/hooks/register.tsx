@@ -21,7 +21,7 @@ import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { arrowMessages, autoPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
+import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, cancelAction, dropAction, enterExplorer, focusExplorer, isActionUp, isExplorerItem } from './explorertab'
@@ -510,7 +510,9 @@ async function arm($: EngineInterface) {
   $.clock.every(POLL_MS, () => { void poll($).catch(() => {}) })
   await slowPoll($)
   $.clock.every(SLOW_MS, () => { void slowPoll($).catch(() => {}) })
-  // F245: the automatic Teams pull - only with inbound poll (every minute on); team.mjs gates and backs off
+  // F245: the automatic Teams pull - once as the board opens (inbound view / poll), then the minute
+  // only with inbound poll (every minute on); team.mjs gates and backs off
+  void boardPull($).catch(() => {})
   $.clock.every(60_000, () => { void autoPull($, true).catch(() => {}) })
   // F50: the Runs tab re-reads relay every 30 s while it is the tab shown.
   $.clock.every(RUNS_POLL_MS, () => {

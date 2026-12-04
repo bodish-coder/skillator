@@ -987,14 +987,14 @@ test('F245: closing the form during Connect cancels the sign-in; the automatic p
   const ui = await mount($)
   await ui.press({ key: 'tab:messages' }); await clock.settle()
   const autos = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'pull --auto').length
-  expect(autos()).toBe(1)
+  expect(autos()).toBe(2)                                                                // the board opening, then Messages (team.mjs gates the 55 s)
   expect(w.toasts.at(-1)).toContain('✓ Teams: pulled 2')
   await clock.advance(61_000); await clock.settle()
-  expect(autos()).toBe(1)                                                                // view: no timer pull
+  expect(autos()).toBe(2)                                                                // view: no timer pull
   w.graph = G_SIGNED.replace('}', ',"inbound":"poll","outbound":"graph"}')
   await ui.press({ key: 'key:setup' }); await clock.settle()                             // re-reads graph show
   await clock.advance(61_000); await clock.settle()
-  expect(autos()).toBe(2)
+  expect(autos()).toBe(3)
   // c with Graph inbound starts nothing
   const before = w.runs.length
   await ui.press({ key: 'setup:cancel' }); await clock.settle()
@@ -1003,6 +1003,26 @@ test('F245: closing the form during Connect cancels the sign-in; the automatic p
   expect(w.runs.slice(before).some(r => r.argv.includes('--arm'))).toBe(false)
   await ui.unmount()
 })
+
+// The board opening pulls (Graph inbound view or poll) and the minute timer works without Messages
+// ever being visited - as the terminal board's start does. team.mjs gates the 55 s itself.
+for (const [inbound, onOpen, onMinute] of [['view', 1, 0], ['poll', 1, 1], ['webhook', 0, 0]] as const) {
+  test(`F245: the board opening on the Dashboard pulls with inbound ${inbound}${onMinute ? ', and the minute timer pulls' : ''} - Messages never visited`, async ($, on) => {
+    const [w, clock] = world(on, CFG_NONE)
+    w.graph = G_SIGNED.replace('}', `,"inbound":"${inbound}","outbound":"graph"}`)
+    w.auto = ran('result=pulled\npulled=2\n')
+    await start($, clock)
+    const ui = await mount($); await clock.settle()
+    await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+    const autos = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'pull --auto').length
+    expect(w.runs.some(r => r.argv.slice(2).join(' ') === 'graph show')).toBe(true)
+    expect(autos()).toBe(onOpen)
+    if (onOpen) expect(w.toasts).toContain('✓ Teams: pulled 2')
+    await clock.advance(61_000); await clock.settle()
+    expect(autos()).toBe(onOpen + onMinute)
+    await ui.unmount()
+  })
+}
 
 // --- F245 Q-3 / Q-1 in the pane: mention colour, f mentions only, a list that scrolls, e every minute ---
 const mrec = (id: string, min: number, mention: boolean) =>

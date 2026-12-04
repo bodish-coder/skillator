@@ -394,6 +394,13 @@ export async function enterMessages($: EngineInterface) {
   await autoPull($, false)
 }
 
+// F245: the board opening - the inbound mode read, then the automatic pull (view / poll), as the
+// terminal board's start does; the minute timer then has the mode without Messages being visited.
+export async function boardPull($: EngineInterface) {
+  await refreshGraph($)
+  await autoPull($, false)
+}
+
 // F229: the Dashboard's Messages panel names the listener - the same status read, on entering the Dashboard
 export async function refreshArm($: EngineInterface) { await runArm($, 'team-arm-status') }
 export async function readArm($: EngineInterface) { return read($, armA) }
