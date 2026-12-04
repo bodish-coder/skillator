@@ -14,7 +14,7 @@ import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, 
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
   SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds,
-  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds, ownerIds } from './team.mjs'
+  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds, ownerIds, BOARD_MARK, isBoardPost } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord, cleanRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -1002,9 +1002,9 @@ test('F245: joined teams, channels and members are listed from Graph with the ri
   const st = signedIn({ scope: 'Team.ReadBasic.All Channel.ReadBasic.All TeamMember.Read.All' })
   const g = G()
   const net = fakeFetch({
-    'https://graph.microsoft.com/v1.0/me/joinedTeams?$select=id,displayName': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skill\u001b[2Jator' }, { id: 'not-a-guid', displayName: 'x' }] })],
+    'https://graph.microsoft.com/v1.0/me/joinedTeams': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skill\u001b[2Jator' }, { id: 'not-a-guid', displayName: 'x' }] })],
     [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels?$select=id,displayName,membershipType`]: [() => json({ value: [{ id: CHAN, displayName: 'General', membershipType: 'standard' }, { id: '../evil', displayName: 'x' }] })],
-    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members?$top=999`]: [() => json({ value: [{ userId: AAD_ASHA, email: 'Asha@X.com', displayName: 'Asha Rao' }, { userId: AAD_EVE, email: null, displayName: 'Eve' }, { userId: 'nope', email: 'z@x.com' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members`]: [() => json({ value: [{ userId: AAD_ASHA, email: 'Asha@X.com', displayName: 'Asha Rao' }, { userId: AAD_EVE, email: null, displayName: 'Eve' }, { userId: 'nope', email: 'z@x.com' }] })],
   })
   assert.deepEqual(await joinedTeams(ctxOf(g, st, net.f, 'Team.ReadBasic.All')), [{ id: TEAM_ID, name: 'Skill[2Jator' }])
   assert.deepEqual(await teamChannels(TEAM_ID, ctxOf(g, st, net.f, 'Channel.ReadBasic.All')), [{ id: CHAN, name: 'General', kind: 'standard' }])
@@ -1077,7 +1077,7 @@ test('F245: graph teams / channels answer one result; not signed in and consent 
   assert.deepEqual((({ result, code }) => ({ result, code }))(await graphTeams({ env: e, fetch: none.f })), { result: 'failed', code: 'not-signed-in' })
   signInFile(e, { tenant: 'organizations' })                                               // the cache is keyed on the saved tenant (organizations here)
   const net = fakeFetch({
-    'https://graph.microsoft.com/v1.0/me/joinedTeams?$select=id,displayName': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skillator' }] })],
+    'https://graph.microsoft.com/v1.0/me/joinedTeams': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skillator' }] })],
     [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels?$select=id,displayName,membershipType`]: [() => json({ error: { code: 'Forbidden' } }, 403)],
   })
   const t = await graphTeams({ env: e, fetch: net.f })
@@ -1093,7 +1093,7 @@ test('F245: link-members links team.md members by email, keeps an existing link,
   const AAD_V = '6f0a1c2e-0000-4000-8000-0000000000f1', AAD_K = '6f0a1c2e-0000-4000-8000-0000000000f2'
   writeFileSync(join(r, '.git/skillator/teams-ids.json'), JSON.stringify({ [AAD_ASHA]: 'asha@x.com', [AAD_K]: 'other@x.com' }))
   const e = env(); signInFile(e)
-  const net = fakeFetch({ [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members?$top=999`]: [() => json({ value: [
+  const net = fakeFetch({ [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members`]: [() => json({ value: [
     { userId: AAD_ASHA, email: 'asha@x.com', displayName: 'Asha Rao' }, { userId: AAD_V, email: 'Vidul@X.com', displayName: 'Vidul' },
     { userId: AAD_K, email: 'kept@x.com', displayName: 'Kept' }, { userId: AAD_EVE, email: 'eve@x.com', displayName: 'Eve\u202e' }, { userId: '6f0a1c2e-0000-4000-8000-0000000000f3', email: null, displayName: 'No Mail' }] })] })
   const out = await linkMembers({ root: r, env: e, fetch: net.f })
@@ -1134,7 +1134,7 @@ test('F245: outbound graph posts as the user with escaped text and linked mentio
   const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'view', outbound: 'graph' }); signInFile(e)
   const members = parseTeam('- @asha: asha@x.com\n  name: Asha Rao\n- @vidul: vidul@x.com\n')
   const m = graphMessage('hi @asha & @vidul <b>\nsee https://x.com/@asha', members, new Map([[AAD_ASHA, 'asha@x.com']]))
-  assert.equal(m.body.content, 'hi <at id="0">Asha Rao</at> &amp; @vidul &lt;b&gt;<br>see https://x.com/@asha')
+  assert.equal(m.body.content, 'hi <at id="0">Asha Rao</at> &amp; @vidul &lt;b&gt;<br>see https://x.com/@asha' + BOARD_MARK)
   assert.deepEqual(m.mentions, [{ id: 0, mentionText: 'Asha Rao', mentioned: { user: { id: AAD_ASHA, displayName: 'Asha Rao', userIdentityType: 'aadUser' } } }])
   const URL_POST = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/${encodeURIComponent(CHAN)}/messages`
   const net = fakeFetch({ [URL_POST]: [() => json({ id: '1733300000009' }, 201)],
@@ -1171,7 +1171,7 @@ test('F245: the CLI prints one JSON line for the lists and key=value for pull --
 // --- F245 Q-3: a mention is flagged at ingest, from the structured mentions, never the text ---
 const AAD_ME = '6f0a1c2e-0000-4000-8000-0000000000aa'
 
-test('F245 Q-3: a Graph message that mentions the owner or an app is flagged; typed "@me" text and other people\'s mentions are not', async () => {
+test('F245 Q-3: a Graph message that mentions the owner is flagged; an app mention, typed "@me" text and other people\'s mentions are not', async () => {
   const r = repo()
   writeFileSync(join(r, '.skillator/team.md'), '- @asha: asha@x.com\n- @me: me@x.com\n')
   writeFileSync(join(r, '.git/skillator/teams-ids.json'), JSON.stringify({ [AAD_ASHA]: 'asha@x.com', [AAD_ME]: 'me@x.com' }))
@@ -1188,7 +1188,7 @@ test('F245 Q-3: a Graph message that mentions the owner or an app is flagged; ty
   const got = await pullInbox({ root: r, env: e, fetch: net.f, store: signedIn() })
   assert.equal(got.pulled, 4)
   const by = Object.fromEntries(readInbox(join(r, '.git/skillator')).map(x => [x.id, x.mention]))
-  assert.deepEqual(by, { m1: undefined, m2: true, m3: true, m4: undefined })
+  assert.deepEqual(by, { m1: undefined, m2: true, m3: undefined, m4: undefined })   // round 3: another app (Copilot, Planner) is not the owner
   // the flag is a strict boolean in a stored record: anything else is dropped from it
   const rec = { ts: at.replace(/\.\d+Z$/, '.000Z'), from: '@asha', email: 'asha@x.com', text: 'x', id: 'z1' }
   assert.equal(cleanRecord({ ...rec, mention: true }).mention, true)
@@ -1206,4 +1206,88 @@ test('F245 Q-3: the listener flags what it delivers - an outgoing webhook only f
     headers: { authorization: 'HMAC ' + createHmac('sha256', Buffer.from(token, 'base64')).update(body).digest('base64') } })
   assert.equal(res.status, 200)
   assert.equal(readInbox(join(r, '.git/skillator')).find(x => x.id === 'w1').mention, true)
+})
+
+// --- F245 round 3 ---
+
+test('F245 r3: every Graph post carries the board mark; the pull drops a marked post from a team member, from any machine - never anyone else\'s', async () => {
+  const members = parseTeam('- @asha: asha@x.com\n  name: Asha Rao\n')
+  const ids = new Map([[AAD_ASHA, 'asha@x.com']])
+  const body = graphMessage('status: F12 coded', members, ids).body.content
+  assert.ok(body.endsWith(BOARD_MARK)); assert.match(BOARD_MARK, /^[\u2060-\u2064]+$/)       // invisible: format characters only
+  const team = parseTeam('- @asha: asha@x.com\n')
+  const marked = over => msg('5', '2026-12-01T10:00:00Z', { body: { contentType: 'html', content: '<p>status: F12 coded' + BOARD_MARK + '</p>' }, mentions: [], ...over })
+  assert.equal(isBoardPost(marked()), true)
+  // as Teams may hand it back: the characters as numeric entities, decimal or hex
+  const ent = [...BOARD_MARK].map((c, i) => (i % 2 ? '&#x' + c.codePointAt(0).toString(16) + ';' : '&#' + c.codePointAt(0) + ';')).join('')
+  assert.equal(isBoardPost(marked({ body: { contentType: 'html', content: '<p>status' + ent + '</p>' } })), true)
+  assert.equal(graphRecord(marked(), team, ids).drop, 'board-post')                       // a teammate's post-status, an agent's say
+  assert.equal(graphRecord(marked({ from: { user: { id: AAD_EVE } } }), team, ids).drop, 'sender-unlinked')   // not a member: not dropped as ours
+  const plain = graphRecord(marked({ body: { contentType: 'html', content: '<p>a real question' + BOARD_MARK.slice(0, 1) + '</p>' } }), team, ids)
+  assert.equal(plain.rec.text, 'a real question')                                         // half a mark is not the mark, and is not drawn
+  assert.equal(graphText(marked()), 'status: F12 coded')
+  // the pull: the owner's own post from another machine (not in team-posted.json) is dropped too
+  const r = repo()
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'view' })
+  const at = new Date().toISOString()
+  const net = fakeFetch({ [BASE]: [() => json({ value: [msg('p1', at, { body: { contentType: 'html', content: 'posted elsewhere' + BOARD_MARK }, mentions: [] }), msg('p2', at)] })] })
+  const got = await pullInbox({ root: r, env: e, fetch: net.f, store: signedIn() })
+  assert.equal(got.pulled, 1); assert.equal(got.dropped['board-post'], 1)
+})
+
+test('F245 r3: Graph lists use only the query options their endpoints take - no $top on members, no $select on joinedTeams', async () => {
+  const g = graphSettings({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT })
+  const net = fakeFetch({
+    'https://graph.microsoft.com/v1.0/me/joinedTeams': [() => json({ value: [{ id: TEAM_ID, displayName: 'T' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members`]: [() => json({ value: [] })],
+  })
+  const ctx = { fetch: net.f, now: Date.now, deadline: Date.now() + 5000, sleep: async () => {}, token: async () => 'AT' }
+  await joinedTeams(ctx); await teamMembers(TEAM_ID, ctx)
+  const urls = net.calls.map(c => c.url).filter(u => u.includes('/v1.0/'))
+  assert.ok(urls.every(u => !/\$top=999|joinedTeams\?/.test(u)), urls.join('\n'))
+  assert.ok(g)
+})
+
+test('F245 r3: an auto pull that finds the inbox busy is "fresh" - no failure, no backoff', async () => {
+  const r = repo()
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'poll' })
+  const busy = async () => ({ result: 'failed', why: 'the inbox is busy (another pull or the listener is writing) - pull again', code: 'busy' })
+  const got = await autoPull({ root: r, env: e, now: () => 1_000_000_000_000, pull: busy })
+  assert.equal(got.result, 'fresh')
+  const a = JSON.parse(readFileSync(join(r, '.git/skillator', AUTO), 'utf8'))
+  assert.equal(a.retryAt, undefined); assert.equal(a.fails, undefined)
+})
+
+test('F245 r3: our own post ids are written whole (temp file, rename) under the inbox lock; a held lock skips the record', async () => {
+  const r = repo()
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'view', outbound: 'graph' }); signInFile(e)
+  const URL_POST = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/${encodeURIComponent(CHAN)}/messages`
+  const box = join(r, '.git/skillator')
+  let n = 1733300000100
+  const net = fakeFetch({ [URL_POST]: [() => json({ id: String(n++) }, 201)] })
+  assert.equal((await post('one', {}, { root: r, env: e, fetch: net.f })).ok, true)
+  assert.deepEqual(JSON.parse(readFileSync(join(box, POSTED), 'utf8')), ['1733300000100'])
+  assert.equal(existsSync(join(box, LOCK)), false)                                       // released
+  assert.deepEqual(readdirSync(box).filter(f => f.endsWith('.tmp')), [])
+  const held = tryInboxLock(box)
+  assert.ok(held)
+  assert.equal((await post('two', {}, { root: r, env: e, fetch: net.f, lockWaitMs: 0 })).ok, true)   // posted all the same
+  assert.deepEqual(JSON.parse(readFileSync(join(box, POSTED), 'utf8')), ['1733300000100'])   // the list not touched under someone else's lock
+  releaseInboxLock(box, held)
+})
+
+test('F245 r3: switching the backfill to app mode after Connect saved outbound graph saves, with replies back on the Workflows webhook - and says so', () => {
+  const base = mergeGraph({}, { mode: 'delegated', link: LINK, inbound: 'view', outbound: 'graph' }, {})
+  assert.equal(base.outbound, 'graph')
+  const app = mergeGraph(base, { mode: 'app', clientId: TEAM_ID, clientSecret: 's3cret' }, {})
+  assert.deepEqual([app.mode, app.outbound, app.inbound], ['app', 'workflow', 'view'])
+  assert.throws(() => mergeGraph(base, { mode: 'app', clientId: TEAM_ID, clientSecret: 's3cret', outbound: 'graph' }, {}), /Graph posting needs delegated mode/)   // asked for: still refused
+  const r = repo()
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'view', outbound: 'graph' })
+  const run = (args, input) => spawnSync(process.execPath, [join(HERE, 'team.mjs'), ...args], { cwd: r, input, encoding: 'utf8', env: { ...process.env, ...e } })
+  const s = run(['graph', 'save'], JSON.stringify({ mode: 'app', clientId: TEAM_ID, clientSecret: 's3cret' }))
+  assert.equal(s.status, 0, s.stderr)
+  assert.match(s.stdout, /^saved: .* \(graph app, this user only; replies now go through the Workflows webhook - app mode cannot post\)$/m)
+  assert.doesNotMatch(s.stdout + s.stderr, /s3cret/)
+  assert.doesNotMatch(run(['graph', 'save'], JSON.stringify({ mode: 'app' })).stdout, /replies now/)   // said once, when it changes
 })

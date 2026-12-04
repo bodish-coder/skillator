@@ -121,6 +121,9 @@ export function mergeGraph(saved, input, env = process.env) {
     if (c[k] !== undefined && c[k] !== '' && !list.includes(c[k])) throw new Error(`${k}: ${list.slice(0, -1).join(', ')} or ${list.at(-1)}`)
     next[k] = list.includes(c[k]) ? c[k] : list.includes(s[k]) ? s[k] : ''
   }
+  // F245 r3: app mode cannot post, so a Graph outbound carried over from Connect goes back to the
+  // Workflows webhook when the backfill switches to app (asked for outright, it is still refused)
+  if (next.mode === 'app' && next.outbound === 'graph' && !OUTBOUND.includes(c.outbound)) next.outbound = 'workflow'
   for (const k of Object.keys(next)) if (next[k] === '') delete next[k]
   const bad = validateGraph(graphSettings(next, env ?? {}))
   if (bad) throw new Error(bad)
@@ -357,11 +360,12 @@ async function graphList(url, ctx, maxPages = 5) {
   return out
 }
 const guidOrThrow = id => { if (!GUID.test(id ?? '')) throw authErr('bad-id', 'team id: a GUID'); return id }
-export const joinedTeams = async ctx => (await graphList(`${GRAPH}/v1.0/me/joinedTeams?$select=id,displayName`, ctx))
+// F245 r3: /me/joinedTeams takes no OData query options; /members pages through @odata.nextLink (no $top)
+export const joinedTeams = async ctx => (await graphList(`${GRAPH}/v1.0/me/joinedTeams`, ctx))
   .filter(t => GUID.test(t?.id ?? '')).map(t => ({ id: t.id.toLowerCase(), name: label(t.displayName) || t.id.toLowerCase() }))
 export const teamChannels = async (teamId, ctx) => (await graphList(`${GRAPH}/v1.0/teams/${guidOrThrow(teamId)}/channels?$select=id,displayName,membershipType`, ctx))
   .filter(c => CHANNEL.test(c?.id ?? '')).map(c => ({ id: c.id, name: label(c.displayName) || c.id, kind: label(c.membershipType) || 'standard' }))
-export const teamMembers = async (teamId, ctx) => (await graphList(`${GRAPH}/v1.0/teams/${guidOrThrow(teamId)}/members?$top=999`, ctx))
+export const teamMembers = async (teamId, ctx) => (await graphList(`${GRAPH}/v1.0/teams/${guidOrThrow(teamId)}/members`, ctx))
   .filter(m => GUID.test(m?.userId ?? '')).map(m => ({ id: m.userId.toLowerCase(), email: EMAIL.test(one(m.email)) ? one(m.email).toLowerCase() : '', name: label(m.displayName) }))
 export async function postChannelMessage(g, payload, ctx) {
   const j = await graphPost(`${GRAPH}/v1.0/teams/${encodeURIComponent(g.teamId)}/channels/${encodeURIComponent(g.channelId)}/messages`, payload, ctx)

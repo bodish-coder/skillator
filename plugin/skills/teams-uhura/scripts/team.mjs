@@ -642,12 +642,12 @@ const tidyPlain = s => linesOf(String(s).replace(/\t/g, ' ')).map(l => l.replace
 export function graphText(m) {
   const b = m?.body ?? {}
   const content = typeof b.content === 'string' ? b.content : ''
-  if (String(b.contentType).toLowerCase() !== 'html') return tidyPlain(content)
+  if (String(b.contentType).toLowerCase() !== 'html') return tidyPlain(content.replace(/[\u2060-\u2064]/g, ''))
   const bots = new Set((Array.isArray(m.mentions) ? m.mentions : []).filter(x => x?.mentioned?.application).map(x => String(x.id)))
   const s = content
     .replace(/<at\b[^>]*?\bid="?(\d+)"?[^>]*>([^<]*)<\/at>/gi, (all, id, name) => (bots.has(id) ? ' ' : '@' + name))
     .replace(/<at\b[^>]*>([^<]*)<\/at>/gi, '@$1')
-  return markupText(s, true)
+  return markupText(s, true).replace(/[\u2060-\u2064]/g, '')
 }
 
 // { rec } for the inbox, or { drop: reason } - the listener's reasons where they apply.
@@ -657,9 +657,9 @@ export function ownerIds(root, team, ids, env = process.env) {
   const emails = (team.find(m => m.handle.toLowerCase() === me)?.emails ?? []).map(e => e.toLowerCase())
   return new Set([...ids].filter(([, email]) => emails.includes(email)).map(([aad]) => aad))
 }
-// A Graph message addressed to the owner or to an app (the webhook, a bot): from its mentions[], never its text.
-const mentionsOwner = (m, mine) => Array.isArray(m?.mentions) && m.mentions.some(x =>
-  !!x?.mentioned?.application || mine.has(String(x?.mentioned?.user?.id ?? '').toLowerCase()))
+// A Graph message addressed to the owner: from its mentions[], never its text. r3: an application's
+// mention (Copilot, Planner, another bot) is not the owner's - the outgoing webhook path flags its own.
+const mentionsOwner = (m, mine) => Array.isArray(m?.mentions) && m.mentions.some(x => mine.has(String(x?.mentioned?.user?.id ?? '').toLowerCase()))
 
 export function graphRecord(m, team, ids, mine = new Set()) {
   if (m?.messageType !== 'message') return { drop: 'not-a-message' }
@@ -668,6 +668,7 @@ export function graphRecord(m, team, ids, mine = new Set()) {
   if (typeof aad !== 'string' || !aad) return { drop: 'not-a-person' }   // a bot, an app, a webhook
   const who = senderOf({ from: { aadObjectId: aad } }, team, ids)
   if (!who.ok) return { drop: who.reason }
+  if (isBoardPost(m)) return { drop: 'board-post' }                    // F245 r3: a member's board-sent post, not a message to the owner
   const id = typeof m.id === 'string' || typeof m.id === 'number' ? String(m.id) : ''
   if (!ID_RE.test(id)) return { drop: 'bad-id' }
   const full = graphText(m)
@@ -933,6 +934,7 @@ export async function autoPull({ root, env = process.env, now = Date.now, pull =
   write({ ...a, at: t })                                   // the slot is taken before the read
   const r = await pull({ root, env, now, ...rest })
   if (r.result === 'pulled' && !r.why) { write({ at: t }); return r }
+  if (r.code === 'busy') return { result: 'fresh' }        // r3: another pull holds the inbox - it is reading now; no failure, no backoff
   const fails = Math.min((Number(a.fails) || 0) + 1, 6)
   const wait = Math.max(Number(r.retryAfterMs) || 0, Math.min(60_000 * 2 ** (fails - 1), 30 * 60_000))
   write({ at: t, fails, retryAt: t + wait, why: oneLine(r.why ?? r.result) })
@@ -940,6 +942,13 @@ export async function autoPull({ root, env = process.env, now = Date.now, pull =
 }
 
 // --- F245: posting through Graph as the signed-in owner ---
+// r3: every Graph post ends with BOARD_MARK - three Unicode format characters (invisible separator,
+// invisible plus, invisible separator): text, not markup, so Teams' HTML sanitizer (which drops
+// comments and unknown attributes) keeps them; they draw as nothing. The pull drops a marked post
+// from a team member: a teammate's post-status, an agent's say, the owner's post from another machine.
+export const BOARD_MARK = '\u2063\u2064\u2063'
+const entities = s => String(s).replace(/&#(x[0-9a-f]{1,6}|\d{1,7});/gi, (all, n) => { const c = n[0].toLowerCase() === 'x' ? parseInt(n.slice(1), 16) : Number(n); return c >= 0x2060 && c <= 0x2064 ? String.fromCodePoint(c) : all })
+export const isBoardPost = m => typeof m?.body?.content === 'string' && entities(m.body.content).includes(BOARD_MARK)
 export const POSTED = 'team-posted.json'
 const readIdList = p => { try { const j = JSON.parse(readFileSync(p, 'utf8')); return Array.isArray(j) ? j.filter(x => typeof x === 'string' && ID_RE.test(x)) : [] } catch { return [] } }
 const postedIds = box => new Set(readIdList(join(box, POSTED)))
@@ -962,12 +971,12 @@ export function graphMessage(text, members = [], ids = new Map()) {
     at = x.index + x[0].length
   }
   html += esc(t.slice(at))
-  return { body: { contentType: 'html', content: html.replace(/\r?\n/g, '<br>') }, ...(list.length ? { mentions: list } : {}) }
+  return { body: { contentType: 'html', content: html.replace(/\r?\n/g, '<br>') + BOARD_MARK }, ...(list.length ? { mentions: list } : {}) }
 }
 
 // { ok, status, id } or { ok: false, error } - Graph when outbound is graph, else the Workflows
 // post unchanged. A Graph post is never retried on a 5xx or a dropped link (it may have landed).
-export async function post(text, cfg, { members = [], root = null, env = process.env, timeoutMs = 10_000, fetch: f = fetch } = {}) {
+export async function post(text, cfg, { members = [], root = null, env = process.env, timeoutMs = 10_000, fetch: f = fetch, lockWaitMs = 2000, lockSleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const g = graphOf(env)
   if (g.outbound !== 'graph') return say(text, cfg, { timeoutMs, members })
   const bad = validateGraph(g)
@@ -976,9 +985,24 @@ export async function post(text, cfg, { members = [], root = null, env = process
   const t = String(text).length > TEXT_MAX ? String(text).slice(0, TEXT_MAX - 1).replace(/\S*$/, '') + '…' : String(text)
   try {
     const { id } = await postChannelMessage(g, graphMessage(t, members, box ? readIds(box) : new Map()), graphCtx(g, 'ChannelMessage.Send', { env, fetch: f, deadlineMs: timeoutMs }))
-    if (box && ID_RE.test(id)) { const p = join(box, POSTED); mkdirSync(box, { recursive: true }); writeFileSync(p, JSON.stringify([...readIdList(p), id].slice(-200)) + '\n') }
+    if (box && ID_RE.test(id)) await rememberPost(box, id, lockWaitMs, lockSleep)
     return { ok: true, status: 201, id }
   } catch (e) { return { ok: false, error: `not posted: ${oneLine(e?.message ?? e)}` } }
+}
+
+// r3: the id list re-read and written whole (temp file, rename) under the inbox lock, as writeIds and
+// the cursor are. Lock not had in time: the id is not kept - the post's BOARD_MARK still drops it at the pull.
+async function rememberPost(box, id, lockWaitMs, lockSleep) {
+  mkdirSync(box, { recursive: true })
+  const until = Date.now() + lockWaitMs
+  let token = tryInboxLock(box)
+  while (!token && Date.now() < until) { await lockSleep(50); token = tryInboxLock(box) }
+  if (!token) return
+  try {
+    const p = join(box, POSTED), tmp = p + '.' + process.pid + '.tmp'
+    writeFileSync(tmp, JSON.stringify([...readIdList(p), id].slice(-200)) + '\n')
+    renameSync(tmp, p)
+  } finally { releaseInboxLock(box, token) }
 }
 
 // A continuation chain of at most 4: the oldest pieces merge into one, read for the oldest
@@ -1469,8 +1493,10 @@ async function cmdGraph(argv) {
   if (sub === 'save') {
     let c
     try { c = JSON.parse(await stdinText()) } catch { err('graph save reads the settings as JSON on stdin'); return 2 }
+    const was = graphSettings(readConfigFile(configPath()).graph, {}).outbound
     const g = saveGraph(c)
-    out(`saved: ${configPath()} (graph ${g.mode}, this user only)`)
+    const moved = was === 'graph' && g.outbound === 'workflow' && c?.outbound === undefined
+    out(`saved: ${configPath()} (graph ${g.mode}, this user only${moved ? '; replies now go through the Workflows webhook - app mode cannot post' : ''})`)
     return 0
   }
   if (sub === 'signout') { tokenStore(graphTokenPath()).clear(); out('signed out: the Graph token cache is removed'); return 0 }
