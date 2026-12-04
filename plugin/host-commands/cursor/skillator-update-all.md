@@ -5,15 +5,29 @@ Update skillator and its ops board to the latest pushed version, on every host t
 Arguments: the words typed after the command (optional: the path to a skillator git clone, used as the source in step 2).
 Never push, never edit any repo's TICKETS.md, never guess or search the disk for a path.
 
-1. **Claude Code** - only when `claude` is on PATH and `claude plugin list --json` lists
-   `skillator@<mkt>` (`<mkt>` is the part after `@`; this repo's marketplace is `skillator`).
-   Note the `version` of `skillator@<mkt>` and `ops-board@<mkt>` from that list, then run:
-   - `claude plugin marketplace update <mkt>`
-   - `claude plugin update skillator@<mkt>`
-   - `claude plugin update ops-board@<mkt>` (only if it was listed; not installed → say so, do
-     not install it)
-   A command that asks to confirm a marketplace-declared command → stop and show it to the user;
-   never pass `-y` on your own. List again and note the new versions.
+1. **Claude Code, every profile** - only when `claude` is on PATH. `<mkt>` is the part after `@`
+   of `skillator@<mkt>` (this repo's marketplace is `skillator`). The helper is
+   `{{SKILLS}}/practice/scripts/claude-profiles.mjs`;
+   it needs `node`. It finds every Claude profile as `ops --status` does (`~/.claude`,
+   `~/.claude-*`, the `claude` lines of `~/.skillator/profiles`; a hidden `-` profile is still
+   updated - hiding is only a status-display choice) and treats profiles whose `plugins` folder
+   links to the same real folder as one install, updated once and reported with every profile
+   sharing it.
+   - `node "<helper>" plan --mkt <mkt>` - read-only; show its lines: `update` (skillator
+     installed, user and project scope), `skip` (not installed - never install it, or no plugins
+     folder).
+   - `node "<helper>" update --mkt <mkt>` - per install, with that profile's `CLAUDE_CONFIG_DIR`:
+     `claude plugin marketplace update <mkt>` (with `CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS=600000`
+     unless already set - the full re-clone outlasts the 120 s default), then
+     `claude plugin update <id> --scope <scope>` for skillator and ops-board where listed; a
+     project-scope install runs from its project path, and one it cannot reach is reported with
+     that path. It then lists again and compares each version with the newest marketplace copy it
+     saw: `OK`, `BEHIND` (with the reason: stale marketplace / refresh failed, or update failed),
+     `FAILED`, or `UNVERIFIED` (every refresh failed). Exit 1 when any row is not `OK`. A `BEHIND`
+     row is never reported as updated.
+   A failure that asks to confirm a marketplace-declared command → stop and show it to the user;
+   never pass `-y` on your own. No `node` → say so, and run the same commands by hand for this
+   profile only. Keep every row for step 5.
 2. **Source for the other hosts** - the first of these that exists, and say which:
    a. the path in the arguments, if given;
    b. the source pointer the installer left here: the one line in
@@ -39,8 +53,8 @@ Never push, never edit any repo's TICKETS.md, never guess or search the disk for
    cache fallback.
    Re-check both installers in the retained `<src>` after pulling; either missing → report and stop.
    Stale pointer - only when the source came from b.: after the pull, or for a nongit cache, read
-   the `version` in `<src>/.claude-plugin/plugin.json`. Still older than the Claude Code skillator
-   version from step 1 → skip the pointer, say so, and go on to c. - never a downgrade. With no
+   the `version` in `<src>/.claude-plugin/plugin.json`. Still older than the newest Claude Code
+   skillator version from step 1 → skip the pointer, say so, and go on to c. - never a downgrade. With no
    skillator version in step 1 (no `claude`, or skillator not listed) there is nothing to
    compare: use the pointer and say so.
 3. **Re-run the installer** from that source, for codex, cursor, gemini, agy, pi, opencode and the
@@ -59,7 +73,8 @@ Never push, never edit any repo's TICKETS.md, never guess or search the disk for
    from step 2's source version. If old version was not captured, report `unknown`.
    Runtime capabilities awaiting approval → show `muse plugins approve skillator` to the user,
    never execute approval automatically. A verified version does not imply runtime approval.
-5. **Report** one table: host, old -> new version (Muse: verified result from step 4;
+5. **Report** one table: host, old -> new version (Claude Code: one row per install from step 1,
+   naming its profiles and its status - `BEHIND` stays `BEHIND`; Muse: verified result from step 4;
    other hosts' new: `version` in
    `<src>/.claude-plugin/plugin.json`, or `<src>/plugin/.claude-plugin/plugin.json` when `<src>` is a
    clone root; old: step 1's list for Claude Code, else that file in the
