@@ -2901,7 +2901,7 @@ selftest() {
     qm=$(CDPATH= cd -- "$(dirname -- "$qm")" && pwd)/queue.mjs
     hpath=${PATH#"$T/noauto:"}
     mkdir -p "$T/f247home" "$T/f247" && cd "$T/f247" && git init -q . && git config core.autocrlf false
-    hc() { git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m "$1" 2>&1; }
+    hc() { _m=$1; shift; git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m "$_m" "$@" 2>&1; }
     hsh() { HOME="$T/f247home" SKILLATOR_QUEUE_MJS="$qm" PATH="$hpath" sh "$self" hook "$@" 2>&1 | tr -d '\r'; }
     hcm() { HOME="$T/f247home" SKILLATOR_QUEUE_MJS="${QMJS-$qm}" PATH="$hpath" hc "$@"; }
     hd=.git/hooks
@@ -2961,6 +2961,35 @@ selftest() {
     eq "F247 uninstall leaves the exit hook as it was" "$(cat "$hd/pre-commit" | tr '\n' '|')" "#!/bin/sh|echo mine|exit 0|"
     rm -f "$hd/pre-commit"; hsh install > /dev/null; hsh uninstall > /dev/null
     [ ! -f "$hd/pre-commit" ] || { echo "FAIL: F247: a shebang-only pre-commit was kept"; fail=1; }
+    # a husky-style pre-commit ending in exec: the block goes right after the shebang
+    printf '#!/bin/sh\nexec echo hi\n' > "$hd/pre-commit"; hsh install > /dev/null
+    eq "F247 install before a trailing exec" "$(sed -n 2p "$hd/pre-commit")" "# >>> skillator priority hook >>>"
+    hsh uninstall > /dev/null
+    eq "F247 uninstall leaves the exec hook as it was" "$(cat "$hd/pre-commit" | tr '\n' '|')" "#!/bin/sh|exec echo hi|"
+    rm -f "$hd/pre-commit"
+    # the newest cache by version (4.10.0 over 4.9.0), not lexical order
+    mm=$(cygpath -m "$T" 2>/dev/null || echo "$T")
+    for v in 4.9.0 4.10.0; do
+      d=$T/f247vh/.claude/plugins/cache/skillator/skillator/$v/skills/queue-jarvis/scripts; mkdir -p "$d"
+      printf 'import fs from "fs"; fs.writeFileSync("%s/f247-ran-%s", "x");\n' "$mm" "$v" > "$d/queue.mjs"
+    done
+    hsh install > /dev/null
+    printf -- '- [ ] F17 %s cache pick\n' "$D" >> TICKETS.md; git add TICKETS.md
+    out=$(HOME="$T/f247vh" SKILLATOR_QUEUE_MJS= PATH="$hpath" hc cache)
+    [ -f "$T/f247-ran-4.10.0" ] && [ ! -f "$T/f247-ran-4.9.0" ] || { echo "FAIL: F247: the newest cached queue.mjs (4.10.0) did not win"; fail=1; }
+    # a path-only commit: the real index gets the ranked line too
+    printf -- '- [ ] F18 %s path only\n' "$D" >> TICKETS.md
+    hcm po -o -- TICKETS.md > /dev/null
+    eq "F247 path-only commit: ranked in HEAD" "$(git show HEAD:TICKETS.md | grep ' F18 ')" "- [ ] F18 $D path only [priority: P3] [priority-rule: default]"
+    eq "F247 path-only commit: the real index is clean" "$(git status --porcelain TICKETS.md)" ""
+    # a linked worktree: its own board is ranked, the main checkout's is not touched
+    git worktree add -q "$T/f247wt" -b f247wt > /dev/null 2>&1
+    before=$(cksum < TICKETS.md)
+    cd "$T/f247wt" && printf -- '- [ ] F19 %s in a worktree\n' "$D" >> TICKETS.md && git add TICKETS.md && hcm wt > /dev/null
+    eq "F247 linked worktree: its row is ranked" "$(git show HEAD:TICKETS.md | grep ' F19 ')" "- [ ] F19 $D in a worktree [priority: P3] [priority-rule: default]"
+    cd "$T/f247" || true
+    eq "F247 linked worktree: the main checkout's board untouched" "$(cksum < TICKETS.md)" "$before"
+    git worktree remove --force "$T/f247wt" > /dev/null 2>&1
   fi
 
   cd "$T/.." || true
@@ -3113,8 +3142,8 @@ $_hm2"
       else
         _last=$(grep -v '^[[:space:]]*$' "$_hp" | tail -n 1)
         case $_last in
-          exit|"exit "*|"exit$(printf '\t')"*)
-            # ends with exit: a block after it would never run - put it right after the shebang
+          exit|"exit "*|"exit$(printf '\t')"*|exec|"exec "*|"exec$(printf '\t')"*)
+            # ends with exit or exec (husky style): a block after it would never run - put it right after the shebang
             _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $_hp"
             awk -v b="$_hb" 'NR == 1 && /^#!/ { print; print b; next } NR == 1 { print b } { print }' "$_hp" > "$_t" && cat "$_t" > "$_hp"
             rm -f "$_t" ;;

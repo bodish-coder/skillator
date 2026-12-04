@@ -40,7 +40,7 @@ q=''
 if [ -z "$q" ]; then
   q=$(for p in "$HOME"/.claude*/plugins/cache/*/skillator/*/skills/queue-jarvis/scripts/queue.mjs; do
         [ -f "$p" ] || continue
-        v=${p#*/skillator/}; v=${v%%/*}
+        v=${p%/skills/queue-jarvis/*}; v=${v##*/}
         printf '%s %s\n' "$v" "$p"
       done | sort -V -k1,1 | tail -n 1 | cut -d' ' -f2-)
 fi
@@ -58,9 +58,17 @@ if ! git diff --quiet -- TICKETS.md 2>/dev/null; then
 fi
 
 # shellcheck disable=SC2086
-if out=$(node "$q" auto log $ids 2>&1); then
+if out=$(node "$q" --current-worktree auto log $ids 2>&1); then
   [ -z "$out" ] || printf '%s\n' "$out" | tr -d '\r'
   git add -- TICKETS.md > /dev/null 2>&1 || say "could not re-stage TICKETS.md"
+  # a path-only commit (commit -o / commit -- <path>) runs us with a temporary GIT_INDEX_FILE:
+  # the real index needs the ranked line too (the unstaged-edits guard above already ran)
+  if [ -n "${GIT_INDEX_FILE:-}" ]; then
+    real=$(unset GIT_INDEX_FILE; git rev-parse --git-path index 2>/dev/null)   # with it set, git answers with it
+    if [ -n "$real" ] && [ "$real" != "$GIT_INDEX_FILE" ] && ! [ "$real" -ef "$GIT_INDEX_FILE" ]; then
+      GIT_INDEX_FILE=$real git add -- TICKETS.md > /dev/null 2>&1 || say "could not re-stage TICKETS.md in the real index"
+    fi
+  fi
 else
   say "auto log failed ($(printf '%s' "$out" | tr '\r\n' '  ')) - $ids left unranked"
 fi

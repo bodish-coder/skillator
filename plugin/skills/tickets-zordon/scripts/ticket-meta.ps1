@@ -1885,10 +1885,14 @@ function Do-Hook([string[]]$a) {
       if ($has) { return 'priority hook: refreshed' }
       if (-not (Test-Path -LiteralPath $hp -PathType Leaf)) {
         [System.IO.File]::WriteAllText($hp, "#!/bin/sh`n$blk`n", $Utf8)
+        # not on Windows ($IsWindows is false under pwsh; unset in Windows PowerShell 5.1): executable bit
+        if ($null -ne (Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -and -not $IsWindows) {
+          if (Get-Command chmod -ErrorAction SilentlyContinue) { & chmod +x $hp }
+        }
       } else {
         $last = @(@($txt -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
-        if ($last.Count -eq 1 -and $last[0] -cmatch '^exit([ \t]|$)') {
-          # ends with exit: a block after it would never run - put it right after the shebang
+        if ($last.Count -eq 1 -and $last[0] -cmatch '^(exit|exec)([ \t]|$)') {
+          # ends with exit or exec (husky style): a block after it would never run - put it right after the shebang
           if ($txt.StartsWith('#!')) {
             $nl = $txt.IndexOf("`n")
             if ($nl -lt 0) { $new = $txt + "`n" + $blk + "`n" } else { $new = $txt.Substring(0, $nl + 1) + $blk + "`n" + $txt.Substring($nl + 1) }
