@@ -12,7 +12,7 @@ import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { graphFields, insightCursor, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
@@ -28,7 +28,7 @@ import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
-import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from '../hooks/lib/insights'
+import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
@@ -1360,7 +1360,7 @@ function overviewBody(s: State, room: number): Seg[][] {
 // F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
 // Each line names the insight keys drawn on it, so a window can keep the cursor's line in view.
 function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
-  const m = ticketInsights(s.board, s.now)
+  const m = ticketInsights(s.board, s.now, testerViewOf(s))
   // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link
   // to the Tickets tab as theirs are (F195), kept over an unread or broken board too
   const heading = { segs: actionLine([{ text: 'TICKETS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'tickets' }), keys: [] }
@@ -1402,12 +1402,14 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   // F223: Owner priority - a line per owner, a cell per priority column, the Total line last
   // too narrow for every column: the title says so, and insightLinks leaves the cells out of the walk
   // F237: the Open + closed grid, then the Testers grid below it, each with its own lines under it
-  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[]) => {
+  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[], view?: Seg) => {
     const lay = insightGridLayout(g, s.cols)
     out.push({ segs: [], keys: [] })
-    // F234: the title, and dim beside it the date the closed counts run from
+    // F234: the title, and dim beside it the date the closed counts run from; F243: the view's key between them -
+    // it stays when the line is too narrow for both
     const since = sinceNote(g), title = cut(g.title, s.cols)
-    out.push({ segs: [{ text: title, color: g.color, bold: true }, ...(since && cells(title) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
+    const head: Seg[] = [{ text: title, color: g.color, bold: true }, ...(view && cells(title) + 2 + cells(view.text) <= s.cols ? [{ text: '  ' }, view] : [])]
+    out.push({ segs: [...head, ...(since && width(head) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
     if (!lay) { out.push({ segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }, ...foot); return }
     const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
       // F227: the owner (F237: tester) in its own hue, the Total line bold; Unowned and Unassigned stay dim
@@ -1427,7 +1429,8 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   }
   if (m.grid.lines.length) block(m.grid, [recentHint(s)])
   const fails = failNote(m.testers)
-  block(m.testers, [...(fails ? [{ segs: [dim(cut(fails, s.cols))], keys: [] }] : []), { segs: [dim(cut(TESTER_HINT, s.cols))], keys: [] }])
+  block(m.testers, [...(fails ? [{ segs: [dim(cut(fails, s.cols))], keys: [] }] : []), { segs: [dim(cut(TESTER_HINT, s.cols))], keys: [] }],
+    { text: 't ' + TESTER_VIEW[testerViewOf(s)], dim: true, action: { kind: 'key', key: { name: 't' } } })   // F243
   return out
 }
 

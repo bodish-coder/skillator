@@ -229,6 +229,7 @@ declare module 'claude-code' {
       ticketsByPriority: boolean   // F201: the Tickets tab groups by P1..P5 instead of by state
       recentClosed: number | null   // F234: the Dashboard's Recently closed window in days; null - not up
       recentSel: number             // B56: that list's selected row
+      testerView: 'p12' | 'total' | '30d'   // F243: the Dashboard Testers grid's view; t cycles it
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
       runsOpen: ('runs' | 'workflows' | 'agents')[]   // F76: the Workflows tab's open sections this session
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]

@@ -11,7 +11,8 @@ import type { View } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
-import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
+import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
+import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
@@ -257,6 +258,7 @@ export type State = {
   release?: boolean                        // F206: a release commit not yet on the upstream - p push joins the quick words
   insightSel?: string | null               // F215: its cursor, an insight key; unset = the first link row
   recent?: { days: number; sel: number } | null   // F234: the Dashboard's Recently closed list (d) - its window and cursor row
+  testerView?: TesterView                 // F243: the Testers grid's view (t on the Dashboard); unset = p12
 } & RunState                               // F79: the Run tab's file, row, form, job
 export type Setup = SetupValues & {
   result: string | null; confirmClear: boolean; touched: boolean; formId: object
@@ -2122,9 +2124,11 @@ function messagesKey(s: State, k: Key): Step {
 
 // --- F215: the Dashboard's ticket insights ---
 
+export const testerViewOf = (s: State): TesterView => s.testerView ?? 'p12'   // F243
+
 // The cursor in force: the stored key while it is still a link row, else the first one.
 export const insightCursor = (s: State): string | null => {
-  const m = ticketInsights(s.board, s.now)
+  const m = ticketInsights(s.board, s.now, testerViewOf(s))
   const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   return s.insightSel != null && keys.includes(s.insightSel) ? s.insightSel : keys[0] ?? null
 }
@@ -2136,7 +2140,7 @@ function openInsight(s: State, key: string): Step {
 }
 
 function insightKey(s: State, k: Key): Step | null {
-  const m = ticketInsights(s.board, s.now)
+  const m = ticketInsights(s.board, s.now, testerViewOf(s))
   const keys = m ? insightLinks(m, s.cols).map(r => r.key) : []
   const cur = insightCursor(s)
   const at = cur === null ? -1 : keys.indexOf(cur)
@@ -3491,6 +3495,7 @@ export function reduce(s: State, k: Key): Step {
   if (s.tab === 'dashboard' && !k.ctrl && !k.meta) {   // F206: the TUI cannot reach a Claude session, so the quick row copies the word
     if (s.recent) { const step = recentKey(s, k); if (step) return step }   // F234
     else if (k.name === 'd') return { state: { ...s, recent: { days: RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
+    else if (k.name === 't') return { state: { ...s, testerView: nextTesterView(testerViewOf(s)) }, effects: [] }   // F243: the Testers view
     if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
     const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]

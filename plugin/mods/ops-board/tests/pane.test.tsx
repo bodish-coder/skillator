@@ -1498,14 +1498,15 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:testers:view' })   // F243: these counts are the Total view's
   expect(await ui.find({ type: 'Text', text: 'Testers' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'verified since ' + dayText(isoDay(PANE_NOW, 2), true) })).toBeDefined()
-  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/P1\+P2 +Assigned +Coded +Pass +Owner +Fail +Live +Total │ Closed +Last 7d$/)   // F241: Assigned first
-  expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +· +2 +1 +· +· +1 +· +2 │ +1 +1$/)
-  expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +· +1 +· +· +· +· +1 +1 │ +· +·$/)
-  expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay +· +· +· +· +· +· +· +· │ +1 +1$/)
-  expect((await ui.find({ key: 'insight:testers:tester:' }))?.text).toMatch(/^Unassigned +· +1 +· +· +1 +· +· +1 │ +· +·$/)
-  expect((await ui.find({ key: 'insight:testers:note:ts-sum' }))?.text).toMatch(/^Total +· +4 +1 +· +1 +1 +1 +4 │ +2 +2$/)
+  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Assigned +Coded +Pass +Owner +Fail +Live +Live pass +Live fail +Total │ Closed +Last 7d$/)   // F241: Assigned first; F243: the live columns
+  expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +2 +1 +· +· +1 +· +· +· +2 │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +1 +· +· +· +· +1 +· +· +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay( +·){9} │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:' }))?.text).toMatch(/^Unassigned +1 +· +· +1 +· +· +· +· +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:note:ts-sum' }))?.text).toMatch(/^Total +4 +1 +· +1 +1 +1 +· +· +4 │ +2 +2$/)
   expect((await ui.find({ key: 'insight:testers:fails' }))?.text).toBe('1 failed still in Testing')
   expect((await ui.find({ key: 'insight:testers:hint' }))?.text).toBe('assign testers from Tickets (a, tester)')
   const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
@@ -1520,8 +1521,69 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 54 })
-  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toMatch(/Asg +Cod +Pas +Own +Fai +Liv +Tot$/)
+  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toMatch(/Asg +Cod +Pas +Own +Fai +Liv +LvP +LvF +Tot$/)
   expect((await narrow.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:tcl:'))).toBe(false)
+  await narrow.unmount()
+})
+
+// F243: the Testers view - P1+P2 at start, t / the label cycles Total and Last 30 days; every cell follows it
+test('F243: the pane Testers grid opens on P1+P2, its label cycles the view, a cell opens that view\'s tickets', WITH, async ($, on) => {
+  const board = [
+    `- [c] F1 — coded, logged ${isoDay(PANE_NOW, 3)} [tester: @ben] [priority: P1]`,
+    '- [%] F3 — passed long ago [tester: @ben] [priority: P3] [verified: PASS 1969-06-01]',
+    '- [^] F5 — live [tester: @ben] [live-tester: @dee] [priority: P2]',
+    `- [x] F6 — live pass **Done ${isoDay(PANE_NOW, 1)}** [live-tester: @dee] [priority: P3]`,
+    '- [~] F7 — live fail [tester: @ben] [live-tester: @dee] [priority: P1]',
+    '',
+  ].join('\n')
+  const [, clock] = world(on, { '/r/TICKETS.md': board })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  const line = async (k: string) => (await ui.find({ key: 'insight:testers:' + k }))?.text
+  const view = async () => await ui.find({ key: 'insight:testers:view' })
+  const W = `${isoDay(PANE_NOW, 29)}..${isoDay(PANE_NOW)}`
+  // P1+P2 at start
+  expect((await view())?.type).toBe('Button')
+  expect((await view())?.props.hotkey).toBe('t')
+  expect((await view())?.text).toMatch(/P1\+P2$/)
+  expect(await line('head')).toMatch(/^ +Assigned +Coded +Pass +Owner +Fail +Live +Live pass +Live fail +Total │ Closed +Last 7d$/)
+  expect(await line('tester:@ben')).toMatch(/^@ben +2 +1( +·){6} +1 │ +· +·$/)
+  expect(await line('tester:@dee')).toMatch(/^@dee +1( +·){4} +1 +· +1 +1 │ +· +·$/)
+  expect(await line('tester:')).toMatch(/^Unassigned( +·){9} │ +· +·$/)
+  expect(await line('note:ts-sum')).toMatch(/^Total +3 +1( +·){3} +1 +· +1 +2 │ +· +·$/)
+  const keys = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+  for (const k of ['insight:ts:@ben/assigned/p12', 'insight:ts:@dee/livefail/p12', 'insight:ts:@ben//p12']) expect([k, (await keys()).includes(k)]).toEqual([k, true])
+  expect((await keys()).some(k => /^insight:(ts|tcl):/.test(k) && !k.endsWith('/p12'))).toBe(false)   // no cell of another view
+  // Total
+  await ui.press({ key: 'insight:testers:view' })
+  expect((await view())?.text).toMatch(/Total$/)
+  expect(await line('tester:@ben')).toMatch(/^@ben +3 +1 +1( +·){5} +2 │ +· +·$/)
+  expect(await line('tester:@dee')).toMatch(/^@dee +1( +·){4} +1 +1 +1 +1 │ +1 +1$/)
+  expect((await keys()).includes('insight:ts:@dee/livepass')).toBe(true)
+  // Last 30 days: F3 (an old date) and the undated F5 and F7 fall out
+  await ui.press({ key: 'insight:testers:view' })
+  expect((await view())?.text).toMatch(/Last 30 days$/)
+  expect(await line('tester:@ben')).toMatch(/^@ben +1 +1( +·){6} +1 │ +· +·$/)
+  expect(await line('tester:@dee')).toMatch(/^@dee( +·){6} +1 +· +· │ +1 +1$/)
+  expect((await keys()).includes(`insight:ts:@dee/livepass/${W}`)).toBe(true)
+  // round to P1+P2; a cell opens Tickets cut to that view's tickets
+  await ui.press({ key: 'insight:testers:view' })
+  expect((await view())?.text).toMatch(/P1\+P2$/)
+  await ui.press({ key: 'insight:ts:@dee/livefail/p12' })
+  expect(await state($, 'tab')).toBe('tickets')
+  expect(await rowKeys(ui)).toEqual(['row:F7'])
+  await ui.unmount()
+  // 40 columns: all nine columns in their 3-letter heads, the title row wraps rather than overflow
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40 })
+  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toBe('     Asg Cod Pas Own Fai Liv LvP LvF Tot')
+  expect((await narrow.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben {3}2 {3}1( {3}.){6} {3}1$/)
+  expect(await narrow.find({ key: 'insight:testers:narrow' })).toBeUndefined()
+  expect((await narrow.find({ key: 'insight:testers:title' }))?.props.flexWrap).toBe('wrap')
+  expect((await narrow.find({ key: 'insight:testers:view' }))?.props.hotkey).toBe('t')
   await narrow.unmount()
 })
 
