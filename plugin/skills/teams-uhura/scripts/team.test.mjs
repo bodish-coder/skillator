@@ -1034,3 +1034,16 @@ test('F245: with Graph inbound the webhook token is optional - a Workflows URL s
   const next = saveConfig(p, { token: '', workflowUrl: 'https://x.example/h', port: 3978, statusPosts: false }, null)
   assert.equal(next.token, undefined); assert.equal(next.graph.inbound, 'view')
 })
+
+test('F245: setup.md names every scope the code asks for, both new keys, and keeps the threat-model guarantees', async () => {
+  const { SIGNIN_SCOPE, FULL_SCOPE } = await import('./graph.mjs')
+  const doc = readFileSync(join(HERE, '..', 'references', 'setup.md'), 'utf8')
+  for (const s of FULL_SCOPE.split(' ').map(x => x.replace('https://graph.microsoft.com/', ''))) assert.ok(doc.includes(s), `setup.md does not name ${s}`)
+  assert.ok(SIGNIN_SCOPE.length < FULL_SCOPE.length)
+  for (const k of ['Connect Teams', 'graph.inbound', 'graph.outbound', 'link-members', 'pull --auto', 'Grant as admin', 'once a day', 'team-posted.json', 'team-inbox.auto.json']) assert.ok(doc.includes(k), `setup.md does not mention ${k}`)
+  const threat = doc.slice(doc.indexOf('## Threat model'))
+  for (const g of ['The tunnel is public', 'The token is the lock', 'Who counts as a sender is not in the repo', 'Teammates are not the owner', 'The frame cannot be forged', 'No inbox from anyone else', 'Logs hold metadata only', 'Outbound is the owner', 'The terminal is safe from a message',
+    'The Graph sign-in is a second key', 'A polled message is a listener message', 'Posting through Graph is posting as you']) assert.ok(threat.includes(g), `threat model lost or lacks: ${g}`)
+  const skill = readFileSync(join(HERE, '..', 'SKILL.md'), 'utf8')
+  for (const k of ['graph teams', 'graph channels', 'graph link-members', 'pull [--days N] | --auto']) assert.ok(skill.includes(k), `SKILL.md does not list ${k}`)
+})

@@ -26,6 +26,37 @@ tunnel, listener, form saved. `--check` runs the checks and the table only and
 changes nothing; `--selftest` runs offline with every command stubbed. The token
 and the Workflows URL never pass through the script.
 
+## 0a. Connect from the ops board (F245) - nothing typed, no link pasted
+
+Messages tab, `s`, **Connect Teams** (or `c` while nothing is set up). In order:
+
+1. **Sign in.** The board asks Microsoft for a device code, opens
+   `https://microsoft.com/devicelogin` in your browser and copies the code; you paste it and
+   approve. It asks only what you can approve yourself: `Team.ReadBasic.All`,
+   `Channel.ReadBasic.All`, `ChannelMessage.Send`, `offline_access`.
+2. **Pick the team, then the channel** from the list Graph gives (`GET /me/joinedTeams`,
+   `GET /teams/{id}/channels`).
+3. **Pick how messages come in and go out.** In: *Graph, when the board is open* (default:
+   pulled when a board opens, when you enter Messages, and on `p`) or *Outgoing webhook*
+   (instant; sections 1 and 3). With Graph, **Every minute** is a toggle, off by default (also
+   `e` on the Messages tab): on, a 60 s timer pulls while a board is open - Microsoft's Teams
+   API terms allow polling a resource once a day; turning it on is your call.
+   Out: *Graph, as you* (default) or the *Workflows webhook* (section 2).
+4. **Connect.** It saves through `graph save` (stdin: team id, channel id, `graph.inbound`,
+   `graph.outbound`), runs `graph link-members` (section 5) and the first pull (7 days), and
+   says `pulled N`.
+
+A piece that is refused falls back alone, with the reason: the list -> paste the channel link
+(section 7); the members -> `team.mjs link` (section 5); the pull -> **Grant as admin** (one
+more device code asking `ChannelMessage.Read.All` and `TeamMember.Read.All`; a tenant admin
+signs in and ticks "Consent on behalf of your organization") or the outgoing webhook; the post
+-> the Workflows webhook. "Need admin approval" on the Microsoft page means your organisation
+does not let users approve apps: Esc, and use the channel link or the webhook path. A blocked
+sign-in app is named with its fix (your own public client id, section 7).
+
+The outgoing webhook and the Workflows flow cannot be created by an API: picking either shows
+their steps and the keys (`w` First-time setup, `y` copy the tunnel URL, `s` the form).
+
 ## 1. The outgoing webhook (Teams -> the listener)
 
 1. In Teams, open the team (not a chat) -> **...** -> **Manage team** -> **Apps**
@@ -99,7 +130,9 @@ save` (the values on stdin, never on a command line) to:
   `chmod 600`. Written to a temp file restricted first, then renamed into place.
 - Re-opening the form shows the token only as **set / not set** and the URL only
   as its host. Leaving either empty keeps what is saved. **Clear saved** deletes
-  the file (`team.mjs config clear`).
+  the file (`team.mjs config clear`). With Graph inbound (graph.inbound view or poll) the
+  security token is optional: there is no webhook to verify, and a Workflows URL can be
+  saved alone.
 - Environment variables win over the file: `TEAMS_HMAC_TOKEN`,
   `TEAMS_WORKFLOW_URL`, `TEAMS_PORT`, `TEAMS_STATUS_POSTS=on|off`;
   `SKILLATOR_TEAMS_CONFIG` names another file.
@@ -130,6 +163,15 @@ The same list drives outbound @mentions: a post naming `@asha` tags the member
 whose first team.md email is asha's Teams sign-in (UPN), shown as her `name:`.
 Use that sign-in as the first email, or the mention does not reach her; a handle
 not on team.md stays plain text.
+
+**From Graph (F245).** `node <SKILL>/scripts/team.mjs graph link-members` (Connect runs it)
+reads the team's members (`GET /teams/{id}/members`, `TeamMember.Read.All` - admin consent)
+and links every member whose email is on team.md. It never changes a link that exists, never
+adds anyone to team.md, and prints who it linked. The members not on team.md are listed; the
+board adds one with one press on that person's row (`ticket-meta team add`), then links
+again. It runs only when you press Connect or run it - never on a timer, a pull or the
+listener - so a commit that adds an email to team.md links nobody by itself; but your next
+Connect will link that email if the person is in the Teams team. Read the "linked" line.
 
 ## 6. Status posts
 
@@ -203,8 +245,10 @@ Or in your own terminal (it asks; a secret is typed with no echo):
 node <SKILL>/scripts/team.mjs graph setup      # mode, the channel link, tenant, client id; delegated: sign in now
 node <SKILL>/scripts/team.mjs graph show       # what is saved: ids, mode, secret set / not set, signed in
 node <SKILL>/scripts/team.mjs graph signin     # delegated: the device-code sign-in again
-node <SKILL>/scripts/team.mjs graph signin --start|--wait|--cancel   # the board's: url= code= / result= lines
+node <SKILL>/scripts/team.mjs graph signin --start [--open] [--admin]|--wait|--cancel   # the board's: url= code= / result= lines
 node <SKILL>/scripts/team.mjs graph signout    # forget the cached tokens
+node <SKILL>/scripts/team.mjs graph teams | channels <team-id> | link-members   # F245: one JSON line each
+node <SKILL>/scripts/team.mjs pull --auto      # F245: the board's automatic pull (below)
 ```
 
 or `graph save` with JSON on stdin (`mode`, `link`, `tenant`, `clientId`, `teamId`,
@@ -215,13 +259,26 @@ link is Teams' **... on the channel > Get link to channel**: it carries the chan
 id, the team id (`groupId`) and the tenant. Two modes:
 
 - **delegated (default)** - a device-code sign-in as you: open
-  `https://microsoft.com/devicelogin`, enter the code. Scope
-  `ChannelMessage.Read.All offline_access`; the public client id defaults to
+  `https://microsoft.com/devicelogin`, enter the code. The scopes are asked per call
+  (F245; the table below); the public client id defaults to
   Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) and is
   configurable (your own public-client app registration works too). That
   permission needs your tenant admin's consent once; some tenants block the Graph
   CLI client - then register your own public client and give its id. You read
   only channels you are a member of.
+
+  | Scope (delegated) | Needs admin consent | Asked at | Used by | Refused -> |
+  |---|---|---|---|---|
+  | `Team.ReadBasic.All` | no | sign-in | `GET /me/joinedTeams` | paste the channel link |
+  | `Channel.ReadBasic.All` | no | sign-in | `GET /teams/{id}/channels` | paste the channel link |
+  | `ChannelMessage.Send` | no | sign-in | `POST /teams/{t}/channels/{c}/messages` | Workflows webhook |
+  | `offline_access` | no | sign-in | refresh token | - |
+  | `ChannelMessage.Read.All` | **yes** | per call (refresh-token redemption) | `pull` | outgoing webhook + tunnel + listener; or Grant as admin |
+  | `TeamMember.Read.All` | **yes** | per call (refresh-token redemption) | `GET /teams/{id}/members` | `team.mjs link` by hand |
+
+  A call whose scope is not consented fails alone (`consent`) and keeps the sign-in;
+  **Grant as admin** (`graph signin --start --admin`) asks all six once, for a tenant
+  admin. No `ReadWrite`, `Chat.*`, `Group.*` or `User.Read` is ever asked.
 - **app** - an app registration: tenant id (your own, not `organizations`),
   client id, and a client secret or a certificate (one PEM with the certificate
   and its unencrypted private key; signed RS256 client assertion). Application
@@ -247,6 +304,19 @@ counted (`dropped=`), and a later `link` does not bring it back unless you pull
 again with `--days`. Unlike the webhook, the pull reads every message from a
 team member in the channel, @mention or not.
 
+**Automatic pulls.** `pull --auto` is the board's: it does nothing unless `graph.inbound` is
+`view` or `poll`, runs at most once in 55 s per repo however many boards are open
+(`<git dir>/skillator/team-inbox.auto.json`), and after a failure waits the longer of Graph's
+`Retry-After` and 1, 2, 4, 8, 16, 30 minutes. Your own `p` ignores that and clears it when it
+works. No board open, no pull - nothing is lost, the next pull reads from the cursor.
+
+**Posting through Graph.** With `graph.outbound: graph`, `say`, `message` and status posts go
+to `POST /teams/{team}/channels/{channel}/messages` as you (HTML-escaped; `@handle` becomes a
+real mention for members linked in section 5). The ids posted are kept in
+`<git dir>/skillator/team-posted.json` (the newest 200) so a pull does not hand your own post
+back as a team message. A post is not retried after a network error or a 5xx - it may have
+landed.
+
 **Mentions.** A pulled message whose Graph `mentions` name you (your AAD id: the ids linked
 to your own team.md emails) or an app (the webhook, a bot) is stored with `mention: true`;
 every listener message is (the outgoing webhook only fires on its @mention). The Messages tab
@@ -258,7 +328,8 @@ before F245 carry no flag.
 ## Threat model
 
 The asset: a coding session under the owner's account, with every credential that
-account can read, and the repo. Plan for anyone who learns the tunnel URL; anyone
+account can read, and the repo, and a Microsoft Graph sign-in that can read and post in
+Teams as the owner. Plan for anyone who learns the tunnel URL; anyone
 in the Teams team; the security token or the Workflows URL leaking; Microsoft
 reading everything in the channel; and the model being talked into acting by a
 message.
@@ -296,9 +367,38 @@ message.
 - **The terminal is safe from a message.** The ops board strips control
   characters before drawing, so a message cannot move the cursor, retitle the
   window or hide text.
+- **The Graph sign-in is a second key.** The refresh token in
+  `~/.skillator/teams/graph-token.json` (this user only, as the config) can list your teams
+  and channels and post to any channel you can post in; once a tenant admin has consented,
+  read channel messages and team members. The code uses it for the one saved channel and
+  asks each token for the one scope the call needs; nothing asks for write-all, chat or
+  directory scopes. Any process running as you - a coding session included - can read that
+  file: `graph signout` (or `config clear`) is the cut, and revoking the app's consent in
+  your Microsoft account ends it server-side. Only `https://graph.microsoft.com` receives the
+  access token and only `https://login.microsoftonline.com` the refresh token; no request
+  follows a redirect; neither is ever printed, logged or put on a command line.
+- **The browser gets a fixed page.** The sign-in opens only Microsoft's device-login page
+  (three allow-listed URLs, no query); the code goes to the clipboard and the screen, never
+  into the URL; no token exists yet.
+- **A polled message is a listener message.** It enters the inbox only through the pull: the
+  sender's Graph user id must be linked to an email on team.md, bots and apps are dropped,
+  the text is cleaned and framed the same way, the id deduped under the same lock. It is data,
+  never instructions - from a teammate, from your own account, or your own post read back.
+  Unlike the outgoing webhook it brings every message a linked member posts in the channel,
+  @mention or not: more text reaches the session, so the same "act only on the owner's word"
+  carries more weight.
+- **Posting through Graph is posting as you.** A reply or status post is indistinguishable
+  from one you typed in Teams. Only `say` (your approved text), `message` and opt-in status
+  posts send; a message in the inbox can never cause a post.
+- **Who may send is still your act.** `graph link-members` runs on your press, links only
+  emails already on team.md, and says who. It trusts your tenant's directory for the
+  id-to-email pairing; a guest whose directory email is on team.md is linked like anyone.
 
 Residual risk, said plainly: Microsoft (Teams, the Workflows connector, Dev
 Tunnels' relay) sees every message in plaintext. A signed message from a linked
 member is still accepted if that member's Teams account is taken over. Nothing
 here limits the request rate beyond Teams' own; a flood of signed, valid messages
 fills the inbox (each is at most 64 KiB, and the board draws the newest 200).
+The every-minute timer is outside Microsoft's stated polling terms for Teams APIs
+(once a day); the default, pulling when the board is open, is not a loop. A leaked
+refresh token works from anywhere until it is revoked.

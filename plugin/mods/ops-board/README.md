@@ -88,6 +88,9 @@ row moves the shortcut. Where no row is selected, the first eligible row is curr
 (Messages starts with the newest). Workflows uses `e` and `d` for
 one current run. Existing Tickets and page keys, Tab, Enter and Esc stay available.
 
+Connect Teams (F245): sign in, pick the team and channel, modes, link, first pull - teams-uhura references/setup.md 0a.
+On Messages, `f` shows only the messages that mention you and `e` turns every-minute pulls on or off (Graph inbound).
+
 Forms with text fields say `Tab to actions; letters there`: their shortcuts are
 absent while typing and become available on a current non-text form control.
 Returning to an Input disables them. Filters keep native Select arrows/Enter.
