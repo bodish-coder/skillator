@@ -29,6 +29,7 @@ export function parseGraphView(out: string): GraphView | null {
       configured: j.configured === true, missing: str(j.missing), mode: j.mode === 'app' ? 'app' : 'delegated',
       tenant: str(j.tenant) ?? '', clientId: str(j.clientId) ?? '', teamId: str(j.teamId), channelId: str(j.channelId),
       clientSecret: j.clientSecret === true, certPath: str(j.certPath), signedIn: j.signedIn === true,
+      inbound: j.inbound === 'view' || j.inbound === 'poll' ? j.inbound : 'webhook', outbound: j.outbound === 'graph' ? 'graph' : 'workflow',
     }
   } catch { return null }
 }
@@ -80,7 +81,7 @@ export const certShown = (v: GraphValues, view: GraphView | null): string =>
 export function graphStatus(view: GraphView | null): string {
   if (!view) return 'Graph backfill: status not read yet'
   if (!view.configured) return `Graph backfill: not set up - ${view.missing ?? 'settings missing'}`
-  return `Graph backfill: configured · ${view.mode} · ${view.mode === 'app' ? 'app credentials saved' : view.signedIn ? 'signed in' : 'not signed in'}`
+  return `Graph backfill: configured · ${view.mode} · ${view.mode === 'app' ? 'app credentials saved' : view.signedIn ? 'signed in' : 'not signed in'} · in: ${{ view: 'board open', poll: 'every minute', webhook: 'webhook' }[view.inbound]} · out: ${view.outbound === 'graph' ? 'Graph' : 'Workflows'}`
 }
 
 // `graph signin --start | --wait | --cancel` say key=value lines (never a token or the device code).

@@ -367,7 +367,7 @@ test('validation rules and the unmask of a masked input', () => {
   assert.match(setupError({ token: TOKEN, url: '', port: '1023', posts: false }, none)!, /1024/)
   assert.match(setupError({ token: TOKEN, url: '', port: '65536', posts: false }, none)!, /1024/)
   assert.match(setupError({ token: 'abc', url: '', port: '3978', posts: false }, none)!, /base64/)
-  assert.equal(setupError(freshSetup({ path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false }), { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false }), null)
+  assert.equal(setupError(freshSetup({ path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false }), { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false }), null)
   assert.equal(unmask('abc', '•••d'), 'abcd')
   assert.equal(unmask('abc', '••'), 'ab')
   assert.equal(unmask('', 'xyz'), 'xyz')
