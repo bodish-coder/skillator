@@ -1033,9 +1033,9 @@ function messagesBody(s: State, h: number): Seg[][] {
 
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
 // refusal) in red. The token is never in these lines (setupLines masks it).
-function setupBody(s: State): Seg[][] {
+function setupBody(s: State, room: number): Seg[][] {
   if (s.setup?.page === 'graph') return graphBody(s)
-  if (s.setup?.page === 'connect' && s.setup.connect) return connectBody(s)   // F245
+  if (s.setup?.page === 'connect' && s.setup.connect) return connectBody(s, room)   // F245
   const ls = setupLines(s)
   const res = s.setup?.result ? '  ' + s.setup.result : null
   const rows: Boxed['rows'] = []
@@ -1113,44 +1113,61 @@ function graphBody(s: State): Seg[][] {
 
 // F245: the Connect page - connectRows in order. A focusable row is one hit row, cut to the box (… / ... in ASCII);
 // every other row is word-wrapped to the box as graphBody wraps its prose; an error row is red, a note dim.
-function connectBody(s: State): Seg[][] {
+// The page keeps to the room it is given: the step line stays on top and [ Done ] at the bottom, and
+// everything between (picks, notes, add rows) windows round the cursor, the cut said by ↑ / ↓ N more.
+function connectBody(s: State, room: number): Seg[][] {
   const c = s.setup!.connect!
   const inner = innerOf(s)
   const keys = connectFields(c)
   const at = Math.min(c.index, Math.max(0, keys.length - 1))
-  const rows: Boxed['rows'] = []
-  const wrap = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false) => {
+  type Line = Boxed['rows'][number] & { cursor?: boolean }
+  const wrapped = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false): Line[] => {
+    const out: Line[] = []
     let line = ' '
     for (const word of clean(t).trim().split(/\s+/)) {
       const w = cells(word) > inner - 2 ? cut(word, inner - 2) : word                     // one over-long word (an address) is cut, never spilled
-      if (cells(line + ' ' + w) > inner && line.trim()) { rows.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) }); line = ' ' }
+      if (cells(line + ' ' + w) > inner && line.trim()) { out.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) }); line = ' ' }
       line += ' ' + w
     }
-    if (line.trim()) rows.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) })
+    if (line.trim()) out.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) })
+    return out
   }
-  // a long list windows around the cursor so the page keeps to the screen
   const all = connectRows(c)
-  const picks = all.filter(r => r.kind === 'pick')
-  const room = Math.max(3, s.rows - 12)
-  const from = picks.length > room ? Math.max(0, Math.min(at - Math.floor(room / 2), picks.length - room)) : 0
-  const shown = new Set(picks.slice(from, from + room).map(r => r.key))
-  for (const r of all) {
-    if (r.kind === 'pick' && !shown.has(r.key)) continue
+  const linesOf = (r: (typeof all)[number]): Line[] => {
     const i = keys.indexOf(r.key)
-    if (i < 0) { wrap(r.text, r.kind === 'error' ? 'error' : undefined, r.kind === 'note'); continue }
+    if (i < 0) return wrapped(r.text, r.kind === 'error' ? 'error' : undefined, r.kind === 'note')
     const label = r.kind === 'pick' || r.key === 'connect:inbound' || r.key === 'connect:outbound' ? r.text : `[ ${r.text} ]`
-    rows.push({ text: cut((i === at ? '› ' : '  ') + clean(label), inner), action: { kind: 'setup-field', field: 'connect', index: i } })
+    return [{ text: cut((i === at ? '› ' : '  ') + clean(label), inner), action: { kind: 'setup-field', field: 'connect', index: i }, cursor: i === at }]
   }
-  if (picks.length > room) wrap(`${from + 1}-${from + shown.size} of ${picks.length}`, undefined, true)
+  const head = all[0] ? linesOf(all[0]) : []
+  const last = all.at(-1)?.key === 'connect:done' ? linesOf(all.at(-1)!) : []
+  const mid = all.slice(1, last.length ? -1 : undefined).flatMap(linesOf)
   // the key row: split across rows before it can spill (as graphBody's)
+  const keyRows: Line[] = []
   const actions = [hot('enter choose', 'return'), hot('space change', 'space'), hot('esc back', 'escape')]
   let segs: Seg[] = [dim('  ')]
   for (const a of actions) {
-    if (width(segs) + cells(a.text) + 3 > inner && segs.length > 1) { rows.push({ text: '', segs }); segs = [dim('  ')] }
+    if (width(segs) + cells(a.text) + 3 > inner && segs.length > 1) { keyRows.push({ text: '', segs }); segs = [dim('  ')] }
     if (segs.length > 1) segs.push(dim(' · '))
     segs.push(a)
   }
-  rows.push({ text: '', segs })
+  keyRows.push({ text: '', segs })
+  // the middle's room: the box edges, the step line, [ Done ] and the key rows come first
+  const fit = Math.max(1, room - 2 - head.length - last.length - keyRows.length)
+  let shown = mid, above = 0, below = 0
+  if (mid.length > fit) {
+    const cur = mid.findIndex(l => l.cursor)
+    const want = cur < 0 ? (last.some(l => l.cursor) ? mid.length : 0) : cur       // the cursor on Done: the window ends at the bottom
+    let n = Math.max(1, fit - 2)
+    let from = Math.max(0, Math.min(want - Math.floor(n / 2), mid.length - n))
+    if (from === 0) n = Math.max(1, fit - 1)                                           // only one marker: one more row
+    else if (from + n >= mid.length) { n = Math.max(1, fit - 1); from = mid.length - n }
+    shown = mid.slice(from, from + n)
+    above = from
+    below = mid.length - from - n
+  }
+  const more = (arrow: string, k: number): Line => { const t = `  ${arrow} ${k} more`; return { text: t, segs: [dim(t)] } }
+  const rows: Boxed['rows'] = [...head, ...(above ? [more('↑', above)] : []), ...shown, ...(below ? [more('↓', below)] : []), ...last, ...keyRows]
   return boxBody(s, { title: 'Teams setup · Connect', rows })
 }
 
@@ -1571,7 +1588,7 @@ function bodyOf(s: State, m: Model, h: number): Seg[][] {
   const [engTitle = '', ...engRows] = engageLines(s)       // F85: [] with no engage box up
   const [startTitle = '', ...startRows] = startRunLines(s) // F113: [] with no start run box up
   const main = s.help || s.tab === 'help' ? helpBody(s, room)
-    : s.setup ? setupBody(s)
+    : s.setup ? setupBody(s, room)
     : s.person ? formBody(s)
     : s.dialog ? dialogBody(s)
     : s.autoPriority ? autoPriorityBody(s, room)
