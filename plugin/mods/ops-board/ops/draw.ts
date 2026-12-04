@@ -12,7 +12,7 @@ import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { connectFields, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { connectFields, connectWindow, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
@@ -1113,16 +1113,29 @@ function graphBody(s: State): Seg[][] {
 
 // F245: the Connect page - connectRows in order. A focusable row is one hit row, cut to the box (… / ... in ASCII);
 // every other row is word-wrapped to the box as graphBody wraps its prose; an error row is red, a note dim.
-// The page keeps to the room it is given: the step line stays on top and [ Done ] at the bottom, and
-// everything between (picks, notes, add rows) windows round the cursor, the cut said by ↑ / ↓ N more.
-function connectBody(s: State, room: number): Seg[][] {
+// The page keeps to the room it is given: the step line (and the admin's "not you" line under it) stays
+// on top and [ Done ] at the bottom; the body between windows round the cursor - or where PgUp / PgDn
+// put it, since a note cannot take the cursor - the cut said by ↑ / ↓ N more.
+type CLine = Boxed['rows'][number] & { cursor?: boolean }
+type CLayout = { top: CLine[]; mid: CLine[]; last: CLine[]; keyRows: CLine[]; from: number; n: number; total: number }
+const PINNED_TOP = new Set(['connect:step', 'connect:admin-note'])
+
+// The window over `total` body lines in `fit` rows, starting near `want`: a marker row for each cut side.
+function placeWindow(total: number, fit: number, want: number): { from: number; n: number } {
+  if (total <= fit) return { from: 0, n: total }
+  const atEnd = Math.max(1, fit - 1)                                                   // the bottom: only the ↑ marker
+  const from = Math.max(0, Math.min(want, total - 1))
+  if (from >= total - atEnd) return { from: total - atEnd, n: atEnd }
+  return { from, n: Math.max(1, fit - (from > 0 ? 2 : 1)) }
+}
+
+function connectLayout(s: State, room: number): CLayout {
   const c = s.setup!.connect!
   const inner = innerOf(s)
   const keys = connectFields(c)
   const at = Math.min(c.index, Math.max(0, keys.length - 1))
-  type Line = Boxed['rows'][number] & { cursor?: boolean }
-  const wrapped = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false): Line[] => {
-    const out: Line[] = []
+  const wrapped = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false): CLine[] => {
+    const out: CLine[] = []
     let line = ' '
     for (const word of clean(t).trim().split(/\s+/)) {
       const w = cells(word) > inner - 2 ? cut(word, inner - 2) : word                     // one over-long word (an address) is cut, never spilled
@@ -1133,18 +1146,21 @@ function connectBody(s: State, room: number): Seg[][] {
     return out
   }
   const all = connectRows(c)
-  const linesOf = (r: (typeof all)[number]): Line[] => {
+  const linesOf = (r: (typeof all)[number]): CLine[] => {
     const i = keys.indexOf(r.key)
     if (i < 0) return wrapped(r.text, r.kind === 'error' ? 'error' : undefined, r.kind === 'note')
     const label = r.kind === 'pick' || r.key === 'connect:inbound' || r.key === 'connect:outbound' ? r.text : `[ ${r.text} ]`
     return [{ text: cut((i === at ? '› ' : '  ') + clean(label), inner), action: { kind: 'setup-field', field: 'connect', index: i }, cursor: i === at }]
   }
-  const head = all[0] ? linesOf(all[0]) : []
-  const last = all.at(-1)?.key === 'connect:done' ? linesOf(all.at(-1)!) : []
-  const mid = all.slice(1, last.length ? -1 : undefined).flatMap(linesOf)
+  let pinned = 0
+  while (pinned < all.length && PINNED_TOP.has(all[pinned]!.key)) pinned++
+  const top = all.slice(0, pinned).flatMap(linesOf)
+  const end = all.at(-1)?.key === 'connect:done' && all.length > pinned ? 1 : 0
+  const last = end ? linesOf(all.at(-1)!) : []
+  const mid = all.slice(pinned, all.length - end).flatMap(linesOf)
   // the key row: split across rows before it can spill (as graphBody's)
-  const keyRows: Line[] = []
-  const actions = [hot('enter choose', 'return'), hot('space change', 'space'), hot('esc back', 'escape')]
+  const keyRows: CLine[] = []
+  const actions = [hot('enter choose', 'return'), hot('space change', 'space'), hot('pgup/pgdn scroll', 'pagedown'), hot('esc back', 'escape')]
   let segs: Seg[] = [dim('  ')]
   for (const a of actions) {
     if (width(segs) + cells(a.text) + 3 > inner && segs.length > 1) { keyRows.push({ text: '', segs }); segs = [dim('  ')] }
@@ -1152,24 +1168,31 @@ function connectBody(s: State, room: number): Seg[][] {
     segs.push(a)
   }
   keyRows.push({ text: '', segs })
-  // the middle's room: the box edges, the step line, [ Done ] and the key rows come first
-  const fit = Math.max(1, room - 2 - head.length - last.length - keyRows.length)
-  let shown = mid, above = 0, below = 0
-  if (mid.length > fit) {
-    const cur = mid.findIndex(l => l.cursor)
-    const want = cur < 0 ? (last.some(l => l.cursor) ? mid.length : 0) : cur       // the cursor on Done: the window ends at the bottom
-    let n = Math.max(1, fit - 2)
-    let from = Math.max(0, Math.min(want - Math.floor(n / 2), mid.length - n))
-    if (from === 0) n = Math.max(1, fit - 1)                                           // only one marker: one more row
-    else if (from + n >= mid.length) { n = Math.max(1, fit - 1); from = mid.length - n }
-    shown = mid.slice(from, from + n)
-    above = from
-    below = mid.length - from - n
-  }
-  const more = (arrow: string, k: number): Line => { const t = `  ${arrow} ${k} more`; return { text: t, segs: [dim(t)] } }
-  const rows: Boxed['rows'] = [...head, ...(above ? [more('↑', above)] : []), ...shown, ...(below ? [more('↓', below)] : []), ...last, ...keyRows]
+  // the body's room: the box edges, the pinned lines and the key rows come first
+  const fit = Math.max(1, room - 2 - top.length - last.length - keyRows.length)
+  const cur = mid.findIndex(l => l.cursor)
+  const auto = cur >= 0 ? cur - Math.floor(Math.max(1, fit - 2) / 2) : last.some(l => l.cursor) ? mid.length : 0
+  const want = c.scroll && c.scroll.step === c.step ? c.scroll.top : auto
+  return { top, mid, last, keyRows, total: mid.length, ...placeWindow(mid.length, fit, want) }
+}
+
+function connectBody(s: State, room: number): Seg[][] {
+  const L = connectLayout(s, room)
+  const below = L.total - L.from - L.n
+  const more = (arrow: string, k: number): CLine => { const t = `  ${arrow} ${k} more`; return { text: t, segs: [dim(t)] } }
+  const rows: Boxed['rows'] = [...L.top, ...(L.from ? [more('↑', L.from)] : []), ...L.mid.slice(L.from, L.from + L.n), ...(below > 0 ? [more('↓', below)] : []), ...L.last, ...L.keyRows]
   return boxBody(s, { title: 'Teams setup · Connect', rows })
 }
+
+// The window drawn now, for the reducer's PgUp / PgDn (state.ts has no layout of its own): the room as frameSegs gives it.
+export function connectView(s: State): { from: number; n: number; total: number } {
+  const m = buildModel(viewOf(s))
+  const fixed = tabsLines(s).length + (s.tab === 'dashboard' ? 1 : 2) + keysLines(s, m).length + bandSegs(s).length
+  const h = Math.max(0, Math.max(0, s.rows) - fixed)
+  const { from, n, total } = connectLayout(s, h - tailBlock(s, h).length)
+  return { from, n, total }
+}
+connectWindow.of = connectView
 
 // --- the frame ---
 
@@ -1580,9 +1603,14 @@ function ticketLine(s: State): Seg[] {
     { text: `${decide} decide`, color: decide ? paint('?') : undefined, dim: !decide }]
 }
 
-function bodyOf(s: State, m: Model, h: number): Seg[][] {
+// The toast and notes under the body: at most half of it, a blank line first when there is room.
+function tailBlock(s: State, h: number): Seg[][] {
   const tail = tailLines(s).slice(0, Math.floor(h / 2))
-  const block = tail.length && h - tail.length >= 2 ? [[], ...tail] : tail
+  return tail.length && h - tail.length >= 2 ? [[], ...tail] : tail
+}
+
+function bodyOf(s: State, m: Model, h: number): Seg[][] {
+  const block = tailBlock(s, h)
   const room = h - block.length
   const [recTitle = '', ...recRows] = reconcileLines(s)    // F81: [] with no reconcile box up
   const [engTitle = '', ...engRows] = engageLines(s)       // F85: [] with no engage box up

@@ -11,7 +11,8 @@ export type Step = 'signin' | 'team' | 'channel' | 'modes' | 'working' | 'done' 
 export type Person = { name: string; email: string }
 export type Connect = { step: Step; busy: string | null; admin: boolean; url: string | null; code: string | null; copied: boolean; opened: boolean
   teams: Pick[]; team: Pick | null; channels: Pick[]; channel: Pick | null; index: number
-  inbound: Inbound; outbound: Outbound; linked: string[]; others: Person[]; pulled: number | null; notes: string[]; error: string | null; askAdmin: boolean; askLink: boolean }
+  inbound: Inbound; outbound: Outbound; linked: string[]; others: Person[]; pulled: number | null; notes: string[]; error: string | null; askAdmin: boolean; askLink: boolean
+  scroll?: { step: Step; top: number } }   // the terminal page's PgUp / PgDn: the first body line shown, for the step it was set on
 
 export const INBOUND: Inbound[] = ['view', 'poll', 'webhook']
 export const OUTBOUND: Outbound[] = ['graph', 'workflow']
@@ -99,13 +100,14 @@ export type Row = { key: string; text: string; kind: 'title' | 'text' | 'action'
 export function connectRows(c: Connect): Row[] {
   const head: Row = { key: 'connect:step', kind: 'title', text: c.step === 'failed' ? 'Not connected' : `Step ${STEP_NO[c.step]} of 5 · ${STEP_NAME[c.step]}${c.busy ? ' · ' + c.busy : ''}` }
   const rows: Row[] = [head]
+  // Grant as admin: graph.mjs keeps whoever completes the code - an admin who is not the owner is then who
+  // this machine runs as. Right under the step line, which the terminal page pins with it.
+  if (c.step === 'signin' && c.admin) rows.push({ key: 'connect:admin-note', kind: 'note', text: ADMIN_NOT_YOU })
   if (c.step === 'signin' && c.code) {
     rows.push({ key: 'connect:code', kind: 'text', text: `${c.opened ? 'Browser opened' : 'Open'} ${c.url ?? 'https://microsoft.com/devicelogin'} - enter the code ${c.code}${c.copied ? ' (copied)' : ''}` })
     rows.push({ key: 'connect:copy', kind: 'action', text: 'Copy the code' }, { key: 'connect:open', kind: 'action', text: 'Open the page again' })
     rows.push({ key: 'connect:note', kind: 'note', text: `Waiting for the sign-in… "Need admin approval" on the page? Esc, then Graph backfill: paste the channel link.` })
   }
-  // Grant as admin: graph.mjs keeps whoever completes the code - an admin who is not the owner is then who this machine runs as
-  if (c.step === 'signin' && c.admin) rows.push({ key: 'connect:admin-note', kind: 'note', text: ADMIN_NOT_YOU })
   if (c.step === 'team' || c.step === 'channel') {
     const list = c.step === 'team' ? c.teams : c.channels
     for (const p of list) rows.push({ key: 'connect:pick:' + p.id, kind: 'pick', text: p.name + (p.kind && p.kind !== 'standard' ? ` (${p.kind})` : '') })

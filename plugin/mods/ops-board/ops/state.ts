@@ -1884,6 +1884,9 @@ const pullThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
     effects: [showCfg(false), showGraph, ...(url ? [{ kind: 'copy' as const, text: url, then: (() => (z: State) => toast(z, '✓ tunnel URL copied - paste it as the outgoing webhook callback URL')) as Then }] : [])] }
 })
 
+// F245: the Connect window as drawn (draw.ts sets it when it loads - the reducer has no layout of its own)
+export const connectWindow: { of: ((s: State) => { from: number; n: number; total: number }) | null } = { of: null }
+
 // The rows the cursor can stand on, in connectRows' order.
 export const connectFields = (c: Connect): string[] => connectRows(c).filter(r => r.kind === 'action' || r.kind === 'pick').map(r => r.key)
 
@@ -1897,8 +1900,15 @@ function connectKey(s: State, k: Key): Step {
     const back: State = { ...s, setupField: 'connect', setup: { ...v, page: undefined, connect: null, signin: NO_SIGNIN, result: null } }
     return { state: back, effects: v.signin.busy ? [run('team-graph-cancel', [], () => x => x)] : [] }
   }
-  if (k.name === 'up' || (k.name === 'tab' && k.shift)) return keys.length ? { state: withC(s, { index: (at - 1 + keys.length) % keys.length }), effects: [] } : same
-  if (k.name === 'down' || k.name === 'tab') return keys.length ? { state: withC(s, { index: (at + 1) % keys.length }), effects: [] } : same
+  // PgUp / PgDn scroll the body (a note cannot take the cursor); a cursor move drops the scroll, so the cursor is in view
+  if (k.name === 'pageup' || k.name === 'pagedown') {
+    const v = connectWindow.of?.(s) ?? { from: c.scroll?.step === c.step ? c.scroll.top : 0, n: Math.max(1, s.rows - 12), total: Number.MAX_SAFE_INTEGER }
+    const page = Math.max(1, v.n - 1)
+    const top = Math.max(0, Math.min(v.total - 1, v.from + (k.name === 'pagedown' ? page : -page)))
+    return { state: withC(s, { scroll: { step: c.step, top } }), effects: [] }
+  }
+  if (k.name === 'up' || (k.name === 'tab' && k.shift)) return keys.length ? { state: withC(s, { index: (at - 1 + keys.length) % keys.length, scroll: undefined }), effects: [] } : same
+  if (k.name === 'down' || k.name === 'tab') return keys.length ? { state: withC(s, { index: (at + 1) % keys.length, scroll: undefined }), effects: [] } : same
   const cycle = k.name === 'space' || k.name === 'left' || k.name === 'right'
   if (key === 'connect:inbound' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { inbound: nextInbound(c.inbound) }), effects: [] }
   if (key === 'connect:minute' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { inbound: toggleMinute(c.inbound) }), effects: [] }

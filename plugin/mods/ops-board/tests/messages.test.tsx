@@ -43,7 +43,7 @@ const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1 }
 
 type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult
   graph?: string; graphSave?: ProcessRunResult; signin?: ProcessRunResult; waits?: (ProcessRunResult | Promise<ProcessRunResult>)[]
-  teams?: ProcessRunResult[]; channels?: ProcessRunResult; link?: ProcessRunResult[]; auto?: ProcessRunResult; opens?: ProcessRunResult; adds?: ProcessRunResult }
+  teams?: ProcessRunResult[]; channels?: ProcessRunResult; link?: ProcessRunResult[]; auto?: ProcessRunResult; opens?: ProcessRunResult; adds?: ProcessRunResult; scrolls?: number[] }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -126,7 +126,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   on('ui.focus', { plugin: '*' }, ($, e) => { if (e.element) w.focuses.push(e.element); return { value: undefined } })
-  on('ui.scroll', () => ({}))   // F245: a scroll the board lets through (the setup form up)
+  on('ui.scroll', ($, e) => { w.scrolls?.push(e.by); return {} })   // F245: a scroll the board lets through (the setup form up)
   return [w, clock]
 }
 
@@ -1017,6 +1017,37 @@ test('F245: c on Messages before the setup views are read waits - no Connect, no
   await ui.press({ key: 'key:connect' }); await clock.settle()
   expect(w.runs.some(r => r.argv.slice(2).join(' ') === 'graph teams')).toBe(true)
   expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 2 of 5 · Team')
+  await ui.unmount()
+})
+
+// The pane draws every Connect row (nothing windowed) and, with the setup form up, the wheel and
+// page keys go to the host's own scrolling - so no note can be cut off out of reach.
+test('F245: the pane Connect Done page draws every row and lets the host scroll it - no note out of reach', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.scrolls = []
+  w.teams = [TEAMS_OK]; w.channels = CHANS_OK
+  w.link = [ran('{"result":"failed","code":"consent","why":"TeamMember.Read.All is not approved for your account"}\n', 1)]
+  w.pull = ran('result=failed\nwhy=ChannelMessage.Read.All is not approved for your account\n', 1)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_CHAN }); await clock.settle()
+  await ui.press({ key: 'connect:inbound' }); await clock.settle()                       // webhook: its steps note
+  await ui.press({ key: 'connect:outbound' }); await clock.settle()                      // Workflows: its steps note
+  await ui.press({ key: 'connect:go' }); await clock.settle()
+  expect((await ui.find({ key: 'connect:summary' }))?.text).toContain('linked nobody new')
+  expect((await ui.find({ key: 'connect:note:0' }))?.text).toContain('Link senders by hand: node team.mjs link')
+  expect((await ui.find({ key: 'connect:note:1' }))?.text).toContain('Messages not read')
+  expect((await ui.find({ key: 'connect:note:2' }))?.text).toContain('Instant inbound')
+  expect((await ui.find({ key: 'connect:note:3' }))?.text).toContain('Workflows')
+  expect((await ui.find({ key: 'connect:done' }))?.text).toBe('Done')
+  for (const by of [1, -1, 10, -10]) await $.ui.scroll({ component: 'Pane', requestId: 'ops-board', offset: 0, by, bodyRows: 10, contentRows: 40, origin: { kind: 'person' } })
+  await clock.settle()
+  expect(w.scrolls).toEqual([1, -1, 10, -10])                                            // every one reached the host
   await ui.unmount()
 })
 

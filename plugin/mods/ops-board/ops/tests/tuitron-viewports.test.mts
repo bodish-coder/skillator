@@ -321,6 +321,48 @@ for (const cols of CONNECT_WIDTHS) for (const rows of [24, 30]) test(`F245: the 
   }
 })
 
+// F245: notes cannot take the cursor, so the Connect page scrolls: PgDn / PgUp move its body, every
+// line of it is drawn in some frame they reach, [ Done ] stays drawn, and a cursor move brings the
+// cursor back. The admin's sign-in step keeps its "admin is not you" line in every frame.
+const ADMIN_CODE: Partial<Connect> = { step: 'signin', busy: null, admin: true, url: 'https://microsoft.com/devicelogin', code: 'ABCD-EFGH', copied: true, opened: true }
+const DONE4: Partial<Connect> = { step: 'done', busy: null, team: { id: 'x', name: 'Engineering' }, channel: { id: 'c', name: 'General' }, askAdmin: true, notes: FOUR_NOTES }
+const flatBox = (lines: string[]) => lines.map(l => l.replace(/^\s*[│|]/, '').replace(/[│|]\s*$/, '')).join(' ').replace(/\s+/g, ' ')
+for (const [cols, rows] of [[40, 24], [80, 24], [60, 24], [40, 30]] as const) for (const [name, patch] of [['done-4-notes', DONE4], ['admin-code', ADMIN_CODE]] as const) {
+  test(`F245: the ${name} Connect page at ${cols}x${rows} - PgDn / PgUp reach every line; [ Done ] and the admin line stay`, () => {
+    const open = reduce({ ...s, tab: 'messages', cols, rows }, { name: 's' }).state
+    const c: Connect = { ...freshConnect(), ...patch }
+    let st: State = { ...open, setupField: 'connect', setup: { ...open.setup!, page: 'connect', connect: c } }
+    const words = new Set(connectRows(c).flatMap(r => r.text.split(/\s+/)).filter(w => w.length > 3))
+    const seen = new Set<string>()
+    const look = (x: State, ascii = false) => {
+      const lines = frame(x, { ...P, ascii })
+      const f = flatBox(lines)
+      assert.equal(lines.length, rows)
+      for (const w of words) if (f.includes(w)) seen.add(w)
+      if (c.step === 'done') assert.match(lines.join('\n'), /\[ Done \]/, `${name} ${cols}x${rows}: [ Done ] not drawn`)
+      if (c.admin) assert.ok(f.includes('If the admin is not you: graph signout, then Connect again.'), `${name} ${cols}x${rows}: the admin line is not drawn\n${lines.join('\n')}`)
+      return lines
+    }
+    look(st); look(st, true)
+    for (let i = 0; i < 30; i++) { st = reduce(st, { name: 'pagedown' }).state; look(st); look(st, true) }
+    for (let i = 0; i < 30; i++) { st = reduce(st, { name: 'pageup' }).state; look(st) }
+    assert.deepEqual([...words].filter(w => !seen.has(w)), [], `${name} ${cols}x${rows}: words never drawn`)
+    if (c.step === 'done') {
+      assert.ok(seen.has('linked') && seen.has('nobody'), 'the summary is reachable')
+      const all: string[] = []
+      let x = st
+      for (let i = 0; i < 30; i++) { all.push(flatBox(frame(x, P))); x = reduce(x, { name: 'pagedown' }).state }
+      assert.ok(all.some(f => f.includes('Link senders by hand')), 'the consent note is reachable')
+    }
+    // scrolled to the end, then a cursor move: the cursor row is drawn again
+    let end = st
+    for (let i = 0; i < 30; i++) end = reduce(end, { name: 'pagedown' }).state
+    const moved = reduce(reduce(end, { name: 'up' }).state, { name: 'down' }).state
+    const keys = connectFields(c)
+    if (keys.length) assert.ok(frame(moved, P).some(l => l.includes('│› ')), `${name} ${cols}x${rows}: the cursor is not drawn after a move`)
+  })
+}
+
 // F245 Q-3: the Messages tab with mentions, the filter and a long list - every width, plain and ASCII.
 const MENTION_INBOX = Array.from({ length: 40 }, (_, i) => JSON.stringify({ ts: `2026-10-23T09:${String(i).padStart(2, '0')}:00.000Z`, from: i % 3 ? '@asha' : '@a.very.long.handle', email: 'a@x.com',
   ...(i % 4 === 0 ? { mention: true } : {}), text: 'a message that is long enough to need cutting at every narrow width, number ' + i, id: 'v' + i })).join('\n') + '\n'
