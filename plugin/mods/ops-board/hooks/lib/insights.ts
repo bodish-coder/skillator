@@ -24,17 +24,19 @@ export type InsightSection = { id: 'status' | 'app'; title: string; color: Color
 // from the first day of the Last 7d window
 export type InsightGridLine = { owner: InsightRow; cells: InsightRow[]; total: InsightRow; closed: InsightRow; recent: InsightRow }
 // F237: kind 'tester' is the Testers grid - the same shape: a line per tester (owner is the tester's row),
-// pris its columns (coded, pass, owner, fail, live), total a link (ts:<tester>/), closed/recent its closes
+// pris its columns (F241: assigned, then coded, pass, owner, fail, live), total a link (ts:<tester>/), closed/recent its closes
 export type InsightGrid = { title: string; color: Color; pris: string[]; lines: InsightGridLine[]; sums: InsightGridLine; since: string | null; from: string; kind?: 'tester' }
 export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid: InsightGrid; testers: InsightGrid }
 
 // F237: the Testers columns - heading, its short form, and the count's colour (board.ts HEX)
-export const TESTER_COLS: { col: TesterCol; head: string; short: string; color: Color }[] = [
+// F241: Assigned first - every open ticket the tester holds (ts:<tester>/assigned), so it is at least the rest
+export const TESTER_COLS: { col: TesterCol | 'assigned'; head: string; short: string; color: Color }[] = [
+  { col: 'assigned', head: 'Assigned', short: 'Asg', color: HEX.blue },
   { col: 'coded', head: 'Coded', short: 'Cod', color: HEX.yellow }, { col: 'pass', head: 'Pass', short: 'Pas', color: HEX.green },
   { col: 'owner', head: 'Owner', short: 'Own', color: HEX.violet }, { col: 'fail', head: 'Fail', short: 'Fai', color: HEX.red },
   { col: 'live', head: 'Live', short: 'Liv', color: HEX.cyan },
 ]
-const TESTER_NAME: Record<string, string> = { coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', '': 'in testing' }
+const TESTER_NAME: Record<string, string> = { assigned: 'assigned', coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', '': 'in testing' }
 
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 export const RECENT_DAYS = 7                                          // F234: the grid's Last 7d window
@@ -155,7 +157,8 @@ export function ticketInsights(board: Board | null, now: number): Insights | nul
       closed: h ? row(`tcl:${h}/`, HEX.green) : none('closed'), recent: h ? row(`tcl:${h}/${from}..${isoDay(now)}`, HEX.green) : none('recent') }
   }
   const testers = [...new Set([...tickets, ...archive].flatMap(t => testerOf(t) ?? []))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  const tLines = [...testers.map(testerLine).filter(l => l.total.count > 0 || l.closed.count > 0), testerLine('')]
+  // F241: a tester holding only open untested tickets gets a line too (its Assigned count)
+  const tLines = [...testers.map(testerLine).filter(l => l.cells[0]!.count > 0 || l.total.count > 0 || l.closed.count > 0), testerLine('')]
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [

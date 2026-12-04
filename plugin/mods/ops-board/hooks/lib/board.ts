@@ -300,7 +300,9 @@ export function insightMatch(t: Ticket, key: string): boolean {
     case 'id': return t.id === value
     case 'ts': {   // F237: ts:<tester>/<column> - a Testers cell (coded, pass, owner, fail, live; '' is the line's Total)
       const slash = value.lastIndexOf('/'), who = value.slice(0, slash), col = value.slice(slash + 1), in_ = testerCol(t)
-      return slash >= 0 && in_ !== null && (!col || in_ === col) && (who ? testerOf(t) === who : !testerOf(t))
+      const mine = slash >= 0 && (who ? testerOf(t) === who : !testerOf(t))
+      if (col === 'assigned') return mine && isOpen(t)   // F241: every open ticket the tester holds, whatever its box
+      return mine && in_ !== null && (!col || in_ === col)
     }
     case 'tcl': {   // F237: tcl:<tester>/<from>..<to> - that tester's dated closes, as cl: is an owner's
       const slash = value.lastIndexOf('/'), who = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
