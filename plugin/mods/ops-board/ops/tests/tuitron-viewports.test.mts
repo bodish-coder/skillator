@@ -7,6 +7,8 @@ import type { Box } from '../../types'
 import { parseBoard } from '../../hooks/lib/board'
 import { BOARD } from '../../tests/fixtures'
 import { RELEASE_ARGS } from '../../hooks/lib/dashboard'
+import { freshConnect } from '../../hooks/lib/teamsconnect'
+import type { Connect } from '../../hooks/lib/teamsconnect'
 
 const ALL: Box[] = ['~', '%', '!', '?', ' ', '>', 'x', '-']
 const fresh = onBoard(initial(80, 24, 0), parseBoard(BOARD, 'T', 1, 1), [{ handle: '@asha', emails: [] }, { handle: '@vidul', emails: [] }], null)
@@ -259,3 +261,34 @@ test('Health tab bracketed action badges, cell budgets, hitboxes, and ASCII fall
   }
 })
 
+
+// F245: every Connect frame, every width, plain and ASCII - no line past the window, no codepoint
+// above 127 in ASCII mode. A new overflow fails here; there is no quarantine list.
+const CONNECT_WIDTHS = [40, 60, 80, 100, 120]
+const LONG = 'A very long team name that goes on and on past every sensible width'
+const T = (n: number) => ({ id: `0f9a1c2e-1111-4000-8000-0000000000${String(n).padStart(2, '0')}`, name: n === 0 ? LONG : 'Team ' + n })
+const CONNECT_STATES: [string, Partial<Connect>][] = [
+  ['probe', {}],
+  ['code', { url: 'https://microsoft.com/devicelogin', code: 'ABCD-EFGH', copied: true, opened: true, busy: null }],
+  ['team', { step: 'team', busy: null, teams: Array.from({ length: 30 }, (_, i) => T(i)), index: 29 }],
+  ['channel', { step: 'channel', busy: null, channels: [{ id: '19:a@thread.tacv2', name: LONG, kind: 'private' }] }],
+  ['modes-poll', { step: 'modes', busy: null, inbound: 'poll', outbound: 'workflow' }],
+  ['working', { step: 'working', busy: 'Linking team members…' }],
+  ['done', { step: 'done', busy: null, team: T(0), channel: { id: '19:a@thread.tacv2', name: LONG }, linked: ['@asha', '@vidul', '@a.very.long.handle'], pulled: 12, askAdmin: true,
+    notes: ['Team members not read (TeamMember.Read.All is not approved for your account - a tenant admin approves it once). Link senders by hand: node team.mjs link <id> <email>.'],
+    others: [{ name: LONG, email: 'someone.with.a.long.address@a-long-domain.example.com' }] }],
+  ['failed', { step: 'failed', busy: null, error: 'device sign-in: your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)', askLink: true }],
+]
+for (const cols of CONNECT_WIDTHS) test(`F245: the Connect page fits ${cols} columns in every state, plain and ASCII`, () => {
+  const open = reduce({ ...s, tab: 'messages', cols, rows: 24 }, { name: 's' }).state
+  for (const [name, patch] of CONNECT_STATES) {
+    const st: State = { ...open, setupField: 'connect', setup: { ...open.setup!, page: 'connect', connect: { ...freshConnect(), ...patch } } }
+    for (const ascii of [false, true]) {
+      const lines = frame(st, { ...P, ascii })
+      assert.ok(lines.length <= 24, `${name} at ${cols}: ${lines.length} rows`)
+      for (const line of lines) assert.ok(cells(line) <= cols, `${name} at ${cols}${ascii ? ' ascii' : ''}: ${cells(line)} cells: ${line}`)
+      if (ascii) assert.doesNotMatch(lines.join('\n'), /[^\x00-\x7f]/, `${name} at ${cols}: ASCII mode leaked a glyph`)
+      assert.match(lines.join('\n'), name === 'failed' ? /Not connected/ : /Step \d of 5/, `${name} at ${cols}: the step line is visible`)
+    }
+  }
+})

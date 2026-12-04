@@ -12,7 +12,7 @@ import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { connectFields, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
@@ -26,6 +26,7 @@ import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
+import { connectRows } from '../hooks/lib/teamsconnect'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
@@ -250,6 +251,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.help || s.tab === 'help') return [move, h('enter doc', 'return'), helpRun, h('/ filter', '/'), helpCopy, cancel]
   if (s.setup?.confirmLogin) return [h('y sign in', 'y'), h('n cancel', 'n'), cancel]
   if (s.setup?.confirmClear) return [h('y clear', 'y'), h('n cancel', 'n')]
+  if (s.setup?.page === 'connect') return [move, h('enter choose', 'return'), h('space change', 'space'), h('esc back', 'escape')]   // F245
   if (s.setup) return [field, h('space on/off', 'space'), h('enter activate/save', 'return'), cancel]
   if (s.person) return [field, h('enter add', 'return'), cancel]
   if (s.autoPriority) {
@@ -1029,6 +1031,7 @@ function messagesBody(s: State, h: number): Seg[][] {
 // refusal) in red. The token is never in these lines (setupLines masks it).
 function setupBody(s: State): Seg[][] {
   if (s.setup?.page === 'graph') return graphBody(s)
+  if (s.setup?.page === 'connect' && s.setup.connect) return connectBody(s)   // F245
   const ls = setupLines(s)
   const res = s.setup?.result ? '  ' + s.setup.result : null
   const rows: Boxed['rows'] = []
@@ -1052,6 +1055,7 @@ function setupBody(s: State): Seg[][] {
       continue
     }
     if (i === 8) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'graph' } : undefined }); continue }   // F240
+    if (i === 9) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'connect' } : undefined }); continue }   // F245
     // Prose wraps; fields and action labels keep a single stable hit row.
     let line = ' '
     for (const word of clean(l).trim().split(/\s+/)) {
@@ -1101,6 +1105,49 @@ function graphBody(s: State): Seg[][] {
   }
   rows.push({ text: '', segs })
   return boxBody(s, { title: ls[0] ?? '', rows })
+}
+
+// F245: the Connect page - connectRows in order. A focusable row is one hit row, cut to the box (… / ... in ASCII);
+// every other row is word-wrapped to the box as graphBody wraps its prose; an error row is red, a note dim.
+function connectBody(s: State): Seg[][] {
+  const c = s.setup!.connect!
+  const inner = innerOf(s)
+  const keys = connectFields(c)
+  const at = Math.min(c.index, Math.max(0, keys.length - 1))
+  const rows: Boxed['rows'] = []
+  const wrap = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false) => {
+    let line = ' '
+    for (const word of clean(t).trim().split(/\s+/)) {
+      const w = cells(word) > inner - 2 ? cut(word, inner - 2) : word                     // one over-long word (an address) is cut, never spilled
+      if (cells(line + ' ' + w) > inner && line.trim()) { rows.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) }); line = ' ' }
+      line += ' ' + w
+    }
+    if (line.trim()) rows.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) })
+  }
+  // a long list windows around the cursor so the page keeps to the screen
+  const all = connectRows(c)
+  const picks = all.filter(r => r.kind === 'pick')
+  const room = Math.max(3, s.rows - 12)
+  const from = picks.length > room ? Math.max(0, Math.min(at - Math.floor(room / 2), picks.length - room)) : 0
+  const shown = new Set(picks.slice(from, from + room).map(r => r.key))
+  for (const r of all) {
+    if (r.kind === 'pick' && !shown.has(r.key)) continue
+    const i = keys.indexOf(r.key)
+    if (i < 0) { wrap(r.text, r.kind === 'error' ? 'error' : undefined, r.kind === 'note'); continue }
+    const label = r.kind === 'pick' || r.key === 'connect:inbound' || r.key === 'connect:outbound' ? r.text : `[ ${r.text} ]`
+    rows.push({ text: cut((i === at ? '› ' : '  ') + clean(label), inner), action: { kind: 'setup-field', field: 'connect', index: i } })
+  }
+  if (picks.length > room) wrap(`${from + 1}-${from + shown.size} of ${picks.length}`, undefined, true)
+  // the key row: split across rows before it can spill (as graphBody's)
+  const actions = [hot('enter choose', 'return'), hot('space change', 'space'), hot('esc back', 'escape')]
+  let segs: Seg[] = [dim('  ')]
+  for (const a of actions) {
+    if (width(segs) + cells(a.text) + 3 > inner && segs.length > 1) { rows.push({ text: '', segs }); segs = [dim('  ')] }
+    if (segs.length > 1) segs.push(dim(' · '))
+    segs.push(a)
+  }
+  rows.push({ text: '', segs })
+  return boxBody(s, { title: 'Teams setup · Connect', rows })
 }
 
 // --- the frame ---

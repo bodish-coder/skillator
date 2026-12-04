@@ -20,7 +20,9 @@ const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1, expires: 
 const ok = (out: string) => ({ code: 0, out, err: '', argv: ['/bin/sh', 'setup.sh', '--arm'] })
 const runs = (effs: Effect[]) => effs.filter((e): e is Extract<Effect, { kind: 'run' }> => e.kind === 'run')
 const lines = (v: ReturnType<typeof parseArm>, cols = 80) => armLines(v, NOW, cols).map(l => [l.key, l.segs.map(s => s.text).join('')])
-const onTab = reduce(onInbox(initial(80, 24, NOW), '', null), { name: '4' })
+// F245: c arms only once a webhook token is set - with nothing set up it opens Connect instead
+const tab0 = reduce(onInbox(initial(80, 24, NOW), '', null), { name: '4' })
+const onTab = { ...tab0, state: { ...tab0.state, teamsCfg: { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false } } }
 
 test('parseArm: the twelve keys; a URL that is not a devtunnels.ms https URL is dropped; no result = null', () => {
   const v = parseArm(KV(ARMED))!
@@ -106,7 +108,7 @@ test('the call table: the four modes of setup, both spellings', () => {
 })
 
 test('entering Messages only reads: config show and the status; no key but c arms, no key but d disarms', () => {
-  assert.deepEqual(runs(onTab.effects).map(e => e.call), ['team-config-show', 'team-arm-status'])
+  assert.deepEqual(runs(onTab.effects).map(e => e.call), ['team-config-show', 'team-arm-status', 'team-graph-show'])
   assert.equal(onTab.state.armBusy, false)
   const keys = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 'return', 'space', 'tab', 'escape', 'up', 'down']
   for (const name of keys) {

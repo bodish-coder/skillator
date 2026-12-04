@@ -2,7 +2,7 @@
 // standalone app, pi and the Antigravity IDE all draw these).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, reduce, onInbox, afterRun, settle, point } from '../state'
+import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect } from '../state'
 import type { State, Effect } from '../state'
 import { frame, cells } from '../draw'
 import { parseInbox, unreadCount } from '../../hooks/lib/inbox'
@@ -38,7 +38,7 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(frame(s0, P)[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages \(2\)/)
   const st = reduce(s0, { name: '4' })
   assert.equal(st.state.tab, 'messages')
-  assert.deepEqual(runs(st.effects).map(e => e.call), ['team-config-show', 'team-arm-status'])
+  assert.deepEqual(runs(st.effects).map(e => e.call), ['team-config-show', 'team-arm-status', 'team-graph-show'])   // F245: the inbound mode too
   const t = text(st.state)
   assert.match(t, /2 unread · 3 messages · Teams channel/)
   const rows = frame(st.state, P)
@@ -565,4 +565,113 @@ for (const cols of [60, 80, 120]) test(`F240: the Graph page fits ${cols} column
     assert.ok(lines.length <= 24)
     for (const line of lines) assert.ok(cells(line) <= cols, line)
   }
+})
+
+// --- F245: Connect Teams ---
+const C_TEAM = '0f9a1c2e-1111-4000-8000-00000000beef', C_CHAN = '19:a1b2c3d4e5f6@thread.tacv2'
+const TEAMS_OK = `{"result":"ok","teams":[{"id":"${C_TEAM}","name":"Skillator"},{"id":"1f9a1c2e-1111-4000-8000-00000000beef","name":"Other"}],"more":0}\n`
+const CHANS_OK = `{"result":"ok","channels":[{"id":"${C_CHAN}","name":"General","kind":"standard"}],"more":0}\n`
+const LINK_OK = '{"result":"ok","linked":[{"handle":"@vidul","email":"vidul@x.com"}],"already":0,"kept":0,"noEmail":0,"others":[{"name":"Eve","email":"eve@x.com"}],"more":0}\n'
+const bad = (out: string) => ({ code: 1, out, err: '', argv: ['node', 'team.mjs'] })
+// prose in the box is word-wrapped: a phrase may run over a line end - matched with the box's line breaks folded
+const flat = (s: State) => text(s).replace(/ *│\n *│ */g, ' ')
+const one = (effs: Effect[]) => { const r = runs(effs); assert.equal(r.length, 1, r.map(e => e.call).join(',')); return r[0]! }
+
+const openConnect = () => {
+  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const [show, gshow] = runs(st.effects)
+  const s = settle(gshow!.then(ok(G_NONE))(settle(show!.then(ok(CFG_NONE))(st.state)).state)).state
+  assert.match(text(s), /\[ Connect Teams \]/)
+  return reduce({ ...s, setupField: 'connect' }, { name: 'return' })
+}
+
+test('F245: Connect - probe, sign in with the browser opened and the code copied, pick, modes, save over stdin, link, pull', () => {
+  const st = openConnect()
+  assert.equal(st.state.setup?.page, 'connect')
+  const probe = one(st.effects)
+  assert.equal(probe.call, 'team-graph-teams')
+  const need = settle(probe.then(bad('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n'))(st.state))
+  const start = one(need.effects)
+  assert.equal(start.call, 'team-graph-signin-open')
+  const coded = settle(start.then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n'))(need.state))
+  assert.deepEqual(coded.effects.map(e => e.kind === 'copy' ? 'copy:' + e.text : (e as { call?: string }).call), ['copy:ABCD-1234', 'team-graph-wait'])
+  assert.match(text(coded.state), /Step 1 of 5 · Sign in/)
+  assert.match(flat(coded.state), /enter the code ABCD-1234/)
+  const wait = runs(coded.effects)[0]!
+  const signed = settle(wait.then(ok('result=signedin\n'))(coded.state))
+  assert.deepEqual(runs(signed.effects).map(e => e.call).sort(), ['team-graph-show', 'team-graph-teams'])
+  const teams = settle(runs(signed.effects).find(e => e.call === 'team-graph-teams')!.then(ok(TEAMS_OK))(signed.state))
+  assert.match(text(teams.state), /Step 2 of 5 · Team/)
+  assert.match(text(teams.state), /› Skillator/)
+  const picked = reduce(teams.state, { name: 'return' })
+  const ch = one(picked.effects)
+  assert.deepEqual([ch.call, ch.args], ['team-graph-channels', [C_TEAM]])
+  const chans = settle(ch.then(ok(CHANS_OK))(picked.state))
+  const modes = reduce(chans.state, { name: 'return' }).state
+  assert.match(text(modes), /Messages in {3}Graph, when the board is open/)
+  assert.match(text(modes), /Replies out {3}Graph, as you/)
+  assert.match(text(modes), /Every minute {2}\[ \] off/)                                 // Q-1: a toggle, off by default
+  const minute = press(modes, 'down', 'space')
+  assert.match(text(minute), /Every minute {2}\[x\] on/)
+  assert.match(text(minute), /once a day/)
+  assert.doesNotMatch(text(press(modes, 'space')), /Every minute/)                       // Messages in -> the webhook: no toggle
+  const go = reduce(press(modes, 'down', 'down', 'down'), { name: 'return' })
+  const save = one(go.effects)
+  assert.equal(save.call, 'team-graph-save')
+  assert.deepEqual(save.args, [])
+  assert.deepEqual(JSON.parse(save.stdin!), { mode: 'delegated', teamId: C_TEAM, channelId: C_CHAN, inbound: 'view', outbound: 'graph' })
+  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(go.state))
+  const link = one(saved.effects)
+  assert.equal(link.call, 'team-graph-link')
+  const linked = settle(link.then(ok(LINK_OK))(saved.state))
+  const pull = one(linked.effects)
+  assert.equal(pull.call, 'team-pull')
+  const done = settle(pull.then(ok('result=pulled\npulled=3\ndropped=0\npartial=0\n'))(linked.state))
+  assert.match(text(done.state), /✓ Skillator \/ General · linked @vidul · pulled 3/)
+  assert.match(done.state.toast ?? '', /pulled 3/)
+  assert.deepEqual(runs(done.effects).map(e => e.call).sort(), ['team-config-show', 'team-graph-show'])
+  // one press adds Eve, then links again
+  const onAdd = { ...done.state, setupField: 'connect' as const, setup: { ...done.state.setup!, connect: { ...done.state.setup!.connect!, index: 0 } } }
+  const add = reduce(onAdd, { name: 'return' })
+  const meta = one(add.effects)
+  assert.deepEqual([meta.call, meta.args], ['meta-team-add', ['@eve', 'Eve', 'eve@x.com']])
+  assert.equal(one(settle(meta.then(ok('added\n'))(add.state)).effects).call, 'team-graph-link')
+  // esc during the sign-in cancels it; a late answer changes nothing
+  const closed = reduce(coded.state, { name: 'escape' })
+  assert.deepEqual(runs(closed.effects).map(e => e.call), ['team-graph-cancel'])
+  assert.equal(closed.state.setup?.page, undefined)
+  assert.deepEqual(settle(wait.then(ok('result=signedin\n'))(closed.state)).state, closed.state)
+})
+
+test('F245: a refused list after a good sign-in offers the channel link; refused members and pull are notes with Grant as admin', () => {
+  const st = openConnect()
+  const need = settle(one(st.effects).then(bad('{"result":"failed","code":"consent","why":"Team.ReadBasic.All is not approved for your account"}\n'))(st.state))
+  const coded = settle(one(need.effects).then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=0\n'))(need.state))
+  assert.match(text(coded.state), /Open https:\/\/microsoft\.com\/devicelogin/)             // not opened: said so
+  const signed = settle(runs(coded.effects)[0]!.then(ok('result=signedin\n'))(coded.state))
+  const refused = settle(runs(signed.effects).find(e => e.call === 'team-graph-teams')!.then(bad('{"result":"failed","code":"forbidden","why":"Graph said 403"}\n'))(signed.state))
+  assert.match(text(refused.state), /Your teams could not be listed \(Graph said 403\)/)
+  const toLink = reduce(refused.state, { name: 'return' })                               // the only row: Paste the channel link
+  assert.equal(toLink.state.setup?.page, 'graph')
+  assert.equal(toLink.state.setupField, 'gLink')
+  // blocked client at the start: named, no fallback row
+  const blocked = settle(one(need.effects).then(bad('result=failed\ncode=blocked-client\nwhy=device sign-in: your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)\n'))(need.state))
+  assert.match(flat(blocked.state), /does not allow this sign-in app/)
+})
+
+test('F245: c with Graph inbound starts nothing; with nothing set up it opens Connect; the automatic pull effect', () => {
+  const g = (inbound: string) => ({ configured: true, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
+  const view = { ...s0, tab: 'messages' as const, graphCfg: g('view') }
+  const c = reduce(view, { name: 'c' })
+  assert.deepEqual(c.effects, [])
+  assert.match(c.state.toast ?? '', /connected through Graph/)
+  const bare = reduce({ ...s0, tab: 'messages' as const }, { name: 'c' })
+  assert.equal(bare.state.setup?.page, 'connect')
+  assert.equal(autoPullEffect(view, true), null)                                         // view: not on the timer
+  assert.equal((autoPullEffect(view, false) as { call?: string }).call, 'team-pull-auto')
+  assert.equal((autoPullEffect({ ...view, graphCfg: g('poll') }, true) as { call?: string }).call, 'team-pull-auto')
+  assert.equal(autoPullEffect({ ...view, graphCfg: g('webhook') }, false), null)
+  const e = autoPullEffect(view, false) as Extract<Effect, { kind: 'run' }>
+  assert.match(settle(e.then(ok('result=pulled\npulled=2\n'))(view)).state.toast ?? '', /✓ Teams: pulled 2/)
+  assert.equal(settle(e.then(ok('result=pulled\npulled=0\n'))(view)).state.toast, view.toast)
 })
