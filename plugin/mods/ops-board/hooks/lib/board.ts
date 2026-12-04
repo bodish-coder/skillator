@@ -302,6 +302,7 @@ export function insightMatch(t: Ticket, key: string): boolean {
       const slash = value.lastIndexOf('/'), who = value.slice(0, slash), col = value.slice(slash + 1), in_ = testerCol(t)
       const mine = slash >= 0 && (who ? testerOf(t) === who : !testerOf(t))
       if (col === 'assigned') return mine && isOpen(t)   // F241: every open ticket the tester holds, whatever its box
+      if (col === 'p12') return mine && isOpen(t) && /^P[12]$/.test(insightPriority(t) ?? '')   // F242: the P1 and P2 of those
       return mine && in_ !== null && (!col || in_ === col)
     }
     case 'tcl': {   // F237: tcl:<tester>/<from>..<to> - that tester's dated closes, as cl: is an owner's

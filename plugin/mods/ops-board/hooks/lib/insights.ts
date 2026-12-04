@@ -30,13 +30,15 @@ export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid:
 
 // F237: the Testers columns - heading, its short form, and the count's colour (board.ts HEX)
 // F241: Assigned first - every open ticket the tester holds (ts:<tester>/assigned), so it is at least the rest
-export const TESTER_COLS: { col: TesterCol | 'assigned'; head: string; short: string; color: Color }[] = [
+// F242: P1+P2 just before it - the P1 and P2 among them (ts:<tester>/p12)
+export const TESTER_COLS: { col: TesterCol | 'assigned' | 'p12'; head: string; short: string; color: Color }[] = [
+  { col: 'p12', head: 'P1+P2', short: 'P12', color: HEX.orange },
   { col: 'assigned', head: 'Assigned', short: 'Asg', color: HEX.blue },
   { col: 'coded', head: 'Coded', short: 'Cod', color: HEX.yellow }, { col: 'pass', head: 'Pass', short: 'Pas', color: HEX.green },
   { col: 'owner', head: 'Owner', short: 'Own', color: HEX.violet }, { col: 'fail', head: 'Fail', short: 'Fai', color: HEX.red },
   { col: 'live', head: 'Live', short: 'Liv', color: HEX.cyan },
 ]
-const TESTER_NAME: Record<string, string> = { assigned: 'assigned', coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', '': 'in testing' }
+const TESTER_NAME: Record<string, string> = { p12: 'assigned P1+P2', assigned: 'assigned', coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', '': 'in testing' }
 
 export const INSIGHT_OPEN: string[] = GROUPS.map(g => g.box)          // the groups a link opens on Tickets: all of them
 export const RECENT_DAYS = 7                                          // F234: the grid's Last 7d window
@@ -158,7 +160,7 @@ export function ticketInsights(board: Board | null, now: number): Insights | nul
   }
   const testers = [...new Set([...tickets, ...archive].flatMap(t => testerOf(t) ?? []))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   // F241: a tester holding only open untested tickets gets a line too (its Assigned count)
-  const tLines = [...testers.map(testerLine).filter(l => l.cells[0]!.count > 0 || l.total.count > 0 || l.closed.count > 0), testerLine('')]
+  const tLines = [...testers.map(testerLine).filter(l => l.cells[TESTER_COLS.findIndex(c => c.col === 'assigned')]!.count > 0 || l.total.count > 0 || l.closed.count > 0), testerLine('')]
   return {
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
@@ -209,19 +211,20 @@ export type InsightGridCol = { pri: string; head: string; w: number }   // pri '
 export function insightGridLayout(g: InsightGrid, cols: number): { lw: number; cols: InsightGridCol[] } | null {
   const zero = (i: number) => g.sums.cells[i]!.count === 0
   // F237: a Testers column is its heading wide, plus one
-  const tester = (p: string, short: boolean) => {
+  // F242: tight (the narrowest board) drops that one - 3-letter heads, a count up to 999 still fits
+  const tester = (p: string, short: boolean, tight = false) => {
     const c = TESTER_COLS.find(x => x.col === p)!, head = short ? c.short : c.head
-    return { head, w: head.length + 1 }
+    return { head, w: head.length + (tight ? 0 : 1) }
   }
-  const fit = (short: boolean, drop: boolean, closed: boolean): InsightGridCol[] => [
-    ...g.pris.map((p, i) => ({ pri: p, ...(g.kind === 'tester' ? tester(p, short) : { head: p || (short ? 'Unr' : 'Unranked'), w: p ? 4 : short ? 5 : 9 }), i }))
-      .filter(c => !(drop && (c.pri === 'P4' || c.pri === 'P5') && zero(c.i))).map(({ i: _i, ...c }) => c),
+  const fit = (short: boolean, drop: boolean, closed: boolean, tight = false): InsightGridCol[] => [
+    ...g.pris.map((p, i) => ({ pri: p, ...(g.kind === 'tester' ? tester(p, short, tight) : { head: p || (short ? 'Unr' : 'Unranked'), w: p ? 4 : short ? 5 : 9 }), i }))
+      .filter(c => !(drop && (c.pri === 'P4' || c.pri === 'P5') && zero(g.pris.indexOf(c.pri)))).map(({ i: _i, ...c }) => c),
     { pri: 'total', head: short ? 'Tot' : 'Total', w: short ? 5 : 6 },
     ...(closed ? [{ pri: 'sep', head: '│', w: 1 }, { pri: 'closed', head: 'Closed', w: 6 }, { pri: 'recent', head: 'Last 7d', w: 8 }] : []),
   ]
   const lw0 = Math.max(...[...g.lines, g.sums].map(l => cells(l.owner.label)), 6)
-  for (const [short, drop, closed] of [[false, false, true], [false, true, true], [false, false, false], [false, true, false], [true, true, false]] as const) {
-    const c = fit(short, drop, closed), need = c.reduce((n, x) => n + x.w + 1, 0)
+  for (const [short, drop, closed, tight] of [[false, false, true, false], [false, true, true, false], [false, false, false, false], [false, true, false, false], [true, true, false, false], [true, true, false, true]] as const) {
+    const c = fit(short, drop, closed, tight), need = c.reduce((n, x) => n + x.w + 1, 0)
     if (lw0 + need <= cols) return { lw: lw0, cols: c }
     if (short && drop && 4 + need <= cols) return { lw: cols - need, cols: c }
   }

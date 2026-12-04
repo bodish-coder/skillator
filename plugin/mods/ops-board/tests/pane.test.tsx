@@ -1406,12 +1406,12 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
   expect(await ui.find({ type: 'Text', text: 'Testers' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'verified since ' + dayText(isoDay(PANE_NOW, 2), true) })).toBeDefined()
-  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Assigned +Coded +Pass +Owner +Fail +Live +Total │ Closed +Last 7d$/)   // F241: Assigned first
-  expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +2 +1 +· +· +1 +· +2 │ +1 +1$/)
-  expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +1 +· +· +· +· +1 +1 │ +· +·$/)
-  expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay +· +· +· +· +· +· +· │ +1 +1$/)
-  expect((await ui.find({ key: 'insight:testers:tester:' }))?.text).toMatch(/^Unassigned +1 +· +· +1 +· +· +1 │ +· +·$/)
-  expect((await ui.find({ key: 'insight:testers:note:ts-sum' }))?.text).toMatch(/^Total +4 +1 +· +1 +1 +1 +4 │ +2 +2$/)
+  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/P1\+P2 +Assigned +Coded +Pass +Owner +Fail +Live +Total │ Closed +Last 7d$/)   // F241: Assigned first
+  expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +· +2 +1 +· +· +1 +· +2 │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +· +1 +· +· +· +· +1 +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay +· +· +· +· +· +· +· +· │ +1 +1$/)
+  expect((await ui.find({ key: 'insight:testers:tester:' }))?.text).toMatch(/^Unassigned +· +1 +· +· +1 +· +· +1 │ +· +·$/)
+  expect((await ui.find({ key: 'insight:testers:note:ts-sum' }))?.text).toMatch(/^Total +· +4 +1 +· +1 +1 +1 +4 │ +2 +2$/)
   expect((await ui.find({ key: 'insight:testers:fails' }))?.text).toBe('1 failed still in Testing')
   expect((await ui.find({ key: 'insight:testers:hint' }))?.text).toBe('assign testers from Tickets (a, tester)')
   const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
