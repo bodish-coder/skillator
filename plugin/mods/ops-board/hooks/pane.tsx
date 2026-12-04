@@ -74,7 +74,56 @@ const openA = atom({ plugin: 'ops-board', key: 'openGroups' } as const, [])
 const byPriorityA = atom({ plugin: 'ops-board', key: 'ticketsByPriority' } as const, false)   // F201
 const recentA = atom({ plugin: 'ops-board', key: 'recentClosed' } as const, null as number | null)   // F234: the Recently closed list's window in days; null - not up
 const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])   // F235: register.tsx reads TICKETS-archive.md into it
-const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws; the rest are "… n more"
+const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws when its height is unknown; the rest are "… n more"
+const recentSelA = atom({ plugin: 'ops-board', key: 'recentSel' } as const, 0)   // B56: the list's selected row (index)
+const RECENT_CHROME = 5   // B56: rows above and below the list's own rows - the tab bar (it may wrap to two), a gap, the heading, the more line
+
+// B56: the board the Dashboard draws - the archive's closed rows joined (F235)
+async function dashboardBoard($: EngineInterface) {
+  const [rawBoard, archived] = await Promise.all([read($, boardA), read($, archiveA)])
+  return rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard
+}
+async function recentRows($: EngineInterface, days: number): Promise<Ticket[]> {
+  return recentlyClosed(await dashboardBoard($), await $.clock.now(), days)
+}
+function recentFocus($: EngineInterface, t: Ticket | undefined) {
+  if (t && !t.archived) void $.ui.focus({ requestId: PANE_ID, key: 'recent:' + t.id }).catch(() => {})
+}
+// B56: the list opens the pane closeOnEscape, as a form does, so Esc is its back (register.tsx's ui.close);
+// the ring lands on the first row, so Enter opens it.
+export async function openRecentList($: EngineInterface, days: number = RECENT_WINDOWS[0]) {
+  await update($, recentA, () => days)
+  await update($, recentSelA, () => 0)
+  await $.ui.open({ id: PANE_ID, title: PANE_TITLE, closeOnEscape: true })
+  recentFocus($, (await recentRows($, days))[0])
+}
+// Back, Esc and a row opened: the list goes and Esc is the board's own again. false: it was not up.
+export async function closeRecentList($: EngineInterface): Promise<boolean> {
+  if ((await read($, recentA)) === null) return false
+  await update($, recentA, () => null)
+  await update($, recentSelA, () => 0)
+  await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+  return true
+}
+// An unload: the list just goes.
+export async function dropRecentList($: EngineInterface) {
+  if ((await read($, recentA)) !== null) await update($, recentA, () => null)
+}
+export async function isRecentUp($: EngineInterface): Promise<boolean> {
+  return (await read($, tabA)) === 'dashboard' && (await read($, recentA)) !== null
+}
+// B56: an arrow (or wheel) on the list moves its selection, clamped; the ring follows. The drawing
+// windows the rows round the selection, so the pane needs no scroll of its own.
+export async function arrowRecent($: EngineInterface, by: number): Promise<void> {
+  const days = await read($, recentA)
+  if (days === null) return
+  const rows = await recentRows($, days)
+  const cur = await read($, recentSelA)
+  const to = Math.max(0, Math.min(rows.length - 1, cur + by))
+  if (!rows.length || to === cur) return
+  await update($, recentSelA, () => to)
+  recentFocus($, rows[to])
+}
 
 // F202: coming back to Tickets from another tab: every group closed, the selection at the top
 export async function collapseTickets($: EngineInterface, keepSections = false) {
@@ -386,6 +435,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // drawing's handlers; a stale `tab` skipped F202's collapse). Collapse lands before the switch.
     const was = await read($, tabA).catch(() => tab)   // a failed read falls back, never blocks the switch
     if (id !== 'tickets') void clearForm($).catch(() => {})
+    if (was === 'dashboard' && id !== 'dashboard') await closeRecentList($).catch(() => false)   // B56: the list never outlives its tab
     if (id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
     await update($, tabA, () => id)
     if (id === 'runs' || (id === 'dashboard' && was !== 'dashboard')) {
@@ -413,12 +463,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
     if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
-    const [rawBoard, archived, health, { runs, loaded }, workflow, listener] = await Promise.all([
-      read($, boardA), read($, archiveA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
+    const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
+      dashboardBoard($), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
     ])
     // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide
     // F235: the archive's closed rows join the board for the Dashboard's counts and Recently closed
-    const board = rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard
     const wide = cols >= DASHBOARD_WIDE
     const half = wide ? Math.floor((cols - 4) / 2) : cols
     const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) }).map((panel, i) => {
@@ -473,7 +522,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link to
     // the Tickets tab as theirs are (F195), kept over an unread or broken board too (as ops/draw.ts)
     const bar1 = ascii ? '|' : '│'
-    const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => { void update($, recentA, () => RECENT_WINDOWS[0]) }}>recently closed</Button>
+    const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => openRecentList($)}>recently closed</Button>
     // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
     // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
     const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
@@ -542,48 +591,55 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       await update($, openA, () => INSIGHT_OPEN)
       await update($, selectedA, () => id)
       await update($, expandedA, () => id)
-      await update($, recentA, () => null)
+      await closeRecentList($)
       await update($, tabA, () => 'tickets')
     }
     const recent = recentDays === null ? [] : recentlyClosed(board, at, recentDays)
     const idW = Math.max(0, ...recent.map(t => t.id.length))
-    // a broken or unread board keeps its own message below; a long 30-day list stops at RECENT_PANE_MAX rows
+    // a broken or unread board keeps its own message below. B56: the list draws in place of the panels, windowed
+    // to the pane's rows round the selection (as ops/draw.ts recentBody); its height unknown, the first RECENT_PANE_MAX
+    const bodyRows = e.props.scroll?.bodyRows ?? null
+    const sel = Math.max(0, Math.min(recent.length - 1, recentDays === null ? 0 : await read($, recentSelA)))
+    const room = bodyRows === null ? RECENT_PANE_MAX : Math.max(3, bodyRows - RECENT_CHROME)
+    const top = recent.length <= room ? 0 : Math.max(0, Math.min(sel - (room - 2), recent.length - room))
+    const window = recent.slice(top, top + room)
+    const below = recent.length - top - window.length
     const recentBlock = recentDays !== null && insights && (
       <Box key="recent" flexDirection="column">
         <Box key="recent:head" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text bold color={HEADING}>Recently closed</Text>
           <Text dimColor>{recentNote(recentDays, recent.length)}</Text>
-          <Button key="recent:back" plain dimColor hotkey="d" onPress={() => { void update($, recentA, () => null) }}>back</Button>
-          <Button key="recent:window" plain dimColor hotkey="w" onPress={() => { void update($, recentA, d => RECENT_WINDOWS.find(x => x !== d) ?? RECENT_WINDOWS[0]) }}>{`${recentDays === 7 ? 30 : 7} days`}</Button>
+          <Button key="recent:back" plain dimColor hotkey="d" onPress={() => { void closeRecentList($) }}>back</Button>
+          <Button key="recent:window" plain dimColor hotkey="w" onPress={() => openRecentList($, RECENT_WINDOWS.find(x => x !== recentDays) ?? RECENT_WINDOWS[0])}>{`${recentDays === 7 ? 30 : 7} days`}</Button>
         </Box>
         {!recent.length && <Box key="recent:none"><Text dimColor>{`Nothing closed with a Done date in the last ${recentDays} days`}</Text></Box>}
-        {recent.slice(0, RECENT_PANE_MAX).map(t => {
+        {window.map((t, i) => {
           const owner = t.owner ?? ''
           const tag = t.archived ? '  archived' : ''   // F235: in TICKETS-archive.md - not on the Tickets tab, so text
           const titleRoom = Math.max(0, cols - 8 - idW - 2 - cells(tag) - (owner ? cells(owner) + 2 : 0) - 2)
           const title = cut(recentTitle(t), titleRoom)
           const day = <Text dimColor>{dayText(t.done!).padEnd(6) + '  '}</Text>
-          const id = <Text bold>{t.id.padEnd(idW)}</Text>
+          const id = <Text bold inverse={top + i === sel}>{t.id.padEnd(idW)}</Text>
           const text = <Text>{'  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title)))}</Text>
           const who = owner ? <Text color={hueOf(owner)}>{'  ' + owner}</Text> : null
           return t.archived
             ? <Box key={'recent:' + t.id} flexDirection="row">{day}{id}{text}<Text dimColor>{tag}</Text>{who}</Box>
             : <Button key={'recent:' + t.id} plain onPress={() => openRecent(t.id)}>{day}{id}{text}{who}</Button>
         })}
-        {recent.length > RECENT_PANE_MAX && <Box key="recent:more"><Text dimColor>{`${glyphs.more} ${recent.length - RECENT_PANE_MAX} more`}</Text></Box>}
+        {below > 0 && <Box key="recent:more"><Text dimColor>{`${glyphs.more} ${below} more · ↓ to scroll · enter opens the ticket`}</Text></Box>}
       </Box>
     )
     return (
       <Box flexDirection="column">
         {bar}
         <Text> </Text>
-        {quick}
-        <Text> </Text>
-        {wide ? <Box flexDirection="column" gap={1}>
+        {!recentBlock && quick}
+        {!recentBlock && <Text> </Text>}
+        {!recentBlock && (wide ? <Box flexDirection="column" gap={1}>
           {panels[0]}
           <Box flexDirection="row" gap={4}>{panels.slice(1)}</Box>
-        </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
-        <Text> </Text>
+        </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>)}
+        {!recentBlock && <Text> </Text>}
         {recentBlock || insightBlock || (
           // F224 review: no Tickets panel, so an unread or broken board says so here
           <Box key="insight:board" flexDirection="column">{ticketsHeading}<Text color={board?.error ? 'warning' : undefined} dimColor={!board?.error}>

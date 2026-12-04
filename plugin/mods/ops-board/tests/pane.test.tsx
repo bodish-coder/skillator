@@ -39,7 +39,8 @@ type File = { text: string; mtimeMs: number }
 type World = {
   files: Record<string, File>
   placed?: boolean
-  opens: { id: string; title?: string; focus?: true }[]
+  opens: { id: string; title?: string; focus?: true; closeOnEscape?: true }[]
+  closes: string[]     // B56: closes the board let through
   scrolls: number
   offsets: number[]
   runs: (readonly string[])[]
@@ -52,7 +53,7 @@ const ran = (stdout: string, exitCode = 0): ProcessRunResult =>
 // The engine beneath the plugin: a repo at /r, its files, git's email, the pane opener.
 // readErr: TICKETS.md is there (stat answers) but the engine refuses its read.
 function world(on: On, files: Record<string, string>, placed = true, readErr?: string, env: Record<string, string> = {}): [World, MockClock] {
-  const w: World = { files: {}, placed, opens: [], scrolls: 0, offsets: [], runs: [], commands: [] }
+  const w: World = { files: {}, placed, opens: [], closes: [], scrolls: 0, offsets: [], runs: [], commands: [] }
   for (const [p, text] of Object.entries(files)) w.files[p] = { text, mtimeMs: 1000 }
   // The engine hands a hook the path resolved for this machine (C:\r\TICKETS.md on Windows).
   const at = (p: string) => w.files[p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')]
@@ -77,11 +78,12 @@ function world(on: On, files: Record<string, string>, placed = true, readErr?: s
     return { value: e.argv.join(' ') === 'git config user.email' ? ran('vidul@ikran.in\n') : w.answer?.(e.argv) ?? ran('', 1) }
   })
   on('ui.open', ($, e) => {
-    w.opens.push({ id: e.id, title: e.title, focus: e.focus })
+    w.opens.push({ id: e.id, title: e.title, focus: e.focus, ...(e.closeOnEscape ? { closeOnEscape: true as const } : {}) })
     return { value: w.placed ? { isPlaced: true as const } : { isPlaced: false as const, reason: 'narrow: 100 columns, 144 needed' } }
   })
   on('ui.scroll', ($, e) => { w.scrolls++; w.offsets.push(e.offset); return {} })
   on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
   return [w, clock]
 }
 
@@ -1350,6 +1352,71 @@ test('F234: recently closed opens a newest-first list, switches 7/30 days, a row
   await ui.press({ key: 'recent:back' })
   expect(await ui.find({ key: 'recent:head' })).toBeUndefined()
   expect(await ui.find({ key: 'insight:grid:head' })).toBeDefined()
+  await ui.unmount()
+})
+
+// B56: Esc on the board while Recently closed is up: the list goes, the board stays (the list
+// opens the pane closeOnEscape, as a form does); with the list gone, Esc is the board's own again.
+const CLOSER: Plugin = {
+  name: 'closer',
+  register(on) { on('command.run', { command: 'close' }, async ($, e) => { await $.ui.close({ id: e.args ?? '' }); return { text: 'closed' } }) },
+}
+const WITH_CLOSE = { plugins: [PEEK, CLOSER] }
+test('B56: Esc closes the Recently closed list, not the board; the next Esc is the board\'s', WITH_CLOSE, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': closedBoard() })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'insight:recent' })
+  expect(w.opens.at(-1)?.closeOnEscape).toBe(true)
+  await $.command.run({ command: 'close', args: 'ops-board', ...RUN })
+  expect(await ui.find({ key: 'recent:head' })).toBeUndefined()
+  expect(await ui.find({ key: 'insight:grid:head' })).toBeDefined()
+  expect(w.closes).toEqual([])                              // refused: the board stays
+  expect(w.opens.at(-1)?.closeOnEscape).toBeUndefined()
+  expect(await state($, 'tab')).toBe('dashboard')
+  // a tab switch takes the list down, so a return to the Dashboard never shows it without its Esc
+  await ui.press({ key: 'insight:recent' })
+  await ui.press({ key: 'tab:tickets' })
+  expect(w.opens.at(-1)?.closeOnEscape).toBeUndefined()
+  await ui.press({ key: 'tab:dashboard' })
+  expect(await ui.find({ key: 'recent:head' })).toBeUndefined()
+  await $.command.run({ command: 'close', args: 'ops-board', ...RUN })
+  expect(w.closes).toEqual(['ops-board'])
+  await ui.unmount()
+})
+
+// B56: up/down on the list walk its rows (the ring follows, the row's ID inverse), Enter is the row's
+// own press; a list taller than the pane is windowed so the selected row stays drawn.
+const longClosed = () => Array.from({ length: 30 }, (_, i) => `- [x] F${100 + i} — closed ${i} **Done ${isoDay(PANE_NOW)}** [owner: @asha]`).join('\n') + '\n'
+test('B56: up/down walk the Recently closed rows and keep the selected row in a short pane', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': longClosed() })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100, scroll: { offset: 0, bodyRows: 12 } })
+  await ui.press({ key: 'insight:recent' })
+  const shown = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => /^recent:F\d/.test(k))
+  const inverse = async (id: string) => !!(await ui.find({ key: 'recent:' + id }))?.children.some(c => (c as { props?: { inverse?: boolean } }).props?.inverse)
+  const first = (await shown())[0]!
+  expect(await shown()).not.toHaveLength(30)                // windowed to the pane
+  expect(await ui.find({ key: 'recent:more' })).toBeDefined()
+  expect(await inverse(first.slice('recent:'.length))).toBe(true)
+  const arrow = async (by: number) => { await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by, bodyRows: 12, contentRows: 40, origin: { kind: 'person' } }); await clock.settle() }
+  await arrow(1)
+  const second = (await shown())[1]!
+  expect(await inverse(second.slice('recent:'.length))).toBe(true)
+  expect(await inverse(first.slice('recent:'.length))).toBe(false)
+  for (let i = 0; i < 40; i++) await arrow(1)              // past the end: clamps on the last row
+  const rows = await shown()
+  const last = rows.at(-1)!
+  expect(await inverse(last.slice('recent:'.length))).toBe(true)
+  expect(await ui.find({ key: 'recent:more' })).toBeUndefined()   // the last row reached: nothing more below
+  expect(rows).not.toContain(first)                         // the window followed the selection down
+  await arrow(-1)
+  expect(await inverse(rows.at(-2)!.slice('recent:'.length))).toBe(true)
+  expect(w.scrolls).toBe(0)                                 // the arrows never scrolled the pane itself
   await ui.unmount()
 })
 

@@ -13,7 +13,7 @@ import { continuePrompt } from './lib/runlines'
 import type { RunView } from '../types'
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
 import { countsOf, renderBand, statusText } from './band'
-import { buildModel, collapseTickets, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
+import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
 import { cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
@@ -523,7 +523,7 @@ async function arm($: EngineInterface) {
 // closeOnEscape is set anew by every ui.open: while a form is up it stays, so Esc is
 // still the form's Cancel after a re-open.
 async function openPane($: EngineInterface, asked: boolean) {
-  const esc = (await isFormUp($)) || (await isRunFormUp($)) || (await isEngageUp($)) || (await isActionUp($)) ? { closeOnEscape: true as const } : {}
+  const esc = (await isFormUp($)) || (await isRunFormUp($)) || (await isEngageUp($)) || (await isActionUp($)) || (await isRecentUp($)) ? { closeOnEscape: true as const } : {}
   const r = await $.ui.open(asked ? { id: PANE_ID, title: PANE_TITLE, focus: true, ...esc } : { id: PANE_ID, title: PANE_TITLE, ...esc })
   await update($, narrowA, () => !r.isPlaced)
   return r
@@ -742,6 +742,12 @@ export const register: Register = on => {
       await cancelAction($)
       return { value: undefined }
     }
+    // B56: the Dashboard's Recently closed list up - Esc is its back (an unload just drops it)
+    if (e.id === PANE_ID && e.origin.kind === 'unload') await dropRecentList($)
+    if (e.id === PANE_ID && (await isRecentUp($))) {
+      await closeRecentList($)
+      return { value: undefined }
+    }
     if (e.id !== PANE_ID || !(await isFormUp($))) return next(e)
     if (e.origin.kind === 'unload') { await clearForm($); return next(e) }
     if (await closeRulePicker($)) return { value: undefined }        // F203: Esc closes the value picker first
@@ -788,6 +794,11 @@ export const register: Register = on => {
           void $.ui.focus({ requestId: PANE_ID, key: lineKey(to) }).catch(() => {})
         }
       }
+      return lastScroll.offset ? next({ ...e, offset: 0 }) : {}
+    }
+    // B56: on the Recently closed list an arrow or the wheel moves its selection; the list windows itself
+    if (e.origin.kind === 'person' && (await isRecentUp($))) {
+      await arrowRecent($, e.by)
       return lastScroll.offset ? next({ ...e, offset: 0 }) : {}
     }
     if (e.pointer || e.origin.kind !== 'person' || Math.abs(e.by) !== 1) return next(e)

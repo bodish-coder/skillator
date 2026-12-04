@@ -227,6 +227,8 @@ declare module 'claude-code' {
       ascii: boolean
       ticketOffset: number | null    // pinned Tickets list; null follows selection
       ticketsByPriority: boolean   // F201: the Tickets tab groups by P1..P5 instead of by state
+      recentClosed: number | null   // F234: the Dashboard's Recently closed window in days; null - not up
+      recentSel: number             // B56: that list's selected row
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
       runsOpen: ('runs' | 'workflows' | 'agents')[]   // F76: the Workflows tab's open sections this session
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
