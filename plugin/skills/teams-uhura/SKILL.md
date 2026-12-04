@@ -42,7 +42,8 @@ pasted one, so it waits for the owner at the prompt.
   `skillator/teams-ids.json`, never a repo file) to an email on
   `.skillator/team.md`. Anyone else is dropped and logged with their id.
 - **Inbox.** Accepted messages go to `<repo>/.git/skillator/team-inbox.jsonl`
-  (one JSON per line: `ts`, `from`, `email`, `text`, `id`; deduped on `id`),
+  (one JSON per line: `ts`, `from`, `email`, `text`, `id`, and `mention: true` when
+  Graph's mentions or the webhook name you; deduped on `id`),
   inside the git dir, so no commit or pull can carry one in.
 - **Backfill (F230).** What was posted while the listener or tunnel was down is
   read with Microsoft Graph (`team.mjs pull`, on the listener's start, and `p` on

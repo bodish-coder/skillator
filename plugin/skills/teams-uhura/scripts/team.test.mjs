@@ -108,8 +108,8 @@ test('listener: a signed message from a team member lands in the inbox, @mention
   assert.equal(recs.length, 1)
   // the inbox format: one JSON object per line, exactly these keys in this order
   const line = inboxOf(r).split('\n')[0]
-  assert.deepEqual(Object.keys(JSON.parse(line)), ['ts', 'from', 'email', 'text', 'id'])
-  assert.deepEqual({ ...recs[0], ts: 'x' }, { ts: 'x', from: '@asha', email: 'asha@x.com', text: 'can you look at F12?', id: '1729675200123' })
+  assert.deepEqual(Object.keys(JSON.parse(line)), ['ts', 'from', 'mention', 'email', 'text', 'id'])   // F245: a listener message is a mention
+  assert.deepEqual({ ...recs[0], ts: 'x' }, { ts: 'x', from: '@asha', mention: true, email: 'asha@x.com', text: 'can you look at F12?', id: '1729675200123' })
   assert.match(recs[0].ts, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
   assert.ok(inboxOf(r).endsWith('\n'))
   assert.ok(logs.some(l => /accepted/.test(l)))

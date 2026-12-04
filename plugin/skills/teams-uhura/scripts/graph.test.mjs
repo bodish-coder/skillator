@@ -14,8 +14,8 @@ import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, 
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
   SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds,
-  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds } from './team.mjs'
-import { readInbox, after, writeMarker, READ, appendRecord } from './inbox.mjs'
+  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds, ownerIds } from './team.mjs'
+import { readInbox, after, writeMarker, READ, appendRecord, cleanRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TEAM_ID = '0f9a1c2e-1111-4000-8000-00000000beef'
@@ -1166,4 +1166,44 @@ test('F245: the CLI prints one JSON line for the lists and key=value for pull --
   assert.deepEqual([v.inbound, v.outbound, v.configured], ['view', 'graph', true])
   assert.equal(JSON.parse(run(['config', 'show']).stdout).tokenOptional, true)
   assert.equal(run(['graph', 'signin', '--start', '--bogus']).status, 2)
+})
+
+// --- F245 Q-3: a mention is flagged at ingest, from the structured mentions, never the text ---
+const AAD_ME = '6f0a1c2e-0000-4000-8000-0000000000aa'
+
+test('F245 Q-3: a Graph message that mentions the owner or an app is flagged; typed "@me" text and other people\'s mentions are not', async () => {
+  const r = repo()
+  writeFileSync(join(r, '.skillator/team.md'), '- @asha: asha@x.com\n- @me: me@x.com\n')
+  writeFileSync(join(r, '.git/skillator/teams-ids.json'), JSON.stringify({ [AAD_ASHA]: 'asha@x.com', [AAD_ME]: 'me@x.com' }))
+  const e = { ...env(), SKILLATOR_ME: '@me' }
+  assert.deepEqual([...ownerIds(r, parseTeam('- @asha: asha@x.com\n- @me: me@x.com\n'), new Map([[AAD_ASHA, 'asha@x.com'], [AAD_ME, 'me@x.com']]), e)], [AAD_ME])
+  const at = new Date().toISOString()
+  const plain = over => msg(over.id, at, { mentions: [], body: { contentType: 'text', content: over.text ?? 'hello' }, ...over })
+  const net = fakeFetch({ [BASE]: [() => json({ value: [
+    plain({ id: 'm1', text: 'no mention here, just @me typed' }),
+    plain({ id: 'm2', mentions: [{ id: 0, mentionText: 'Me', mentioned: { user: { id: AAD_ME.toUpperCase(), displayName: 'Me' } } }] }),
+    msg('m3', at),                                                                       // the fixture's default: an application mention
+    plain({ id: 'm4', mentions: [{ id: 0, mentionText: 'Eve', mentioned: { user: { id: AAD_EVE } } }] }),
+  ] })] })
+  const got = await pullInbox({ root: r, env: e, fetch: net.f, store: signedIn() })
+  assert.equal(got.pulled, 4)
+  const by = Object.fromEntries(readInbox(join(r, '.git/skillator')).map(x => [x.id, x.mention]))
+  assert.deepEqual(by, { m1: undefined, m2: true, m3: true, m4: undefined })
+  // the flag is a strict boolean in a stored record: anything else is dropped from it
+  const rec = { ts: at.replace(/\.\d+Z$/, '.000Z'), from: '@asha', email: 'asha@x.com', text: 'x', id: 'z1' }
+  assert.equal(cleanRecord({ ...rec, mention: true }).mention, true)
+  assert.equal(cleanRecord({ ...rec, mention: 'true' }).mention, undefined)
+  assert.equal('mention' in cleanRecord(rec), false)
+})
+
+test('F245 Q-3: the listener flags what it delivers - an outgoing webhook only fires on its @mention', async t => {
+  const r = repo()
+  const token = Buffer.from('a-32-byte-security-token-for-tst').toString('base64')
+  const srv = await startListener({ root: r, port: 0, token })
+  t.after(() => srv.close())
+  const body = JSON.stringify({ type: 'message', id: 'w1', text: '<at>skillator</at> hi', from: { aadObjectId: AAD_ASHA, name: 'Asha' } })
+  const res = await fetch(`http://127.0.0.1:${srv.address().port}/`, { method: 'POST', body,
+    headers: { authorization: 'HMAC ' + createHmac('sha256', Buffer.from(token, 'base64')).update(body).digest('base64') } })
+  assert.equal(res.status, 200)
+  assert.equal(readInbox(join(r, '.git/skillator')).find(x => x.id === 'w1').mention, true)
 })

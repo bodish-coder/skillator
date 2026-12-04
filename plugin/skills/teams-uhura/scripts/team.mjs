@@ -342,7 +342,7 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
     // one answers 500, and Teams' retry must still be delivered.
     const fresh = await withInboxLock(box, () => {
       if (inboxIds(box).has(id)) return false
-      appendRecord(box, { ts: iso(), from: who.handle, email: who.email, text, id })
+      appendRecord(box, { ts: iso(), from: who.handle, email: who.email, mention: true, text, id })   // F245: the webhook fires only on its @mention
       return true
     })
     seen.add(id)
@@ -651,7 +651,17 @@ export function graphText(m) {
 }
 
 // { rec } for the inbox, or { drop: reason } - the listener's reasons where they apply.
-export function graphRecord(m, team, ids) {
+// F245: the owner's own AAD ids - the ids linked to the emails of the member resolveSender names. None known = empty.
+export function ownerIds(root, team, ids, env = process.env) {
+  const me = resolveSender(root, team, env).handle.toLowerCase()
+  const emails = (team.find(m => m.handle.toLowerCase() === me)?.emails ?? []).map(e => e.toLowerCase())
+  return new Set([...ids].filter(([, email]) => emails.includes(email)).map(([aad]) => aad))
+}
+// A Graph message addressed to the owner or to an app (the webhook, a bot): from its mentions[], never its text.
+const mentionsOwner = (m, mine) => Array.isArray(m?.mentions) && m.mentions.some(x =>
+  !!x?.mentioned?.application || mine.has(String(x?.mentioned?.user?.id ?? '').toLowerCase()))
+
+export function graphRecord(m, team, ids, mine = new Set()) {
   if (m?.messageType !== 'message') return { drop: 'not-a-message' }
   if (m.deletedDateTime) return { drop: 'deleted' }
   const aad = m?.from?.user?.id
@@ -664,7 +674,7 @@ export function graphRecord(m, team, ids) {
   const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
   if (!text) return { drop: 'empty' }
   const t = Date.parse(m.createdDateTime ?? '')
-  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, text, id } }
+  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, ...(mentionsOwner(m, mine) ? { mention: true } : {}), text, id } }
 }
 
 const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
@@ -847,6 +857,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   }
   const team = membersAt(root)
   const ids = readIds(box)
+  const owner = ownerIds(root, team, ids, env)   // F245 Q-3: who a mention must name
   const own = postedIds(box)   // F245: our own Graph posts, not delivered back as a team message
   const dropped = {}
   const recs = []
@@ -854,7 +865,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   for (const m of got.messages) {
     newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
     if (own.has(String(m?.id))) { dropped['own-post'] = (dropped['own-post'] ?? 0) + 1; continue }
-    const r = graphRecord(m, team, ids)
+    const r = graphRecord(m, team, ids, owner)
     if (r.drop) { dropped[r.drop] = (dropped[r.drop] ?? 0) + 1; continue }
     recs.push(r.rec)
   }
