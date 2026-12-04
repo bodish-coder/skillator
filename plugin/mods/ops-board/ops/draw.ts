@@ -12,7 +12,7 @@ import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { insightCursor, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
+import { graphFields, insightCursor, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
@@ -1028,6 +1028,7 @@ function messagesBody(s: State, h: number): Seg[][] {
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
 // refusal) in red. The token is never in these lines (setupLines masks it).
 function setupBody(s: State): Seg[][] {
+  if (s.setup?.page === 'graph') return graphBody(s)
   const ls = setupLines(s)
   const res = s.setup?.result ? '  ' + s.setup.result : null
   const rows: Boxed['rows'] = []
@@ -1050,6 +1051,7 @@ function setupBody(s: State): Seg[][] {
       })
       continue
     }
+    if (i === 8) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'graph' } : undefined }); continue }   // F240
     // Prose wraps; fields and action labels keep a single stable hit row.
     let line = ' '
     for (const word of clean(l).trim().split(/\s+/)) {
@@ -1062,6 +1064,35 @@ function setupBody(s: State): Seg[][] {
     : s.setup?.confirmClear ? [hot('y clear', 'y'), hot('n cancel', 'n'), hot('esc cancel', 'escape')]
     : (s.setup?.confirmCheck || s.setup?.confirmWalk) ? [hot('y run', 'y'), hot('n cancel', 'n'), hot('esc cancel', 'escape')]
     : [hot('tab next field', 'tab'), hot('space on/off', 'space'), hot('enter activate/save', 'return'), hot('esc cancel', 'escape')]
+  let segs: Seg[] = [dim('  ')]
+  for (const action of actions) {
+    if (width(segs) + cells(action.text) + 3 > inner && segs.length > 1) { rows.push({ text: '', segs }); segs = [dim('  ')] }
+    if (segs.length > 1) segs.push(dim(' · '))
+    segs.push(action)
+  }
+  rows.push({ text: '', segs })
+  return boxBody(s, { title: ls[0] ?? '', rows })
+}
+
+// F240: the setup form's Graph backfill page - one hit row a field (graphFields' order),
+// then the status, the sign-in line (the URL and code) and a refusal in red, wrapped.
+function graphBody(s: State): Seg[][] {
+  const ls = setupLines(s)
+  const fields = graphFields(s.setup!)
+  const res = s.setup?.result ? '  ' + s.setup.result : null
+  const rows: Boxed['rows'] = []
+  const inner = innerOf(s)
+  for (const [i, l] of ls.slice(1, -1).entries()) {
+    const field = fields[i]
+    if (field) { rows.push({ text: l, action: { kind: 'setup-field', field } }); continue }
+    let line = ' '
+    for (const word of clean(l).trim().split(/\s+/)) {
+      if (cells(line + ' ' + word) > inner && line.trim()) { rows.push({ text: line, color: l === res ? 'error' : undefined }); line = ' ' }
+      line += ' ' + word
+    }
+    if (line.trim()) rows.push({ text: line, color: l === res ? 'error' : undefined })
+  }
+  const actions = [hot('tab next field', 'tab'), hot('space mode', 'space'), hot('enter save/activate', 'return'), hot('esc back', 'escape')]
   let segs: Seg[] = [dim('  ')]
   for (const action of actions) {
     if (width(segs) + cells(action.text) + 3 > inner && segs.length > 1) { rows.push({ text: '', segs }); segs = [dim('  ')] }

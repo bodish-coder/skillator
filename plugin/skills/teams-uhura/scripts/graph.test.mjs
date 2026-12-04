@@ -895,4 +895,55 @@ test('team.mjs pull prints key=value lines; graph save takes stdin and graph sho
   assert.equal(v.channelId, CHAN)
   assert.equal(run(['graph', 'save'], 'not json').status, 2)
   assert.equal(run(['graph', 'signin']).status, 0)                    // app mode: nothing to sign in, no network
+  assert.equal(v.missing, null)
+  const start = run(['graph', 'signin', '--start'])                   // app mode: no code asked for
+  assert.equal(start.status, 0)
+  assert.match(start.stdout, /^result=app$/m)
+  assert.equal(run(['graph', 'signin', '--bogus']).status, 2)
+  assert.match(run(['graph', 'signin', '--cancel']).stdout, /^result=cancelled$/m)
+})
+
+// --- F240: the device-code sign-in from the ops board: --start, then --wait ---
+
+const DEVICE = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/devicecode`
+const TOKEN_URL = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`
+const deviceAnswer = () => json({ device_code: 'DEVICE-SECRET-dc', user_code: 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', interval: 1, expires_in: 900 })
+
+test('F240: signin --start shows the URL and code, keeps the device code private; --wait signs in', async () => {
+  const { graphSigninStart, graphSigninWait, graphDevicePath, graphTokenPath } = await import('./team.mjs')
+  const e = env()
+  const net = fakeFetch({ [DEVICE]: [deviceAnswer], [TOKEN_URL]: [() => json({ error: 'authorization_pending' }, 400), () => json({ access_token: 'AT-x', refresh_token: 'RT-x', expires_in: 3600 })] })
+  const s = await graphSigninStart({ env: e, fetch: net.f })
+  assert.deepEqual({ ...s, expires: !!s.expires }, { result: 'code', url: 'https://microsoft.com/devicelogin', code: 'ABCD-1234', expires: true })
+  assert.ok(!JSON.stringify(s).includes('DEVICE-SECRET'))
+  assert.equal(JSON.parse(readFileSync(graphDevicePath(e), 'utf8')).deviceCode, 'DEVICE-SECRET-dc')
+  const w = await graphSigninWait({ env: e, fetch: net.f, sleep: async () => {} })
+  assert.deepEqual(w, { result: 'signedin' })
+  assert.ok(!JSON.stringify(w).includes('RT-x'))
+  assert.equal(JSON.parse(readFileSync(graphTokenPath(e), 'utf8')).refresh_token, 'RT-x')
+  assert.equal(existsSync(graphDevicePath(e)), false)                 // the code is used up
+  assert.match((await graphSigninWait({ env: e, fetch: net.f, sleep: async () => {} })).why, /no sign-in waiting/)
+})
+
+test('F240: signin --wait - its time cap says waiting, a refusal says why, a cancel ends it', async () => {
+  const { graphSigninStart, graphSigninWait, graphDevicePath } = await import('./team.mjs')
+  const e = env()
+  let t = 0
+  const now = () => t
+  const pending = fakeFetch({ [DEVICE]: [deviceAnswer], [TOKEN_URL]: [() => json({ error: 'authorization_pending' }, 400)] })
+  await graphSigninStart({ env: e, fetch: pending.f, now })
+  assert.deepEqual(await graphSigninWait({ env: e, fetch: pending.f, now, sleep: async ms => { t += ms }, capMs: 5000 }), { result: 'waiting' })
+  assert.ok(existsSync(graphDevicePath(e)))                           // still good: --wait again
+  const refused = fakeFetch({ [TOKEN_URL]: [() => json({ error: 'access_denied' }, 400)] })
+  const r = await graphSigninWait({ env: e, fetch: refused.f, now, sleep: async ms => { t += ms } })
+  assert.equal(r.result, 'failed')
+  assert.match(r.why, /access_denied/)
+  assert.equal(existsSync(graphDevicePath(e)), false)
+  await graphSigninStart({ env: e, fetch: pending.f, now })
+  const c = await graphSigninWait({ env: e, fetch: pending.f, now, sleep: async () => { rmSync(graphDevicePath(e)) } })
+  assert.deepEqual(c, { result: 'cancelled' })
+  // not set up: no network
+  const off = await graphSigninStart({ env: env({}), fetch: async () => { throw new Error('no network expected') } })
+  assert.equal(off.result, 'failed')
+  assert.match(off.why, /Graph not set up/)
 })

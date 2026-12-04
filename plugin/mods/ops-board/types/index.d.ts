@@ -121,6 +121,12 @@ export type WorkflowRow = {
 // team-inbox.jsonl); TeamsCfgView is what `team.mjs config show` says - never a secret.
 export type Msg = { ts: string; from: string; to?: string; sent?: boolean; email: string; text: string; id: string }
 export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean }
+// F240: what `team.mjs graph show` says (hooks/lib/graphsetup.ts parseGraphView) - never the
+// client secret, only whether one is saved.
+export type GraphView = {
+  configured: boolean; missing: string | null; mode: 'delegated' | 'app'; tenant: string; clientId: string
+  teamId: string | null; channelId: string | null; clientSecret: boolean; certPath: string | null; signedIn: boolean
+}
 // F177: what `setup --status | --arm | --disarm | --ack` says (hooks/lib/teamsarm.ts parseArm).
 // The URL is the tunnel's public callback URL: drawn on the Messages tab, never in a toast.
 export type ArmView = {
@@ -242,6 +248,7 @@ declare module 'claude-code' {
       // row picked / opened, the saved config's view, the setup form's safe part
       messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
       teamsCfg: TeamsCfgView | null; setup: SetupView | null; teamsArm: ArmView | null   // F177: what setup --status last said
+      graphCfg: GraphView | null   // F240: what graph show last said
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)
       runFile: RunFile | null; runForm: RunForm | null; runJob: Job | null
       explorer: Explorer     // F75: what the Explorer tab draws, no more (B4)

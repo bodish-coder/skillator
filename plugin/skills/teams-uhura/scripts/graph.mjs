@@ -104,7 +104,8 @@ export function mergeGraph(saved, input, env = process.env) {
 // What may be shown: never the secret, only set / not set.
 export function graphView(j, signedIn = false) {
   const g = graphSettings(j, {})
-  return { configured: !validateGraph(graphSettings(j)), mode: g.mode, tenant: g.tenant, clientId: g.clientId,
+  const missing = validateGraph(graphSettings(j))
+  return { configured: !missing, missing, mode: g.mode, tenant: g.tenant, clientId: g.clientId,
     teamId: g.teamId || null, channelId: g.channelId || null, clientSecret: !!graphSettings(j).clientSecret,
     certPath: g.certPath || null, signedIn: !!signedIn }
 }
@@ -170,10 +171,10 @@ export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, 
   const t = store.read()
   if (!force && sameApp(t, g) && typeof t.access_token === 'string' && Number(t.expires_at) - 60_000 > now()) return t.access_token
   if (g.mode === 'delegated') {
-    if (!sameApp(t, g) || typeof t.refresh_token !== 'string' || !t.refresh_token) throw authErr('not-signed-in', 'not signed in - run: node team.mjs graph signin')
+    if (!sameApp(t, g) || typeof t.refresh_token !== 'string' || !t.refresh_token) throw authErr('not-signed-in', 'not signed in - ops board: Messages, s, Graph: Sign in (or: node team.mjs graph signin)')
     const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'refresh_token', refresh_token: t.refresh_token, scope: DELEGATED_SCOPE }, { fetch: f, timeoutMs: budget(10_000, deadline, now) })
     if (status !== 200 || typeof j.access_token !== 'string') {
-      if (j.error === 'invalid_grant') { store.clear(); throw authErr('not-signed-in', 'the sign-in expired - run: node team.mjs graph signin') }
+      if (j.error === 'invalid_grant') { store.clear(); throw authErr('not-signed-in', 'the sign-in expired - ops board: Messages, s, Graph: Sign in (or: node team.mjs graph signin)') }
       throw authErr('auth', `token refresh refused (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
     }
     const next = cached(g, j, now, t.refresh_token)
@@ -190,9 +191,12 @@ export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, 
   return next.access_token
 }
 
-// The device-code sign-in (delegated). say(line) shows where to go and the code; the
-// tokens go to the store, never to say().
-export async function deviceSignIn(g, store, { fetch: f = fetch, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), say = () => {} } = {}) {
+// The device-code sign-in (delegated), in two halves so a board can show the code and
+// wait without a terminal (F240): deviceStart asks for a code - { deviceCode, userCode, uri,
+// intervalMs, expiresAt }, the device code never shown; devicePoll waits for the owner to
+// enter it - 'signed-in' (tokens to the store, never to say()), 'waiting' (`until` reached,
+// the code still good), 'cancelled' (`keepGoing` said no); an expired or refused code throws.
+export async function deviceStart(g, { fetch: f = fetch, now = Date.now } = {}) {
   if (g.mode !== 'delegated') throw authErr('mode', 'sign-in is for delegated mode; app mode uses its secret or certificate')
   let res
   try {
@@ -205,18 +209,31 @@ export async function deviceSignIn(g, store, { fetch: f = fetch, now = Date.now,
   const code = one(d.user_code)
   const uri = /^https:\/\/(microsoft\.com\/devicelogin|login\.microsoft\.com\/device|aka\.ms\/devicelogin)$/i.test(one(d.verification_uri)) ? one(d.verification_uri) : 'https://microsoft.com/devicelogin'
   if (!/^[A-Za-z0-9-]{4,20}$/.test(code)) throw authErr('auth', 'device sign-in: an unexpected code')
-  say(`open ${uri} and enter the code ${code} (signs in as you; read access to the channel's messages)`)
-  let wait = Math.max(1, Number(d.interval) || 5) * 1000
-  const until = now() + Math.max(60, Number(d.expires_in) || 900) * 1000
-  while (now() < until) {
+  return { deviceCode: d.device_code, userCode: code, uri, intervalMs: Math.max(1, Number(d.interval) || 5) * 1000,
+    expiresAt: now() + Math.max(60, Number(d.expires_in) || 900) * 1000 }
+}
+
+export async function devicePoll(g, store, d, { fetch: f = fetch, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), until = Infinity, keepGoing = () => true } = {}) {
+  let wait = Math.max(1000, Number(d.intervalMs) || 5000)
+  while (now() < d.expiresAt) {
+    if (now() >= until) return 'waiting'
     await sleep(wait)
-    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.device_code }, { fetch: f })
-    if (status === 200 && typeof j.access_token === 'string') { store.write(cached(g, j, now)); return true }
+    if (!keepGoing()) return 'cancelled'
+    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.deviceCode }, { fetch: f })
+    if (status === 200 && typeof j.access_token === 'string') { store.write(cached(g, j, now)); return 'signed-in' }
     if (j.error === 'authorization_pending') continue
     if (j.error === 'slow_down') { wait += 5000; continue }
     throw authErr('auth', `sign-in not finished (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
   }
   throw authErr('auth', 'sign-in not finished in time - run it again')
+}
+
+// Both halves in one go, for a terminal: say(line) shows where to go and the code.
+export async function deviceSignIn(g, store, { fetch: f = fetch, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), say = () => {} } = {}) {
+  const d = await deviceStart(g, { fetch: f, now })
+  say(`open ${d.uri} and enter the code ${d.userCode} (signs in as you; read access to the channel's messages)`)
+  await devicePoll(g, store, d, { fetch: f, now, sleep })
+  return true
 }
 
 // --- reading the channel ---

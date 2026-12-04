@@ -47,9 +47,11 @@ pasted one, so it waits for the owner at the prompt.
 - **Backfill (F230).** What was posted while the listener or tunnel was down is
   read with Microsoft Graph (`team.mjs pull`, on the listener's start, and `p` on
   the Messages tab: "pulled N") into the same inbox - same sender filter, deduped
-  on the message id, unread. Auth is the owner's choice at `team.mjs graph setup`:
-  a delegated device-code sign-in (default) or an app registration (secret or
-  certificate). Tokens stay in `~/.skillator/teams/`, user-only, never printed.
+  on the message id, unread. Auth is the owner's choice: a delegated device-code
+  sign-in (default) or an app registration (secret or certificate), set up and
+  signed in from the ops board's Messages setup (`s`, Graph backfill - F240), or
+  `team.mjs graph setup` in a terminal. Tokens stay in `~/.skillator/teams/`,
+  user-only, never printed.
   Details and caveats: `references/setup.md` section 7.
 - **Delivery.** The ops board's **4 Messages** tab (unread count on the tab, a
   read marker, `m` marks all read); a `UserPromptSubmit` hook in the skillator

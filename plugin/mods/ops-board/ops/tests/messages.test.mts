@@ -457,3 +457,112 @@ test('sent channel replies are visible without increasing unread, and opening an
     assert.equal(unreadCount(opened.messages, opened.msgRead), 0)
   }
 })
+
+// --- F240: the Graph backfill page of the setup form ---
+
+const LINK = 'https://teams.microsoft.com/l/channel/19%3aa1b2c3d4e5f6%40thread.tacv2/General?groupId=0f9a1c2e-1111-4000-8000-00000000beef&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47'
+const G_NONE = '{"configured":false,"missing":"team id: a GUID (paste the channel link: it carries it)","mode":"delegated","tenant":"organizations","clientId":"14d82eec-204b-4c2f-b7e8-296a70dab67e","teamId":null,"channelId":null,"clientSecret":false,"certPath":null,"signedIn":false}\n'
+const G_DELEGATED = '{"configured":true,"missing":null,"mode":"delegated","tenant":"72f988bf-86f1-41af-91ab-2d7cd011db47","clientId":"14d82eec-204b-4c2f-b7e8-296a70dab67e","teamId":"t","channelId":"c","clientSecret":false,"certPath":null,"signedIn":false}\n'
+const SECRET = 'zz-Graph-Secret-zz'
+
+const openGraph = (graph: string) => {
+  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const [show, gshow] = runs(st.effects)
+  assert.deepEqual([show?.call, gshow?.call], ['team-config-show', 'team-graph-show'])
+  let s = settle(gshow!.then(ok(graph))(settle(show!.then(ok(CFG_SET))(st.state)).state)).state
+  assert.match(text(s), /\[ Graph backfill \]/)
+  const page = reduce({ ...s, setupField: 'graph' }, { name: 'return' })
+  assert.deepEqual(runs(page.effects).map(e => e.call), ['team-graph-show'])
+  s = settle(runs(page.effects)[0]!.then(ok(graph))(page.state)).state
+  assert.equal(s.setup?.page, 'graph')
+  return s
+}
+
+test('F240: the Graph page shows what is missing; app mode saves over stdin, the secret masked and never drawn or on argv', () => {
+  let s = openGraph(G_NONE)
+  assert.match(text(s), /Graph backfill: not set up - team id/)
+  assert.equal(s.setupField, 'gMode')
+  assert.doesNotMatch(text(s), /Client secret/)                        // delegated: no secret field
+  s = press(s, 'space')
+  assert.equal(s.setup?.graph.mode, 'app')
+  s = type(press(s, 'tab'), LINK)
+  s = type(press(s, 'tab', 'tab'), '0f9a1c2e-2222-4000-8000-00000000beef')
+  assert.equal(press(s, 'tab').setupField, 'gSecret')
+  s = type(press(s, 'tab'), SECRET)
+  for (const x of [s, { ...s, cols: 40 }, { ...s, cols: 200 }]) assert.ok(!text(x).includes(SECRET.slice(0, 6)))
+  assert.match(text(s), new RegExp(`Client secret +${'•'.repeat(SECRET.length)}`))
+  const st = reduce(s, { name: 'return' })
+  const [save] = runs(st.effects)
+  assert.equal(save!.call, 'team-graph-save')
+  assert.deepEqual(save!.args, [])
+  assert.deepEqual(JSON.parse(save!.stdin!), { mode: 'app', link: LINK, clientId: '0f9a1c2e-2222-4000-8000-00000000beef', clientSecret: SECRET, clearCert: true })
+  const done = settle(save!.then(ok('saved: /h/.skillator/teams.json (graph app, this user only)\n', ['node', 'team.mjs', 'graph', 'save']))(st.state))
+  assert.equal(done.state.setup?.page, 'graph')                        // the form stays: sign in next
+  assert.equal(done.state.setup?.graph.secret, '')
+  assert.match(done.state.toast ?? '', /✓ Graph settings saved/)
+  assert.deepEqual(runs(done.effects).map(e => e.call), ['team-graph-show'])
+  assert.ok(!JSON.stringify(done.state).includes(SECRET))
+  const no = settle(save!.then({ code: 1, out: '', err: 'team: client id: a GUID', argv: ['node'] })(st.state)).state
+  assert.match(text(no), /client id: a GUID/)
+  // app mode switched to with no client id: refused before saving
+  const bare = reduce({ ...press(openGraph(G_NONE), 'space'), setupField: 'gSave' }, { name: 'return' })
+  assert.deepEqual(runs(bare.effects), [])
+  assert.match(text(bare.state), /client id: app mode needs/)
+  // esc goes back to the main page, a second esc closes the form
+  const back = press(s, 'escape')
+  assert.equal(back.setup?.page, undefined)
+  assert.equal(press(back, 'escape').setup, null)
+})
+
+test('F240: sign in - the URL and code shown and copyable, --wait run again while waiting, then signed in or the error', () => {
+  let s = openGraph(G_DELEGATED)
+  assert.match(text(s), /configured · delegated · not signed in/)
+  s = press(s, 'tab', 'tab', 'tab', 'tab', 'tab')
+  assert.equal(s.setupField, 'gSignin')
+  const st = reduce(s, { name: 'return' })
+  const [start] = runs(st.effects)
+  assert.equal(start!.call, 'team-graph-signin')
+  assert.equal(start!.stdin, undefined)
+  assert.deepEqual(runs(reduce(st.state, { name: 'return' }).effects), [])   // one sign-in at a time
+  const coded = settle(start!.then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nexpires=2026-12-04T10:15:00.000Z\n'))(st.state))
+  assert.match(text(coded.state), /Open https:\/\/microsoft\.com\/devicelogin and enter the code/)
+  assert.match(text(coded.state), /ABCD-1234/)
+  const [wait] = runs(coded.effects)
+  assert.equal(wait!.call, 'team-graph-wait')
+  const copy = reduce({ ...coded.state, setupField: 'gCopy' }, { name: 'return' })
+  assert.deepEqual(copy.effects.map(e => e.kind === 'copy' ? e.text : e.kind), ['ABCD-1234'])
+  const again = settle(wait!.then(ok('result=waiting\n'))(coded.state))
+  assert.deepEqual(runs(again.effects).map(e => e.call), ['team-graph-wait'])
+  const signed = settle(wait!.then(ok('result=signedin\n'))(again.state))
+  assert.match(text(signed.state), /✓ signed in to Microsoft Graph/)
+  assert.equal(signed.state.setup?.signin.busy, false)
+  assert.deepEqual(runs(signed.effects).map(e => e.call), ['team-graph-show'])
+  const failed = settle(wait!.then({ code: 1, out: 'result=failed\nwhy=sign-in not finished (access_denied)\n', err: '', argv: [] })(coded.state)).state
+  assert.match(text(failed), /✗ sign-in not finished \(access_denied\)/)
+  // the form closed while it waits: the sign-in is cancelled, a late answer changes nothing
+  const closed = reduce(press(coded.state, 'escape'), { name: 'escape' })
+  assert.equal(closed.state.setup, null)
+  assert.deepEqual(runs(closed.effects).map(e => e.call), ['team-graph-cancel'])
+  assert.deepEqual(settle(wait!.then(ok('result=signedin\n'))(closed.state)).state, closed.state)
+  // typed but not saved: save first
+  const typed = type({ ...s, setupField: 'gTenant' }, 'contoso.com')
+  assert.match(text(reduce({ ...typed, setupField: 'gSignin' }, { name: 'return' }).state), /save the Graph settings first/)
+})
+
+test('F240: the board\'s delegated client id is graph.mjs DEFAULT_CLIENT_ID', async () => {
+  const { DEFAULT_CLIENT_ID } = await import('../../hooks/lib/graphsetup')
+  const p = new URL('../../../../skills/teams-uhura/scripts/graph.mjs', import.meta.url)
+  const g = await import(p.href).catch(() => null)
+  if (g) assert.equal(DEFAULT_CLIENT_ID, g.DEFAULT_CLIENT_ID)
+})
+
+for (const cols of [60, 80, 120]) test(`F240: the Graph page fits ${cols} columns`, () => {
+  const s = { ...openGraph(G_DELEGATED), cols }
+  const st = reduce({ ...s, setupField: 'gSignin' }, { name: 'return' })
+  const coded = settle(runs(st.effects)[0]!.then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\n'))(st.state)).state
+  for (const x of [s, coded, press(s, 'space')]) {
+    const lines = frame(x, { color: false, ascii: true, plain: true })
+    assert.ok(lines.length <= 24)
+    for (const line of lines) assert.ok(cells(line) <= cols, line)
+  }
+})
