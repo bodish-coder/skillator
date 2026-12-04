@@ -321,7 +321,10 @@ async function finish($: EngineInterface) {
   if (c.inbound === 'webhook') notes.push('Instant inbound: 1 First-time setup hosts the tunnel · 2 Teams: Manage team > Apps > Create an outgoing webhook, paste the URL (y copies it) · 3 paste the security token in Token, Save · 4 c connects')
   if (c.outbound === 'workflow') notes.push('Replies: in the channel ... > Workflows > "Post to a channel when a webhook request is received" · paste its URL in Workflow URL, Save')
   await refreshCfg($, false); await refreshGraph($)
-  if (live()) await setC($, { step: 'done', busy: null, pulled: p.result === 'pulled' ? p.pulled : null, notes, askAdmin })
+  if (!live()) return
+  await setC($, { step: 'done', busy: null, pulled: p.result === 'pulled' ? p.pulled : null, notes, askAdmin })
+  // the webhook's step 2 pastes the tunnel URL: copied now, as the note says and the terminal does
+  if (c.inbound === 'webhook' && (await read($, armA))?.url) await copyUrl($)
 }
 
 async function addPerson($: EngineInterface, p: Person, taken: string[]) {
@@ -377,11 +380,14 @@ export async function autoPull($: EngineInterface, timer: boolean) {
   if (t.toast) say($, t.toast, { timeoutMs: 8000 })
 }
 
-// c on Messages: with Graph inbound nothing starts; with nothing set up it opens Connect; else today's arm.
+// c on Messages: with Graph inbound nothing starts; with nothing set up (both views read) it opens Connect;
+// a view not read yet waits; else today's arm.
 async function connectKey($: EngineInterface) {
   const g = await read($, graphCfgA), cfg = await read($, teamsCfgA)
   if (g?.inbound === 'view' || g?.inbound === 'poll') say($, 'Teams is connected through Graph - nothing to start; p pulls now')
-  else if (!cfg?.token && !g?.configured) { await openSetup($); await refreshCfg($, false); await refreshGraph($); await startConnect($) }
+  // only when both views were read and say nothing is set up (as openSetup's guard): an unread view is not "nothing"
+  else if (cfg && g && !cfg.token && !g.configured) { await openSetup($); await refreshCfg($, false); await refreshGraph($); await startConnect($) }
+  else if (!cfg?.token && (!cfg || !g)) { say($, 'Teams: reading setup… - c again in a moment'); await refreshCfg($, false); await refreshGraph($) }
   else void runArm($, 'team-arm')
 }
 

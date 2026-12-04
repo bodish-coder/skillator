@@ -6,7 +6,8 @@ import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect } fro
 import type { State, Effect } from '../state'
 import { frame, cells } from '../draw'
 import { parseInbox, unreadCount, messageLines, shownMsgs, windowLines, moveSel } from '../../hooks/lib/inbox'
-import { setupError, unmask, freshSetup } from '../../hooks/lib/teamsconfig'
+import { setupError, unmask, freshSetup, parseCfgView } from '../../hooks/lib/teamsconfig'
+import { parseGraphView } from '../../hooks/lib/graphsetup'
 import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
 
@@ -665,7 +666,7 @@ test('F245: c with Graph inbound starts nothing; with nothing set up it opens Co
   const c = reduce(view, { name: 'c' })
   assert.deepEqual(c.effects, [])
   assert.match(c.state.toast ?? '', /connected through Graph/)
-  const bare = reduce({ ...s0, tab: 'messages' as const }, { name: 'c' })
+  const bare = reduce({ ...s0, tab: 'messages' as const, teamsCfg: parseCfgView(CFG_NONE), graphCfg: parseGraphView(G_NONE) }, { name: 'c' })
   assert.equal(bare.state.setup?.page, 'connect')
   assert.equal(autoPullEffect(view, true), null)                                         // view: not on the timer
   assert.equal((autoPullEffect(view, false) as { call?: string }).call, 'team-pull-auto')
@@ -674,6 +675,36 @@ test('F245: c with Graph inbound starts nothing; with nothing set up it opens Co
   const e = autoPullEffect(view, false) as Extract<Effect, { kind: 'run' }>
   assert.match(settle(e.then(ok('result=pulled\npulled=2\n'))(view)).state.toast ?? '', /✓ Teams: pulled 2/)
   assert.equal(settle(e.then(ok('result=pulled\npulled=0\n'))(view)).state.toast, view.toast)
+})
+
+test('F245: c before the setup views are read waits - no Connect, no browser; once both are read and empty it starts Connect', () => {
+  const none = { cfg: parseCfgView(CFG_NONE), g: parseGraphView(G_NONE) }
+  for (const [teamsCfg, graphCfg] of [[null, null], [none.cfg, null], [null, none.g]] as const) {
+    const c = reduce({ ...s0, tab: 'messages' as const, teamsCfg, graphCfg }, { name: 'c' })
+    assert.equal(c.state.setup, null, 'no setup form opened')
+    assert.ok(!runs(c.effects).some(e => /signin|team-graph-teams|team-arm$/.test(e.call)), runs(c.effects).map(e => e.call).join(','))
+    assert.match(c.state.toast ?? '', /reading setup/)
+  }
+  const ready = reduce({ ...s0, tab: 'messages' as const, teamsCfg: none.cfg, graphCfg: none.g }, { name: 'c' })
+  assert.equal(ready.state.setup?.page, 'connect')
+  assert.ok(runs(ready.effects).some(e => e.call === 'team-graph-teams'))
+})
+
+test('F245: policy (MFA-required refresh) offers a sign-in in Connect, as not-signed-in and consent do', () => {
+  const st = openConnect()
+  const need = settle(one(st.effects).then(bad('{"result":"failed","code":"policy","why":"blocked by your organisation sign-in rules (Conditional Access / MFA) - sign in again, or ask your admin"}\n'))(st.state))
+  assert.equal(one(need.effects).call, 'team-graph-signin-open')
+})
+
+test('F245: Grant as admin says, on its sign-in step, what to do when the admin is not you', () => {
+  const st = openConnect()
+  const done = { ...st.state, setup: { ...st.state.setup!, connect: { ...st.state.setup!.connect!, step: 'done' as const, busy: null, askAdmin: true, notes: ['n'], index: 0 } } }
+  const grant = reduce(done, { name: 'return' })
+  assert.equal(one(grant.effects).call, 'team-graph-signin-admin')
+  assert.match(flat(grant.state), /If the admin is not you: graph signout, then Connect again\./)
+  const coded = settle(one(grant.effects).then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n'))(grant.state)).state
+  assert.match(flat(coded), /If the admin is not you: graph signout, then Connect again\./)
+  assert.doesNotMatch(flat(st.state), /If the admin is not you/)                          // not on the owner's own sign-in
 })
 
 // --- F245 Q-3 / Q-1: mentions in their own colour, the mentions-only filter, the list follows the selection, e toggles every minute ---

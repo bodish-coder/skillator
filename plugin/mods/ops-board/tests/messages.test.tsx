@@ -974,8 +974,72 @@ test('F245: listing refused after a good sign-in falls back to the channel link,
   expect((await ui.find({ key: 'connect:note:0' }))?.text).toContain('Team members not read')
   expect((await ui.find({ key: 'connect:note:1' }))?.text).toContain('Messages not read')
   expect((await ui.find({ key: 'connect:admin' }))?.text).toBe('Grant as admin')
+  expect(await ui.find({ key: 'connect:admin-note' })).toBeUndefined()
+  let release: (r: ProcessRunResult) => void = () => {}
+  w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
   await ui.press({ key: 'connect:admin' }); await clock.settle()
   expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open --admin'))).toBe(true)
+  // the admin's sign-in step says what to do when the admin is not the owner (graph.mjs keeps whoever signs in)
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 1 of 5 · Sign in')
+  expect((await ui.find({ key: 'connect:admin-note' }))?.text).toBe('If the admin is not you: graph signout, then Connect again.')
+  release(ran('result=signedin\n')); await clock.settle()
+  await ui.unmount()
+})
+
+test('F245: a refresh refused by MFA / Conditional Access (policy) offers the sign-in in Connect', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.teams = [ran('{"result":"failed","code":"policy","why":"blocked by your organisation\'s sign-in rules (Conditional Access / MFA) - sign in again, or ask your admin"}\n', 1), TEAMS_OK]
+  w.waits = [ran('result=signedin\n')]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open'))).toBe(true)
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 2 of 5 · Team')
+  await ui.unmount()
+})
+
+test('F245: c on Messages before the setup views are read waits - no Connect, no browser; once read and empty it starts Connect', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)                                                 // graph show fails: its view stays unread
+  w.teams = [TEAMS_OK]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  const before = w.runs.length
+  await ui.press({ key: 'key:connect' }); await clock.settle()
+  expect(w.toasts.at(-1)).toContain('reading setup')
+  expect(w.runs.slice(before).some(r => /graph (teams|signin)|--arm/.test(r.argv.join(' ')))).toBe(false)
+  expect(await ui.find({ key: 'setup:connect' })).toBeUndefined()                       // no form opened
+  w.graph = G_NONE                                                                       // the re-read it started now lands
+  await ui.press({ key: 'key:connect' }); await clock.settle()
+  await ui.press({ key: 'key:connect' }); await clock.settle()
+  expect(w.runs.some(r => r.argv.slice(2).join(' ') === 'graph teams')).toBe(true)
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 2 of 5 · Team')
+  await ui.unmount()
+})
+
+test('F245: the webhook Done step copies the tunnel URL, as its note says and the terminal does', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.files['/usr/bin/pbcopy'] = 'ELF'
+  w.arm['--status'] = ran(KV({ ...ARMED, result: 'status' }))
+  w.teams = [TEAMS_OK]; w.channels = CHANS_OK; w.link = [LINK_OK]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_CHAN }); await clock.settle()
+  await ui.press({ key: 'connect:inbound' }); await clock.settle()                       // the outgoing webhook
+  expect((await ui.find({ key: 'connect:inbound' }))?.text).toContain('Outgoing webhook')
+  expect(w.runs.some(r => r.argv[0] === '/usr/bin/pbcopy')).toBe(false)
+  await ui.press({ key: 'connect:go' }); await clock.settle()
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 5 of 5 · Done')
+  expect(w.runs.find(r => r.argv[0] === '/usr/bin/pbcopy')?.stdin).toBe(U1)
+  expect(w.toasts.some(t => t.includes('tunnel URL copied'))).toBe(true)
   await ui.unmount()
 })
 

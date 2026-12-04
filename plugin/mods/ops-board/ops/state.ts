@@ -2266,7 +2266,9 @@ function messagesKey(s: State, k: Key): Step {
       if (k.ctrl || k.meta) return { state: s, effects: [] }   // ctrl+d / alt+c are not c, d or y
       // F245: with Graph inbound c starts nothing; with nothing set up it opens Connect
       if (k.name === 'c' && (s.graphCfg?.inbound === 'view' || s.graphCfg?.inbound === 'poll')) return { state: toast(s, 'Teams is connected through Graph - nothing to start; p pulls now'), effects: [] }
-      if (k.name === 'c' && !s.teamsCfg?.token && !s.graphCfg?.configured) { const st = startConnect(openSetup(s)); return { state: st.state, effects: [showCfg(false), showGraph, ...st.effects] } }
+      // only when both views were read and say nothing is set up (as openSetup's guard): an unread view is not "nothing"
+      if (k.name === 'c' && s.teamsCfg && s.graphCfg && !s.teamsCfg.token && !s.graphCfg.configured) { const st = startConnect(openSetup(s)); return { state: st.state, effects: [showCfg(false), showGraph, ...st.effects] } }
+      if (k.name === 'c' && !s.teamsCfg?.token && (!s.teamsCfg || !s.graphCfg)) return { state: toast(s, 'Teams: reading setup… - c again in a moment'), effects: [showCfg(false), showGraph] }
       return k.name === 'y' ? copyUrl(s) : armRun(s, k.name === 'c' ? 'team-arm' : 'team-disarm')
     case 'escape': return { state: { ...s, toast: null }, effects: [] }
     default: return { state: s, effects: [] }

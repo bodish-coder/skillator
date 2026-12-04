@@ -50,8 +50,10 @@ A piece that is refused falls back alone, with the reason: the list -> paste the
 (section 7); the members -> `team.mjs link` (section 5); the pull -> **Grant as admin** (one
 more device code asking `ChannelMessage.Read.All` and `TeamMember.Read.All`; a tenant admin
 signs in and ticks "Consent on behalf of your organization") or the outgoing webhook; the post
--> the Workflows webhook. "Need admin approval" on the Microsoft page means your organisation
-does not let users approve apps: Esc, and use the channel link or the webhook path. A blocked
+-> the Workflows webhook. The sign-in kept is whoever completes that code: if a tenant admin
+who is not you completes it, this machine then reads and posts as that admin. If the admin is
+not you: graph signout, then Connect again (the board says so on that step). "Need admin
+approval" on the Microsoft page means your organisation does not let users approve apps: Esc, and use the channel link or the webhook path. A blocked
 sign-in app is named with its fix (your own public client id, section 7).
 
 The outgoing webhook and the Workflows flow cannot be created by an API: picking either shows
@@ -377,6 +379,10 @@ message.
   your Microsoft account ends it server-side. Only `https://graph.microsoft.com` receives the
   access token and only `https://login.microsoftonline.com` the refresh token; no request
   follows a redirect; neither is ever printed, logged or put on a command line.
+- **Grant as admin keeps the admin's sign-in.** The token kept is whoever completes the device
+  code. When a tenant admin who is not you completes it, the board then reads and posts as that
+  admin until it is replaced; nothing drops it by itself. If the admin is not you: graph signout,
+  then Connect again. The board says this on the Grant-as-admin step.
 - **The browser gets a fixed page.** The sign-in opens only Microsoft's device-login page
   (three allow-listed URLs, no query); the code goes to the clipboard and the screen, never
   into the URL; no token exists yet.

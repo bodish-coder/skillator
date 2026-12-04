@@ -25,6 +25,7 @@ export const MINUTE_ON = `✓ every minute: on - ${MINUTE_NOTE}`
 export const MINUTE_OFF = '✓ every minute: off - pulls when the board opens, on Messages, and on p'
 export const MINUTE_NEEDS = 'every-minute pulls need Graph inbound - s, Connect Teams'
 export const OUTBOUND_LABEL: Record<Outbound, string> = { graph: 'Graph, as you', workflow: 'Workflows webhook' }
+export const ADMIN_NOT_YOU = 'If the admin is not you: graph signout, then Connect again.'
 export const STEP_NO: Record<Step, number> = { signin: 1, team: 2, channel: 3, modes: 4, working: 5, done: 5, failed: 0 }
 const STEP_NAME: Record<Step, string> = { signin: 'Sign in', team: 'Team', channel: 'Channel', modes: 'Modes', working: 'Connecting', done: 'Done', failed: 'Not connected' }
 
@@ -71,7 +72,8 @@ export function parsePull(out: string): { result: string | null; pulled: number;
   return { result: kv.result ?? null, pulled: /^\d+$/.test(kv.pulled ?? '') ? Number(kv.pulled) : 0, why: kv.why || null }
 }
 
-export const needsSignin = (code: string) => code === 'not-signed-in' || code === 'consent'
+// policy: a refresh Conditional Access / MFA refused (50076 / 50079) - the cache is kept, a fresh sign-in passes it
+export const needsSignin = (code: string) => code === 'not-signed-in' || code === 'consent' || code === 'policy'
 
 // The plain words for a refused piece, and today's path for it.
 export function fallback(piece: 'list' | 'members' | 'pull', code: string, why: string): string {
@@ -102,6 +104,8 @@ export function connectRows(c: Connect): Row[] {
     rows.push({ key: 'connect:copy', kind: 'action', text: 'Copy the code' }, { key: 'connect:open', kind: 'action', text: 'Open the page again' })
     rows.push({ key: 'connect:note', kind: 'note', text: `Waiting for the sign-in… "Need admin approval" on the page? Esc, then Graph backfill: paste the channel link.` })
   }
+  // Grant as admin: graph.mjs keeps whoever completes the code - an admin who is not the owner is then who this machine runs as
+  if (c.step === 'signin' && c.admin) rows.push({ key: 'connect:admin-note', kind: 'note', text: ADMIN_NOT_YOU })
   if (c.step === 'team' || c.step === 'channel') {
     const list = c.step === 'team' ? c.teams : c.channels
     for (const p of list) rows.push({ key: 'connect:pick:' + p.id, kind: 'pick', text: p.name + (p.kind && p.kind !== 'standard' ? ` (${p.kind})` : '') })

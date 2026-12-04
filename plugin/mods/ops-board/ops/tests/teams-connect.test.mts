@@ -14,7 +14,7 @@ test('F245: the lists are parsed strictly - ids checked, names cleaned, a refusa
   assert.deepEqual(c, { ok: true, items: [{ id: CHAN, name: 'General', kind: 'private' }], more: 3 })
   assert.deepEqual(parseList('{"result":"failed","code":"consent","why":"Team.ReadBasic.All is not approved"}', 'teams'), { ok: false, code: 'consent', why: 'Team.ReadBasic.All is not approved' })
   assert.deepEqual(parseList('garbage', 'teams'), { ok: false, code: 'bad-output', why: 'unexpected output from teams-uhura' })
-  assert.equal(needsSignin('not-signed-in') && needsSignin('consent') && !needsSignin('forbidden'), true)
+  assert.equal(needsSignin('not-signed-in') && needsSignin('consent') && needsSignin('policy') && !needsSignin('forbidden'), true)
 })
 
 test('F245: link-members output, the pull lines and the save JSON', () => {
