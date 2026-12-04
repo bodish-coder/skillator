@@ -14,7 +14,12 @@
 //   node team.mjs inbox [--unread] [--mark-read]     lists messages (framed as data)
 //   node team.mjs inbox mark-read [--upto <id>]      the read marker (the ops board's m)
 //   node team.mjs pull [--days N]           F230: the channel's messages since the last pull, via Graph
+//   node team.mjs pull --auto               F245: the boards' automatic pull (Graph inbound; once a minute, backoff)
 //   node team.mjs graph show|save|setup|signin|signout   F230: the Graph backfill's settings and sign-in
+//   node team.mjs graph signin --start [--open] [--admin]   F245: the sign-in (browser opened; every scope)
+//   node team.mjs graph teams|channels <teamId>|link-members   F245 Connect: one JSON line each
+// F245: with graph.outbound = graph, say / message / post-status post through Graph as the
+// signed-in owner instead of the Workflows webhook.
 //   node team.mjs selftest                  node --test team.test.mjs graph.test.mjs
 //
 // Inbound: a Teams outgoing webhook POSTs an activity to a devtunnel the OWNER runs
@@ -38,7 +43,8 @@ import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:pat
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
-import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, deviceStart, devicePoll, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID } from './graph.mjs'
+import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, deviceStart, devicePoll, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID,
+  SIGNIN_SCOPE, FULL_SCOPE, VERIFY_URI, validateSignin, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 
 export const BODY_MAX = 64 * 1024
 export const MSG_TEXT_MAX = 8000
@@ -73,11 +79,15 @@ export function loadConfig(env = process.env) {
 
 const B64 = /^(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$|^(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)$/
 
+// F245: with Graph inbound (view / poll) there is no webhook to verify: the token is optional.
+const graphInbound = saved => ['view', 'poll'].includes(saved?.graph?.inbound)
+
 // The setup form's checks (the board runs the same ones in hooks/lib/teamsconfig.ts).
-// An empty token or URL keeps what is saved; a token is required when none is.
+// An empty token or URL keeps what is saved; a token is required when none is (and
+// Graph is not the inbound path).
 export function validateConfig(c, saved) {
   const token = String(c?.token ?? '').trim()
-  if (!token && !saved?.token) return 'token: required - paste the outgoing webhook security token'
+  if (!token && !saved?.token && !graphInbound(saved)) return 'token: required - paste the outgoing webhook security token'
   if (token && !B64.test(token)) return 'token: not base64 - paste the security token Teams showed, whole'
   const url = String(c?.workflowUrl ?? '').trim()
   if (url) {
@@ -148,7 +158,7 @@ export function saveConfig(path, c, repoRoot) {
   if (bad) throw new Error(bad)
   const token = String(c.token ?? '').trim() || saved.token
   const workflowUrl = String(c.workflowUrl ?? '').trim() || (typeof saved.workflowUrl === 'string' ? saved.workflowUrl : '')
-  const next = { token, workflowUrl, port: Number(c.port), statusPosts: c.statusPosts }
+  const next = { ...(token ? { token } : {}), workflowUrl, port: Number(c.port), statusPosts: c.statusPosts }
   // F230: the Graph backfill's settings ride along untouched (graph save writes them)
   if (saved.graph && typeof saved.graph === 'object' && !Array.isArray(saved.graph)) next.graph = saved.graph
   writePrivate(path, JSON.stringify(next, null, 2) + '\n')
@@ -180,7 +190,7 @@ export function configView(env = process.env) {
   let host = null
   try { host = j.workflowUrl ? new URL(j.workflowUrl).hostname : null } catch { host = null }
   return { path: configPath(env), token: typeof j.token === 'string' && !!j.token, workflowUrl: host,
-    port: Number.isInteger(j.port) ? j.port : DEFAULT_PORT, statusPosts: j.statusPosts === true }
+    port: Number.isInteger(j.port) ? j.port : DEFAULT_PORT, statusPosts: j.statusPosts === true, tokenOptional: graphInbound(j) }
 }
 
 // --- verification ---
@@ -387,9 +397,10 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
 // Each @handle on team.md (whole word, any case; a URL or an email address is left
 // alone) becomes <at>Display</at> plus one Teams mention entity per distinct text.
 // Display = the member's name:, else the handle; id = the first email (the Teams UPN).
+const MENTION_RE = /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+|(?<![\w.@/-])@([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)(?![\w@-])/g
 export function mentions(text, members = []) {
   const entities = new Map()
-  const out = String(text).replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+|(?<![\w.@/-])@([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)(?![\w@-])/g, (all, h) => {
+  const out = String(text).replace(MENTION_RE, (all, h) => {
     const m = h && members.find(x => x.emails?.length && x.handle.toLowerCase() === '@' + h.toLowerCase())
     if (!m) return all
     let name = (m.name || '').replace(/[<>]/g, '') || m.handle.slice(1)
@@ -517,16 +528,32 @@ export function tokenStore(path) {
 export const graphDevicePath = (env = process.env) => join(stateDir(env), 'graph-device.json')
 const sameSignin = (p, g) => p && p.mode === g.mode && p.clientId === g.clientId && p.tenant === g.tenant
 
-export async function graphSigninStart({ env = process.env, fetch: f = fetch, now = Date.now } = {}) {
+// F245: the device-login page in the owner's browser. Only Microsoft's own page (VERIFY_URI:
+// no query, no fragment - nothing secret can ride on it), an absolute opener, an argv array.
+export function openBrowser(uri, { platform = process.platform, spawn: sp = spawn, exists = existsSync } = {}) {
+  if (typeof uri !== 'string' || !VERIFY_URI.test(uri)) return false
+  const bin = platform === 'win32' ? sys32('rundll32.exe') : platform === 'darwin' ? '/usr/bin/open' : ['/usr/bin/xdg-open', '/bin/xdg-open', '/usr/local/bin/xdg-open'].find(p => exists(p))
+  if (!bin) return false
+  try {
+    const child = sp(bin, platform === 'win32' ? ['url.dll,FileProtocolHandler', uri] : [uri], { detached: true, stdio: 'ignore', windowsHide: true })
+    child.on?.('error', () => {})
+    child.unref?.()
+    return true
+  } catch { return false }
+}
+
+// F245: the sign-in needs no team or channel (Connect picks them after it); `admin` asks every
+// scope (Grant as admin), else only what a user consents to alone; `open` opens the page.
+export async function graphSigninStart({ env = process.env, fetch: f = fetch, now = Date.now, admin = false, open = false, opener = openBrowser } = {}) {
   const g = graphOf(env)
-  const bad = validateGraph(g)
-  if (bad) return { result: 'failed', why: `Graph not set up (${bad}) - save the Graph settings first` }
   if (g.mode !== 'delegated') return { result: 'app', why: 'app mode: no sign-in - it uses the app registration\'s secret or certificate' }
+  const bad = validateSignin(g)
+  if (bad) return { result: 'failed', why: `Graph not set up (${bad}) - save the Graph settings first` }
   let d
-  try { d = await deviceStart(g, { fetch: f, now }) } catch (e) { return { result: 'failed', why: String(e?.message ?? e) } }
+  try { d = await deviceStart(g, { fetch: f, now, scope: admin ? FULL_SCOPE : SIGNIN_SCOPE }) } catch (e) { return { result: 'failed', code: e?.code ?? 'error', why: String(e?.message ?? e) } }
   writePrivate(graphDevicePath(env), JSON.stringify({ mode: g.mode, clientId: g.clientId, tenant: g.tenant, deviceCode: d.deviceCode,
     intervalMs: d.intervalMs, expiresAt: d.expiresAt }) + '\n')
-  return { result: 'code', url: d.uri, code: d.userCode, expires: new Date(d.expiresAt).toISOString() }
+  return { result: 'code', url: d.uri, code: d.userCode, expires: new Date(d.expiresAt).toISOString(), ...(open ? { opened: opener(d.uri) ? 1 : 0 } : {}) }
 }
 
 export async function graphSigninWait({ env = process.env, fetch: f = fetch, now = Date.now, sleep, capMs = 540_000 } = {}) {
@@ -544,8 +571,68 @@ export async function graphSigninWait({ env = process.env, fetch: f = fetch, now
     return { result: 'signedin' }
   } catch (e) {
     if (stillMine()) rmSync(path, { force: true })
-    return { result: 'failed', why: String(e?.message ?? e) }
+    return { result: 'failed', code: e?.code ?? 'error', why: String(e?.message ?? e) }
   }
+}
+
+// One Graph context: the token asked for the one scope this call needs.
+const graphCtx = (g, need, { env = process.env, fetch: f = fetch, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), deadlineMs = 20_000, store } = {}) => {
+  const st = store ?? tokenStore(graphTokenPath(env))
+  const deadline = now() + deadlineMs
+  return { fetch: f, now, sleep, deadline, need, token: force => accessToken(g, st, { fetch: f, now, force, deadline, need }) }
+}
+const failed = e => ({ result: 'failed', code: e?.code ?? 'error', why: oneLine(e?.message ?? e) })
+const LIST_MAX = 200
+const capped = list => ({ list: list.slice(0, LIST_MAX), more: Math.max(0, list.length - LIST_MAX) })
+
+// F245 Connect: the teams the owner is in, then a team's channels - one JSON answer each.
+export async function graphTeams(o = {}) {
+  const g = graphOf(o.env)
+  const bad = validateSignin(g)
+  if (bad) return { result: 'failed', code: 'mode', why: bad }
+  try { const { list, more } = capped(await joinedTeams(graphCtx(g, 'Team.ReadBasic.All', o))); return { result: 'ok', teams: list, more } } catch (e) { return failed(e) }
+}
+export async function graphChannels(teamId, o = {}) {
+  const g = graphOf(o.env)
+  const bad = validateSignin(g)
+  if (bad) return { result: 'failed', code: 'mode', why: bad }
+  try { const { list, more } = capped(await teamChannels(teamId, graphCtx(g, 'Channel.ReadBasic.All', o))); return { result: 'ok', channels: list, more } } catch (e) { return failed(e) }
+}
+
+// The sender links, whole (link and link-members write them; nothing else does).
+function writeIds(box, ids) {
+  const p = join(box, IDS), tmp = p + '.' + process.pid + '.tmp'
+  mkdirSync(box, { recursive: true })
+  writeFileSync(tmp, JSON.stringify(Object.fromEntries(ids), null, 2) + '\n')
+  renameSync(tmp, p)
+  return p
+}
+
+// F245: the team's members from Graph; every one whose email is on team.md is linked (an id
+// already linked stays as it is), the rest are listed for the owner to add - never added here.
+export async function linkMembers({ root, ...o } = {}) {
+  const g = graphOf(o.env)
+  const bad = validateGraph(g)
+  if (bad) return { result: 'failed', code: 'off', why: `Graph not set up (${bad})` }
+  const box = inboxDir(root)
+  if (!box) return { result: 'failed', code: 'no-repo', why: 'not inside a git repo - the links live in its git dir' }
+  let people
+  try { people = await teamMembers(g.teamId, graphCtx(g, 'TeamMember.Read.All', o)) } catch (e) { return failed(e) }
+  const team = membersAt(root), ids = readIds(box)
+  const linked = [], rest = []
+  let already = 0, kept = 0, noEmail = 0
+  for (const p of people) {
+    if (!p.email) { noEmail++; continue }
+    const m = team.find(x => x.emails.includes(p.email))
+    if (!m) { rest.push({ name: p.name.replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 60), email: p.email }); continue }
+    const has = ids.get(p.id)
+    if (has === p.email) already++
+    else if (has) kept++
+    else { ids.set(p.id, p.email); linked.push({ handle: m.handle, email: p.email }) }
+  }
+  if (linked.length) writeIds(box, ids)
+  const { list, more } = capped(rest)
+  return { result: 'ok', linked, already, kept, noEmail, others: list.slice(0, 50), more: more + Math.max(0, list.length - 50) }
 }
 
 const tidyPlain = s => linesOf(String(s).replace(/\t/g, ' ')).map(l => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
@@ -756,15 +843,17 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
       const rest = after ? { resume: after } : {}
       writeCursor(!Number.isFinite(savedSince) || rs < savedSince ? { channel, since: new Date(rs).toISOString(), ...rest } : { channel, ...keepSince, ...rest })
     }
-    return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error' }
+    return { result: 'failed', why: oneLine(e?.message ?? e), code: e?.code ?? 'error', ...(e?.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}) }
   }
   const team = membersAt(root)
   const ids = readIds(box)
+  const own = postedIds(box)   // F245: our own Graph posts, not delivered back as a team message
   const dropped = {}
   const recs = []
   let newest = Math.max(sinceMs, resume ? Date.parse(resume.newest ?? '') || 0 : 0)
   for (const m of got.messages) {
     newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
+    if (own.has(String(m?.id))) { dropped['own-post'] = (dropped['own-post'] ?? 0) + 1; continue }
     const r = graphRecord(m, team, ids)
     if (r.drop) { dropped[r.drop] = (dropped[r.drop] ?? 0) + 1; continue }
     recs.push(r.rec)
@@ -810,10 +899,76 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   // an error a later pull does not simply outlast (a 403, a 404, a refused token): failed -
   // what was read before it is kept, and the next pull goes on from where it stopped
   const skipped = got.skipped ?? 0   // A261: dead replies links passed over
-  if (e && !TRANSIENT.has(e.code)) return { result: 'failed', why: oneLine(`${oneLine(e.message).slice(0, 170)} (${pulled} pulled before it)`), code: e.code ?? 'error', pulled, dropped, partial: got.partial, pages: got.pages, skipped }
-  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, skipped, why: e ? oneLine(e.message) : '' }
+  if (e && !TRANSIENT.has(e.code)) return { result: 'failed', why: oneLine(`${oneLine(e.message).slice(0, 170)} (${pulled} pulled before it)`), code: e.code ?? 'error', pulled, dropped, partial: got.partial, pages: got.pages, skipped, ...(e.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}) }
+  return { result: 'pulled', pulled, dropped, partial: got.partial, pages: got.pages, skipped, why: e ? oneLine(e.message) : '', ...(e?.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}) }
 }
 const TRANSIENT = new Set(['deadline', 'throttled', 'network', 'server'])
+
+// --- F245: the board's automatic pull. One per AUTO_MIN_MS per repo however many boards
+// are open; a failure waits max(Retry-After, 1, 2, 4, 8, 16, 30 min). The owner's p ignores this.
+export const AUTO = 'team-inbox.auto.json'
+export const AUTO_MIN_MS = 55_000
+export async function autoPull({ root, env = process.env, now = Date.now, pull = pullInbox, ...rest } = {}) {
+  const g = graphOf(env)
+  if (!['view', 'poll'].includes(g.inbound)) return { result: 'off', why: 'automatic pulls are for Graph inbound (Connect)' }
+  const box = inboxDir(root)
+  if (!box) return { result: 'failed', why: 'not inside a git repo - the inbox lives in its git dir' }
+  const p = join(box, AUTO)
+  const a = readConfigFile(p)
+  const write = o => { mkdirSync(box, { recursive: true }); const tmp = p + '.' + process.pid + '.tmp'; writeFileSync(tmp, JSON.stringify(o) + '\n'); renameSync(tmp, p) }
+  const t = now()
+  if (Number(a.retryAt) > t) return { result: 'wait', why: oneLine(a.why ?? ''), retry: new Date(Number(a.retryAt)).toISOString() }
+  if (t - (Number(a.at) || 0) < AUTO_MIN_MS) return { result: 'fresh' }
+  write({ ...a, at: t })                                   // the slot is taken before the read
+  const r = await pull({ root, env, now, ...rest })
+  if (r.result === 'pulled' && !r.why) { write({ at: t }); return r }
+  const fails = Math.min((Number(a.fails) || 0) + 1, 6)
+  const wait = Math.max(Number(r.retryAfterMs) || 0, Math.min(60_000 * 2 ** (fails - 1), 30 * 60_000))
+  write({ at: t, fails, retryAt: t + wait, why: oneLine(r.why ?? r.result) })
+  return r
+}
+
+// --- F245: posting through Graph as the signed-in owner ---
+export const POSTED = 'team-posted.json'
+const readIdList = p => { try { const j = JSON.parse(readFileSync(p, 'utf8')); return Array.isArray(j) ? j.filter(x => typeof x === 'string' && ID_RE.test(x)) : [] } catch { return [] } }
+const postedIds = box => new Set(readIdList(join(box, POSTED)))
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+// The text as a Graph chatMessage: HTML-escaped, <br> for line breaks, an <at> mention only
+// for a team.md member linked to an AAD id (anyone else stays plain @text).
+export function graphMessage(text, members = [], ids = new Map()) {
+  const t = String(text)
+  const aadOf = m => { for (const [aad, email] of ids) if (m.emails.includes(email)) return aad; return null }
+  const list = []
+  let html = '', at = 0
+  for (const x of t.matchAll(MENTION_RE)) {
+    const m = x[1] && members.find(y => y.handle.toLowerCase() === '@' + x[1].toLowerCase())
+    const aad = m ? aadOf(m) : null
+    if (!aad) continue
+    const name = ((m.name || '').replace(/[<>]/g, '') || m.handle.slice(1))
+    html += esc(t.slice(at, x.index)) + `<at id="${list.length}">${esc(name)}</at>`
+    list.push({ id: list.length, mentionText: name, mentioned: { user: { id: aad, displayName: name, userIdentityType: 'aadUser' } } })
+    at = x.index + x[0].length
+  }
+  html += esc(t.slice(at))
+  return { body: { contentType: 'html', content: html.replace(/\r?\n/g, '<br>') }, ...(list.length ? { mentions: list } : {}) }
+}
+
+// { ok, status, id } or { ok: false, error } - Graph when outbound is graph, else the Workflows
+// post unchanged. A Graph post is never retried on a 5xx or a dropped link (it may have landed).
+export async function post(text, cfg, { members = [], root = null, env = process.env, timeoutMs = 10_000, fetch: f = fetch } = {}) {
+  const g = graphOf(env)
+  if (g.outbound !== 'graph') return say(text, cfg, { timeoutMs, members })
+  const bad = validateGraph(g)
+  if (bad) return { ok: false, error: `Graph posting not set up (${bad}) - ops board: Messages, s, Connect Teams` }
+  const box = root ? inboxDir(root) : null
+  const t = String(text).length > TEXT_MAX ? String(text).slice(0, TEXT_MAX - 1).replace(/\S*$/, '') + '…' : String(text)
+  try {
+    const { id } = await postChannelMessage(g, graphMessage(t, members, box ? readIds(box) : new Map()), graphCtx(g, 'ChannelMessage.Send', { env, fetch: f, deadlineMs: timeoutMs }))
+    if (box && ID_RE.test(id)) { const p = join(box, POSTED); mkdirSync(box, { recursive: true }); writeFileSync(p, JSON.stringify([...readIdList(p), id].slice(-200)) + '\n') }
+    return { ok: true, status: 201, id }
+  } catch (e) { return { ok: false, error: `not posted: ${oneLine(e?.message ?? e)}` } }
+}
 
 // A continuation chain of at most 4: the oldest pieces merge into one, read for the oldest
 // since among them (some pages read again; nothing lost).
@@ -956,11 +1111,7 @@ async function cmdLink(argv) {
   const ids = readIds(box)
   if (ids.get(aad.toLowerCase()) === e) { out(`already linked: ${aad} -> ${e} (${member.handle})`); return 0 }
   ids.set(aad.toLowerCase(), e)
-  const p = join(box, IDS)
-  mkdirSync(box, { recursive: true })
-  const tmp = p + '.' + process.pid + '.tmp'
-  writeFileSync(tmp, JSON.stringify(Object.fromEntries(ids), null, 2) + '\n')
-  renameSync(tmp, p)
+  const p = writeIds(box, ids)
   out(`linked: ${aad} -> ${e} (${member.handle}) in ${p}`)
   return 0
 }
@@ -1065,6 +1216,7 @@ async function cmdMessage(argv, cfg) {
   const box = inboxDir(root)
   if (!box) throw new Error('no git dir - the inbox lives in it')
   const inboxPath = join(box, INBOX)
+  const canPost = !!cfg?.TEAMS_WORKFLOW_URL || graphOf().outbound === 'graph'   // F245: Graph posting needs no Workflows URL
 
   if (statusId) {
     if (!ID_RE.test(statusId)) { err(`message: invalid record id: ${statusId}`); return 2 }
@@ -1091,13 +1243,13 @@ async function cmdMessage(argv, cfg) {
       err(`message: no local record with id ${retryId} for ${member.handle} in ${inboxPath}`)
       return 1
     }
-    if (!cfg?.TEAMS_WORKFLOW_URL) {
+    if (!canPost) {
       err(`channel post failed: TEAMS_WORKFLOW_URL is not set (${configPath()} or the environment)`)
       err(`recovery: local record (id ${rec.id}) retained in ${inboxPath}; configure TEAMS_WORKFLOW_URL and retry with: node team.mjs message ${member.handle} --retry ${rec.id}`)
       out(`queued locally for ${member.handle} in this clone's inbox (id ${rec.id}; status: failed_post, local_queue: retained, channel: not_configured, ack: unacknowledged - remote delivery failed, local storage is not cross-machine receipt)`)
       return 1
     }
-    const sayRes = await say(rec.text, cfg, { members })
+    const sayRes = await post(rec.text, cfg, { members, root })
     if (!sayRes.ok) {
       err(`channel post failed: ${sayRes.error}`)
       err(`recovery: local record (id ${rec.id}) retained in ${inboxPath}; retry remote post with: node team.mjs message ${member.handle} --retry ${rec.id}`)
@@ -1159,8 +1311,8 @@ async function cmdMessage(argv, cfg) {
   }
   appendRecord(box, rec)
 
-  if (cfg?.TEAMS_WORKFLOW_URL) {
-    const sayRes = await say(text.trim(), cfg, { members })
+  if (canPost) {
+    const sayRes = await post(text.trim(), cfg, { members, root })
     if (!sayRes.ok) {
       err(`channel post failed: ${sayRes.error}`)
       err(`recovery: local record (id ${id}) retained in ${inboxPath}; retry remote post with: node team.mjs message ${member.handle} --retry ${id}`)
@@ -1197,7 +1349,7 @@ async function cmdPostStatus(argv, cfg) {
     const id = args[0].replace(/[^A-Za-z0-9_.-]/g, '')
     line = readFileSync(join(root, 'TICKETS.md'), 'utf8').split(/\r?\n/).find(l => new RegExp(`^\\s*[-*]\\s*\\[.\\]\\s*${id}(\\s|$)`).test(l)) ?? null
   } catch { /* no board: no title */ }
-  const r = await say(statusText(sub, args, line, basename(root), process.env.TICKET_WAS), cfg, { timeoutMs: 5000, members: membersAt(root) })
+  const r = await post(statusText(sub, args, line, basename(root), process.env.TICKET_WAS), cfg, { timeoutMs: 5000, members: membersAt(root), root })
   if (!r.ok) { err(r.error); return 1 }
   return 0
 }
@@ -1211,12 +1363,16 @@ async function stdinText() {
 }
 
 // F230 pull: key=value lines (the ops board's p reads result= and pulled=). Exit 0 pulled.
+// F245 --auto: the boards' automatic pull - also result=off | fresh | wait (exit 0), retry=.
 async function cmdPull(argv) {
+  const auto = has(argv, '--auto')
   const d = flag(argv, '--days')
-  if (argv.length || (d !== null && !/^\d{1,2}$/.test(d)) || (d !== null && (Number(d) < 1 || Number(d) > 90))) {
-    err('usage: pull [--days 1-90]   (reads the channel through Microsoft Graph since the last pull)'); return 2
+  if (argv.length || (auto && d !== null) || (d !== null && !/^\d{1,2}$/.test(d)) || (d !== null && (Number(d) < 1 || Number(d) > 90))) {
+    err('usage: pull [--days 1-90] | pull --auto   (reads the channel through Microsoft Graph since the last pull)'); return 2
   }
-  const r = await pullInbox({ root: rootOrDie(), ...(d !== null ? { days: Number(d), forceDays: true } : {}) })
+  const root = rootOrDie()
+  const r = auto ? await autoPull({ root }) : await pullInbox({ root, ...(d !== null ? { days: Number(d), forceDays: true } : {}) })
+  if (!auto && r.result === 'pulled') { const box = inboxDir(root); if (box) rmSync(join(box, AUTO), { force: true }) }   // the owner's p clears the backoff
   out(`result=${r.result}`)
   if (r.result === 'pulled') {
     out(`pulled=${r.pulled}`)
@@ -1230,7 +1386,8 @@ async function cmdPull(argv) {
   }
   if (r.skipped) out(`skipped=${r.skipped}`)   // A261: threads whose further replies Graph refused (403/404)
   if (r.why) out(`why=${r.why}`)
-  return r.result === 'pulled' ? 0 : 1
+  if (r.retry) out(`retry=${r.retry}`)
+  return r.result === 'pulled' || (auto && ['off', 'fresh', 'wait'].includes(r.result)) ? 0 : 1
 }
 
 const ask = async (rl, q, def = '') => (await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim() || def
@@ -1272,10 +1429,27 @@ const signedIn = g => {
 }
 
 // graph show | save (JSON on stdin) | setup (asks, in the owner's terminal) | signin | signout
+// F245: teams | channels <teamId> | link-members - one JSON line each, exit 0 ok / 1 failed
+const TEAM_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 async function cmdGraph(argv) {
   const sub = argv[0] ?? 'show'
-  const flag = sub === 'signin' && argv.length === 2 ? argv[1] : null
-  if (argv.length > 1 && !['--start', '--wait', '--cancel'].includes(flag)) { err('usage: graph show|save|setup|signin [--start|--wait|--cancel]|signout'); return 2 }
+  const rest = argv.slice(1)
+  const usage = () => { err('usage: graph show|save|setup|signin [--start [--open] [--admin]|--wait|--cancel]|signout|teams|channels <teamId>|link-members'); return 2 }
+  const json = r => { out(JSON.stringify(r)); return r.result === 'ok' ? 0 : 1 }
+  if (sub === 'channels') return rest.length === 1 && TEAM_GUID.test(rest[0]) ? json(await graphChannels(rest[0])) : usage()
+  let flag = null
+  if (sub === 'signin' && rest.length) {
+    const set = new Set(rest)
+    const start = set.has('--start') && set.size === rest.length && rest.every(f => ['--start', '--open', '--admin'].includes(f))
+    if (!start && !(rest.length === 1 && ['--wait', '--cancel'].includes(rest[0]))) return usage()
+    flag = start ? '--start' : rest[0]
+  } else if (rest.length) return usage()
+  if (sub === 'teams') return json(await graphTeams())
+  if (sub === 'link-members') {
+    let r
+    try { r = await linkMembers({ root: rootOrDie() }) } catch (e) { r = failed(e) }
+    return json(r)
+  }
   if (sub === 'show') {
     const j = readConfigFile(configPath()).graph
     out(JSON.stringify(graphView(j, signedIn(graphOf()))))
@@ -1293,7 +1467,7 @@ async function cmdGraph(argv) {
     // F240: key=value lines for the ops board; never the device code, never a token
     const kv = o => { for (const [k, v] of Object.entries(o)) out(`${k}=${String(v).replace(/[\r\n]+/g, ' ')}`) }
     if (flag === '--cancel') { rmSync(graphDevicePath(), { force: true }); kv({ result: 'cancelled' }); return 0 }
-    const r = flag === '--start' ? await graphSigninStart() : await graphSigninWait()
+    const r = flag === '--start' ? await graphSigninStart({ admin: rest.includes('--admin'), open: rest.includes('--open') }) : await graphSigninWait()
     kv(r)
     return r.result === 'failed' ? 1 : 0
   }
@@ -1407,7 +1581,7 @@ export async function main(argv) {
         }
         text = text.replace(/\r?\n$/, '')
         if (!text.trim()) { err('say: no text on stdin'); return 2 }
-        const r = await say(text, cfg, { members: membersAt(process.cwd()) })
+        const r = await post(text, cfg, { members: membersAt(process.cwd()), root: process.cwd() })
         if (!r.ok) { err(r.error); return 1 }
         out('posted to the Teams channel')
         const box = inboxDir(process.cwd())

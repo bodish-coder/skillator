@@ -735,11 +735,11 @@ test('config show/save/clear through the CLI: the token over stdin, never printe
   const env = { ...process.env, SKILLATOR_TEAMS_CONFIG: join(d, 'teams.json'), TEAMS_HMAC_TOKEN: '', TEAMS_WORKFLOW_URL: '', TEAMS_PORT: '', TEAMS_STATUS_POSTS: '' }
   const run = (args, input) => spawnSync(process.execPath, [join(HERE, 'team.mjs'), 'config', ...args], { input, encoding: 'utf8', env, cwd: repo() })
   const empty = JSON.parse(run(['show']).stdout)
-  assert.deepEqual(empty, { path: env.SKILLATOR_TEAMS_CONFIG, token: false, workflowUrl: null, port: 3978, statusPosts: false })
+  assert.deepEqual(empty, { path: env.SKILLATOR_TEAMS_CONFIG, token: false, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false })
   const s = run(['save'], JSON.stringify({ token: TOKEN, workflowUrl: 'https://prod.example/w?sig=SECRETSIG', port: 4300, statusPosts: true }))
   assert.equal(s.status, 0, s.stderr)
   const shown = run(['show'])
-  assert.deepEqual(JSON.parse(shown.stdout), { path: env.SKILLATOR_TEAMS_CONFIG, token: true, workflowUrl: 'prod.example', port: 4300, statusPosts: true })
+  assert.deepEqual(JSON.parse(shown.stdout), { path: env.SKILLATOR_TEAMS_CONFIG, token: true, workflowUrl: 'prod.example', port: 4300, statusPosts: true, tokenOptional: false })
   for (const o of [s.stdout + s.stderr, shown.stdout]) { assert.ok(!o.includes(TOKEN)); assert.doesNotMatch(o, /SECRETSIG/) }
   const bad = run(['save'], JSON.stringify({ token: TOKEN, workflowUrl: 'http://prod.example/w', port: 4300, statusPosts: true }))
   assert.equal(bad.status, 1)
@@ -1024,3 +1024,13 @@ test('inbox --mark-read: marks only the 200 displayed messages; 201st stays unre
 })
 
 
+
+test('F245: with Graph inbound the webhook token is optional - a Workflows URL saves without one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uhura-cfg-'))
+  const p = join(dir, 'teams.json')
+  writeFileSync(p, JSON.stringify({ graph: { teamId: 't', inbound: 'view' } }))
+  assert.equal(validateConfig({ token: '', workflowUrl: 'https://x.example/h', port: 3978, statusPosts: false }, { graph: { inbound: 'view' } }), null)
+  assert.match(validateConfig({ token: '', workflowUrl: '', port: 3978, statusPosts: false }, {}), /token: required/)
+  const next = saveConfig(p, { token: '', workflowUrl: 'https://x.example/h', port: 3978, statusPosts: false }, null)
+  assert.equal(next.token, undefined); assert.equal(next.graph.inbound, 'view')
+})

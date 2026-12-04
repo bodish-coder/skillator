@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url'
 import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, accessToken, graphGet, clientAssertion,
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
   SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
-import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds } from './team.mjs'
+import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds,
+  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -943,8 +944,8 @@ test('F240: signin --wait - its time cap says waiting, a refusal says why, a can
   await graphSigninStart({ env: e, fetch: pending.f, now })
   const c = await graphSigninWait({ env: e, fetch: pending.f, now, sleep: async () => { rmSync(graphDevicePath(e)) } })
   assert.deepEqual(c, { result: 'cancelled' })
-  // not set up: no network
-  const off = await graphSigninStart({ env: env({}), fetch: async () => { throw new Error('no network expected') } })
+  // not set up (F245: no team is needed to sign in, a bad tenant still stops it): no network
+  const off = await graphSigninStart({ env: env({ tenant: 'bad tenant!' }), fetch: async () => { throw new Error('no network expected') } })
   assert.equal(off.result, 'failed')
   assert.match(off.why, /Graph not set up/)
 })
@@ -1039,4 +1040,130 @@ test('F245: inbound and outbound are saved under graph, checked, shown; absent m
   assert.throws(() => mergeGraph(base, { inbound: 'always' }, {}), /inbound: view, poll or webhook/)
   assert.throws(() => mergeGraph({ ...base, mode: 'app', clientId: TEAM_ID, clientSecret: 's' }, { outbound: 'graph' }, {}), /Graph posting needs delegated mode/)
   assert.equal(validateSignin(graphSettings({}, {})), null)                              // no team yet: the sign-in may start
+})
+
+// --- F245: Connect's pieces in team.mjs ---
+const signInFile = (e, over = {}) => { mkdirSync(e.SKILLATOR_TEAMS_STATE, { recursive: true }); writeFileSync(graphTokenPath(e), JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID, tenant: TENANT, access_token: 'AT1', expires_at: Date.now() + 3600_000, refresh_token: 'RT1', scope: 'Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Send ChannelMessage.Read.All TeamMember.Read.All', ...over })) }
+const NO_LEAK = o => { const s = JSON.stringify(o); for (const x of ['AT1', 'RT1', 'AT-x', 'RT-x', 'DEVICE-SECRET']) assert.ok(!s.includes(x), `leaked ${x}`) }
+
+test('F245: the sign-in starts with no team saved, opens only the device-login page, and never shows a secret', async () => {
+  const e = env({})                                                                       // nothing saved: delegated defaults
+  const dev = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/devicecode'
+  const net = fakeFetch({ [dev]: [deviceAnswer] })
+  const opened = []
+  const s = await graphSigninStart({ env: e, fetch: net.f, open: true, opener: u => { opened.push(u); return true } })
+  assert.deepEqual({ result: s.result, url: s.url, code: s.code, opened: s.opened }, { result: 'code', url: 'https://microsoft.com/devicelogin', code: 'ABCD-1234', opened: 1 })
+  assert.deepEqual(opened, ['https://microsoft.com/devicelogin'])                        // no code, no token on it
+  assert.equal(new URLSearchParams(net.calls[0].init.body).get('scope'), SIGNIN_SCOPE)
+  await graphSigninStart({ env: e, fetch: net.f, admin: true })
+  assert.equal(new URLSearchParams(net.calls[1].init.body).get('scope'), FULL_SCOPE)
+  NO_LEAK(s)
+  // openBrowser: an absolute opener, an argv array, the allow-listed URI only
+  const spawned = []
+  const sp = (cmd, args, opt) => { spawned.push([cmd, args, opt]); return { unref() {}, on() {} } }
+  assert.equal(openBrowser('https://microsoft.com/devicelogin', { platform: 'win32', spawn: sp }), true)
+  assert.match(spawned[0][0], /[\\/]System32[\\/]rundll32\.exe$/)
+  assert.deepEqual(spawned[0][1], ['url.dll,FileProtocolHandler', 'https://microsoft.com/devicelogin'])
+  assert.equal(spawned[0][2].shell, undefined)
+  assert.equal(openBrowser('https://microsoft.com/devicelogin?code=ABCD', { platform: 'win32', spawn: sp }), false)
+  assert.equal(openBrowser('https://evil.example/devicelogin', { platform: 'darwin', spawn: sp }), false)
+  assert.equal(openBrowser('https://aka.ms/devicelogin', { platform: 'linux', spawn: sp, exists: () => false }), false)
+  assert.equal(spawned.length, 1)
+})
+
+test('F245: graph teams / channels answer one result; not signed in and consent say which', async () => {
+  const e = env({})
+  const none = fakeFetch({})
+  assert.deepEqual((({ result, code }) => ({ result, code }))(await graphTeams({ env: e, fetch: none.f })), { result: 'failed', code: 'not-signed-in' })
+  signInFile(e, { tenant: 'organizations' })                                               // the cache is keyed on the saved tenant (organizations here)
+  const net = fakeFetch({
+    'https://graph.microsoft.com/v1.0/me/joinedTeams?$select=id,displayName': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skillator' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels?$select=id,displayName,membershipType`]: [() => json({ error: { code: 'Forbidden' } }, 403)],
+  })
+  const t = await graphTeams({ env: e, fetch: net.f })
+  assert.deepEqual(t, { result: 'ok', teams: [{ id: TEAM_ID, name: 'Skillator' }], more: 0 })
+  const c = await graphChannels(TEAM_ID, { env: e, fetch: net.f })
+  assert.equal(c.result, 'failed'); assert.equal(c.code, 'forbidden'); assert.match(c.why, /Channel\.ReadBasic\.All/)
+  NO_LEAK([t, c])
+})
+
+test('F245: link-members links team.md members by email, keeps an existing link, lists the rest - and nobody else', async () => {
+  const r = repo()                                                                        // team.md: @asha asha@x.com; asha already linked
+  writeFileSync(join(r, '.skillator/team.md'), '- @asha: asha@x.com\n- @vidul: vidul@x.com\n- @kept: kept@x.com\n')
+  const AAD_V = '6f0a1c2e-0000-4000-8000-0000000000f1', AAD_K = '6f0a1c2e-0000-4000-8000-0000000000f2'
+  writeFileSync(join(r, '.git/skillator/teams-ids.json'), JSON.stringify({ [AAD_ASHA]: 'asha@x.com', [AAD_K]: 'other@x.com' }))
+  const e = env(); signInFile(e)
+  const net = fakeFetch({ [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members?$top=999`]: [() => json({ value: [
+    { userId: AAD_ASHA, email: 'asha@x.com', displayName: 'Asha Rao' }, { userId: AAD_V, email: 'Vidul@X.com', displayName: 'Vidul' },
+    { userId: AAD_K, email: 'kept@x.com', displayName: 'Kept' }, { userId: AAD_EVE, email: 'eve@x.com', displayName: 'Eve\u202e' }, { userId: '6f0a1c2e-0000-4000-8000-0000000000f3', email: null, displayName: 'No Mail' }] })] })
+  const out = await linkMembers({ root: r, env: e, fetch: net.f })
+  assert.deepEqual(out, { result: 'ok', linked: [{ handle: '@vidul', email: 'vidul@x.com' }], already: 1, kept: 1, noEmail: 1, others: [{ name: 'Eve', email: 'eve@x.com' }], more: 0 })
+  const ids = JSON.parse(readFileSync(join(r, '.git/skillator/teams-ids.json'), 'utf8'))
+  assert.equal(ids[AAD_V], 'vidul@x.com'); assert.equal(ids[AAD_K], 'other@x.com'); assert.equal(ids[AAD_EVE], undefined)
+  // consent refused: nothing written, the reason said
+  const no = fakeFetch({ [TOKEN_URL]: [() => json({ error: 'invalid_grant', suberror: 'consent_required' }, 400)] })
+  signInFile(e, { scope: 'Team.ReadBasic.All' })
+  const refused = await linkMembers({ root: r, env: e, fetch: no.f })
+  assert.equal(refused.code, 'consent'); assert.match(refused.why, /TeamMember\.Read\.All/)
+})
+
+test('F245: pull --auto runs only for inbound view/poll, once a minute per repo, and backs off after a failure', async () => {
+  const r = repo()
+  let t = 1_000_000_000_000
+  const now = () => t
+  const calls = []
+  const pull = async () => { calls.push(t); return calls.length === 2 ? { result: 'failed', why: 'Graph is throttling', code: 'throttled', retryAfterMs: 300_000 } : { result: 'pulled', pulled: 2, dropped: {}, partial: false, pages: 1, why: '' } }
+  assert.equal((await autoPull({ root: r, env: env(), now, pull })).result, 'off')       // absent = webhook
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'poll' })
+  assert.equal((await autoPull({ root: r, env: e, now, pull })).pulled, 2)
+  t += 30_000
+  assert.equal((await autoPull({ root: r, env: e, now, pull })).result, 'fresh')         // another board, same minute
+  t += 30_000
+  assert.equal((await autoPull({ root: r, env: e, now, pull })).result, 'failed')
+  t += 120_000
+  const w = await autoPull({ root: r, env: e, now, pull })
+  assert.equal(w.result, 'wait'); assert.match(w.why, /throttling/)                      // Retry-After 5 min beats the 1 min step
+  t += 200_000
+  assert.equal((await autoPull({ root: r, env: e, now, pull })).result, 'pulled')
+  assert.equal(JSON.parse(readFileSync(join(r, '.git/skillator', AUTO), 'utf8')).retryAt, undefined)
+  assert.equal(calls.length, 3)
+})
+
+test('F245: outbound graph posts as the user with escaped text and linked mentions; our own post is not pulled back', async () => {
+  const r = repo()
+  const e = env({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, inbound: 'view', outbound: 'graph' }); signInFile(e)
+  const members = parseTeam('- @asha: asha@x.com\n  name: Asha Rao\n- @vidul: vidul@x.com\n')
+  const m = graphMessage('hi @asha & @vidul <b>\nsee https://x.com/@asha', members, new Map([[AAD_ASHA, 'asha@x.com']]))
+  assert.equal(m.body.content, 'hi <at id="0">Asha Rao</at> &amp; @vidul &lt;b&gt;<br>see https://x.com/@asha')
+  assert.deepEqual(m.mentions, [{ id: 0, mentionText: 'Asha Rao', mentioned: { user: { id: AAD_ASHA, displayName: 'Asha Rao', userIdentityType: 'aadUser' } } }])
+  const URL_POST = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/${encodeURIComponent(CHAN)}/messages`
+  const net = fakeFetch({ [URL_POST]: [() => json({ id: '1733300000009' }, 201)],
+    [BASE]: [() => json({ value: [msg('1733300000009', new Date().toISOString()), msg('1733300000010', new Date().toISOString())] })] })
+  const sent = await post('hello @asha', { TEAMS_WORKFLOW_URL: 'https://never.example/hook' }, { members, root: r, env: e, fetch: net.f })
+  assert.deepEqual(sent, { ok: true, status: 201, id: '1733300000009' })
+  assert.ok(!net.calls.some(c => c.url.includes('never.example')))                       // the Workflows URL is not used
+  assert.deepEqual(JSON.parse(readFileSync(join(r, '.git/skillator', POSTED), 'utf8')), ['1733300000009'])
+  const got = await pullInbox({ root: r, env: e, fetch: net.f })
+  assert.equal(got.pulled, 1); assert.equal(got.dropped['own-post'], 1)
+  // workflow (or absent) keeps today's path
+  const wf = env()                                                                       // loopback port 9: refused at once, never the network
+  const viaWorkflow = await post('x', { TEAMS_WORKFLOW_URL: 'http://127.0.0.1:9/none' }, { members, root: r, env: wf, timeoutMs: 200 })
+  assert.equal(viaWorkflow.ok, false); assert.match(viaWorkflow.error, /post failed/)
+})
+
+test('F245: the CLI prints one JSON line for the lists and key=value for pull --auto; nothing secret', () => {
+  const r = repo()
+  const e = env({})
+  const run = (args, input) => spawnSync(process.execPath, [join(HERE, 'team.mjs'), ...args], { cwd: r, input, encoding: 'utf8', env: { ...process.env, ...e } })
+  const t = run(['graph', 'teams'])
+  assert.equal(t.status, 1); assert.equal(JSON.parse(t.stdout.trim()).code, 'not-signed-in')
+  assert.equal(run(['graph', 'channels', '../x']).status, 2)
+  assert.equal(JSON.parse(run(['graph', 'link-members']).stdout.trim()).result, 'failed')
+  const a = run(['pull', '--auto'])
+  assert.equal(a.status, 0); assert.match(a.stdout, /^result=off$/m)
+  assert.equal(run(['graph', 'save'], JSON.stringify({ mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, inbound: 'view', outbound: 'graph' })).status, 0)
+  const v = JSON.parse(run(['graph', 'show']).stdout)
+  assert.deepEqual([v.inbound, v.outbound, v.configured], ['view', 'graph', true])
+  assert.equal(JSON.parse(run(['config', 'show']).stdout).tokenOptional, true)
+  assert.equal(run(['graph', 'signin', '--start', '--bogus']).status, 2)
 })
