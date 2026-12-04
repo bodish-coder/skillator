@@ -8,7 +8,7 @@ import { dayText, failNote, hueOf, insightCols, insightFilter, insightGridCell, 
 import type { TesterView } from '../../hooks/lib/insights'
 import { INSIGHT_BOARD } from '../../tests/fixtures'
 import { cells, screen } from '../draw'
-import { initial, onBoard, point, reduce, viewOf } from '../state'
+import { initial, onBoard, point, reduce, testerViewOf, viewOf } from '../state'
 import type { State } from '../state'
 
 const board = parseBoard(INSIGHT_BOARD, 'T', 1, 1)
@@ -116,7 +116,7 @@ test('F215 model: priority is the tag, else a Pn; Pn, or Pn. word in the body; n
 const P = { color: false, ascii: false, plain: true }
 const key = (name: string) => ({ name })
 const dash = (cols: number, rows: number, extra: Partial<State> = {}): State =>
-  ({ ...onBoard(initial(cols, rows, 0), board, [], null), tab: 'dashboard', ...extra })
+  ({ ...onBoard(initial(cols, rows, 0), board, [], null), tab: 'dashboard', testerView: 'total', ...extra })
 const insightHits = (sc: ReturnType<typeof screen>) => sc.hits.flatMap(h => (h.action.kind === 'insight' ? [h.action.key] : []))
 const LINKS = insightLinks(ticketInsights(board, NOW)!).map(r => r.key)
 const DRAWN = [/Open 10 · Deferred 1/, /Closed 3/, /Total 14/, /Status/, /App \(open\)/,
@@ -562,7 +562,7 @@ const TESTERS = {
   archive: parseArchive('- [x] F20 — archived close **Done 2026-12-01** [tester: @fay]\n'),
 }
 const tested = (cols: number, rows: number, extra: Partial<State> = {}): State =>
-  ({ ...onBoard(initial(cols, rows, TODAY), TESTERS, [], null), tab: 'dashboard', ...extra })
+  ({ ...onBoard(initial(cols, rows, TODAY), TESTERS, [], null), tab: 'dashboard', testerView: 'total', ...extra })
 
 test('F237 model: Testers counts by the latest verdict, live tester first, Unassigned always, the archive in Closed', () => {
   const g = ticketInsights(TESTERS, TODAY)!.testers
@@ -610,7 +610,7 @@ test('F237 TUI: the Testers grid draws below Open + closed, links its cells, and
   const sc = screen(reduce(tested(120, 80), key('i')).state, P)
   const text = sc.lines.join('\n')
   assert.match(text, /^Open \+ closed {2}closed since 1 Oct 2026$/m)
-  assert.match(text, /d recently closed\n\nTesters {2}verified since 1 Oct 2026\n/, 'directly below Open + closed')
+  assert.match(text, /d recently closed\n\nTesters {2}t Total {2}verified since 1 Oct 2026\n/, 'directly below Open + closed')
   assert.match(text, /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m)
   assert.match(text, /^@ben +3 +1 +1 +· +1 +· +· +· +3 │ +1 +1$/m)
   assert.match(text, /^@eve +1( +·){8} │ +· +·$/m)   // F241: an open ticket held, none in testing
@@ -768,4 +768,93 @@ test('F243 model: Live pass and Live fail by the live tester; every cell follows
   assert.deepEqual(insightGridLayout(g, 60)!.cols.map(c => c.head), ['Asg', 'Cod', 'Pas', 'Own', 'Fai', 'Liv', 'LvP', 'LvF', 'Tot'])
   assert.deepEqual(insightGridLayout(g, 99)!.cols.map(c => c.head), ['Assigned', 'Coded', 'Pass', 'Owner', 'Fail', 'Live', 'Live pass', 'Live fail', 'Total', '│', 'Closed', 'Last 7d'])
   assert.equal(insightGridLayout(g, 98)!.cols.at(-1)!.head, 'Total')
+})
+
+const s243 = (cols: number, rows: number, extra: Partial<State> = {}): State =>
+  reduce({ ...onBoard(initial(cols, rows, TODAY), B243, [], null), tab: 'dashboard', ...extra }, key('i')).state
+const VIEW_KEYS: Record<TesterView, string[]> = {
+  p12: ['ts:@ben/assigned/p12', 'ts:@dee/livepass/p12', 'ts:@dee/livefail/p12', 'ts:@ben//p12'],
+  total: ['ts:@ben/assigned', 'ts:@dee/livepass', 'ts:@dee/livefail', 'ts:@ben/'],
+  '30d': [`ts:@ben/assigned/${W30}`, `ts:@dee/livepass/${W30}`, `ts:@dee/livefail/${W30}`, `ts:@ben//${W30}`],
+}
+
+test('F243 TUI: t cycles the Testers view from P1+P2; the label, the counts and the links follow it', () => {
+  let s = s243(120, 80)
+  assert.equal(s.testerView, undefined)
+  assert.equal(testerViewOf(s), 'p12', 'P1+P2 is the view a fresh board opens on')
+  const text = (x: State) => screen(x, P).lines.join('\n')
+  assert.match(text(s), /^Testers {2}t P1\+P2 {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m)
+  assert.doesNotMatch(text(s), /P1\+P2 {2}Assigned/, 'the P1+P2 column is gone')
+  assert.match(text(s), /^@ben +3 +1( +·){6} +1 │ +1 +1$/m)
+  assert.match(text(s), /^@dee +1( +·){4} +1 +1 +1 +1 │ +3 +3$/m)
+  assert.match(text(s), /^Unassigned( +·){9} │ +· +·$/m)
+  assert.match(text(s), /^Total +4 +1( +·){3} +1 +1 +1 +2 │ +4 +4$/m)
+  // the label is a button for the same key
+  const hit = screen(s, P).hits.find(h => h.action.kind === 'key' && h.action.key.name === 't')
+  assert.ok(hit, 'the view label is clickable')
+  assert.equal(point(s, hit!.action).state.testerView, 'total')
+  s = reduce(s, key('t')).state
+  assert.equal(s.testerView, 'total')
+  assert.match(text(s), /^Testers {2}t Total {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^@ben +5 +1 +1( +·){5} +2 │ +1 +1$/m)
+  assert.match(text(s), /^@dee +1( +·){4} +1 +2 +2 +1 │ +4 +3$/m)
+  assert.match(text(s), /^Unassigned +1 +· +1( +·){5} +1 │ +· +·$/m)
+  assert.match(text(s), /^Total +7 +1 +2 +· +· +1 +2 +2 +4 │ +5 +4$/m)
+  s = reduce(s, key('t')).state
+  assert.equal(s.testerView, '30d')
+  assert.match(text(s), /^Testers {2}t Last 30 days {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^@ben +3 +· +1( +·){5} +1 │ +1 +1$/m)
+  assert.match(text(s), /^@dee +1( +·){4} +1 +1 +1 +1 │ +3 +3$/m)
+  assert.match(text(s), /^Total +4 +· +1 +· +· +1 +1 +1 +2 │ +4 +4$/m)
+  assert.equal(reduce(s, key('t')).state.testerView, 'p12', 'and round again')
+  // a cell opens Tickets cut to the tickets it counted, the view included
+  const open = point(s243(120, 80), { kind: 'insight', key: 'ts:@dee/livefail/p12' }).state
+  assert.equal(open.tab, 'tickets')
+  assert.deepEqual(buildModel(viewOf(open)).rows.map(t => t.id), ['F9'])
+  const pass = point(s243(120, 80, { testerView: 'total' }), { kind: 'insight', key: 'ts:@dee/livepass' }).state
+  assert.deepEqual(buildModel(viewOf(pass)).rows.map(t => t.id), ['F6', 'F7'], 'a live pass opens with closed tickets shown')
+  // t is the Dashboard's only: Tickets keeps it for the team view, and the Recently closed list ignores it
+  const tickets = reduce({ ...s243(120, 80), tab: 'tickets', dashInsights: false }, key('t')).state
+  assert.equal(tickets.testerView, undefined)
+  assert.equal(tickets.showTeam, true)
+  const list = reduce({ ...s243(120, 80), dashInsights: false }, key('d')).state
+  assert.equal(reduce(list, key('t')).state.testerView, undefined)
+})
+
+test('F243 TUI: every view fits every width - nine columns at 40, the cursor on drawn cells, ASCII in the fallback', () => {
+  for (const view of Object.keys(TESTER_VIEW) as TesterView[]) {
+    for (const cols of [40, 60, 80, 100, 120]) {
+      const s = s243(cols, 80, { testerView: view }), sc = screen(s, P), text = sc.lines.join('\n')
+      assert.equal(sc.lines.length, 80, `${view} ${cols}: fills its rows`)
+      sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols} cols, ${view}: "${l}"`))
+      assert.match(text, new RegExp(`^Testers {2}t ${TESTER_VIEW[view].replace('+', '\\+')}( {2}verified since 1 Aug 2026)?$`, 'm'), `${view} ${cols}: the title names the view`)
+      assert.doesNotMatch(text, /needs a wider terminal/, `${view} ${cols}: the grid is drawn`)
+      const head = cols >= 100 ? /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m
+        : cols >= 60 ? /^ +Asg {2}Cod {2}Pas {2}Own {2}Fai {2}Liv {2}LvP {2}LvF {3}Tot$/m
+        : /^ {5}Asg Cod Pas Own Fai Liv LvP LvF Tot$/m
+      assert.match(text, head, `${view} ${cols}: the heads`)
+      const hits = insightHits(sc)
+      for (const k of VIEW_KEYS[view]) assert.ok(hits.includes(k), `${view} ${cols}: ${k} is a link`)
+      const mine = hits.filter(k => /^(ts|tcl):/.test(k))
+      if (view === 'p12') assert.ok(mine.every(k => k.endsWith('/p12')), `${cols}: only P1+P2 keys`)
+      if (view === 'total') assert.ok(mine.every(k => !k.endsWith('/p12') && !k.includes(W30)), `${cols}: only Total keys`)
+      // the cursor walks the drawn keys only, to the last Testers cell
+      let w = s
+      for (let i = 0; i < 80; i++) w = reduce(w, key('down')).state
+      assert.ok(insightHits(screen(w, P)).includes(w.insightSel!), `${view} ${cols}: the cursor's cell is drawn`)
+      // the last line with a link: Unassigned in Total (F10), else @dee (Unassigned is all zero)
+      assert.match(w.insightSel!, view === 'total' ? /^ts:\/$/ : /^(ts|tcl):@dee\//, `${view} ${cols}: where the walk ends`)
+      // the ASCII fallback leaks nothing above 127
+      const bad = [...screen(s, { ...P, ascii: true }).lines.join('\n')].filter(ch => ch.codePointAt(0)! > 127)
+      assert.deepEqual(bad.slice(0, 5), [], `${view} ${cols}: ascii fallback`)
+    }
+    // 40 columns exactly: the frame, cell for cell
+    const narrow = screen(s243(40, 80, { testerView: view }), P).lines.join('\n')
+    assert.match(narrow, view === 'p12' ? /^@ben {3}3 {3}1( {3}·){6} {3}1$/m : view === 'total' ? /^@ben {3}5 {3}1 {3}1( {3}·){5} {3}2$/m : /^@ben {3}3 {3}· {3}1( {3}·){5} {3}1$/m)
+    assert.match(narrow, /^To\.\. +\d/m, 'the Total line, its label cut to 4')
+  }
+  // below the floor the grid says so and the title still names the view
+  const tiny = screen(s243(39, 80), P).lines.join('\n')
+  assert.match(tiny, /^Testers {2}t P1\+P2\nneeds a wider terminal$/m)
 })
