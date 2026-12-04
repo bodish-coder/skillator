@@ -190,6 +190,18 @@ test('F81 the reconcile box draws its proposals and its keys', () => {
   assert.match(t, /│› {5}F3 {2}blocked stays - evidence unclear: x/)
   assert.ok(frame(x, P).includes('[↑↓ move] · [space pick] · [enter apply picked] · [a accept all] · [esc none]'))
 })
+test('F248: [v reset view] shows on the keys line only when the view is not the default, at 80 and 40 columns', () => {
+  for (const cols of [80, 40]) {
+    const clean = frame({ ...s, cols }, P)
+    assert.ok(!clean.some(l => /v reset view/.test(l)), `${cols}: shown on a default view`)
+    const dirty = frame({ ...s, cols, filter: { ...s.filter, app: 'web' } }, P)
+    const line = dirty.find(l => /\[v reset view\]/.test(l))
+    assert.ok(line, `${cols}: no [v reset view]\n${dirty.join('\n')}`)
+    assert.ok(cells(line) <= cols, `${cells(line)} > ${cols}: ${line}`)
+    const hit = screen({ ...s, cols, filter: { ...s.filter, app: 'web' } }, P).hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 'v')
+    assert.ok(hit, `${cols}: v hint is clickable`)
+  }
+})
 test('the keys line as the mock; D decided only on a decidable row', () => {
   const keys = (x: State) => frame({ ...x, cols: 170 }, P).find(l => l.includes('a assign'))!
   assert.equal(keys(s), '[↑↓ move] · [enter line] · [a assign] · [d decide] · [t team] · [c reconcile] · [i intake] · [u ask] · [r reload] · [p priority] · [q quit]')

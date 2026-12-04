@@ -1638,6 +1638,12 @@ function priorityKey(s: State, k: Key): Step {
     effects: [run('queue-priority', ['--current-worktree', 'preview', level, selector], done)] }
 }
 
+// F248: no filter, done hidden - v has nothing to put back (the filter modal, when open, takes its own keys)
+export const viewIsDefault = (s: State): boolean => {
+  const f = s.filter
+  return !(f.app || f.who || f.mine || f.showDone || f.only)
+}
+
 function ticketsKey(s: State, k: Key): Step {
   const same = { state: s, effects: [] }
   if (s.showTeam) return teamKey(s, k)
@@ -1686,6 +1692,9 @@ function ticketsKey(s: State, k: Key): Step {
     }
     case 'e': return s.filter.only ? { state: { ...s, filter: { ...s.filter, only: null } }, effects: [] } : same   // F215: clear the insight filter
     case 't': return { state: { ...s, showTeam: true }, effects: [] }
+    case 'v':   // F248: the view back to its default
+      return viewIsDefault(s) ? { state: toast(s, 'view already default'), effects: [] }
+        : { state: { ...s, filter: { app: null, who: null, mine: false, showDone: false }, selected: null, expanded: null }, effects: [] }
     case 'c': return openReconcile(s)
     case 'i': return openIntake(s)
     case 'u': return { state: toast(s, `Paste into your CLI:\n${decideQuestionsPrompt()}`), effects: [] }
