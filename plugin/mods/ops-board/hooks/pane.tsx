@@ -28,8 +28,8 @@ import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
-import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from './lib/insights'
-import type { InsightGrid, InsightRow } from './lib/insights'
+import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
+import type { InsightGrid, InsightRow, TesterView } from './lib/insights'
 import { cells } from './lib/cells'
 
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
@@ -76,6 +76,7 @@ const recentA = atom({ plugin: 'ops-board', key: 'recentClosed' } as const, null
 const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])   // F235: register.tsx reads TICKETS-archive.md into it
 const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws when its height is unknown; the rest are "… n more"
 const recentSelA = atom({ plugin: 'ops-board', key: 'recentSel' } as const, 0)   // B56: the list's selected row (index)
+const testerViewA = atom({ plugin: 'ops-board', key: 'testerView' } as const, 'p12' as TesterView)   // F243: the Testers grid's view
 const RECENT_CHROME = 5   // B56: rows above and below the list's own rows - the tab bar (it may wrap to two), a gap, the heading, the more line
 
 // B56: the board the Dashboard draws - the archive's closed rows joined (F235)
@@ -519,7 +520,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F215: ticket insights under the panels. A press takes only the row's own key from this
     // drawing; every state value is written at press time (B44), the collapse before the switch (F202).
     // The handler returns its promise, as the tab buttons do, so the press settles after the switch.
-    const insights = ticketInsights(board, at)
+    const testerView = await read($, testerViewA)
+    const insights = ticketInsights(board, at, testerView)
     const columns = insightCols(cols), colWidth = insightWidth(cols)
     const recentDays = await read($, recentA)
     const openInsight = async (key: string) => {
@@ -545,12 +547,13 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => openRecentList($)}>recently closed</Button>
     // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
     // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
-    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
+    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[], beside: RenderElement | null = null) => {
       const lay = insightGridLayout(g, cols), since = sinceNote(g)
       return (
         <Box key={'insight:' + id} flexDirection="column">
-          <Box key={'insight:' + id + ':title'} flexDirection="row" gap={2}>
+          <Box key={'insight:' + id + ':title'} flexDirection="row" flexWrap="wrap" gap={2}>
             <Text bold color={g.color}>{g.title}</Text>
+            {beside}
             {since ? <Text dimColor>{since}</Text> : null}
           </Box>
           {!lay && <Box key={'insight:' + id + ':narrow'}><Text dimColor>needs a wider pane</Text></Box>}
@@ -597,7 +600,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {bands.length > 0 && gridBlock(insights.testers, 'testers', [
           ...(fails ? [<Box key="insight:testers:fails"><Text dimColor>{fails}</Text></Box>] : []),
           <Box key="insight:testers:hint"><Text dimColor>{TESTER_HINT}</Text></Box>,
-        ])}
+        ], <Button key="insight:testers:view" plain dimColor hotkey="t" onPress={() => update($, testerViewA, v => nextTesterView(v))}>{TESTER_VIEW[testerView]}</Button>)}
       </Box>
     )
     // F234: the Recently closed list in place of the ticket numbers - newest first, a row opens its ticket
