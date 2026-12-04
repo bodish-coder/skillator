@@ -21,7 +21,14 @@ is the first thing you say) · `rules-orko` (rules read, clashes asked) · `tier
   merge, reset or stash for it. Then read `TICKETS.md` at the repo root. Missing? Say so and
   create it on the first ticket, not before. Run its archive step first
   (`archive-tickets.sh`; moved rows → commit board + archive together), then
-  report the open set: `B` bugs, `F` features, `A` agent-found.
+  report the open set: `B` bugs, `F` features, `A` agent-found. When the repo has
+  `TICKETS.md`, then run `sh <tickets-zordon>/scripts/ticket-meta.sh hook install`
+  (Windows: the `.ps1`; F247): it puts the priority hook in the repo's pre-commit,
+  so a row a commit adds without a `[priority:]` is ranked before the commit lands
+  (rules, else `[priority: P3] [priority-rule: default]`). Idempotent - a repeat
+  only refreshes the copied script, an existing pre-commit's own lines are kept,
+  `ticket-meta hook uninstall` removes it; the owner picked commit-time fill
+  (2026-12-04). Add `priority hook installed` to the active-set line.
 - **`code-yoda`** — load it (an arm, not a direct invoke: no code-yoda banner); its core is the session's restraint level
   — the `code-yoda: <ultra|full|lite|off>` line of `.skillator/grayskull.md`,
   `full` when the line is missing — and governs *what* gets built from here

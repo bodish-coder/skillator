@@ -57,6 +57,7 @@
 #   ticket-meta.sh takeover <ID> --from <code>   [working:] to this session, the old one into [work-history:]
 #   ticket-meta.sh progress <ID> <text>  F238: [progress: <text>] on a [~] row - last commit or stage, what is left
 #   ticket-meta.sh holder <ID>          F238: `<code> <active|stale|ended|unknown>` of its [working:], `- none` without
+#   ticket-meta.sh hook install|uninstall|status   F247: the pre-commit priority hook (priority-hook.sh) - ranks rows a commit adds without [priority:]
 #   ticket-meta.sh selftest             fixture repo, every subcommand, prints ok
 #
 # F80 claims: a ticket owned by someone else is reassigned (assign, claim) only by
@@ -3128,7 +3129,7 @@ $_hm2"
   esac
 }
 
-[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|selftest"
+[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|hook|selftest"
 c=$1; shift
 SUB=$c
 [ "$c" = selftest ] && { selftest; exit 0; }

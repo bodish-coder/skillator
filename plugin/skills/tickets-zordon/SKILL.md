@@ -137,6 +137,10 @@ Every tag is optional and lines without them stay valid; never add an empty one.
   and when it starts (`start` runs `auto start <ID>`, F221).
   A hand-set priority is never overwritten: each `ASK <ID> <from> -> <to> rule <N>` line is
   a question for the owner - keep it, or take the rule (`queue.mjs preview`/`apply`).
+  F247: a git pre-commit hook (`ticket-meta hook install|uninstall|status`) runs `auto log` on
+  every row a commit adds without a `[priority:]`, whoever wrote it, and re-stages `TICKETS.md`;
+  it never blocks a commit. `ticket-meta hook status` says whether it is installed;
+  `SKILLATOR_PRIORITY_HOOK=off` skips it.
 
 `scripts/ticket-meta.sh` beside this file does all of it (Windows:
 `ticket-meta.ps1`, same arguments) and edits only the one line, every other byte
