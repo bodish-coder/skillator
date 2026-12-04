@@ -1646,7 +1646,7 @@ test('F204 state: Help says /skillator-update refreshes the current profile and 
 test('F175 state: Tickets-page u action prints board-wide decideQuestionsPrompt() and Help lists /decision-matrix', () => {
   const prompt = decideQuestionsPrompt()
   assert.doesNotMatch(prompt, /^\//)
-  for (const needle of ['[?]', 'queue --all', '2-4 options', 'ticket-meta decided', 'ticket-meta defer', 'relay-morpheus answer']) {
+  for (const needle of ['[?]', 'queue --all', '2-4 options', 'ticket-meta decided', 'ticket-meta defer', 'relay-morpheus answer', 'open question still unanswered in this chat']) {   // F244
     assert.ok(prompt.includes(needle), `decideQuestionsPrompt() missing ${needle}`)
   }
   const step = reduce(s0, key('u'))
