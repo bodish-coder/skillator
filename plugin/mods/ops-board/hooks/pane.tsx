@@ -547,13 +547,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => openRecentList($)}>recently closed</Button>
     // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
     // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
-    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[], beside: RenderElement | null = null) => {
+    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
       const lay = insightGridLayout(g, cols), since = sinceNote(g)
       return (
         <Box key={'insight:' + id} flexDirection="column">
           <Box key={'insight:' + id + ':title'} flexDirection="row" flexWrap="wrap" gap={2}>
             <Text bold color={g.color}>{g.title}</Text>
-            {beside}
             {since ? <Text dimColor>{since}</Text> : null}
           </Box>
           {!lay && <Box key={'insight:' + id + ':narrow'}><Text dimColor>needs a wider pane</Text></Box>}
@@ -597,10 +596,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           </Box>
         ))}
         {bands.length > 0 && insights.grid.lines.length > 0 && gridBlock(insights.grid, 'grid', [recentHint])}
+        {/* F246: the view on its own line above the Testers title - 'View - <view>' and the t toggle */}
+        {bands.length > 0 && <Box key="insight:testers:viewline" flexDirection="row" flexWrap="wrap" gap={2}>
+          <Box key="insight:testers:viewname"><Text>{'View - ' + TESTER_VIEW[testerView]}</Text></Box>
+          <Button key="insight:testers:view" plain dimColor hotkey="t" onPress={() => update($, testerViewA, v => nextTesterView(v))}>toggle view</Button>
+        </Box>}
         {bands.length > 0 && gridBlock(insights.testers, 'testers', [
           ...(fails ? [<Box key="insight:testers:fails"><Text dimColor>{fails}</Text></Box>] : []),
           <Box key="insight:testers:hint"><Text dimColor>{TESTER_HINT}</Text></Box>,
-        ], <Button key="insight:testers:view" plain dimColor hotkey="t" onPress={() => update($, testerViewA, v => nextTesterView(v))}>{TESTER_VIEW[testerView]}</Button>)}
+        ])}
       </Box>
     )
     // F234: the Recently closed list in place of the ticket numbers - newest first, a row opens its ticket

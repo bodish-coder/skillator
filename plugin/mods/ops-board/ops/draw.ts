@@ -1402,13 +1402,14 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   // F223: Owner priority - a line per owner, a cell per priority column, the Total line last
   // too narrow for every column: the title says so, and insightLinks leaves the cells out of the walk
   // F237: the Open + closed grid, then the Testers grid below it, each with its own lines under it
-  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[], view?: Seg) => {
+  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[], view?: Seg[]) => {
     const lay = insightGridLayout(g, s.cols)
     out.push({ segs: [], keys: [] })
-    // F234: the title, and dim beside it the date the closed counts run from; F243: the view's key between them -
-    // it stays when the line is too narrow for both
+    // F246: the view on its own line above the title
+    if (view) out.push({ segs: view, keys: [] })
+    // F234: the title, and dim beside it the date the closed counts run from
     const since = sinceNote(g), title = cut(g.title, s.cols)
-    const head: Seg[] = [{ text: title, color: g.color, bold: true }, ...(view && cells(title) + 2 + cells(view.text) <= s.cols ? [{ text: '  ' }, view] : [])]
+    const head: Seg[] = [{ text: title, color: g.color, bold: true }]
     out.push({ segs: [...head, ...(since && width(head) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
     if (!lay) { out.push({ segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }, ...foot); return }
     const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
@@ -1430,8 +1431,15 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   if (m.grid.lines.length) block(m.grid, [recentHint(s)])
   const fails = failNote(m.testers)
   block(m.testers, [...(fails ? [{ segs: [dim(cut(fails, s.cols))], keys: [] }] : []), { segs: [dim(cut(TESTER_HINT, s.cols))], keys: [] }],
-    { text: 't ' + TESTER_VIEW[testerViewOf(s)], dim: true, action: { kind: 'key', key: { name: 't' } } })   // F243
+    testerViewLine(s))   // F243, F246
   return out
+}
+
+// F246: 'View - <view>' and, while it fits, the 't: toggle view' key beside it (owner 2026-12-04)
+function testerViewLine(s: State): Seg[] {
+  const name = cut('View - ' + TESTER_VIEW[testerViewOf(s)], s.cols), key = 't: toggle view'
+  const toggle: Seg = { text: key, dim: true, action: { kind: 'key', key: { name: 't' } } }
+  return cells(name) + 2 + cells(key) <= s.cols ? [{ text: name }, { text: '  ' }, toggle] : [{ text: name, action: toggle.action }]
 }
 
 // F234: the key to the Recently closed list, under the grid

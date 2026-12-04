@@ -126,12 +126,12 @@ const GONE = [/Priority \(open\)/, /Owner \(open\)/]   // F235
 
 test('F215 TUI: i opens the insights view; the four breakdowns draw and link at 40, 60, 80, 100 and 120 columns', () => {
   for (const cols of [40, 60, 80, 100, 120]) {
-    // F232: the TICKETS heading takes a line, so the whole view at 40 columns needs 41 rows
-    const opened = reduce(dash(cols, 41), key('i'))
+    // F232: the TICKETS heading takes a line; F246: the Testers view line another, so the whole view at 40 columns needs 42 rows
+    const opened = reduce(dash(cols, 42), key('i'))
     assert.deepEqual(opened.effects, [])
     assert.equal(opened.state.dashInsights, true)
     const sc = screen(opened.state, P)
-    assert.equal(sc.lines.length, 41)
+    assert.equal(sc.lines.length, 42)
     const text = sc.lines.join('\n')
     for (const re of DRAWN) assert.match(text, re, `${re} at ${cols} columns`)
     for (const re of GONE) assert.doesNotMatch(text, re, `${re} at ${cols} columns`)
@@ -610,7 +610,7 @@ test('F237 TUI: the Testers grid draws below Open + closed, links its cells, and
   const sc = screen(reduce(tested(120, 80), key('i')).state, P)
   const text = sc.lines.join('\n')
   assert.match(text, /^Open \+ closed {2}closed since 1 Oct 2026$/m)
-  assert.match(text, /d recently closed\n\nTesters {2}t Total {2}verified since 1 Oct 2026\n/, 'directly below Open + closed')
+  assert.match(text, /d recently closed\n\nView - Total {2}t: toggle view\nTesters {2}verified since 1 Oct 2026\n/, 'directly below Open + closed')
   assert.match(text, /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m)
   assert.match(text, /^@ben +3 +1 +1 +· +1 +· +· +· +3 │ +1 +1$/m)
   assert.match(text, /^@eve +1( +·){8} │ +· +·$/m)   // F241: an open ticket held, none in testing
@@ -783,7 +783,7 @@ test('F243 TUI: t cycles the Testers view from P1+P2; the label, the counts and 
   assert.equal(s.testerView, undefined)
   assert.equal(testerViewOf(s), 'p12', 'P1+P2 is the view a fresh board opens on')
   const text = (x: State) => screen(x, P).lines.join('\n')
-  assert.match(text(s), /^Testers {2}t P1\+P2 {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^View - P1\+P2 {2}t: toggle view\nTesters {2}verified since 1 Aug 2026$/m)
   assert.match(text(s), /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m)
   assert.doesNotMatch(text(s), /P1\+P2 {2}Assigned/, 'the P1+P2 column is gone')
   assert.match(text(s), /^@ben +3 +1( +·){6} +1 │ +1 +1$/m)
@@ -796,14 +796,14 @@ test('F243 TUI: t cycles the Testers view from P1+P2; the label, the counts and 
   assert.equal(point(s, hit!.action).state.testerView, 'total')
   s = reduce(s, key('t')).state
   assert.equal(s.testerView, 'total')
-  assert.match(text(s), /^Testers {2}t Total {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^View - Total {2}t: toggle view\nTesters {2}verified since 1 Aug 2026$/m)
   assert.match(text(s), /^@ben +5 +1 +1( +·){5} +2 │ +1 +1$/m)
   assert.match(text(s), /^@dee +1( +·){4} +1 +2 +2 +1 │ +4 +3$/m)
   assert.match(text(s), /^Unassigned +1 +· +1( +·){5} +1 │ +· +·$/m)
   assert.match(text(s), /^Total +7 +1 +2 +· +· +1 +2 +2 +4 │ +5 +4$/m)
   s = reduce(s, key('t')).state
   assert.equal(s.testerView, '30d')
-  assert.match(text(s), /^Testers {2}t Last 30 days {2}verified since 1 Aug 2026$/m)
+  assert.match(text(s), /^View - Last 30 days {2}t: toggle view\nTesters {2}verified since 1 Aug 2026$/m)
   assert.match(text(s), /^@ben +3 +· +1( +·){5} +1 │ +1 +1$/m)
   assert.match(text(s), /^@dee +1( +·){4} +1 +1 +1 +1 │ +3 +3$/m)
   assert.match(text(s), /^Total +4 +· +1 +· +· +1 +1 +1 +2 │ +4 +4$/m)
@@ -828,7 +828,7 @@ test('F243 TUI: every view fits every width - nine columns at 40, the cursor on 
       const s = s243(cols, 80, { testerView: view }), sc = screen(s, P), text = sc.lines.join('\n')
       assert.equal(sc.lines.length, 80, `${view} ${cols}: fills its rows`)
       sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols} cols, ${view}: "${l}"`))
-      assert.match(text, new RegExp(`^Testers {2}t ${TESTER_VIEW[view].replace('+', '\\+')}( {2}verified since 1 Aug 2026)?$`, 'm'), `${view} ${cols}: the title names the view`)
+      assert.match(text, new RegExp(`^View - ${TESTER_VIEW[view].replace('+', '\\+')}( {2}t: toggle view)?\nTesters( {2}verified since 1 Aug 2026)?$`, 'm'), `${view} ${cols}: the view line names the view, the title under it`)
       assert.doesNotMatch(text, /needs a wider terminal/, `${view} ${cols}: the grid is drawn`)
       const head = cols >= 100 ? /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m
         : cols >= 60 ? /^ +Asg {2}Cod {2}Pas {2}Own {2}Fai {2}Liv {2}LvP {2}LvF {3}Tot$/m
@@ -856,5 +856,5 @@ test('F243 TUI: every view fits every width - nine columns at 40, the cursor on 
   }
   // below the floor the grid says so and the title still names the view
   const tiny = screen(s243(39, 80), P).lines.join('\n')
-  assert.match(tiny, /^Testers {2}t P1\+P2\nneeds a wider terminal$/m)
+  assert.match(tiny, /^View - P1\+P2 {2}t: toggle view\nTesters( {2}verified since 1 Aug 2026)?\nneeds a wider terminal$/m)
 })

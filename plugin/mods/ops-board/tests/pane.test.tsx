@@ -1543,11 +1543,13 @@ test('F243: the pane Testers grid opens on P1+P2, its label cycles the view, a c
   const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
   const line = async (k: string) => (await ui.find({ key: 'insight:testers:' + k }))?.text
   const view = async () => await ui.find({ key: 'insight:testers:view' })
+  const viewName = async () => (await ui.find({ key: 'insight:testers:viewname' }))?.text   // F246
   const W = `${isoDay(PANE_NOW, 29)}..${isoDay(PANE_NOW)}`
   // P1+P2 at start
   expect((await view())?.type).toBe('Button')
   expect((await view())?.props.hotkey).toBe('t')
-  expect((await view())?.text).toMatch(/P1\+P2$/)
+  expect((await view())?.text).toBe('toggle view')
+  expect(await viewName()).toBe('View - P1+P2')
   expect(await line('head')).toMatch(/^ +Assigned +Coded +Pass +Owner +Fail +Live +Live pass +Live fail +Total │ Closed +Last 7d$/)
   expect(await line('tester:@ben')).toMatch(/^@ben +2 +1( +·){6} +1 │ +· +·$/)
   expect(await line('tester:@dee')).toMatch(/^@dee +1( +·){4} +1 +· +1 +1 │ +· +·$/)
@@ -1558,19 +1560,19 @@ test('F243: the pane Testers grid opens on P1+P2, its label cycles the view, a c
   expect((await keys()).some(k => /^insight:(ts|tcl):/.test(k) && !k.endsWith('/p12'))).toBe(false)   // no cell of another view
   // Total
   await ui.press({ key: 'insight:testers:view' })
-  expect((await view())?.text).toMatch(/Total$/)
+  expect(await viewName()).toBe('View - Total')
   expect(await line('tester:@ben')).toMatch(/^@ben +3 +1 +1( +·){5} +2 │ +· +·$/)
   expect(await line('tester:@dee')).toMatch(/^@dee +1( +·){4} +1 +1 +1 +1 │ +1 +1$/)
   expect((await keys()).includes('insight:ts:@dee/livepass')).toBe(true)
   // Last 30 days: F3 (an old date) and the undated F5 and F7 fall out
   await ui.press({ key: 'insight:testers:view' })
-  expect((await view())?.text).toMatch(/Last 30 days$/)
+  expect(await viewName()).toBe('View - Last 30 days')
   expect(await line('tester:@ben')).toMatch(/^@ben +1 +1( +·){6} +1 │ +· +·$/)
   expect(await line('tester:@dee')).toMatch(/^@dee( +·){6} +1 +· +· │ +1 +1$/)
   expect((await keys()).includes(`insight:ts:@dee/livepass/${W}`)).toBe(true)
   // round to P1+P2; a cell opens Tickets cut to that view's tickets
   await ui.press({ key: 'insight:testers:view' })
-  expect((await view())?.text).toMatch(/P1\+P2$/)
+  expect(await viewName()).toBe('View - P1+P2')
   await ui.press({ key: 'insight:ts:@dee/livefail/p12' })
   expect(await state($, 'tab')).toBe('tickets')
   expect(await rowKeys(ui)).toEqual(['row:F7'])
