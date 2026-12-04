@@ -1850,6 +1850,76 @@ function Invoke-AutoPriority([string]$mode, [string]$id) {
   return $out
 }
 
+# F247: `hook install|uninstall|status` - the pre-commit step (priority-hook.sh) that ranks the
+# rows a commit adds without a [priority:]. A marked block in <hooks>/pre-commit runs the copy
+# <hooks>/skillator-priority-hook.sh; an existing pre-commit's own lines are never rewritten.
+# Same as ticket-meta.sh cmd_hook.
+function Do-Hook([string[]]$a) {
+  if ($a.Count -ne 1 -or @('install', 'uninstall', 'status') -cnotcontains $a[0]) { Fail 'usage: hook install|uninstall|status' }
+  $m1 = '# >>> skillator priority hook >>>'
+  $m2 = '# <<< skillator priority hook <<<'
+  $blk = $m1 + "`n" + 'sh "$(git rev-parse --git-path hooks)/skillator-priority-hook.sh" || true' + "`n" + $m2
+  $top = Get-Top
+  $h = Git-Out -C $top rev-parse --git-path hooks
+  if ($null -eq $h) { Fail 'cannot find the hooks dir' }
+  $hd = [string](@($h)[0])
+  if (-not [System.IO.Path]::IsPathRooted($hd)) { $hd = "$top/$hd" }
+  $hp = "$hd/pre-commit"
+  $hs = "$hd/skillator-priority-hook.sh"
+  $has = $false
+  $txt = ''
+  if (Test-Path -LiteralPath $hp -PathType Leaf) {
+    $txt = [System.IO.File]::ReadAllText($hp, $Utf8)
+    $has = (@($txt -split "`n") -ccontains $m1)
+  }
+  switch -CaseSensitive ($a[0]) {
+    'status' {
+      if ($has -and (Test-Path -LiteralPath $hs -PathType Leaf)) { return 'priority hook: installed' }
+      return 'priority hook: not installed'
+    }
+    'install' {
+      $src = Join-Path $PSScriptRoot 'priority-hook.sh'
+      if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail 'priority-hook.sh not found beside ticket-meta' }
+      New-Item -ItemType Directory -Force -Path $hd | Out-Null
+      [System.IO.File]::WriteAllBytes($hs, [System.IO.File]::ReadAllBytes($src))
+      if ($has) { return 'priority hook: refreshed' }
+      if (-not (Test-Path -LiteralPath $hp -PathType Leaf)) {
+        [System.IO.File]::WriteAllText($hp, "#!/bin/sh`n$blk`n", $Utf8)
+      } else {
+        $last = @(@($txt -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
+        if ($last.Count -eq 1 -and $last[0] -cmatch '^exit([ \t]|$)') {
+          # ends with exit: a block after it would never run - put it right after the shebang
+          if ($txt.StartsWith('#!')) {
+            $nl = $txt.IndexOf("`n")
+            if ($nl -lt 0) { $new = $txt + "`n" + $blk + "`n" } else { $new = $txt.Substring(0, $nl + 1) + $blk + "`n" + $txt.Substring($nl + 1) }
+          } else { $new = $blk + "`n" + $txt }
+        } else {
+          if ($txt.Length -gt 0 -and -not $txt.EndsWith("`n")) { $txt += "`n" }
+          $new = $txt + $blk + "`n"
+        }
+        [System.IO.File]::WriteAllText($hp, $new, $Utf8)
+      }
+      return 'priority hook: installed'
+    }
+    'uninstall' {
+      if ($has) {
+        $keep = New-Object System.Collections.ArrayList
+        $skip = $false
+        foreach ($l in @($txt -split "`n")) {
+          if ($l -ceq $m1) { $skip = $true; continue }
+          if ($l -ceq $m2) { $skip = $false; continue }
+          if (-not $skip) { [void]$keep.Add($l) }
+        }
+        $new = [string]::Join("`n", [string[]]$keep.ToArray())
+        $real = @(@($new -split "`n") | Where-Object { $_.Trim() -ne '' -and -not $_.StartsWith('#!') })
+        if ($real.Count -eq 0) { Remove-Item -LiteralPath $hp -Force } else { [System.IO.File]::WriteAllText($hp, $new, $Utf8) }
+      }
+      Remove-Item -LiteralPath $hs -Force -ErrorAction SilentlyContinue
+      return 'priority hook: not installed'
+    }
+  }
+}
+
 function Invoke-Cmd([string]$c, [string[]]$a) {
   # F216: flow needs no repo
   if ($c -ceq 'flow') { if ($a.Count -ne 0) { Fail 'usage: flow' }; return (Do-Flow) }
@@ -1894,6 +1964,7 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'progress' { return (Do-Progress $a) }
     'holder' { return (Do-Holder $a) }
     'migrate-verified' { return (Do-MigrateVerified $a) }
+    'hook' { return (Do-Hook $a) }
     default { Fail "unknown subcommand: $c" }
   }
 }
@@ -3102,6 +3173,92 @@ function Invoke-Selftest {
     try { $got = Run start F1 } finally { [Console]::SetError($orig) }
     Eq 'F82: behind and clean - fast-forwarded, then written' $got "- [~] F1 $dash One"
     Eq 'F82: written on the upstream''s tip, committed' (& git log -2 --format=%s) 'board: start F1 other'
+
+    # F247: the pre-commit priority hook (priority-hook.sh runs under Git for Windows' sh); the
+    # real queue.mjs, and a HOME with no plugin caches.
+    $qmp = Join-Path $PSScriptRoot '../../queue-jarvis/scripts/queue.mjs'
+    if ((Test-Path -LiteralPath $qmp -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+      $qm = ((Resolve-Path -LiteralPath $qmp).Path) -replace '\\', '/'
+      $savedHk = @($env:HOME, $env:SKILLATOR_QUEUE_MJS, $env:SKILLATOR_PRIORITY_HOOK)
+      New-Item -ItemType Directory -Force -Path "$T/f247home" | Out-Null
+      Init-Repo "$T/f247"
+      $hd = "$T/f247/.git/hooks"
+      function HookCommit([string]$m) {
+        $o = & git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m $m 2>&1
+        return @{ rc = $LASTEXITCODE; out = (@($o | ForEach-Object { [string]$_ }) -join "`n") }
+      }
+      function Row([string]$id) { return (@(& git show HEAD:TICKETS.md) | Where-Object { $_ -like "* $id *" }) }
+      $env:HOME = "$T/f247home"; $env:SKILLATOR_QUEUE_MJS = $qm
+      $hookLine = '# >>> skillator priority hook >>>'
+      Eq 'F247 (a) status before' (Run hook status) 'priority hook: not installed'
+      Eq 'F247 (a) install into no pre-commit' (Run hook install) 'priority hook: installed'
+      $pc = [System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8)
+      if (-not $pc.Contains($hookLine) -or -not $pc.Contains('# <<< skillator priority hook <<<') -or -not (Test-Path -LiteralPath "$hd/skillator-priority-hook.sh")) {
+        Write-Output 'FAIL: F247 (a): block or script missing'; $script:fail = 1
+      }
+      Eq 'F247 (a) status after' (Run hook status) 'priority hook: installed'
+      Eq 'F247 (b) install twice' (Run hook install) 'priority hook: refreshed'
+      Eq 'F247 (b) one block' (@([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8) -split "`n") | Where-Object { $_ -ceq $hookLine }).Count '1'
+      W "$T/f247/TICKETS.md" "- [ ] F1 $dash base [priority: P2]`n"
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'base'
+      W "$T/f247/TICKETS.md" ("- [ ] F1 $dash base [priority: P2]`n- [ ] F9 $dash x`n")
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'd'
+      Eq 'F247 (d) unranked row ranked in the commit' (Row 'F9') "- [ ] F9 $dash x [priority: P3] [priority-rule: default]"
+      Eq 'F247 (d) tree clean after' (& git status --porcelain) ''
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F10 $dash y [priority: P1]`n")
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'e'
+      Eq 'F247 (e) hand-set priority untouched' (Row 'F10') "- [ ] F10 $dash y [priority: P1]"
+      W "$T/f247/.skillator/priority-rules.md" "- P1: app=zzapp`n"
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F11 $dash a ruled row [app: zzapp]`n")
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'f'
+      if ((Row 'F11') -notlike '*`[priority: P1`]*') { Write-Output 'FAIL: F247 (f): the rule did not win'; $script:fail = 1 }
+      Remove-Item -LiteralPath "$T/f247/.skillator/priority-rules.md" -Force
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F12 $dash unstaged case`n")
+      & git add TICKETS.md 2>$null | Out-Null
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F13 $dash extra unstaged`n")
+      $r = HookCommit 'g'
+      Eq 'F247 (g) commit succeeds' ([string]$r.rc) '0'
+      Eq 'F247 (g) row left unranked' (Row 'F12') "- [ ] F12 $dash unstaged case"
+      if ($r.out -notlike '*skillator priority hook: TICKETS.md has unstaged edits*') { Write-Output "FAIL: F247 (g): no message [$($r.out)]"; $script:fail = 1 }
+      Eq 'F247 (g) the unstaged edit stays unstaged' (& git status --porcelain) ' M TICKETS.md'
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'g2'
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F14 $dash no queue`n")
+      & git add TICKETS.md 2>$null | Out-Null
+      $env:SKILLATOR_QUEUE_MJS = "$T/nowhere/queue.mjs"
+      $r = HookCommit 'h'
+      $env:SKILLATOR_QUEUE_MJS = $qm
+      Eq 'F247 (h) commit succeeds without queue.mjs' ([string]$r.rc) '0'
+      Eq 'F247 (h) row unranked' (Row 'F14') "- [ ] F14 $dash no queue"
+      if ($r.out -notlike '*skillator priority hook: queue.mjs not found - F14 left unranked*') { Write-Output "FAIL: F247 (h): no message [$($r.out)]"; $script:fail = 1 }
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F15 $dash off`n")
+      & git add TICKETS.md 2>$null | Out-Null
+      $env:SKILLATOR_PRIORITY_HOOK = 'off'; $null = HookCommit 'off'; Remove-Item Env:\SKILLATOR_PRIORITY_HOOK -ErrorAction SilentlyContinue
+      Eq 'F247 off skips' (Row 'F15') "- [ ] F15 $dash off"
+      $null = Run hook uninstall
+      W "$hd/pre-commit" "#!/bin/sh`necho mine`n"
+      Eq 'F247 (c) install beside an existing pre-commit' (Run hook install) 'priority hook: installed'
+      $pcl = @([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8) -split "`n")
+      Eq 'F247 (c) own line kept, first' $pcl[1] 'echo mine'
+      if ($pcl -cnotcontains $hookLine) { Write-Output 'FAIL: F247 (c): block not appended'; $script:fail = 1 }
+      Eq 'F247 (i) uninstall' (Run hook uninstall) 'priority hook: not installed'
+      Eq 'F247 (i) other line kept' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8).Replace("`n", '|')) '#!/bin/sh|echo mine|'
+      if (Test-Path -LiteralPath "$hd/skillator-priority-hook.sh") { Write-Output 'FAIL: F247 (i): script left'; $script:fail = 1 }
+      W "$hd/pre-commit" "#!/bin/sh`necho mine`nexit 0`n"; $null = Run hook install
+      Eq 'F247 install before a trailing exit' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8) -split "`n")[1] $hookLine
+      $null = Run hook uninstall
+      Eq 'F247 uninstall leaves the exit hook as it was' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8).Replace("`n", '|')) '#!/bin/sh|echo mine|exit 0|'
+      Remove-Item -LiteralPath "$hd/pre-commit" -Force; $null = Run hook install; $null = Run hook uninstall
+      if (Test-Path -LiteralPath "$hd/pre-commit") { Write-Output 'FAIL: F247: a shebang-only pre-commit was kept'; $script:fail = 1 }
+      $env:HOME = $savedHk[0]; $env:SKILLATOR_QUEUE_MJS = $savedHk[1]; $env:SKILLATOR_PRIORITY_HOOK = $savedHk[2]
+      if ($null -eq $savedHk[1]) { Remove-Item Env:\SKILLATOR_QUEUE_MJS -ErrorAction SilentlyContinue }
+      if ($null -eq $savedHk[2]) { Remove-Item Env:\SKILLATOR_PRIORITY_HOOK -ErrorAction SilentlyContinue }
+    }
   } finally {
     Set-Location -LiteralPath $here
     $env:GIT_CONFIG_GLOBAL = $savedMe[0]; $env:SKILLATOR_ME = $savedMe[1]; $env:EMAIL = $savedMe[2]

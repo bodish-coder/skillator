@@ -1,0 +1,67 @@
+#!/bin/sh
+# priority-hook.sh - F247: a git pre-commit step that ranks the ticket rows a commit adds to
+# TICKETS.md without a [priority:] tag (queue-jarvis `auto log <IDs>`: priority rules, else
+# `[priority: P3] [priority-rule: default]`), then re-stages TICKETS.md. Installed by
+# `ticket-meta hook install` as <hooks>/skillator-priority-hook.sh.
+# It never blocks a commit (always exit 0), stages nothing but TICKETS.md, and only when
+# TICKETS.md had no unstaged edits. SKILLATOR_PRIORITY_HOOK=off skips it.
+
+[ "${SKILLATOR_PRIORITY_HOOK:-}" = off ] && exit 0
+say() { echo "skillator priority hook: $*" >&2; }
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$top" 2>/dev/null || exit 0
+git diff --cached --quiet -- TICKETS.md 2>/dev/null && exit 0
+
+# open rows: ' ' ~ c ! ? % ^ ; IDs as ticket-meta's norm_id accepts
+ids_of() {
+  awk -v want_unranked="$1" '/^- \[[ ~c!?%^]\] [A-Za-z][A-Za-z]?[A-Za-z]?[0-9]+[a-z]? / {
+    id = substr($0, 7); sub(/ .*/, "", id)
+    if (want_unranked == 1 && index($0, "[priority:") > 0) next
+    print id }'
+}
+all_of() {
+  awk '/^- \[.\] [A-Za-z][A-Za-z]?[A-Za-z]?[0-9]+[a-z]? / { id = substr($0, 7); sub(/ .*/, "", id); print id }'
+}
+cand=$(git show :TICKETS.md 2>/dev/null | tr -d '\r' | ids_of 1)
+[ -n "$cand" ] || exit 0
+old=$(git show HEAD:TICKETS.md 2>/dev/null | tr -d '\r' | all_of | tr '\n' ' ')
+ids=''
+for i in $cand; do
+  case " $old " in *" $i "*) ;; *) ids="$ids $i" ;; esac
+done
+ids=${ids# }
+[ -n "$ids" ] || exit 0
+
+q=''
+for c in "${SKILLATOR_QUEUE_MJS:-}" "$top/plugin/skills/queue-jarvis/scripts/queue.mjs"; do
+  [ -n "$c" ] && [ -f "$c" ] && { q=$c; break; }
+done
+if [ -z "$q" ]; then
+  q=$(for p in "$HOME"/.claude*/plugins/cache/*/skillator/*/skills/queue-jarvis/scripts/queue.mjs; do
+        [ -f "$p" ] || continue
+        v=${p#*/skillator/}; v=${v%%/*}
+        printf '%s %s\n' "$v" "$p"
+      done | sort -V -k1,1 | tail -n 1 | cut -d' ' -f2-)
+fi
+if [ -z "$q" ]; then
+  for p in "$HOME/.codex/skills" "$HOME/.cursor/skills" "$HOME/.pi/agent/skills" "$HOME/.config/opencode/skills"; do
+    [ -f "$p/queue-jarvis/scripts/queue.mjs" ] && { q=$p/queue-jarvis/scripts/queue.mjs; break; }
+  done
+fi
+if [ -z "$q" ]; then say "queue.mjs not found - $ids left unranked"; exit 0; fi
+command -v node > /dev/null 2>&1 || { say "node not found - $ids left unranked"; exit 0; }
+
+if ! git diff --quiet -- TICKETS.md 2>/dev/null; then
+  say "TICKETS.md has unstaged edits - run: node $q auto log $ids"
+  exit 0
+fi
+
+# shellcheck disable=SC2086
+if out=$(node "$q" auto log $ids 2>&1); then
+  [ -z "$out" ] || printf '%s\n' "$out" | tr -d '\r'
+  git add -- TICKETS.md > /dev/null 2>&1 || say "could not re-stage TICKETS.md"
+else
+  say "auto log failed ($(printf '%s' "$out" | tr '\r\n' '  ')) - $ids left unranked"
+fi
+exit 0

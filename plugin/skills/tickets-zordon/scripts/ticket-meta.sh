@@ -2893,6 +2893,66 @@ selftest() {
   eq 'B52 holder: a mid-text worker holds nothing' "$(run holder F403)" "- none"
   sh "$self" verify F404 pass ok > /dev/null 2>&1 && { echo 'FAIL: B52: a [verified:] example in the text let a re-verify through'; fail=1; }
 
+  # F247: the pre-commit priority hook. The real node (the noauto stub above skips queue.mjs),
+  # the real queue.mjs, and a HOME with no plugin caches.
+  qm=$(dirname -- "$self")/../../queue-jarvis/scripts/queue.mjs
+  if [ -f "$qm" ] && [ -n "$realnode" ]; then
+    qm=$(CDPATH= cd -- "$(dirname -- "$qm")" && pwd)/queue.mjs
+    hpath=${PATH#"$T/noauto:"}
+    mkdir -p "$T/f247home" "$T/f247" && cd "$T/f247" && git init -q . && git config core.autocrlf false
+    hc() { git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m "$1" 2>&1; }
+    hsh() { HOME="$T/f247home" SKILLATOR_QUEUE_MJS="$qm" PATH="$hpath" sh "$self" hook "$@" 2>&1 | tr -d '\r'; }
+    hcm() { HOME="$T/f247home" SKILLATOR_QUEUE_MJS="${QMJS-$qm}" PATH="$hpath" hc "$@"; }
+    hd=.git/hooks
+    eq "F247 (a) status before" "$(hsh status)" "priority hook: not installed"
+    eq "F247 (a) install into no pre-commit" "$(hsh install)" "priority hook: installed"
+    grep -qxF '# >>> skillator priority hook >>>' "$hd/pre-commit" && grep -qxF '# <<< skillator priority hook <<<' "$hd/pre-commit" \
+      && [ -f "$hd/skillator-priority-hook.sh" ] || { echo "FAIL: F247 (a): block or script missing"; fail=1; }
+    eq "F247 (a) status after" "$(hsh status)" "priority hook: installed"
+    eq "F247 (b) install twice" "$(hsh install)" "priority hook: refreshed"
+    eq "F247 (b) one block" "$(grep -c '>>> skillator priority hook >>>' "$hd/pre-commit")" "1"
+    printf -- '- [ ] F1 %s base [priority: P2]\n' "$D" > TICKETS.md; git add TICKETS.md; hcm base > /dev/null
+    printf -- '- [ ] F9 %s x\n' "$D" >> TICKETS.md; git add TICKETS.md; hcm d > /dev/null
+    eq "F247 (d) unranked row ranked in the commit" "$(git show HEAD:TICKETS.md | grep ' F9 ')" "- [ ] F9 $D x [priority: P3] [priority-rule: default]"
+    eq "F247 (d) tree clean after" "$(git status --porcelain)" ""
+    printf -- '- [ ] F10 %s y [priority: P1]\n' "$D" >> TICKETS.md; git add TICKETS.md; hcm e > /dev/null
+    eq "F247 (e) hand-set priority untouched" "$(git show HEAD:TICKETS.md | grep ' F10 ')" "- [ ] F10 $D y [priority: P1]"
+    mkdir -p .skillator; printf -- '- P1: app=zzapp\n' > .skillator/priority-rules.md
+    printf -- '- [ ] F11 %s a ruled row [app: zzapp]\n' "$D" >> TICKETS.md; git add TICKETS.md; hcm f > /dev/null
+    case $(git show HEAD:TICKETS.md | grep ' F11 ') in *'[priority: P1]'*) ;; *) echo "FAIL: F247 (f): the rule did not win"; fail=1 ;; esac
+    rm -f .skillator/priority-rules.md
+    printf -- '- [ ] F12 %s unstaged case\n' "$D" >> TICKETS.md; git add TICKETS.md
+    printf -- '- [ ] F13 %s extra unstaged\n' "$D" >> TICKETS.md
+    out=$(hcm g); rc=$?
+    eq "F247 (g) commit succeeds" "$rc" "0"
+    eq "F247 (g) row left unranked" "$(git show HEAD:TICKETS.md | grep ' F12 ')" "- [ ] F12 $D unstaged case"
+    case $out in *'skillator priority hook: TICKETS.md has unstaged edits'*) ;; *) echo "FAIL: F247 (g): no message [$out]"; fail=1 ;; esac
+    eq "F247 (g) the unstaged edit stays unstaged" "$(git status --porcelain)" " M TICKETS.md"
+    git add TICKETS.md; hcm g2 > /dev/null
+    printf -- '- [ ] F14 %s no queue\n' "$D" >> TICKETS.md; git add TICKETS.md
+    out=$(QMJS="$T/nowhere/queue.mjs" hcm h); rc=$?
+    eq "F247 (h) commit succeeds without queue.mjs" "$rc" "0"
+    eq "F247 (h) row unranked" "$(git show HEAD:TICKETS.md | grep ' F14 ')" "- [ ] F14 $D no queue"
+    case $out in *'skillator priority hook: queue.mjs not found - F14 left unranked'*) ;; *) echo "FAIL: F247 (h): no message [$out]"; fail=1 ;; esac
+    printf -- '- [ ] F15 %s off\n' "$D" >> TICKETS.md; git add TICKETS.md; SKILLATOR_PRIORITY_HOOK=off hcm off > /dev/null
+    eq "F247 off skips" "$(git show HEAD:TICKETS.md | grep ' F15 ')" "- [ ] F15 $D off"
+    # (c)/(i): an existing pre-commit keeps its own lines; uninstall leaves them
+    hsh uninstall > /dev/null
+    printf '#!/bin/sh\necho mine\n' > "$hd/pre-commit"
+    eq "F247 (c) install beside an existing pre-commit" "$(hsh install)" "priority hook: installed"
+    eq "F247 (c) own line kept, first" "$(sed -n 2p "$hd/pre-commit")" "echo mine"
+    grep -qxF '# >>> skillator priority hook >>>' "$hd/pre-commit" || { echo "FAIL: F247 (c): block not appended"; fail=1; }
+    eq "F247 (i) uninstall" "$(hsh uninstall)" "priority hook: not installed"
+    eq "F247 (i) other line kept" "$(cat "$hd/pre-commit" | tr '\n' '|')" "#!/bin/sh|echo mine|"
+    [ ! -f "$hd/skillator-priority-hook.sh" ] || { echo "FAIL: F247 (i): script left"; fail=1; }
+    printf '#!/bin/sh\necho mine\nexit 0\n' > "$hd/pre-commit"; hsh install > /dev/null
+    eq "F247 install before a trailing exit" "$(sed -n 2p "$hd/pre-commit")" "# >>> skillator priority hook >>>"
+    hsh uninstall > /dev/null
+    eq "F247 uninstall leaves the exit hook as it was" "$(cat "$hd/pre-commit" | tr '\n' '|')" "#!/bin/sh|echo mine|exit 0|"
+    rm -f "$hd/pre-commit"; hsh install > /dev/null; hsh uninstall > /dev/null
+    [ ! -f "$hd/pre-commit" ] || { echo "FAIL: F247: a shebang-only pre-commit was kept"; fail=1; }
+  fi
+
   cd "$T/.." || true
   [ "$fail" = 0 ] || exit 1
   echo ok
@@ -3014,6 +3074,60 @@ auto_priority() {
   return 0
 }
 
+# F247: `hook install|uninstall|status` - the pre-commit step (priority-hook.sh) that ranks the
+# rows a commit adds without a [priority:]. A marked block in <hooks>/pre-commit runs the copy
+# <hooks>/skillator-priority-hook.sh; an existing pre-commit's own lines are never rewritten.
+cmd_hook() {
+  [ $# -eq 1 ] || die "usage: hook install|uninstall|status"
+  _hm1='# >>> skillator priority hook >>>'
+  _hm2='# <<< skillator priority hook <<<'
+  _hb="$_hm1
+sh \"\$(git rev-parse --git-path hooks)/skillator-priority-hook.sh\" || true
+$_hm2"
+  _hd=$(cd "$TOP" && git rev-parse --git-path hooks 2>/dev/null) || die "cannot find the hooks dir"
+  case $_hd in /*|[A-Za-z]:*) ;; *) _hd=$TOP/$_hd ;; esac
+  _hp=$_hd/pre-commit
+  _hs=$_hd/skillator-priority-hook.sh
+  _has=0
+  if [ -f "$_hp" ] && grep -qxF "$_hm1" "$_hp"; then _has=1; fi
+  case $1 in
+    status) if [ "$_has" = 1 ] && [ -f "$_hs" ]; then echo "priority hook: installed"; else echo "priority hook: not installed"; fi ;;
+    install)
+      _src="$(dirname -- "$0")/priority-hook.sh"
+      [ -f "$_src" ] || die "priority-hook.sh not found beside ticket-meta"
+      mkdir -p "$_hd" || die "cannot create $_hd"
+      cp "$_src" "$_hs" && chmod +x "$_hs" 2>/dev/null
+      if [ "$_has" = 1 ]; then echo "priority hook: refreshed"; return 0; fi
+      if [ ! -f "$_hp" ]; then
+        printf '#!/bin/sh\n%s\n' "$_hb" > "$_hp"
+      else
+        _last=$(grep -v '^[[:space:]]*$' "$_hp" | tail -n 1)
+        case $_last in
+          exit|"exit "*|"exit$(printf '\t')"*)
+            # ends with exit: a block after it would never run - put it right after the shebang
+            _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $_hp"
+            awk -v b="$_hb" 'NR == 1 && /^#!/ { print; print b; next } NR == 1 { print b } { print }' "$_hp" > "$_t" && cat "$_t" > "$_hp"
+            rm -f "$_t" ;;
+          *)
+            [ -z "$(tail -c 1 "$_hp")" ] || printf '\n' >> "$_hp"
+            printf '%s\n' "$_hb" >> "$_hp" ;;
+        esac
+      fi
+      chmod +x "$_hp" 2>/dev/null
+      echo "priority hook: installed" ;;
+    uninstall)
+      if [ "$_has" = 1 ]; then
+        _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $_hp"
+        awk -v s="$_hm1" -v e="$_hm2" '$0 == s { skip = 1; next } $0 == e { skip = 0; next } !skip' "$_hp" > "$_t" && cat "$_t" > "$_hp"
+        rm -f "$_t"
+        if ! grep -v '^[[:space:]]*$' "$_hp" | grep -qv '^#!'; then rm -f "$_hp"; fi
+      fi
+      rm -f "$_hs"
+      echo "priority hook: not installed" ;;
+    *) die "usage: hook install|uninstall|status" ;;
+  esac
+}
+
 [ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|selftest"
 c=$1; shift
 SUB=$c
@@ -3060,5 +3174,6 @@ case $c in
   progress) cmd_progress "$@" ;;
   holder) cmd_holder "$@" ;;
   migrate-verified) cmd_migrate_verified "$@" ;;
+  hook) cmd_hook "$@" ;;
   *) die "unknown subcommand: $c" ;;
 esac
