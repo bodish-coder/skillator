@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, accessToken, graphGet, clientAssertion,
-  retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE } from './graph.mjs'
+  retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
+  SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord } from './inbox.mjs'
 
@@ -946,4 +947,96 @@ test('F240: signin --wait - its time cap says waiting, a refusal says why, a can
   const off = await graphSigninStart({ env: env({}), fetch: async () => { throw new Error('no network expected') } })
   assert.equal(off.result, 'failed')
   assert.match(off.why, /Graph not set up/)
+})
+
+// --- F245: scopes per call, listing, members, posting ---
+const G = () => graphSettings({ teamId: TEAM_ID, channelId: CHAN, tenant: TENANT }, {})
+const ctxOf = (g, st, f, need) => ({ fetch: f, now: Date.now, sleep: async () => {}, deadline: Date.now() + 20_000, need, token: force => accessToken(g, st, { fetch: f, force, need }) })
+
+test('F245: the sign-in asks only what a user can consent to; --admin asks all six', async () => {
+  assert.equal(SIGNIN_SCOPE, 'https://graph.microsoft.com/Team.ReadBasic.All https://graph.microsoft.com/Channel.ReadBasic.All https://graph.microsoft.com/ChannelMessage.Send offline_access')
+  assert.match(FULL_SCOPE, /ChannelMessage\.Read\.All .*TeamMember\.Read\.All offline_access$/)
+  const net = fakeFetch({ [DEVICE]: [deviceAnswer] })
+  await deviceStart(G(), { fetch: net.f })
+  assert.equal(new URLSearchParams(net.calls[0].init.body).get('scope'), SIGNIN_SCOPE)
+  await deviceStart(G(), { fetch: net.f, scope: FULL_SCOPE })
+  assert.equal(new URLSearchParams(net.calls[1].init.body).get('scope'), FULL_SCOPE)
+})
+
+test('F245: a token is reused only for a scope it was granted; another scope is redeemed by refresh and recorded', async () => {
+  const st = signedIn({ scope: 'Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Send' })
+  const none = fakeFetch({})
+  assert.equal(await accessToken(G(), st, { fetch: none.f, need: 'ChannelMessage.Send' }), 'AT1')
+  assert.equal(none.calls.length, 0)
+  const net = fakeFetch({ [TOKEN_URL]: [() => json({ access_token: 'AT2', refresh_token: 'RT2', expires_in: 3600, scope: 'ChannelMessage.Read.All Team.ReadBasic.All' })] })
+  assert.equal(await accessToken(G(), st, { fetch: net.f }), 'AT2')                       // default need: the pull's
+  assert.equal(new URLSearchParams(net.calls[0].init.body).get('scope'), 'https://graph.microsoft.com/ChannelMessage.Read.All offline_access')
+  assert.match(st.value.scope, /ChannelMessage\.Read\.All/)
+  // a cache from before F245 (no scope) is the pull's alone
+  const old = signedIn()
+  assert.equal(await accessToken(G(), old, { fetch: none.f }), 'AT1')
+})
+
+test('F245: consent missing for one scope fails that call with code consent and keeps the sign-in', async () => {
+  const st = signedIn({ scope: 'Team.ReadBasic.All' })
+  const net = fakeFetch({ [TOKEN_URL]: [() => json({ error: 'invalid_grant', suberror: 'consent_required', error_codes: [65001], error_description: 'AADSTS65001: user alice@contoso.com ...' }, 400)] })
+  await assert.rejects(accessToken(G(), st, { fetch: net.f, need: 'TeamMember.Read.All' }), e => e.code === 'consent' && /TeamMember\.Read\.All/.test(e.message) && !/alice|AADSTS65001:/.test(e.message))
+  assert.equal(st.value.refresh_token, 'RT1')                                            // still signed in
+  // a plain invalid_grant (revoked, expired) still signs out
+  const dead = fakeFetch({ [TOKEN_URL]: [() => json({ error: 'invalid_grant' }, 400)] })
+  await assert.rejects(accessToken(G(), st, { fetch: dead.f, need: 'TeamMember.Read.All' }), e => e.code === 'not-signed-in')
+  assert.deepEqual(st.value, {})
+})
+
+test('F245: whyAuth names blocked client, policy, declined and expired in fixed words', () => {
+  assert.equal(whyAuth({ error: 'unauthorized_client', error_codes: [700016] }, 400).code, 'blocked-client')
+  assert.equal(whyAuth({ error: 'invalid_grant', error_codes: [53003] }, 400).code, 'policy')
+  assert.equal(whyAuth({ error: 'authorization_declined' }, 400).code, 'declined')
+  assert.equal(whyAuth({ error: 'expired_token' }, 400).code, 'expired')
+  assert.match(whyAuth({ error: 'access_denied' }, 400).message, /access_denied/)
+  assert.equal(whyAuth({ error: 'weird', error_description: 'secret text' }, 400).message, 'refused (weird)')
+})
+
+test('F245: joined teams, channels and members are listed from Graph with the right scope, names cleaned, bad ids dropped', async () => {
+  const st = signedIn({ scope: 'Team.ReadBasic.All Channel.ReadBasic.All TeamMember.Read.All' })
+  const g = G()
+  const net = fakeFetch({
+    'https://graph.microsoft.com/v1.0/me/joinedTeams?$select=id,displayName': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skill\u001b[2Jator' }, { id: 'not-a-guid', displayName: 'x' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels?$select=id,displayName,membershipType`]: [() => json({ value: [{ id: CHAN, displayName: 'General', membershipType: 'standard' }, { id: '../evil', displayName: 'x' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members?$top=999`]: [() => json({ value: [{ userId: AAD_ASHA, email: 'Asha@X.com', displayName: 'Asha Rao' }, { userId: AAD_EVE, email: null, displayName: 'Eve' }, { userId: 'nope', email: 'z@x.com' }] })],
+  })
+  assert.deepEqual(await joinedTeams(ctxOf(g, st, net.f, 'Team.ReadBasic.All')), [{ id: TEAM_ID, name: 'Skill[2Jator' }])
+  assert.deepEqual(await teamChannels(TEAM_ID, ctxOf(g, st, net.f, 'Channel.ReadBasic.All')), [{ id: CHAN, name: 'General', kind: 'standard' }])
+  assert.deepEqual(await teamMembers(TEAM_ID, ctxOf(g, st, net.f, 'TeamMember.Read.All')), [{ id: AAD_ASHA, email: 'asha@x.com', name: 'Asha Rao' }, { id: AAD_EVE, email: '', name: 'Eve' }])
+  await assert.rejects(teamChannels('../../me', ctxOf(g, st, net.f, 'Channel.ReadBasic.All')), e => e.code === 'bad-id')
+  for (const c of net.calls) assert.equal(c.init.headers.authorization, 'Bearer AT1')
+})
+
+test('F245: a post goes to the saved channel on Graph only, 201 gives the id; 429 waits, a 5xx is never retried', async () => {
+  const st = signedIn({ scope: 'ChannelMessage.Send' })
+  const g = G()
+  const URL_POST = `https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels/${encodeURIComponent(CHAN)}/messages`
+  const net = fakeFetch({ [URL_POST]: [() => json({}, 429, { 'retry-after': '0' }), () => json({ id: '1733300000001' }, 201)] })
+  const payload = { body: { contentType: 'html', content: 'hi' } }
+  assert.deepEqual(await postChannelMessage(g, payload, ctxOf(g, st, net.f, 'ChannelMessage.Send')), { id: '1733300000001' })
+  assert.equal(net.calls.length, 2)
+  assert.equal(net.calls[1].init.method, 'POST')
+  assert.equal(net.calls[1].init.redirect, 'error')
+  assert.deepEqual(JSON.parse(net.calls[1].init.body), payload)
+  const down = fakeFetch({ [URL_POST]: [() => json({}, 503)] })
+  await assert.rejects(postChannelMessage(g, payload, ctxOf(g, st, down.f, 'ChannelMessage.Send')), e => e.code === 'server')
+  assert.equal(down.calls.length, 1)                                                     // it may have landed: no second POST
+  await assert.rejects(graphPost('https://evil.example/v1.0/x', payload, ctxOf(g, st, down.f)), e => e.code === 'bad-link')
+})
+
+test('F245: inbound and outbound are saved under graph, checked, shown; absent means webhook and workflow', () => {
+  const base = { teamId: TEAM_ID, channelId: CHAN, tenant: TENANT }
+  assert.deepEqual([graphSettings(base, {}).inbound, graphSettings(base, {}).outbound], ['webhook', 'workflow'])
+  const g = mergeGraph(base, { inbound: 'view', outbound: 'graph' }, {})
+  assert.deepEqual([g.inbound, g.outbound], ['view', 'graph'])
+  assert.deepEqual([graphView(g).inbound, graphView(g).outbound], ['view', 'graph'])
+  assert.equal(mergeGraph(g, { mode: 'delegated' }, {}).inbound, 'view')                // empty keeps
+  assert.throws(() => mergeGraph(base, { inbound: 'always' }, {}), /inbound: view, poll or webhook/)
+  assert.throws(() => mergeGraph({ ...base, mode: 'app', clientId: TEAM_ID, clientSecret: 's' }, { outbound: 'graph' }, {}), /Graph posting needs delegated mode/)
+  assert.equal(validateSignin(graphSettings({}, {})), null)                              // no team yet: the sign-in may start
 })
