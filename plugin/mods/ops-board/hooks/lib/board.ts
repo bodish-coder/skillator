@@ -269,13 +269,24 @@ export const verdictOf = (t: Ticket): 'pass' | 'owner' | 'fail' =>
 export const testerCol = (t: Ticket): TesterCol | null =>
   t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === '^' ? 'live' : null
 
+// F243: the Testers view a key carries - '' every ticket; 'p12' the P1 and P2 ones; '<from>..<to>' the tickets
+// touched in those days: any YYYY-MM-DD on the line (its log date, a verify, a Done or Cancelled stamp), both ends kept.
+// An archived row has no line, so it dates by its close. Anything else matches nothing.
+export const testerInView = (t: Ticket, view: string): boolean => {
+  if (!view) return true
+  if (view === 'p12') return /^P[12]$/.test(insightPriority(t) ?? '')
+  const [from = '', to = ''] = view.split('..')
+  return [...(t.line.match(/\d{4}-\d{2}-\d{2}/g) ?? []), ...(t.done ? [t.done] : [])].some(d => d >= from && d <= to)
+}
+
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
 // F234: cl:<handle>/<from>..<to> - closed ([x] or [-]) tickets of that owner that carry a Done date, from <from>
 // to <to> (YYYY-MM-DD, both kept; cl:<handle>/ is any date) - the Open + closed grid's Closed and Last 7d cells;
-// id:<ID> - one ticket. F237: ts:<tester>/<column> and tcl:<tester>/<from>..<to> - the Testers grid's cells.
+// id:<ID> - one ticket. F237/F243: ts:<tester>/<column>[/<view>] and tcl:<tester>/<from>..<to>[/<view>] - the Testers grid's cells;
+// <view> is none (every ticket), p12, or <from>..<to> (testerInView).
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
   const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
@@ -298,17 +309,23 @@ export function insightMatch(t: Ticket, key: string): boolean {
         && (!from || t.done >= from) && (!to || t.done <= to)
     }
     case 'id': return t.id === value
-    case 'ts': {   // F237: ts:<tester>/<column> - a Testers cell (coded, pass, owner, fail, live; '' is the line's Total)
-      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), col = value.slice(slash + 1), in_ = testerCol(t)
-      const mine = slash >= 0 && (who ? testerOf(t) === who : !testerOf(t))
-      if (col === 'assigned') return mine && isOpen(t)   // F241: every open ticket the tester holds, whatever its box
-      if (col === 'p12') return mine && isOpen(t) && /^P[12]$/.test(insightPriority(t) ?? '')   // F242: the P1 and P2 of those
-      return mine && in_ !== null && (!col || in_ === col)
+    case 'ts': {   // F237/F243: ts:<tester>/<column>[/<view>] - a Testers cell; column '' is the line's Total (in testing)
+      if (!value.includes('/')) return false
+      const [who = '', col = '', view = ''] = value.split('/'), in_ = testerCol(t)
+      const mine = who ? testerOf(t) === who : !testerOf(t)
+      const hit = col === 'assigned' ? mine && isOpen(t)   // F241: every open ticket the tester holds, whatever its box
+        // F243: closed by a live pass - the tag survives only that close; the note guards a hand edit
+        : col === 'livepass' ? !!who && t.liveTester === who && t.box === 'x' && !t.line.includes('(no live test:')
+        // F243: a live test failed - the tag is still on a row that is neither in live testing nor closed
+        : col === 'livefail' ? !!who && t.liveTester === who && t.box !== '^' && t.box !== 'x' && t.box !== '-'
+        : mine && in_ !== null && (!col || in_ === col)
+      return hit && testerInView(t, view)
     }
-    case 'tcl': {   // F237: tcl:<tester>/<from>..<to> - that tester's dated closes, as cl: is an owner's
-      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
-      return slash >= 0 && (t.box === 'x' || t.box === '-') && !!t.done && (who ? testerOf(t) === who : !testerOf(t))
-        && (!from || t.done >= from) && (!to || t.done <= to)
+    case 'tcl': {   // F237/F243: tcl:<tester>/<from>..<to>[/<view>] - that tester's dated closes, as cl: is an owner's
+      if (!value.includes('/')) return false
+      const [who = '', range = '', view = ''] = value.split('/'), [from = '', to = ''] = range.split('..')
+      return (t.box === 'x' || t.box === '-') && !!t.done && (who ? testerOf(t) === who : !testerOf(t))
+        && (!from || t.done >= from) && (!to || t.done <= to) && testerInView(t, view)
     }
     default: return false
   }

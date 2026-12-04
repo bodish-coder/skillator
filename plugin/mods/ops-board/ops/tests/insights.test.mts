@@ -4,7 +4,8 @@ import { HEX, parseArchive, parseBoard, visible } from '../../hooks/lib/board'
 import { makeEngine } from '../engine'
 import type { Host } from '../engine'
 import { buildModel } from '../../hooks/lib/ticketsmodel'
-import { dayText, failNote, hueOf, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightLinks, insightPriority, insightText, insightWidth, isoDay, recentlyClosed, recentNote, sinceNote, ticketInsights } from '../../hooks/lib/insights'
+import { dayText, failNote, hueOf, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightLinks, insightPriority, insightText, insightWidth, isoDay, nextTesterView, recentlyClosed, recentNote, sinceNote, TESTER_VIEW, ticketInsights } from '../../hooks/lib/insights'
+import type { TesterView } from '../../hooks/lib/insights'
 import { INSIGHT_BOARD } from '../../tests/fixtures'
 import { cells, screen } from '../draw'
 import { initial, onBoard, point, reduce, viewOf } from '../state'
@@ -42,7 +43,7 @@ test('F215 model: every link row counts exactly the tickets its Tickets filter s
     'box: ', 'box:~', 'box:c', 'box:%', 'box:^', 'box:!', 'box:?', 'box:>', 'box:x', 'box:-',
     'app:api', 'app:ui', 'app:web', 'app:',
     'op:@asha/P1', 'op:@asha/P2', 'op:@asha/P3', 'op:@vidul/P2', 'op:@vidul/P3', 'op:@vidul/', 'op:/P1', 'op:/P5', 'op:/',
-    'ts:@asha/assigned', 'ts:@asha/live', 'ts:@asha/', 'ts:/p12', 'ts:/assigned', 'ts:/coded', 'ts:/owner', 'ts:/'])   // F237: the Testers cells (F241: Assigned first; F242: P1+P2 before it)
+    'ts:@asha/assigned', 'ts:@asha/live', 'ts:@asha/', 'ts:/assigned', 'ts:/coded', 'ts:/owner', 'ts:/'])   // F237: the Testers cells (F241: Assigned first; F242: P1+P2 before it)
   for (const r of links) {
     assert.equal(visible(board, insightFilter(r.key), null).length, r.count, r.key)
     const m = buildModel({ board, team: [], me: null, filter: insightFilter(r.key), filterOpen: false, selected: null, expanded: null, open: [], cols: 80 })
@@ -566,28 +567,29 @@ const tested = (cols: number, rows: number, extra: Partial<State> = {}): State =
 test('F237 model: Testers counts by the latest verdict, live tester first, Unassigned always, the archive in Closed', () => {
   const g = ticketInsights(TESTERS, TODAY)!.testers
   assert.equal(g.title, 'Testers')
-  assert.deepEqual(g.pris, ['p12', 'assigned', 'coded', 'pass', 'owner', 'fail', 'live'])
+  assert.deepEqual(g.pris, ['assigned', 'coded', 'pass', 'owner', 'fail', 'live', 'livepass', 'livefail'])
   // F241: @eve has only an in-progress ticket - Assigned 1, the rest zero; F13's close goes to its live tester @dee
+  // F243: F13 is @dee's live pass, F10 its live fail
   assert.deepEqual(g.lines.map(l => [l.owner.label, ...l.cells.map(c => c.count), l.total.count, l.closed.count, l.recent.count]), [
-    ['@ben', 0, 3, 1, 1, 0, 1, 0, 3, 1, 1],
-    ['@cara', 0, 2, 0, 0, 1, 0, 1, 2, 0, 0],
-    ['@dee', 0, 1, 0, 0, 0, 0, 1, 1, 1, 0],
-    ['@eve', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-    ['@fay', 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
-    ['Unassigned', 0, 4, 1, 0, 2, 1, 0, 4, 0, 0],   // a ticket with no tester was not closed through testing
+    ['@ben', 3, 1, 1, 0, 1, 0, 0, 0, 3, 1, 1],
+    ['@cara', 2, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0],
+    ['@dee', 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0],
+    ['@eve', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ['@fay', 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+    ['Unassigned', 4, 1, 0, 2, 1, 0, 0, 0, 4, 0, 0],   // a ticket with no tester was not closed through testing
   ])
-  assert.deepEqual([...g.sums.cells.map(c => c.count), g.sums.total.count, g.sums.closed.count, g.sums.recent.count], [0, 11, 2, 1, 3, 2, 2, 10, 3, 2])   // F242: no priorities here - P1+P2 0
+  assert.deepEqual([...g.sums.cells.map(c => c.count), g.sums.total.count, g.sums.closed.count, g.sums.recent.count], [11, 2, 1, 3, 2, 2, 1, 1, 10, 3, 2])
   assert.ok(g.sums.cells.every(c => c.strong) && g.sums.total.strong, 'the Total line is bold')
   assert.equal(g.lines[0]!.owner.color, hueOf('@ben'), 'a tester keeps its name hue')
   assert.equal(g.lines.at(-1)!.owner.color, undefined, 'Unassigned has none')
-  assert.deepEqual(g.lines[0]!.cells.map(c => c.color), [HEX.orange, HEX.blue, HEX.yellow, HEX.green, HEX.violet, HEX.red, HEX.cyan])
+  assert.deepEqual(g.lines[0]!.cells.map(c => c.color), [HEX.blue, HEX.yellow, HEX.green, HEX.violet, HEX.red, HEX.cyan, HEX.green, HEX.red])
   assert.equal(sinceNote(g), 'verified since 1 Oct 2026', 'the Open + closed date')
   assert.equal(g.since, ticketInsights(TESTERS, TODAY)!.grid.since)
   assert.equal(failNote(g), '2 failed still in Testing')
   // every link counts what its Tickets filter shows; @fay's close is archived only - text, not a link
   const links = insightLinks(ticketInsights(TESTERS, TODAY)!).filter(r => /^(ts|tcl):/.test(r.key))
   assert.deepEqual(links.map(r => r.key), ['ts:@ben/assigned', 'ts:@ben/coded', 'ts:@ben/pass', 'ts:@ben/fail', 'ts:@ben/', 'tcl:@ben/', 'tcl:@ben/2026-11-27..2026-12-03',
-    'ts:@cara/assigned', 'ts:@cara/owner', 'ts:@cara/live', 'ts:@cara/', 'ts:@dee/assigned', 'ts:@dee/live', 'ts:@dee/', 'tcl:@dee/', 'ts:@eve/assigned',
+    'ts:@cara/assigned', 'ts:@cara/owner', 'ts:@cara/live', 'ts:@cara/', 'ts:@dee/assigned', 'ts:@dee/live', 'ts:@dee/livepass', 'ts:@dee/livefail', 'ts:@dee/', 'tcl:@dee/', 'ts:@eve/assigned',
     'ts:/assigned', 'ts:/coded', 'ts:/owner', 'ts:/fail', 'ts:/'])
   for (const r of links) assert.equal(visible(TESTERS, insightFilter(r.key), null).length, r.count, r.key)
   assert.deepEqual(visible(TESTERS, insightFilter('ts:@ben/fail'), null).map(t => t.id), ['F3'])
@@ -609,12 +611,12 @@ test('F237 TUI: the Testers grid draws below Open + closed, links its cells, and
   const text = sc.lines.join('\n')
   assert.match(text, /^Open \+ closed {2}closed since 1 Oct 2026$/m)
   assert.match(text, /d recently closed\n\nTesters {2}verified since 1 Oct 2026\n/, 'directly below Open + closed')
-  assert.match(text, /^ +P1\+P2 {2}Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Total │ Closed {2}Last 7d$/m)
-  assert.match(text, /^@ben +· +3 +1 +1 +· +1 +· +3 │ +1 +1$/m)
-  assert.match(text, /^@eve +· +1 +· +· +· +· +· +· │ +· +·$/m)   // F241: an open ticket held, none in testing
-  assert.match(text, /^@fay +· +· +· +· +· +· +· +· │ +1 +1$/m)
-  assert.match(text, /^Unassigned +· +4 +1 +· +2 +1 +· +4 │ +· +·$/m)
-  assert.match(text, /^Total +· +11 +2 +1 +3 +2 +2 +10 │ +3 +2$/m)
+  assert.match(text, /^ +Assigned {2}Coded {2}Pass {2}Owner {2}Fail {2}Live {2}Live pass {2}Live fail {2}Total │ Closed {2}Last 7d$/m)
+  assert.match(text, /^@ben +3 +1 +1 +· +1 +· +· +· +3 │ +1 +1$/m)
+  assert.match(text, /^@eve +1( +·){8} │ +· +·$/m)   // F241: an open ticket held, none in testing
+  assert.match(text, /^@fay( +·){9} │ +1 +1$/m)
+  assert.match(text, /^Unassigned +4 +1 +· +2 +1 +· +· +· +4 │ +· +·$/m)
+  assert.match(text, /^Total +11 +2 +1 +3 +2 +2 +1 +1 +10 │ +3 +2$/m)
   assert.match(text, /^2 failed still in Testing\nassign testers from Tickets \(a, tester\)$/m)
   const hits = insightHits(sc)
   assert.ok(hits.includes('ts:@ben/fail') && hits.includes('tcl:@ben/') && hits.includes('ts:/'))
@@ -627,8 +629,8 @@ test('F237 TUI: the Testers grid draws below Open + closed, links its cells, and
     assert.equal(frame.lines.length, rows, `${cols}x${rows} fills the rows given, no more`)
     frame.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow at ${cols}x${rows}: "${l}"`))
     const lay = insightGridLayout(ticketInsights(TESTERS, TODAY)!.testers, cols)!
-    assert.equal(lay.cols.some(c => c.pri === 'closed'), cols >= 100, `${cols}: the closed columns drop first`)   // F242: from 80 with P1+P2
-    assert.equal(lay.cols.filter(c => !['sep', 'closed', 'recent'].includes(c.pri)).length, 8, `${cols}: every open column stays`)   // F242: P1+P2 too
+    assert.equal(lay.cols.some(c => c.pri === 'closed'), cols >= 100, `${cols}: the closed columns drop first`)
+    assert.equal(lay.cols.filter(c => !['sep', 'closed', 'recent'].includes(c.pri)).length, 9, `${cols}: every open column stays`)   // F243: Live pass and Live fail too
     // the cursor walks to the last Testers cell and it is drawn
     let w = s
     for (let i = 0; i < 80; i++) w = reduce(w, key('down')).state
@@ -653,29 +655,117 @@ test('F241 model: Assigned counts every open ticket a tester holds, Unassigned t
     '- [!] F10 — blocked [tester: @cara]',
   ].join('\n') + '\n', 'T', 1, 1)
   const g = ticketInsights(b, TODAY)!.testers
-  assert.equal(g.pris[1], 'assigned')   // F242: P1+P2 first
+  assert.equal(g.pris[0], 'assigned')
   assert.deepEqual(g.lines.map(l => [l.owner.label, ...l.cells.map(c => c.count), l.total.count]), [
-    ['@ben', 2, 5, 1, 1, 0, 0, 1, 3],   // F242: P1+P2 is F2 and F3
-    ['@cara', 0, 1, 0, 0, 0, 0, 0, 0],   // held but none in testing - a line of its own still
-    ['Unassigned', 1, 2, 1, 0, 0, 0, 0, 1],
+    ['@ben', 5, 1, 1, 0, 0, 1, 0, 0, 3],
+    ['@cara', 1, 0, 0, 0, 0, 0, 0, 0, 0],   // held but none in testing - a line of its own still
+    ['Unassigned', 2, 1, 0, 0, 0, 0, 0, 0, 1],
   ])
-  for (const l of g.lines) assert.ok(l.cells[1]!.count >= l.cells.slice(2).reduce((n, c) => n + c.count, 0) && l.cells[1]!.count >= l.cells[0]!.count, l.owner.label + ': Assigned holds the rest and its P1+P2')
-  assert.equal(g.sums.cells[1]!.count, 8, 'the Total line sums Assigned')
-  assert.equal(g.sums.cells[0]!.count, 3, 'and P1+P2')   // F242: F1, F2, F3
+  for (const l of g.lines) assert.ok(l.cells[0]!.count >= l.cells.slice(1, 6).reduce((n, c) => n + c.count, 0), l.owner.label + ': Assigned holds the rest')
+  assert.equal(g.sums.cells[0]!.count, 8, 'the Total line sums Assigned')
   const ids = (key: string) => visible(b, insightFilter(key), null).map(t => t.id)
   assert.deepEqual(ids('ts:@ben/assigned'), ['F2', 'F3', 'F4', 'F5', 'F6'])
   assert.deepEqual(ids('ts:@cara/assigned'), ['F10'])
   assert.deepEqual(ids('ts:/assigned'), ['F1', 'F9'])
-  assert.deepEqual(ids('ts:@ben/p12'), ['F2', 'F3'])   // F242
-  assert.deepEqual(ids('ts:/p12'), ['F1'])
-  assert.equal(insightLabel('ts:@ben/p12'), '@ben assigned P1+P2')
+  assert.deepEqual(ids('ts:@ben/assigned/p12'), ['F2', 'F3'])   // F243: P1+P2 is a view now
+  assert.deepEqual(ids('ts:/assigned/p12'), ['F1'])
+  assert.equal(insightLabel('ts:@ben/assigned/p12'), '@ben assigned, P1+P2')
   const links = insightLinks(ticketInsights(b, TODAY)!).filter(r => r.key.endsWith('/assigned'))
   assert.deepEqual(links.map(r => [r.key, r.count]), [['ts:@ben/assigned', 5], ['ts:@cara/assigned', 1], ['ts:/assigned', 2]])
   for (const r of links) assert.equal(ids(r.key).length, r.count, r.key)
   assert.equal(insightFilter('ts:@ben/assigned').showDone, false)
   assert.equal(insightLabel('ts:@ben/assigned'), '@ben assigned')
   // the heading, then its short form on a narrow board
-  assert.equal(insightGridLayout(g, 120)!.cols[0]!.head, 'P1+P2')
-  assert.equal(insightGridLayout(g, 120)!.cols[1]!.head, 'Assigned')
-  assert.equal(insightGridLayout(g, 40)!.cols[1]!.head, 'Asg')
+  assert.equal(insightGridLayout(g, 120)!.cols[0]!.head, 'Assigned')
+  assert.equal(insightGridLayout(g, 40)!.cols[0]!.head, 'Asg')
+})
+
+// F243: the Testers views and the two live columns
+const B243 = parseBoard([
+  '- [ ] F1 — pending, logged in the window. Owner 2026-12-01: go [tester: @ben] [priority: P1]',
+  '- [~] F2 — in progress, no date [tester: @ben] [priority: P3]',
+  '- [c] F3 — coded, an old date. Owner 2026-09-01: go [tester: @ben] [priority: P2]',
+  '- [%] F4 — passed in the window [tester: @ben] [priority: P4] [verified: PASS 2026-11-20]',
+  '- [^] F5 — live [tester: @ben] [live-tester: @dee] [priority: P1] [verified: PASS 2026-11-30]',
+  '- [x] F6 — live pass **Done 2026-12-02** [live-tester: @dee] [priority: P2]',
+  '- [x] F7 — live pass, long ago **Done 2026-08-01** [live-tester: @dee] [priority: P3]',
+  '- [x] F8 — closed with no live test, the tag left by hand **Done 2026-12-02** [live-tester: @dee] [priority: P1] (no live test: not possible)',
+  '- [~] F9 — live fail [tester: @ben] [live-tester: @dee] [priority: P1] [verified: PASS 2026-11-10]',
+  '- [%] F10 — live fail, fixed and back in testing [live-tester: @dee] [priority: P3] [verified: PASS 2026-10-01]',
+  '- [-] F11 — cancelled after a live fail **Cancelled 2026-12-01** [live-tester: @dee] [priority: P1]',
+  '- [x] F12 — closed by its tester **Done 2026-11-28** [tester: @ben] [priority: P2]',
+].join('\n') + '\n', 'T', 1, 1)
+const W30 = '2026-11-04..2026-12-03'
+// [label, Assigned, Coded, Pass, Owner, Fail, Live, Live pass, Live fail, Total, Closed, Last 7d] - lines, then the Total line
+const rows243 = (view: TesterView) => {
+  const g = ticketInsights(B243, TODAY, view)!.testers
+  return [...g.lines, g.sums].map(l => [l.owner.label, ...l.cells.map(c => c.count), l.total.count, l.closed.count, l.recent.count])
+}
+
+test('F243 model: Live pass and Live fail by the live tester; every cell follows the view and its link agrees', () => {
+  assert.deepEqual(ticketInsights(B243, TODAY)!.testers.pris, ['assigned', 'coded', 'pass', 'owner', 'fail', 'live', 'livepass', 'livefail'])
+  assert.deepEqual(rows243('total'), [
+    ['@ben', 5, 1, 1, 0, 0, 0, 0, 0, 2, 1, 1],
+    ['@dee', 1, 0, 0, 0, 0, 1, 2, 2, 1, 4, 3],
+    ['Unassigned', 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0],
+    ['Total', 7, 1, 2, 0, 0, 1, 2, 2, 4, 5, 4],
+  ])
+  assert.deepEqual(rows243('p12'), [
+    ['@ben', 3, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1],
+    ['@dee', 1, 0, 0, 0, 0, 1, 1, 1, 1, 3, 3],
+    ['Unassigned', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ['Total', 4, 1, 0, 0, 0, 1, 1, 1, 2, 4, 4],
+  ])
+  assert.deepEqual(rows243('30d'), [
+    ['@ben', 3, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1],
+    ['@dee', 1, 0, 0, 0, 0, 1, 1, 1, 1, 3, 3],
+    ['Unassigned', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ['Total', 4, 0, 1, 0, 0, 1, 1, 1, 2, 4, 4],
+  ])
+  assert.deepEqual(ticketInsights(B243, TODAY)!.testers.lines[0]!.cells.map(c => c.color),
+    [HEX.blue, HEX.yellow, HEX.green, HEX.violet, HEX.red, HEX.cyan, HEX.green, HEX.red])
+  const ids = (key: string) => visible(B243, insightFilter(key), null).map(t => t.id)
+  // the two live columns: by the live tester; a (no live test: ..) close and a cancel are neither
+  assert.deepEqual(ids('ts:@dee/livepass'), ['F6', 'F7'])
+  assert.deepEqual(ids('ts:@dee/livefail'), ['F9', 'F10'])
+  assert.deepEqual(ids('ts:/livefail'), [], 'Unassigned has no live column')
+  assert.equal(insightFilter('ts:@dee/livepass/p12').showDone, true, 'a live pass is a closed ticket')
+  assert.equal(insightFilter('ts:@dee/livefail/p12').showDone, false)
+  // the view sits in the key
+  assert.deepEqual(ids('ts:@ben/assigned/p12'), ['F1', 'F3', 'F9'])
+  assert.deepEqual(ids('ts:@ben/assigned/' + W30), ['F1', 'F4', 'F9'])
+  assert.deepEqual(ids('ts:@dee/livepass/p12'), ['F6'])
+  assert.deepEqual(ids('ts:@dee/livepass/' + W30), ['F6'])
+  assert.deepEqual(ids('ts:@dee/livefail/' + W30), ['F9'])
+  assert.deepEqual(ids('ts:@ben//p12'), ['F3'])
+  assert.deepEqual(ids('tcl:@dee//p12'), ['F6', 'F8', 'F11'])
+  assert.deepEqual(ids('tcl:@dee/' + W30), ['F6', 'F8', 'F11'])
+  assert.deepEqual(ids('ts:@ben/assigned/nonsense'), [], 'an unknown view matches nothing')
+  assert.deepEqual(ids('ts:@ben/p12'), [], 'F242\'s column key is gone')
+  // every link of every view counts exactly what its Tickets filter shows
+  for (const view of Object.keys(TESTER_VIEW) as TesterView[]) {
+    const links = insightLinks(ticketInsights(B243, TODAY, view)!).filter(r => /^(ts|tcl):/.test(r.key))
+    assert.ok(links.length > 0, view)
+    for (const r of links) assert.equal(ids(r.key).length, r.count, `${view}: ${r.key}`)
+  }
+  assert.deepEqual(insightLinks(ticketInsights(B243, TODAY, 'p12')!).filter(r => r.key.startsWith('ts:@dee/') || r.key.startsWith('tcl:@dee/')).map(r => r.key),
+    ['ts:@dee/assigned/p12', 'ts:@dee/live/p12', 'ts:@dee/livepass/p12', 'ts:@dee/livefail/p12', 'ts:@dee//p12', 'tcl:@dee//p12', 'tcl:@dee/2026-11-27..2026-12-03/p12'])
+  assert.deepEqual(insightLinks(ticketInsights(B243, TODAY, '30d')!).filter(r => r.key.startsWith('ts:@ben/') || r.key.startsWith('tcl:@ben/')).map(r => r.key),
+    [`ts:@ben/assigned/${W30}`, `ts:@ben/pass/${W30}`, `ts:@ben//${W30}`, `tcl:@ben/${W30}`, 'tcl:@ben/2026-11-27..2026-12-03'])
+  // labels and the cycle
+  assert.equal(insightLabel('ts:@dee/livepass'), '@dee live passed')
+  assert.equal(insightLabel('ts:@dee/livefail/p12'), '@dee live failed, P1+P2')
+  assert.equal(insightLabel('ts:@ben/assigned/' + W30), '@ben assigned, since 4 Nov')
+  assert.equal(insightLabel('ts://p12'), 'Unassigned in testing, P1+P2')
+  assert.equal(insightLabel('tcl:@ben/2026-11-27..2026-12-03/p12'), '@ben tested, closed since 27 Nov, P1+P2')
+  assert.deepEqual(Object.entries(TESTER_VIEW), [['p12', 'P1+P2'], ['total', 'Total'], ['30d', 'Last 30 days']])
+  assert.deepEqual([nextTesterView('p12'), nextTesterView('total'), nextTesterView('30d')], ['total', '30d', 'p12'])
+  // nine columns in 40: 3-letter heads, Tot 3 wide, the label 4
+  const g = ticketInsights(B243, TODAY, 'p12')!.testers
+  assert.deepEqual(insightGridLayout(g, 40)!.cols.map(c => [c.head, c.w]), [['Asg', 3], ['Cod', 3], ['Pas', 3], ['Own', 3], ['Fai', 3], ['Liv', 3], ['LvP', 3], ['LvF', 3], ['Tot', 3]])
+  assert.equal(insightGridLayout(g, 40)!.lw, 4)
+  assert.equal(insightGridLayout(g, 39), null)
+  assert.deepEqual(insightGridLayout(g, 60)!.cols.map(c => c.head), ['Asg', 'Cod', 'Pas', 'Own', 'Fai', 'Liv', 'LvP', 'LvF', 'Tot'])
+  assert.deepEqual(insightGridLayout(g, 99)!.cols.map(c => c.head), ['Assigned', 'Coded', 'Pass', 'Owner', 'Fail', 'Live', 'Live pass', 'Live fail', 'Total', '│', 'Closed', 'Last 7d'])
+  assert.equal(insightGridLayout(g, 98)!.cols.at(-1)!.head, 'Total')
 })
