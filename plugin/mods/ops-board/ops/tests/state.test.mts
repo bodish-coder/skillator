@@ -1897,3 +1897,15 @@ test('O6: assign does not offer a done [x] row as a reopen - it says to log a ne
   assert.equal(reduce(dd, key('return')).effects.length, 0)
   assert.equal(reduce(reduce(d, key('t')).state, key('return')).effects.length, 1)
 })
+
+// F248: v on the Tickets tab puts the view back to its default
+test('F248: v resets app, who, mine, done, only, the filter picker and the selection; a no-op toast when already default', () => {
+  const dirty: State = { ...s0, filter: { app: 'web', who: '@asha', mine: true, showDone: true, only: 'owner:@asha' }, selected: 'F3', expanded: 'F3' }
+  const r = reduce(dirty, key('v'))
+  assert.deepEqual(r.state.filter, { app: null, who: null, mine: false, showDone: false })
+  assert.equal(r.state.selected, null)
+  assert.equal(r.state.expanded, null)
+  assert.deepEqual(r.effects, [])
+  const clean = reduce({ ...s0, selected: null }, key('v'))
+  assert.equal(clean.state.toast, 'view already default')
+})

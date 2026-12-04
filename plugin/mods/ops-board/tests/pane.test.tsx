@@ -431,6 +431,34 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
+  // F248: v (reset view) puts grouping, filters, picker and selection back to the default
+  test(`${surface}: F248 reset view - key:reset (v) shows only off-default and restores the default view`, WITH, async ($, on) => {
+    const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
+    await start($, clock)
+    const ui = await mountPane($, surface, { ...PANE, bodyColumns: 100 })
+    const label = async (k: string) => (await ui.find({ key: k }))?.text
+    expect(await ui.find({ key: 'key:reset' })).toBeUndefined()   // default view: nothing to reset
+    await ui.press({ key: 'filter:done' })
+    await ui.press({ key: 'filter:mine' })
+    await ui.press({ key: 'key:by-priority' })
+    await ui.press({ key: 'filter:app' })
+    expect(await label('filter:done')).toBeUndefined()            // the filter is open on its Selects
+    await ui.press({ key: 'key:filter' })
+    expect(await label('filter:done')).toBe('[x] done')
+    expect(await label('key:by-priority')).toBe('by state')
+    expect((await ui.find({ key: 'key:reset' }))?.props.hotkey).toBe('v')
+    expect(await label('key:reset')).toBe('reset view')
+    await ui.press({ key: 'key:reset' })
+    expect(await label('filter:done')).toBe('[ ] done')
+    expect(await label('filter:mine')).toBe('[ ] mine')
+    expect(await label('filter:app')).toBe('app all ▾')
+    expect(await label('key:by-priority')).toBe('by priority')
+    expect(await ui.find({ key: 'sel:app' })).toBeUndefined()
+    expect(await ui.find({ key: 'key:reset' })).toBeUndefined()
+    expect(await state($, 'selected')).toBeNull()
+    await ui.unmount()
+  })
+
   test(`${surface}: no team file - no who or mine filter`, WITH, async ($, on) => {
     const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
     await start($, clock)

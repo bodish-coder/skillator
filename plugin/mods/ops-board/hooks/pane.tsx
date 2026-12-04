@@ -3,7 +3,7 @@ import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker, Ticket } from '../types'
 import { HEADING, holderChips, PRIORITIES, STATE_COLOR } from './lib/board'
-import { buildModel, chipsOf, groupKey, headKey, isDecidable, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
+import { buildModel, chipsOf, groupKey, headKey, isDecidable, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
 import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
 export type { View, Model } from './lib/ticketsmodel'
@@ -126,6 +126,14 @@ export async function arrowRecent($: EngineInterface, by: number): Promise<void>
   recentFocus($, rows[to])
 }
 
+// F248: v - grouping, app/who/mine/done and the insight filter, the picker, the selection: all back to the default
+export async function resetView($: EngineInterface) {
+  await update($, filterA, () => ({ app: null, who: null, mine: false, showDone: false }))
+  await update($, filterOpenA, () => false)
+  await update($, byPriorityA, () => false)
+  await collapseTickets($)
+}
+
 // F202: coming back to Tickets from another tab: every group closed, the selection at the top
 export async function collapseTickets($: EngineInterface, keepSections = false) {
   // keepSections (the g toggle): the personal sections' unfold: choices stay; grouping does not touch them
@@ -237,6 +245,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       ...(hasTeam && v.me ? [{ key: 'filter:mine', text: `${f.mine ? '[x]' : '[ ]'} mine`, press: () => setFilter(x => ({ ...x, mine: !x.mine, who: null })) }] : []),
       { key: 'filter:done', text: `${f.showDone ? '[x]' : '[ ]'} done`, press: () => setFilter(x => ({ ...x, showDone: !x.showDone,
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) })) },
+      ...(viewIsDefault(v) ? [] : [{ key: 'filter:reset', text: 'reset view', press: () => { void resetView($) } }]),   // F248
     ]
     let used = 0
     const shown = parts.filter(p => {
@@ -379,6 +388,8 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
       <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
+      {/* F248: v is also the selected decidable row's Decided hotkey - that row keeps it, this stays pressable */}
+      {!viewIsDefault(v) && <Button key="key:reset" plain dimColor hotkey={m.rows.some(t => t.id === m.ticket && isDecidable(t)) ? undefined : 'v'} onPress={() => { void resetView($) }}>reset view</Button>}
       <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>team</Button>
       <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>reconcile</Button>
       <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>intake</Button>

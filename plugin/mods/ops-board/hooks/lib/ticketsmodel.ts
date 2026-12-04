@@ -141,6 +141,12 @@ export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean,
   return { text: cutTo(text, width, glyphs.cut), owner }
 }
 
+// F248: grouping, filters and the filter picker all at their defaults - v (reset view) has nothing to put back
+export function viewIsDefault(v: View): boolean {
+  const f = v.filter
+  return !(f.app || f.who || f.mine || f.showDone || f.only || v.byPriority || v.filterOpen)
+}
+
 export function chromeRows(v: View, m: Model, g: Glyphs) {
   const tabs = packRows(paneTabs(v.cols).map(({ id, label }) => {
     const badge = id === 'messages' ? v.unread : id === 'log' ? v.logCount : 0
@@ -152,7 +158,7 @@ export function chromeRows(v: View, m: Model, g: Glyphs) {
     ...(c.closed.length ? v.filter.showDone ? [g.sep.length, ...c.closed.map(d => (g.dot + d.n).length), 6]
       : [`${g.sep} ${c.closed.reduce((s, d) => s + d.n, 0)} done hidden`.length] : [])]
   const count = packRows(countItems, v.cols, 1)
-  const labels = [...KEY_LABELS.slice(1, 2), ...(m.ticket ? ['p priority'] : []), ...KEY_LABELS.slice(2)]
+  const labels = [...KEY_LABELS.slice(1, 2), ...(m.ticket ? ['p priority'] : []), ...KEY_LABELS.slice(2, 5), ...(viewIsDefault(v) ? [] : ['v reset view']), ...KEY_LABELS.slice(5)]
   const keys = packRows([g.move.length + 5, ...labels.map(l => l.length + 1), ...(v.me ? [v.me.length] : [])], v.cols, v.cols <= 40 ? 0 : 1)
   return { tabs, count, keys, total: tabs + 3 + count + keys }
 }
