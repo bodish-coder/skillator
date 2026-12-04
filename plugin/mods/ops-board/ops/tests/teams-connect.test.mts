@@ -76,4 +76,9 @@ test('F245: the automatic pull toasts only news', () => {
   const f = autoPullToast('result=failed\nwhy=not signed in\n', null)
   assert.match(f.toast!, /^✗ Teams auto-pull: not signed in/)
   assert.equal(autoPullToast('result=wait\nwhy=not signed in\n', f.why).toast, null)   // said once
+  // r3: a backoff wait is not news (every board start would re-say it); an empty why is never toasted
+  assert.deepEqual(autoPullToast('result=wait\nwhy=Graph is throttling\n', null), { toast: null, why: null })
+  assert.equal(autoPullToast('result=wait\nwhy=\n', null).toast, null)
+  assert.equal(autoPullToast('result=failed\nwhy=\n', null).toast, '✗ Teams auto-pull: failed')
+  assert.equal(autoPullToast('', null).toast, '✗ Teams auto-pull: no answer')
 })

@@ -2,7 +2,7 @@
 // standalone app, pi and the Antigravity IDE all draw these).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect } from '../state'
+import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect, autoPull } from '../state'
 import type { State, Effect } from '../state'
 import { frame, cells } from '../draw'
 import { parseInbox, unreadCount, messageLines, shownMsgs, windowLines, moveSel } from '../../hooks/lib/inbox'
@@ -501,6 +501,10 @@ test('F240: the Graph page shows what is missing; app mode saves over stdin, the
   assert.equal(done.state.setup?.page, 'graph')                        // the form stays: sign in next
   assert.equal(done.state.setup?.graph.secret, '')
   assert.match(done.state.toast ?? '', /✓ Graph settings saved/)
+  assert.doesNotMatch(done.state.toast ?? '', /replies now/)
+  // r3: the save moved replies back to the Workflows webhook (app mode cannot post): said
+  const moved = settle(save!.then(ok('saved: /h/.skillator/teams.json (graph app, this user only; replies now go through the Workflows webhook - app mode cannot post)\n', ['node', 'team.mjs', 'graph', 'save']))(st.state))
+  assert.match(moved.state.toast ?? '', /✓ Graph settings saved - replies now go through the Workflows webhook - app mode cannot post/)
   assert.deepEqual(runs(done.effects).map(e => e.call), ['team-graph-show'])
   assert.ok(!JSON.stringify(done.state).includes(SECRET))
   const no = settle(save!.then({ code: 1, out: '', err: 'team: client id: a GUID', argv: ['node'] })(st.state)).state
@@ -705,6 +709,41 @@ test('F245: Grant as admin says, on its sign-in step, what to do when the admin 
   const coded = settle(one(grant.effects).then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n'))(grant.state)).state
   assert.match(flat(coded), /If the admin is not you: graph signout, then Connect again\./)
   assert.doesNotMatch(flat(st.state), /If the admin is not you/)                          // not on the owner's own sign-in
+})
+
+test('F245 r3: an automatic pull holds pullBusy - p meanwhile says still pulling and runs nothing; the answer frees it', () => {
+  const g = { configured: true, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound: 'view', outbound: 'graph' } as State['graphCfg']
+  const enter = reduce({ ...s0, tab: 'tickets' as const, graphCfg: g }, { name: '4' })
+  assert.equal(enter.state.pullBusy, true)
+  const auto = runs(enter.effects).find(e => e.call === 'team-pull-auto')!
+  assert.ok(auto)
+  const p = reduce(enter.state, { name: 'p' })
+  assert.deepEqual(runs(p.effects).map(e => e.call), [])
+  assert.match(p.state.toast ?? '', /still pulling/)
+  const done = settle(auto.then(ok('result=pulled\npulled=0\n'))(p.state)).state
+  assert.equal(done.pullBusy, false)
+  assert.equal(runs(reduce(done, { name: 'p' }).effects)[0]?.call, 'team-pull')
+  // the engine's start and minute timer take the same step
+  const st = autoPull({ ...s0, graphCfg: { ...g!, inbound: 'poll' } }, true)!
+  assert.equal(st.state.pullBusy, true); assert.equal((st.effects[0] as { call?: string }).call, 'team-pull-auto')
+  assert.equal(autoPull(st.state, true), null)                                            // one at a time
+})
+
+test('F245 r3: Connect with the backfill saved in app mode switches it to delegated (said), then signs in', () => {
+  const st = openConnect()
+  const refused = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"mode: delegated (app mode has no sign-in)"}\n'))(st.state))
+  const save = one(refused.effects)
+  assert.equal(save.call, 'team-graph-save')
+  assert.deepEqual(JSON.parse(save.stdin!), { mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
+  assert.notEqual(refused.state.setup?.connect?.step, 'failed')
+  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(refused.state))
+  assert.match(saved.state.toast ?? '', /app mode.*delegated.*secret/)
+  assert.equal(one(saved.effects).call, 'team-graph-signin-open')
+  const notSaved = settle(save.then(bad('team: tenant: a tenant id or domain'))(refused.state)).state
+  assert.equal(notSaved.setup?.connect?.step, 'failed')
+  // a 'mode' refusal for another reason (a bad tenant) is not an app-mode switch
+  const other = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"tenant: a tenant id or domain"}\n'))(st.state))
+  assert.equal(other.state.setup?.connect?.step, 'failed')
 })
 
 // --- F245 Q-3 / Q-1: mentions in their own colour, the mentions-only filter, the list follows the selection, e toggles every minute ---
