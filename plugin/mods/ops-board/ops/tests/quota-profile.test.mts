@@ -14,6 +14,8 @@ for (const port of ['ps1', 'sh']) {
     try {
       const log = `${root}/host.log`, profile = `${root}/selected`
       mkdirSync(profile)
+      // B54: since B51 a named agy profile is read only with its own token (else 'not logged in', no agy call)
+      writeFileSync(`${profile}/antigravity-oauth-token`, '')
       const source = readFileSync(`${hooks}/usage-watch.${port}`, 'utf8')
       const stub = port === 'ps1'
         ? `function agy { [IO.File]::WriteAllText('${log}', "$env:AGY_CONFIG_DIR|$env:ANTIGRAVITY_APP_DATA_DIR") }\nfunction muse { [IO.File]::WriteAllText('${log}', $env:MUSE_CONFIG_DIR); $global:LASTEXITCODE=0 }\nfunction claude { [IO.File]::WriteAllText('${log}', $env:CLAUDE_CONFIG_DIR) }\n`
