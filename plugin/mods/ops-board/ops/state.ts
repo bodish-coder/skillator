@@ -25,13 +25,13 @@ import { parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
-import { moveSel, parseInbox, pullToast, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
 import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
-import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute } from '../hooks/lib/teamsconnect'
+import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
 import type { Connect } from '../hooks/lib/teamsconnect'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
@@ -242,6 +242,7 @@ export type State = {
   // F66: the Messages tab (teams-uhura's inbox) and the Teams setup form. The form's
   // values live only in this process; the token is drawn masked, never logged.
   messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
+  msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
   teamsCfg: TeamsCfgView | null
   graphCfg: GraphView | null                   // F240: what `graph show` last said (never the secret)
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
@@ -309,7 +310,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   ...RUN_INITIAL,
@@ -2239,10 +2240,17 @@ function copyUrl(s: State): Step {
 }
 
 function messagesKey(s: State, k: Key): Step {
-  const cur = selectedOf(s.messages, s.msgSelected)
+  const shown = shownMsgs(s.messages, s.msgMentions)
+  const cur = selectedOf(shown, s.msgSelected)
   switch (k.name) {
-    case 'up': case 'k': return { state: { ...s, msgSelected: moveSel(s.messages, s.msgSelected, -1) }, effects: [] }
-    case 'down': case 'j': return { state: { ...s, msgSelected: moveSel(s.messages, s.msgSelected, 1) }, effects: [] }
+    case 'up': case 'k': return { state: { ...s, msgSelected: moveSel(shown, s.msgSelected, -1) }, effects: [] }
+    case 'down': case 'j': return { state: { ...s, msgSelected: moveSel(shown, s.msgSelected, 1) }, effects: [] }
+    case 'f': {   // F245 Q-3: mentions only on / off; the selection lands inside the list shown
+      if (k.ctrl || k.meta) return { state: s, effects: [] }
+      const on = !s.msgMentions
+      return { state: { ...s, msgMentions: on, msgSelected: selectedOf(shownMsgs(s.messages, on), s.msgSelected), msgExpanded: null }, effects: [] }
+    }
+    case 'e': return k.ctrl || k.meta ? { state: s, effects: [] } : minuteToggle(s)   // F245 Q-1
     case 'return': case 'enter': {
       const expanded = cur && s.msgExpanded !== cur ? cur : null
       const next = { ...s, msgSelected: cur, msgExpanded: expanded }
@@ -2263,6 +2271,19 @@ function messagesKey(s: State, k: Key): Step {
     case 'escape': return { state: { ...s, toast: null }, effects: [] }
     default: return { state: s, effects: [] }
   }
+}
+
+// F245 Q-1: e - every-minute pulls on (inbound poll) / off (view), through graph save; Graph inbound only.
+function minuteToggle(s: State): Step {
+  const g = s.graphCfg
+  if (!g?.configured || g.inbound === 'webhook') return { state: toast(s, MINUTE_NEEDS), effects: [] }
+  const to = toggleMinute(g.inbound)
+  const then: Then = r => x => {
+    const said = resultLine(r.out, SAVED_LINE, 'saved')
+    const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+    return bad ? toast(x, `✗ every minute not changed: ${bad}`) : { state: toast(x, to === 'poll' ? MINUTE_ON : MINUTE_OFF), effects: [showGraph] }
+  }
+  return { state: s, effects: [run('team-graph-save', [], then, JSON.stringify({ inbound: to }))] }
 }
 
 // --- F215: the Dashboard's ticket insights ---

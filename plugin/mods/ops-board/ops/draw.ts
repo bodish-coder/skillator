@@ -15,7 +15,7 @@ import type { State, PointerAction, SkillGuide, HelpItem } from './state'
 import { connectFields, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
-import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
@@ -312,7 +312,11 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
   if (s.tab === 'dashboard') return [[dim('copy')], ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
-  if (s.tab === 'messages') return [move, h('enter open', 'return'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'), h('p pull', 'p'), h('s setup', 's'), quit]
+  if (s.tab === 'messages') {
+    const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
+    return [move, h('enter open', 'return'), h(s.msgMentions ? 'f all messages' : 'f mentions', 'f'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'),
+      ...(g?.configured && g.inbound !== 'webhook' ? [h(`e every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, 'e')] : []), h('p pull', 'p'), h('s setup', 's'), quit]
+  }
   if (s.tab === 'explorer' && s.explorer.action) {
     const a = s.explorer.action
     return a.conflictAi && a.result ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
@@ -1022,8 +1026,8 @@ function messagesBody(s: State, h: number): Seg[][] {
   // F177: the Teams lines stay above the list; the list windows in what is left
   const arm = armLines(s.teamsArm, s.now, s.cols).slice(0, Math.max(0, h - 1))
     .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
-  const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols })
-  const sel = selectedOf(s.messages, s.msgSelected)
+  const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols, mentionsOnly: s.msgMentions })
+  const sel = selectedOf(shownMsgs(s.messages, s.msgMentions), s.msgSelected)
   return [...arm, ...windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length), 'messages')]
 }
 

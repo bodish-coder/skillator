@@ -119,7 +119,7 @@ export type WorkflowRow = {
 }
 // F66: the Messages tab. Msg is one line of teams-uhura's inbox (<repo>/.git/skillator/
 // team-inbox.jsonl); TeamsCfgView is what `team.mjs config show` says - never a secret.
-export type Msg = { ts: string; from: string; to?: string; sent?: boolean; email: string; text: string; id: string }
+export type Msg = { ts: string; from: string; to?: string; sent?: boolean; mention?: boolean; email: string; text: string; id: string }   // F245: mention = flagged at ingest
 export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean; tokenOptional: boolean }
 // F240: what `team.mjs graph show` says (hooks/lib/graphsetup.ts parseGraphView) - never the
 // client secret, only whether one is saved.

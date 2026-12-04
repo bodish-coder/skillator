@@ -40,6 +40,7 @@ function record(x: unknown): Msg | null {
   return {
     ts: r.ts,
     ...(r.sent === true ? { sent: true } : {}),
+    ...(r.mention === true ? { mention: true } : {}),
     from: r.from,
     ...(typeof r.to === 'string' ? { to: r.to } : {}),
     email: typeof r.email === 'string' && EMAIL_RE.test(r.email) ? r.email : '',
@@ -101,17 +102,24 @@ export function pendingHandoffOf(
 const when = (ts: string) => ts.slice(5, 10) + ' ' + ts.slice(11, 16) + 'Z'
 const cut = (s: string, room: number) => (s.length <= room ? s : s.slice(0, Math.max(1, room - 1)) + '…')
 
-export type MessagesView = { msgs: Msg[]; readId: string | null; selected: string | null; expanded: string | null; cols: number }
+export type MessagesView = { msgs: Msg[]; readId: string | null; selected: string | null; expanded: string | null; cols: number; mentionsOnly?: boolean }
+// F245 Q-3: the messages the tab lists - all, or only those flagged at ingest as mentioning the owner or the webhook.
+export const shownMsgs = (msgs: Msg[], mentionsOnly: boolean): Msg[] => (mentionsOnly ? msgs.filter(m => m.mention === true && !m.sent) : msgs)
 
 // The tab's lines, newest first: a head line, the unread rows (a dot), the read marker
 // line, the read rows; the selected row inverse; an expanded row's whole text under it,
 // every line indented, wrapped at the width. Keys: 'head', 'row:<id>', 'mark', 'x:<id>:<n>'.
 export function messageLines(v: MessagesView): Line[] {
-  const n = v.msgs.length
+  const all = v.msgs.length, list = shownMsgs(v.msgs, !!v.mentionsOnly), n = list.length
   const unread = unreadCount(v.msgs, v.readId)
+  const fresh = new Set(unread ? v.msgs.filter(m => !m.sent).slice(-unread).map(m => m.id) : [])
   const out: Line[] = []
-  if (!n) {
+  if (!all) {
     out.push({ key: 'head', segs: [{ text: 'no team messages yet - teams-uhura start runs the listener (s: setup)', dim: true }] })
+    return out
+  }
+  if (!n) {
+    out.push({ key: 'head', segs: [{ text: 'no mentions - f shows every message', dim: true }] })
     return out
   }
   out.push({
@@ -120,14 +128,17 @@ export function messageLines(v: MessagesView): Line[] {
       { text: `${unread} unread`, color: unread ? 'suggestion' : undefined, bold: !!unread, dim: !unread },
       { text: ` · ${n} message${n === 1 ? '' : 's'} · `, color: 'permission' },
       { text: 'Teams channel', dim: true },
+      ...(v.mentionsOnly ? [{ text: ` · mentions only (${n})`, color: 'warning' as const }] : []),
     ],
   })
-  const newest = [...v.msgs].reverse()
+  const newest = [...list].reverse()
   const sel = v.selected && newest.some(m => m.id === v.selected) ? v.selected : newest[0]!.id
-  let received = 0
+  let drewNew = false, marked = false
   newest.forEach(m => {
-    if (!m.sent && received === unread && unread > 0) out.push({ key: 'mark', segs: [{ text: '──── read ────', color: 'permission' }] })
-    const isNew = !m.sent && received++ < unread
+    const isNew = fresh.has(m.id)
+    if (!m.sent && !isNew && drewNew && !marked) { out.push({ key: 'mark', segs: [{ text: '──── read ────', color: 'permission' }] }); marked = true }
+    if (isNew) drewNew = true
+    const mark = m.mention ? { text: '@', color: 'warning' as const, bold: true } : isNew ? { text: '●', color: 'suggestion' as const } : { text: ' ' }
     const first = plainText(textLines(m.text).find(l => l.trim()) ?? '')
     const tsStr = ` ${when(m.ts)}  `
     const fromStr = `${(m.sent ? 'Sent' : m.from).padEnd(9)} `
@@ -136,13 +147,13 @@ export function messageLines(v: MessagesView): Line[] {
     const body = head + msgStr
     out.push({ key: 'row:' + m.id, segs: m.id === sel ? [
       { text: '› ' },
-      isNew ? { text: '●', color: 'suggestion' } : { text: ' ' },
+      mark,
       { text: body.padEnd(Math.max(body.length, v.cols - 3)), inverse: true },
     ] : [
       { text: '  ' },
-      isNew ? { text: '●', color: 'suggestion' } : { text: ' ' },
+      mark,
       { text: tsStr, color: isNew ? 'permission' : undefined, dim: !isNew },
-      { text: fromStr, color: isNew ? 'suggestion' : undefined, bold: isNew, dim: !isNew },
+      { text: fromStr, color: m.mention ? 'warning' : isNew ? 'suggestion' : undefined, bold: isNew, dim: !isNew && !m.mention },
       { text: msgStr, bold: isNew, dim: !isNew },
     ] })
     if (v.expanded === m.id) {
@@ -156,6 +167,15 @@ export function messageLines(v: MessagesView): Line[] {
     }
   })
   return out
+}
+
+// The lines a short pane shows: the head, then `room` lines round the selected row; what is above and below is counted.
+export function windowLines(lines: Line[], selKey: string | null, room: number): { lines: Line[]; above: number; below: number } {
+  const head = lines.filter(l => l.key === 'head'), rest = lines.filter(l => l.key !== 'head')
+  if (rest.length <= room) return { lines, above: 0, below: 0 }
+  const at = Math.max(0, rest.findIndex(l => l.key === selKey))
+  const top = Math.max(0, Math.min(at - Math.floor(room / 3), rest.length - room))
+  return { lines: [...head, ...rest.slice(top, top + room)], above: top, below: rest.length - top - room }
 }
 
 export const selectedOf = (msgs: Msg[], selected: string | null): string | null =>

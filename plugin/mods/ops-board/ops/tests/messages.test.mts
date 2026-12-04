@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect } from '../state'
 import type { State, Effect } from '../state'
 import { frame, cells } from '../draw'
-import { parseInbox, unreadCount } from '../../hooks/lib/inbox'
+import { parseInbox, unreadCount, messageLines, shownMsgs, windowLines, moveSel } from '../../hooks/lib/inbox'
 import { setupError, unmask, freshSetup } from '../../hooks/lib/teamsconfig'
 import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
@@ -49,7 +49,7 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(rows[i2]!, /^  ● 10-23 09:11Z  @vidul +build is red$/)
   assert.doesNotMatch(t, /second line/)                      // collapsed until Enter
   const foot = frame({ ...s0, tab: 'messages' }, P), at = foot.findIndex(l => l.includes('m mark'))   // F177: at 80 the keys wrap to two rows
-  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
+  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[f mentions\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
   for (const l of frame(st.state, P)) assert.ok(cells(l) <= 80, l)
   assert.doesNotMatch(frame(onInbox(s0, INBOX, '3'), P)[0]!, /\(\d+\)/)  // all read: no count
 })
@@ -674,4 +674,82 @@ test('F245: c with Graph inbound starts nothing; with nothing set up it opens Co
   const e = autoPullEffect(view, false) as Extract<Effect, { kind: 'run' }>
   assert.match(settle(e.then(ok('result=pulled\npulled=2\n'))(view)).state.toast ?? '', /✓ Teams: pulled 2/)
   assert.equal(settle(e.then(ok('result=pulled\npulled=0\n'))(view)).state.toast, view.toast)
+})
+
+// --- F245 Q-3 / Q-1: mentions in their own colour, the mentions-only filter, the list follows the selection, e toggles every minute ---
+const mrec = (id: string, min: number, mention: boolean) =>
+  JSON.stringify({ ts: `2026-10-23T09:${String(min).padStart(2, '0')}:00.000Z`, from: '@asha', email: 'asha@x.com', ...(mention ? { mention: true } : {}), text: 'message ' + id, id })
+const MANY = Array.from({ length: 60 }, (_, i) => mrec('n' + i, i % 60, i % 10 === 0)).join('\n') + '\n'   // n0, n10 … n50 are mentions
+const sm = { ...onInbox(initial(80, 24, 0), MANY, 'n57'), tab: 'messages' as const }
+
+test('F245 Q-3: a mention row carries an @ in the warning colour - a glyph, not colour alone - and an unread one stays bold', () => {
+  const msgs = parseInbox(MANY)
+  assert.equal(msgs.find(m => m.id === 'n50')?.mention, true)
+  assert.equal('mention' in msgs.find(m => m.id === 'n51')!, false)
+  assert.equal(parseInbox(mrec('q', 1, false).replace('"text"', '"mention":"yes","text"'))[0]?.mention, undefined)   // strictly true
+  const lines = messageLines({ msgs, readId: 'n57', selected: 'n59', expanded: null, cols: 80 })
+  const row = (id: string) => lines.find(l => l.key === 'row:' + id)!
+  assert.deepEqual(row('n50').segs[1], { text: '@', color: 'warning', bold: true })
+  assert.ok(row('n50').segs.some(x => x.text.startsWith('@asha') && x.color === 'warning'))
+  assert.ok(!row('n51').segs.some(x => x.color === 'warning'))
+  assert.equal(row('n58').segs[1]!.text, '●')                                           // unread, not a mention: the dot as before
+})
+
+test('F245 Q-3: mentions only - the list, the head, the selection and the read marker all follow the filter', () => {
+  const msgs = parseInbox(MANY)
+  assert.deepEqual(shownMsgs(msgs, true).map(m => m.id), ['n0', 'n10', 'n20', 'n30', 'n40', 'n50'])
+  const lines = messageLines({ msgs, readId: 'n45', selected: null, expanded: null, cols: 80, mentionsOnly: true })
+  assert.deepEqual(lines.filter(l => l.key.startsWith('row:')).map(l => l.key), ['row:n50', 'row:n40', 'row:n30', 'row:n20', 'row:n10', 'row:n0'])
+  assert.ok(lines[0]!.segs.some(x => /mentions only \(6\)/.test(x.text) && x.color === 'warning'))
+  assert.deepEqual(lines.map(l => l.key).slice(0, 4), ['head', 'row:n50', 'mark', 'row:n40'])   // n50 is after the marker: unread
+  const none = messageLines({ msgs: msgs.filter(m => !m.mention), readId: null, selected: null, expanded: null, cols: 80, mentionsOnly: true })
+  assert.match(none[0]!.segs.map(x => x.text).join(''), /no mentions - f shows every message/)
+  // the board: f toggles, the selection lands inside the filtered list, arrows walk it, enter opens (and marks read) as before
+  const f = reduce(sm, { name: 'f' })
+  assert.equal(f.state.msgMentions, true)
+  assert.equal(f.state.msgSelected, 'n50')
+  assert.match(text(f.state), /mentions only \(6\)/)
+  assert.doesNotMatch(text(f.state), /message n59/)
+  const down = press(f.state, 'down', 'down')
+  assert.equal(down.msgSelected, 'n30')
+  const open = reduce(down, { name: 'return' })
+  assert.equal(open.state.msgExpanded, 'n30')
+  assert.equal(reduce(f.state, { name: 'f' }).state.msgMentions, false)
+})
+
+test('F245 Q-3: the list scrolls - the window follows the selection through 60 messages, top to bottom and back', () => {
+  let s = sm
+  assert.match(text(s), /message n59/); assert.doesNotMatch(text(s), /message n20\b/)
+  for (let i = 0; i < 39; i++) s = reduce(s, { name: 'down' }).state
+  assert.equal(s.msgSelected, 'n20')
+  assert.match(text(s), /› .*message n20\b/)                                              // the selected row is on screen
+  assert.doesNotMatch(text(s), /message n59/)
+  for (let i = 0; i < 80; i++) s = reduce(s, { name: 'down' }).state
+  assert.equal(s.msgSelected, 'n0'); assert.match(text(s), /message n0\b/)
+  for (let i = 0; i < 80; i++) s = reduce(s, { name: 'k' }).state
+  assert.equal(s.msgSelected, 'n59'); assert.match(text(s), /message n59/)
+  // the pure window the pane uses: the head stays, the selection is inside, the rest is counted
+  const lines = messageLines({ msgs: parseInbox(MANY), readId: null, selected: 'n20', expanded: null, cols: 80 })
+  const w = windowLines(lines, 'row:n20', 10)
+  assert.equal(w.lines[0]!.key, 'head'); assert.equal(w.lines.length, 11)
+  assert.ok(w.lines.some(l => l.key === 'row:n20'))
+  assert.equal(w.above + w.below + 10, lines.length - 1)
+  assert.deepEqual(windowLines(lines.slice(0, 5), 'row:n59', 10), { lines: lines.slice(0, 5), above: 0, below: 0 })
+})
+
+test('F245 Q-1: e turns every minute on and off through graph save (stdin), says the terms, and needs Graph inbound', () => {
+  const g = (inbound: string, configured = true) => ({ configured, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
+  const on = reduce({ ...sm, graphCfg: g('view') }, { name: 'e' })
+  const save = runs(on.effects)[0]!
+  assert.deepEqual([save.call, save.args, save.stdin], ['team-graph-save', [], '{"inbound":"poll"}'])
+  const said = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(on.state))
+  assert.match(said.state.toast ?? '', /every minute: on .*once a day/)
+  assert.deepEqual(runs(said.effects).map(x => x.call), ['team-graph-show'])
+  const off = reduce({ ...sm, graphCfg: g('poll') }, { name: 'e' })
+  assert.equal(runs(off.effects)[0]!.stdin, '{"inbound":"view"}')
+  for (const cfg of [g('webhook'), g('view', false), null]) {
+    const no = reduce({ ...sm, graphCfg: cfg }, { name: 'e' })
+    assert.deepEqual(no.effects, []); assert.match(no.state.toast ?? '', /need Graph inbound/)
+  }
+  assert.match(text({ ...sm, graphCfg: g('poll') }), /every minute: on/)                 // the key row says the state
 })

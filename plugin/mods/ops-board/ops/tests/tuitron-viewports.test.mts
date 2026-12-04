@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ansi, cells, frame, frameSegs, plain, screen } from '../draw'
-import { initial, onBoard, onRuns, openHelp, openStartRun, reduce } from '../state'
+import { initial, onBoard, onRuns, openHelp, openStartRun, reduce, onInbox } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
 import { parseBoard } from '../../hooks/lib/board'
@@ -291,4 +291,23 @@ for (const cols of CONNECT_WIDTHS) test(`F245: the Connect page fits ${cols} col
       assert.match(lines.join('\n'), name === 'failed' ? /Not connected/ : /Step \d of 5/, `${name} at ${cols}: the step line is visible`)
     }
   }
+})
+
+// F245 Q-3: the Messages tab with mentions, the filter and a long list - every width, plain and ASCII.
+const MENTION_INBOX = Array.from({ length: 40 }, (_, i) => JSON.stringify({ ts: `2026-10-23T09:${String(i).padStart(2, '0')}:00.000Z`, from: i % 3 ? '@asha' : '@a.very.long.handle', email: 'a@x.com',
+  ...(i % 4 === 0 ? { mention: true } : {}), text: 'a message that is long enough to need cutting at every narrow width, number ' + i, id: 'v' + i })).join('\n') + '\n'
+for (const cols of [40, 60, 80, 100, 120]) test(`F245: Messages with mentions fits ${cols} columns - all, filtered, scrolled, opened`, () => {
+  const base = { ...onInbox({ ...s, cols, rows: 24 }, MENTION_INBOX, 'v30'), tab: 'messages' as const }
+  const filtered = reduce(base, { name: 'f' }).state
+  let scrolled = base
+  for (let i = 0; i < 25; i++) scrolled = reduce(scrolled, { name: 'down' }).state
+  const opened = reduce(filtered, { name: 'return' }).state
+  for (const [name, st] of [['all', base], ['filtered', filtered], ['scrolled', scrolled], ['opened', opened]] as const) for (const ascii of [false, true]) {
+    const lines = frame(st, { ...P, ascii })
+    assert.equal(lines.length, 24, `${name} at ${cols}: ${lines.length} rows`)
+    for (const line of lines) assert.ok(cells(line) <= cols, `${name} at ${cols}${ascii ? ' ascii' : ''}: ${cells(line)} cells: ${line}`)
+    if (ascii) assert.doesNotMatch(lines.join('\n'), /[^\x00-\x7f]/, `${name} at ${cols}: ASCII mode leaked a glyph`)
+    assert.match(lines.join('\n'), /@ /, `${name} at ${cols}: the mention mark is drawn`)
+  }
+  assert.match(frame(scrolled, P).join('\n'), /› .*09:14Z/, `the selected row is on screen at ${cols}`)   // by its time: the text is cut below 120 columns
 })
