@@ -404,6 +404,33 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
+  // B57: the closed filter row's parts are buttons - app and who open the filter, mine and done toggle
+  test(`${surface}: B57 the closed filter row's app, who, mine and done are pressable`, WITH, async ($, on) => {
+    const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
+    await start($, clock)
+    const ui = await mountPane($, surface, { ...PANE, bodyColumns: 100 })
+    const label = async (k: string) => (await ui.find({ key: k }))?.text
+    expect(await label('filter:done')).toBe('[ ] done')
+    await ui.press({ key: 'filter:done' })
+    expect(await label('filter:done')).toBe('[x] done')
+    expect(await ui.find({ key: 'head:x' })).toBeDefined()   // the done groups show, as x does
+    await ui.press({ key: 'filter:done' })
+    expect(await label('filter:mine')).toBe('[ ] mine')
+    await ui.press({ key: 'filter:mine' })
+    expect(await label('filter:mine')).toBe('[x] mine')
+    expect(await label('filter:who')).toBe('who me ▾')
+    await ui.press({ key: 'filter:mine' })
+    expect(await label('filter:app')).toBe('app all ▾')
+    expect(await ui.find({ key: 'sel:app' })).toBeUndefined()
+    await ui.press({ key: 'filter:app' })
+    expect(await ui.find({ key: 'sel:app' })).toBeDefined()   // the filter opens on its Selects
+    await ui.press({ key: 'key:filter' })                      // f closes it again
+    expect(await ui.find({ key: 'sel:who' })).toBeUndefined()
+    await ui.press({ key: 'filter:who' })
+    expect(await ui.find({ key: 'sel:who' })).toBeDefined()
+    await ui.unmount()
+  })
+
   test(`${surface}: no team file - no who or mine filter`, WITH, async ($, on) => {
     const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
     await start($, clock)

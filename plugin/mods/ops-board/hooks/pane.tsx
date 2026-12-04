@@ -222,12 +222,32 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     const onlyRoom = Math.max(4, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - 3 - 2)
     const only = f.only ? cutTo('only ' + cutTo(insightLabel(f.only), 16, glyphs.cut), onlyRoom, glyphs.cut) : ''
     const textRoom = v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
+    // B57: each part a button - app and who open the filter (the picker where there is no Select), mine and done
+    // toggle as m and x do. Parts are laid left to right while they fit textRoom (each after a 2-cell gap but the
+    // first); one that does not fit is left off, so the row stays one row.
+    const openFilter = (key: 'app' | 'who') => {
+      void update($, ticketOffsetA, () => null)
+      void update($, filterOpenA, () => true)
+      if (!Select) setPicker({ key, page: 0 })
+    }
+    const parts: { key: string; text: string; press: () => void }[] = [
+      { key: 'filter:app', text: `app ${f.app ?? 'all'} ${glyphs.open}`, press: () => openFilter('app') },
+      ...(hasTeam ? [{ key: 'filter:who', text: `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}`, press: () => openFilter('who') }] : []),
+      ...(hasTeam && v.me ? [{ key: 'filter:mine', text: `${f.mine ? '[x]' : '[ ]'} mine`, press: () => setFilter(x => ({ ...x, mine: !x.mine, who: null })) }] : []),
+      { key: 'filter:done', text: `${f.showDone ? '[x]' : '[ ]'} done`, press: () => setFilter(x => ({ ...x, showDone: !x.showDone,
+        ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) })) },
+    ]
+    let used = 0
+    const shown = parts.filter(p => {
+      const w = (used ? 2 : 0) + cells(p.text)
+      if (used + w > textRoom) return false
+      used += w
+      return true
+    })
     out.push(
-      <Box key="filters" flexDirection="row" gap={2}>{byPriority}
+      <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{byPriority}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
-        {textRoom > 0 ? <Text wrap="truncate-end">
-          {cutTo(`app ${f.app ?? 'all'} ${glyphs.open}  ` + (hasTeam ? `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}  ${f.mine ? '[x]' : '[ ]'} mine  ` : '') + `${f.showDone ? '[x]' : '[ ]'} done`, textRoom, glyphs.cut)}
-        </Text> : null}</Box>,
+        {shown.map(p => <Button key={p.key} plain dimColor onPress={p.press}>{p.text}</Button>)}</Box>,
     )
   }
   out.push(<Text key="gap"> </Text>)
