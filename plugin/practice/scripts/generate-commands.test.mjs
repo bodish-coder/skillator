@@ -498,6 +498,7 @@ test('B30: every argv[1]-guarded script still runs its main through a linked plu
     ['practice/scripts/generate-commands.mjs', ['--check'], 0, /^\d+ generated commands checked; 0 written\.$/m],
     ['practice/scripts/reliability-parity.mjs', ['--help'], 2, /^Usage: node reliability-parity\.mjs /m],
     ['practice/scripts/validate.mjs', ['--help'], 2, /^Usage: node validate\.mjs /m],
+    ['practice/scripts/claude-profiles.mjs', ['--help'], 2, /^Usage: claude-profiles\.mjs /m],
     ['mods/ops-board/antigravity/pack.mjs', [], 2, /^usage: node pack\.mjs <out\.vsix>$/m],
     ['skills/remote-cerebro/hooks/cerebro-bridge.mjs', ['--help'], 2, /^usage: cerebro doctor /m],
   ]) {
