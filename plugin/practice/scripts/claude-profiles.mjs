@@ -9,7 +9,7 @@
 // Profiles whose plugins folder links to the same real folder are one install, updated once.
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -90,13 +90,28 @@ export function marketVersion(real, mkt, name = 'skillator') {
   return null;
 }
 
-function claudeRunner(exe) {
+// A bare name is found on PATH only, never in the cwd: a project install runs with cwd set to
+// that project, and Windows (cmd, CreateProcess) would run a claude.cmd/.exe planted there first.
+export function onPath(name, env = process.env) {
+  if (isAbsolute(name) || /[\\/]/.test(name)) return name;
+  const exts = win ? ['', ...(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)] : [''];
+  for (const d of (env.PATH || env.Path || '').split(win ? ';' : ':')) {
+    if (!d || d === '.' || !isAbsolute(d)) continue;
+    for (const x of exts) { const f = join(d, name + x); if (existsSync(f) && (!win || x)) return f; }
+  }
+  return null;
+}
+
+function claudeRunner(name) {
+  const exe = onPath(name);
   return (args, configDir, cwd, timeout) => {
+    if (!exe) return { ok: false, out: '', last: `${name} not found on PATH` };
     const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
     if (!env.CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS) env.CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = GIT_TIMEOUT;
     const js = /\.[cm]?js$/.test(exe);
-    const r = spawnSync(js ? process.execPath : exe, js ? [exe, ...args] : args,
-      { env, cwd, encoding: 'utf8', timeout, windowsHide: true, shell: !js && win && !/\.exe$/i.test(exe), stdio: ['ignore', 'pipe', 'pipe'] });
+    const viaCmd = !js && win && !/\.exe$/i.test(exe)   // a .cmd shim needs cmd; it runs by its quoted absolute path
+    const r = spawnSync(js ? process.execPath : viaCmd ? `"${exe}"` : exe, js ? [exe, ...args] : args,
+      { env, cwd, encoding: 'utf8', timeout, windowsHide: true, shell: viaCmd, stdio: ['ignore', 'pipe', 'pipe'] });
     const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim();
     const last = r.error ? String(r.error.code === 'ETIMEDOUT' ? `timed out after ${timeout / 1000}s` : r.error.message)
       : text.split(/\r?\n/).filter(Boolean).slice(-2).join(' | ');

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { discover, groups, plan, update, cmpVersion } from './claude-profiles.mjs';
+import { discover, groups, plan, update, cmpVersion, onPath } from './claude-profiles.mjs';
 
 const script = fileURLToPath(new URL('./claude-profiles.mjs', import.meta.url));
 
@@ -134,4 +134,20 @@ test('B55: usage error exits 2', () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^Usage: claude-profiles\.mjs /m);
   assert.ok(existsSync(script));
+});
+
+test('B55: claude is found on PATH only - a claude planted in the cwd is never run', () => {
+  const t = mkdtempSync(join(tmpdir(), 'b55-path-'));
+  try {
+    const bin = join(t, 'bin'), proj = join(t, 'proj');
+    mkdirSync(bin); mkdirSync(proj);
+    const name = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+    writeFileSync(join(proj, name), 'planted');
+    const sep = process.platform === 'win32' ? ';' : ':';
+    const env = { PATH: ['.', proj.replace(/.*/, '')].join(sep), PATHEXT: '.EXE;.CMD' };
+    assert.equal(onPath('claude', env), null, 'a relative or empty PATH entry is never searched');
+    writeFileSync(join(bin, name), 'real');
+    assert.equal(onPath('claude', { PATH: ['.', bin].join(sep), PATHEXT: '.EXE;.CMD' })?.toLowerCase(), join(bin, name).toLowerCase());   // PATHEXT case: claude.CMD on Windows
+    assert.equal(onPath(join(bin, name), {}), join(bin, name), 'an explicit path is kept');
+  } finally { rmSync(t, { recursive: true, force: true }); }
 });
