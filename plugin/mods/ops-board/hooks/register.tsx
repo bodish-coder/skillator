@@ -21,7 +21,7 @@ import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { autoPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
+import { arrowMessages, autoPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, cancelAction, dropAction, enterExplorer, focusExplorer, isActionUp, isExplorerItem } from './explorertab'
@@ -801,6 +801,11 @@ export const register: Register = on => {
     // B56: on the Recently closed list an arrow or the wheel moves its selection; the list windows itself
     if (e.origin.kind === 'person' && (await isRecentUp($))) {
       await arrowRecent($, e.by)
+      return lastScroll.offset ? next({ ...e, offset: 0 }) : {}
+    }
+    // F245 Q-3: on Messages an arrow or the wheel moves the list's selection; the list windows itself (as B56's)
+    if (e.origin.kind === 'person' && (await read($, tabA)) === 'messages' && !(await isSetupUp($))) {
+      await arrowMessages($, e.by)
       return lastScroll.offset ? next({ ...e, offset: 0 }) : {}
     }
     if (e.pointer || e.origin.kind !== 'person' || Math.abs(e.by) !== 1) return next(e)

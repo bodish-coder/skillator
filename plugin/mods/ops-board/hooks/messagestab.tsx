@@ -3,14 +3,14 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import type { GraphView, Msg, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
-import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, parseInbox, plainText, pullToast, READ_FILE, unreadCount } from './lib/inbox'
+import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, plainText, pullToast, READ_FILE, selectedOf, shownMsgs, unreadCount, windowLines } from './lib/inbox'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
 import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { say } from './logtab'
-import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute } from './lib/teamsconnect'
+import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
 import type { Connect, Person } from './lib/teamsconnect'
 
 // F66: the Messages tab (teams-uhura's Teams inbox) and the Teams setup form, drawn in
@@ -28,6 +28,9 @@ const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const msgSelectedA = atom({ plugin: 'ops-board', key: 'msgSelected' } as const, null)
 const msgExpandedA = atom({ plugin: 'ops-board', key: 'msgExpanded' } as const, null)
+const msgMentionsA = atom({ plugin: 'ops-board', key: 'msgMentions' } as const, false)   // F245 Q-3
+const MSG_CHROME = 9          // F245: the tab bar, the Teams lines, the key row and the two "more" lines round the list
+const MSG_ROOM = 30           // the list's rows when the pane's height is unknown
 const teamsCfgA = atom({ plugin: 'ops-board', key: 'teamsCfg' } as const, null)
 const setupA = atom({ plugin: 'ops-board', key: 'setup' } as const, null)
 const armA = atom({ plugin: 'ops-board', key: 'teamsArm' } as const, null)
@@ -563,17 +566,46 @@ async function copyUrl($: EngineInterface) {
 
 type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps> }
 
-export async function MessagesTab($: EngineInterface, els: Els, cols: number): Promise<RenderElement[]> {
+// F245 Q-3 (B56's way, for Messages): an arrow or the wheel moves the selection over the shown list; the ring follows it.
+export async function arrowMessages($: EngineInterface, by: number): Promise<void> {
+  const shown = shownMsgs(await read($, messagesA), await read($, msgMentionsA))
+  if (!shown.length) return
+  const cur = selectedOf(shown, await read($, msgSelectedA))
+  const to = moveSel(shown, cur, by)                       // moveSel clamps at both ends, whatever the distance
+  if (!to || to === cur) return
+  await update($, msgSelectedA, () => to)
+  void $.ui.focus({ requestId: 'ops-board', key: 'row:' + to }).catch(() => {})
+}
+
+// F245 Q-1: e - every-minute pulls on (inbound poll) / off (view), through graph save; Graph inbound only.
+async function minuteToggle($: EngineInterface) {
+  const g = await read($, graphCfgA)
+  if (!g?.configured || g.inbound === 'webhook') { say($, MINUTE_NEEDS); return }
+  const to = toggleMinute(g.inbound)
+  const r = await runCall($, 'team-graph-save', [], JSON.stringify({ inbound: to }))
+  const said = resultLine(r.out, SAVED_LINE, 'saved')
+  const bad = r.code !== 0 ? why(r) : said.bad
+  if (bad) { say($, `✗ every minute not changed: ${bad}`, { timeoutMs: 8000 }); return }
+  await refreshGraph($)
+  say($, to === 'poll' ? MINUTE_ON : MINUTE_OFF, { timeoutMs: 8000 })
+}
+
+export async function MessagesTab($: EngineInterface, els: Els, cols: number, bodyRows: number | null): Promise<RenderElement[]> {
   const { Box, Text, Button } = els
   const focus = await read($, actionFocusA)
   const msgs = await read($, messagesA)
+  const mentionsOnly = await read($, msgMentionsA), g = await read($, graphCfgA)
+  const shown = shownMsgs(msgs, mentionsOnly)
   const view = { msgs, readId: await read($, msgReadA), selected: await read($, msgSelectedA), expanded: await read($, msgExpandedA), cols }
-  const current = msgs.find(m => 'row:' + m.id === focus)?.id ?? (msgs.some(m => m.id === view.selected) ? view.selected : msgs.at(-1)?.id)
+  const sel = selectedOf(shown, view.selected)
+  const current = shown.find(m => 'row:' + m.id === focus)?.id ?? sel
   const out: RenderElement[] = []
   for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
     out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
   }
-  for (const l of messageLines({ ...view, cols: cols - 3 })) {
+  const w = windowLines(messageLines({ ...view, cols: cols - 3, selected: sel, mentionsOnly }), sel ? 'row:' + sel : null,
+    bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME))
+  for (const l of w.lines) {
     const segs = l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{plainText(s.text)}</Text>)
     if (l.key.startsWith('row:')) {
       const id = l.key.slice(4)
@@ -585,13 +617,19 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number): P
         }}>{segs}</Button>,
       )
     } else out.push(<Box key={l.key}><Text wrap="truncate-end">{segs}</Text></Box>)
+    if (l.key === 'head' && w.above > 0) out.push(<Box key="more:above"><Text dimColor>{`↑ ${w.above} more`}</Text></Box>)
   }
+  if (w.below > 0) out.push(<Box key="more:below"><Text dimColor>{`↓ ${w.below} more`}</Text></Box>)
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>connect</Button>
       <Button key="key:disconnect" plain dimColor hotkey="d" onPress={() => { void runArm($, 'team-disarm') }}>disconnect</Button>
       <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>copy URL</Button>
       <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>mark all read</Button>
+      <Button key="key:mentions" plain dimColor hotkey="f" onPress={() => { void (async () => {
+        const on = !(await read($, msgMentionsA)); await update($, msgMentionsA, () => on)
+        await update($, msgSelectedA, x => selectedOf(shownMsgs(msgs, on), x)); await update($, msgExpandedA, () => null) })() }}>{mentionsOnly ? 'all messages' : 'mentions'}</Button>
+      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain dimColor hotkey="e" onPress={() => { void minuteToggle($) }}>{`every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`}</Button>}
       <Button key="key:pull" plain dimColor hotkey="p" onPress={() => { void pullNow($) }}>pull</Button>
       <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>setup</Button>
     </Box>,

@@ -126,6 +126,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   on('ui.focus', { plugin: '*' }, ($, e) => { if (e.element) w.focuses.push(e.element); return { value: undefined } })
+  on('ui.scroll', () => ({}))   // F245: a scroll the board lets through (the setup form up)
   return [w, clock]
 }
 
@@ -1001,4 +1002,91 @@ test('F245: closing the form during Connect cancels the sign-in; the automatic p
   expect(w.toasts.at(-1)).toContain('connected through Graph')
   expect(w.runs.slice(before).some(r => r.argv.includes('--arm'))).toBe(false)
   await ui.unmount()
+})
+
+// --- F245 Q-3 / Q-1 in the pane: mention colour, f mentions only, a list that scrolls, e every minute ---
+const mrec = (id: string, min: number, mention: boolean) =>
+  JSON.stringify({ ts: `2026-10-23T09:${String(min).padStart(2, '0')}:00.000Z`, from: '@asha', email: 'asha@x.com', ...(mention ? { mention: true } : {}), text: 'message ' + id, id })
+const MANY = Array.from({ length: 60 }, (_, i) => mrec('n' + i, i, i % 10 === 0)).join('\n') + '\n'
+const scrollBy = ($: Engine, by: number) => $.ui.scroll({ component: 'Pane', requestId: 'ops-board', offset: 0, by, bodyRows: 20, contentRows: 80, origin: { kind: 'person' } })
+
+test('F245 Q-3: a mention row shows @ in the warning colour; f lists only mentions and the actions work on that list', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.files[BOX + '/team-inbox.jsonl'] = MANY; w.files[BOX + '/team-inbox.read'] = 'n57\n'
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  const row = await ui.find({ key: 'row:n50' })
+  expect(row?.text).toContain('@')
+  expect(JSON.stringify(row)).toContain('"color":"warning"')
+  expect(JSON.stringify(await ui.find({ key: 'row:n51' }))).not.toContain('"color":"warning"')
+  expect((await ui.find({ key: 'key:mentions' }))?.text).toBe('mentions')
+  await ui.press({ key: 'key:mentions' }); await clock.settle()
+  expect((await ui.find({ key: 'head' }))?.text).toContain('mentions only (6)')
+  expect(await ui.find({ key: 'row:n59' })).toBeUndefined()
+  expect(await ui.find({ key: 'row:n40' })).not.toBeUndefined()
+  expect((await ui.find({ key: 'key:mentions' }))?.text).toBe('all messages')
+  await ui.press({ key: 'row:n40' }); await clock.settle()                                // open: marks read up to it, as an unfiltered row does
+  expect((await ui.find({ key: 'x:n40:0' }))?.text).toContain('message n40')
+  await ui.press({ key: 'key:mentions' }); await clock.settle()
+  expect(await ui.find({ key: 'row:n41' })).not.toBeUndefined()                         // every message again (round n40: the list windows on it)
+  await ui.unmount()
+})
+
+test('F245 Q-3: the Messages list scrolls - arrows and the wheel move the selection, the window follows, what is hidden is counted', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.files[BOX + '/team-inbox.jsonl'] = MANY
+  await start($, clock)
+  const ui = await mount($)                                                             // the fixture pane: bodyRows 40
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  expect(await ui.find({ key: 'row:n59' })).not.toBeUndefined()
+  expect(await ui.find({ key: 'row:n5' })).toBeUndefined()                              // windowed: not all 60 rows are drawn
+  expect((await ui.find({ key: 'more:below' }))?.text).toMatch(/^↓ \d+ more$/)
+  for (let i = 0; i < 45; i++) await scrollBy($, 1)
+  await clock.settle()
+  expect(await ui.find({ key: 'row:n14' })).not.toBeUndefined()                         // the selection (n14) is drawn
+  expect(await ui.find({ key: 'row:n59' })).toBeUndefined()
+  expect((await ui.find({ key: 'more:above' }))?.text).toMatch(/^↑ \d+ more$/)
+  // the selection follows, so Enter (o) opens it: a plugin's own ui.focus does not reach the harness's hooks,
+  // so the row's inverse and its hotkey are what is checked
+  const selected = async (id: string) => { const b = await ui.find({ key: 'row:' + id }); return !!b && JSON.stringify(b).includes('"inverse":true') }
+  expect(await selected('n14')).toBe(true)
+  expect((await ui.find({ key: 'row:n14' }))?.props.hotkey).toBe('o')
+  await scrollBy($, -100); await clock.settle()                                         // the wheel / page: clamped at the top
+  expect(await ui.find({ key: 'row:n59' })).not.toBeUndefined()
+  expect(await ui.find({ key: 'more:above' })).toBeUndefined()
+  // the setup form up: arrows are the form's, the list does not move
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await scrollBy($, 1); await clock.settle()
+  await ui.press({ key: 'setup:cancel' }); await clock.settle()
+  expect(await selected('n59')).toBe(true)
+  await ui.unmount()
+})
+
+test('F245 Q-1: every minute is a toggle on Messages - saved over stdin, the terms said, shown only with Graph inbound', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.graph = G_SIGNED.replace('}', ',"inbound":"view","outbound":"graph"}')
+  w.graphSave = ran('saved: /h/.skillator/teams.json (graph delegated, this user only)\n')
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  expect((await ui.find({ key: 'key:minute' }))?.text).toBe('every minute: off')
+  w.graph = G_SIGNED.replace('}', ',"inbound":"poll","outbound":"graph"}')
+  await ui.press({ key: 'key:minute' }); await clock.settle()
+  const save = w.runs.filter(r => r.argv.slice(2).join(' ') === 'graph save').at(-1)!
+  expect(save.stdin).toBe('{"inbound":"poll"}')
+  expect(w.toasts.at(-1)).toContain('every minute: on')
+  expect(w.toasts.at(-1)).toContain('once a day')
+  expect((await ui.find({ key: 'key:minute' }))?.text).toBe('every minute: on')
+  await ui.unmount()
+})
+
+test('F245 Q-1: with the webhook inbound there is no every-minute toggle to press', async ($, on) => {
+  const [w2, clock2] = world(on, CFG_SET)
+  w2.graph = G_DELEGATED
+  await start($, clock2)
+  const ui2 = await mount($)
+  await ui2.press({ key: 'tab:messages' }); await clock2.settle()
+  expect(await ui2.find({ key: 'key:minute' })).toBeUndefined()
+  await ui2.unmount()
 })
