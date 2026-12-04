@@ -9,7 +9,37 @@ const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked
 const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'testing', 'live']);
 const types = { B: 'bug', F: 'feature', A: 'agent-found' };
 const fields = ['id', 'app', 'src', 'owner', 'type', 'status', 'severity', 'release', 'depends-on'];
-const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history|verified):[ \t]*([^\]\r\n]*)\]/gi;
+const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history|progress|verified):[ \t]*([^\]\r\n]*)\]/gi;
+// B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes, **Done ..** stamps,
+// bare @handles and a "Plan: S<n>" pointer, each standing alone; scanned from the end, the first other
+// token ends it. Tags count only there, so example tags in the description stay text. The same rule as
+// the ops board's lineTags (hooks/lib/board.ts) and ticket-meta sh/ps1.
+const areaTag = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^\]]*\]$/i;
+const areaWord = /(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/;
+function areaTagStarts(s) {
+  const starts = new Set();
+  for (let e = s.length; ;) {
+    while (e > 0 && (s[e - 1] === ' ' || s[e - 1] === '\t' || s[e - 1] === '\r')) e--;
+    if (!e) break;
+    let b = -1, isTag = false;
+    if (s[e - 1] === ']') { const i = s.lastIndexOf('[', e - 1); if (i >= 0 && areaTag.test(s.slice(i, e))) { b = i; isTag = true; } }
+    else if (s[e - 1] === ')') { for (let i = e - 1, d = 0; i >= 0; i--) { if (s[i] === ')') d++; else if (s[i] === '(' && --d === 0) { b = i; break; } } }
+    else b = areaWord.exec(s.slice(0, e))?.index ?? -1;
+    if (b < 0 || (b > 0 && s[b - 1] !== ' ' && s[b - 1] !== '\t')) break;
+    if (isTag) starts.add(b);
+    e = b;
+  }
+  return [...starts].reverse();
+}
+// The tag matches of a row body, in the tag area only, in line order - each read at its own start (with the
+// blanks before it, as metadata has them), so an unclosed `[owner:` in the description cannot swallow a real tag.
+const metadataAt = new RegExp(metadata.source, 'iy');
+const tagsOf = body => areaTagStarts(body).map(b => {
+  let s = b;
+  while (s > 0 && (body[s - 1] === ' ' || body[s - 1] === '\t')) s--;
+  metadataAt.lastIndex = s;
+  return metadataAt.exec(body);
+}).filter(Boolean);
 const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^cx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -42,12 +72,12 @@ function ticketRows(lines) {
     const match = row.exec(line.replace(/\r/g, ''));
     if (!match) return [];
     const [, prefix, status, id, body] = match;
-    const tags = [...body.matchAll(metadata)];
+    const tags = tagsOf(body);
     const attributes = new Map(tags.map(tag => [tag[1].toLowerCase(), tag[2].trim().toLowerCase()]));
     attributes.set('id', id.toLowerCase());
     attributes.set('status', statuses[status]);
     attributes.set('type', types[/^[A-Z]+/.exec(id)[0]] ?? '');
-    const label = clean(body.split(metadata)[0]) || id;
+    const label = clean(tags.length ? body.slice(0, tags[0].index) : body) || id;
     const priority = attributes.get('priority')?.toUpperCase();
     return [{ id, index, prefix, body, tags, attributes, label, priority: levels.includes(priority) ? priority : null }];
   });
@@ -111,7 +141,7 @@ function previewToken(path, bytes, priority, selectors) {
 function updateLine(ticket, priority, rule) {
   const { prefix } = ticket;
   const body = ticket.body.replace(/[ \t]*\[priority-rule:[^\]\r\n]*\]/gi, '');
-  const tags = [...body.matchAll(metadata)];
+  const tags = tagsOf(body);
   const set = `[priority: ${priority}]` + (rule ? ` [priority-rule: ${rule}]` : '');
   const current = tags.find(tag => tag[1].toLowerCase() === 'priority');
   if (current) {
@@ -123,7 +153,7 @@ function updateLine(ticket, priority, rule) {
 
 // A new tag goes after [app:]/[src:], else before the first tag or the trailing notes.
 function insertTag(body, set) {
-  const tags = [...body.matchAll(metadata)];
+  const tags = tagsOf(body);
   const anchor = tags.filter(tag => ['app', 'src'].includes(tag[1].toLowerCase())).at(-1);
   const trailingNote = /(?:[ \t]+\([^()]*\))+[ \t]*$/.exec(body);
   const end = anchor ? anchor.index + anchor[0].length : tags[0]?.index ?? trailingNote?.index ?? body.trimEnd().length;

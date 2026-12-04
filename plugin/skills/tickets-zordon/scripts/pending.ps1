@@ -113,6 +113,32 @@ function Get-Stamp([string]$s) {
   return (Get-Days $y $mo $d) * 86400 + $h * 3600 + $mi * 60
 }
 
+# B52: the value of the first [<key>: ..] tag in the tag area of a line - the trailing run of tags,
+# (..) notes, **Done ..** stamps, @handles and Plan: S<n>, each standing alone (pending.sh areaval,
+# ticket-meta Get-AreaTags, board.ts lineTags); '' without. Example tags in the description are text.
+function Get-AreaVal([string]$s, [string]$key) {
+  $v = ''; $e = $s.Length
+  while ($true) {
+    while ($e -gt 0 -and " `t`r".Contains([string]$s[$e - 1])) { $e-- }
+    if ($e -eq 0) { break }
+    $c = $s[$e - 1]; $b = -1; $t = $null
+    if ($c -eq [char]']') {
+      $i = $s.LastIndexOf([char]'[', $e - 1)
+      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
+    } elseif ($c -eq [char]')') {
+      $d = 0
+      for ($i = $e - 1; $i -ge 0; $i--) { if ($s[$i] -eq [char]')') { $d++ } elseif ($s[$i] -eq [char]'(') { $d--; if ($d -eq 0) { $b = $i; break } } }
+    } else {
+      $m = [regex]::Match($s.Substring(0, $e), '(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$')
+      if ($m.Success) { $b = $m.Index }
+    }
+    if ($b -lt 0 -or ($b -gt 0 -and $s[$b - 1] -ne [char]' ' -and $s[$b - 1] -ne [char]"`t")) { break }
+    if ($null -ne $t -and $t.Groups[1].Value.ToLowerInvariant() -ceq $key) { $v = $t.Groups[2].Value.Trim(' ', "`t") }
+    $e = $b
+  }
+  return $v
+}
+
 # The board, one pass: counts, then TICKET / TEST / OWED lines.
 function Get-Board {
   $c = @{}
@@ -135,22 +161,14 @@ function Get-Board {
       $dash = $m.Groups[4]
       $r = ConvertTo-Ascii $l.Substring($dash.Index + $dash.Length)
       $r = [regex]::Replace($r, '^ *- *', '')
-      $tag = ''
-      $x = [regex]::Match($r, '\[owner:[^\]]*\]')
-      if ($x.Success) { $tag = $x.Value.Substring(7, $x.Length - 8).Trim(' ') }
+      $tag = Get-AreaVal $r 'owner'
       if ($k -ceq '?') {
-        $x = [regex]::Match($r, '\[decide:[^\]]*\]')
-        if ($x.Success) {
-          $v = $x.Value.Substring(8, $x.Length - 9).Trim(' ')
-          if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "decide $v" }
-        }
+        $v = Get-AreaVal $r 'decide'
+        if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "decide $v" }
       }
       if ($k -ceq '^') {
-        $x = [regex]::Match($r, '\[live-tester:[^\]]*\]')
-        if ($x.Success) {
-          $v = $x.Value.Substring(13, $x.Length - 14).Trim(' ')
-          if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "live $v" }
-        }
+        $v = Get-AreaVal $r 'live-tester'
+        if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "live $v" }
       }
       $xs = [regex]::Matches($r, '\(@[^() ]+\)')
       if ($xs.Count -gt 0) {
@@ -790,7 +808,7 @@ function Invoke-Selftest {
     $M = [string](@(Git-Out rev-parse --show-toplevel)[0])
     $boardLines = @('# Tickets', '', '## Bugs',
       "- [~] B1 $dash cart drawer keeps items (@cc-aaaaaa)",
-      "- [!] B2 $dash orders 500 past page 3 [owner: @vidul]. The GREEN is owed",
+      "- [!] B2 $dash orders 500 past page 3 (B52: see the [owner: @x] example). The GREEN is owed [owner: @vidul]",
       "- [?] F1 $dash pick the chart library [decide: @asha]",
       "- [>] F2 $dash later thing",
       "- [%] F4 $dash built, under test (testing: live check)",

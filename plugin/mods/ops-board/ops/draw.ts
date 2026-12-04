@@ -19,17 +19,17 @@ import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hook
 import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
-import { HEADING, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
+import { HEADING, holderChips, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, QUICK_WORDS } from '../hooks/lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
-import { insightCols, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from '../hooks/lib/insights'
-import type { InsightGridLine, InsightRow } from '../hooks/lib/insights'
+import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from '../hooks/lib/insights'
+import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
 
 export type Seg = BaseSeg & { action?: PointerAction }
 const hot = (text: string, name: string, shift = false, isDim = false): Seg => ({
@@ -307,7 +307,8 @@ function keysOf(s: State, m: Model): Seg[][] {
       ...(has && !s.rules!.invalid.length ? [h('p apply rules', 'p')] : []),
       ...(usable ? [h('n new rule', 'n')] : []), h('a Auto-assign', 'a'), h('tab switch', 'tab'), quit]
   }
-  if (s.tab === 'dashboard') return [[dim('copy')], ...QUICK_WORDS.map(([word, k]) => h(`${k} ${word}`, k)),
+  if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
+  if (s.tab === 'dashboard') return [[dim('copy')], ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') return [move, h('enter open', 'return'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'), h('p pull', 'p'), h('s setup', 's'), quit]
   if (s.tab === 'explorer' && s.explorer.action) {
@@ -489,7 +490,7 @@ function chipLine(t: Ticket): Seg[] {
   const groups: Seg[][] = []
   if (t.apps.length) groups.push(t.apps.flatMap((a, i) => [...(i ? [{ text: ' ' }] : []), ...chip('app', a)]))
   if (t.owner) groups.push(chip('owner', t.owner))
-  if (t.box === '~' && t.workingSession) groups.push(chip('working', t.workingSession + (t.workingState ? ' (' + t.workingState + ')' : '')))
+  for (const [k, v] of holderChips(t)) groups.push(chip(k, v))   // F238
   if (t.assignedSession) groups.push(chip('session', t.assignedSession))
   if (t.decide) groups.push(chip('decide', t.decide))
   if (t.tester) groups.push(chip('tester', t.tester))
@@ -506,7 +507,8 @@ function chipLine(t: Ticket): Seg[] {
 
 // The tag a row carries at its right: the session working it (only while [~], [c] or [%] - A143
 // keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
-const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+// F238: a [~] row names its holder ([working:]) - the trailing tag is whoever touched the line last.
+const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' && t.workingSession ? '@' + t.workingSession : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'
@@ -1315,12 +1317,15 @@ export function helpBody(s: State, room: number): Seg[][] {
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
 function overviewBody(s: State, room: number): Seg[][] {
-  const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2), cellRoom = wide ? half : s.cols
+  // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide (as Status | Priority)
+  const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)
+  const cellRoom = (i: number) => (wide && i ? half : s.cols)
   const source = dashboardPanels({
     health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
     listener: s.teamsArm,
+    ...(wide ? { cell: half } : {}),
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
     [...actionLine([{ text: panel.title.toUpperCase(), color: panel.color ?? HEADING, bold: true, underline: true }], { kind: 'tab', tab: DASHBOARD_TABS[i]! }), ...(panel.note ? [dim('  ' + panel.note)] : [])]
@@ -1329,7 +1334,7 @@ function overviewBody(s: State, room: number): Seg[][] {
     titleRow(panel, i),
     // F226: an ordered body when the panel gives one (Health's two-column pairs, joined when the cell is narrow)
     ...(panel.lines
-      ? panel.lines.map(l => fitParts(l, cellRoom).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
+      ? panel.lines.map(l => fitParts(l, cellRoom(i)).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
   // F226 review: a cramped board keeps each panel's title and summary - Health's hold word or RAM | Disk, never the versions
@@ -1340,31 +1345,31 @@ function overviewBody(s: State, room: number): Seg[][] {
     if (room < contentRows) return short.flat()
     return room < contentRows + panels.length - 1 ? panels.flat() : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
   }
-  // two to a row; F224: three panels, so the second row has Messages alone
-  const starts = panels.map((_, i) => i).filter(i => i % 2 === 0)
-  const contentRows = starts.reduce((n, i) => n + Math.max(panels[i]!.length, panels[i + 1]?.length ?? 0), 0)
+  // Health alone, then Workflows | Messages two to a row; under four rows, one line a panel
+  if (room < 4) return short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols))
+  const contentRows = panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
   const cramped = room < contentRows, shown = cramped ? short : panels
-  return starts.flatMap(i => {
-    const left = shown[i]!, right = shown[i + 1] ?? []
-    const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
-      const l = fitSegs(left[row] ?? [], half)
-      return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
-    })
-    return i && room > contentRows ? [[], ...pair] : pair
+  const left = shown[1]!, right = shown[2]!
+  const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
+    const l = fitSegs(left[row] ?? [], half)
+    return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
+  return [...shown[0]!.map(r => fitSegs(r, s.cols)), ...(room > contentRows ? [[]] : []), ...pair]
 }
 
-// F215: the ticket insights block - the totals line, then the four breakdowns in 4, 2 or 1 columns.
+// F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
 // Each line names the insight keys drawn on it, so a window can keep the cursor's line in view.
 function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string[] }[] {
-  const m = ticketInsights(s.board)
+  const m = ticketInsights(s.board, s.now)
   // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link
   // to the Tickets tab as theirs are (F195), kept over an unread or broken board too
   const heading = { segs: actionLine([{ text: 'TICKETS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'tickets' }), keys: [] }
   // an unreadable board says so in amber, as the pane and ticketLine do
   if (!m) return [heading, { segs: [s.board?.error ? { text: 'Board unavailable: ' + s.board.error, color: 'warning' } : dim('Reading TICKETS.md')], keys: [] }]
-  const link = (r: InsightRow, text: string): Seg => r.count && !r.note
+  // F235: a count only of archived rows keeps its colour but is no link (they are not on the Tickets tab)
+  const link = (r: InsightRow, text: string): Seg => insightLinkable(r)
     ? { text, color: r.color, inverse: r.key === sel, action: { kind: 'insight', key: r.key } }
+    : r.count && !r.note ? { text, color: r.color }
     : r.note && r.strong && r.count ? { text, bold: true } : dim(text)   // F227: a Sum or Total line bold
   // the totals, as many to a line as fit; a narrow terminal takes them on two lines
   const out: { segs: Seg[]; keys: string[] }[] = [heading]
@@ -1396,24 +1401,67 @@ function insightLines(s: State, sel: string | null): { segs: Seg[]; keys: string
   }
   // F223: Owner priority - a line per owner, a cell per priority column, the Total line last
   // too narrow for every column: the title says so, and insightLinks leaves the cells out of the walk
-  const g = m.grid, lay = insightGridLayout(g, s.cols)
-  if (!g.lines.length) return out
-  out.push({ segs: [], keys: [] })
-  out.push({ segs: [{ text: cut(g.title, s.cols), color: g.color, bold: true }], keys: [] })
-  if (!lay) return [...out, { segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }]
-  const at = lay.cols.map(c => (c.pri === 'total' ? -1 : g.pris.indexOf(c.pri)))
-  const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
-    const parts = lay.cols.map((c, i) => (at[i]! < 0 ? l.total : l.cells[at[i]!]!))
-    // F227: the owner in its own hue (as in Owner), the Total line bold
-    const label = insightGridLabel(l.owner.label, lay.lw, '..')
-    const segs: Seg[] = [l.owner.strong ? { text: label, bold: true } : l.owner.color && l.owner.key !== 'owner:' ? { text: label, color: l.owner.color } : dim(label)]   // Unowned stays dim
-    parts.forEach((r, i) => segs.push({ text: ' ' }, link(r, insightGridCell(r.count, lay.cols[i]!.w))))
-    return { segs, keys: parts.filter(r => r.count && !r.note).map(r => r.key) }
+  // F237: the Open + closed grid, then the Testers grid below it, each with its own lines under it
+  const block = (g: InsightGrid, foot: { segs: Seg[]; keys: string[] }[]) => {
+    const lay = insightGridLayout(g, s.cols)
+    out.push({ segs: [], keys: [] })
+    // F234: the title, and dim beside it the date the closed counts run from
+    const since = sinceNote(g), title = cut(g.title, s.cols)
+    out.push({ segs: [{ text: title, color: g.color, bold: true }, ...(since && cells(title) + 2 + cells(since) <= s.cols ? [{ text: '  ' }, dim(since)] : [])], keys: [] })
+    if (!lay) { out.push({ segs: [dim(cut('needs a wider terminal', s.cols))], keys: [] }, ...foot); return }
+    const gridLine = (l: InsightGridLine): { segs: Seg[]; keys: string[] } => {
+      // F227: the owner (F237: tester) in its own hue, the Total line bold; Unowned and Unassigned stay dim
+      const label = insightGridLabel(l.owner.label, lay.lw, '..')
+      const segs: Seg[] = [l.owner.strong ? { text: label, bold: true } : l.owner.color && l.owner.key !== 'owner:' ? { text: label, color: l.owner.color } : dim(label)]
+      const keys: string[] = []
+      for (const c of lay.cols) {
+        const r = insightGridRow(g, l, c.pri)
+        segs.push({ text: ' ' }, r ? link(r, insightGridCell(r.count, c.w)) : dim('│'))
+        if (r && insightLinkable(r)) keys.push(r.key)
+      }
+      return { segs, keys }
+    }
+    out.push({ segs: [dim(' '.repeat(lay.lw) + lay.cols.map(c => ' ' + c.head.padStart(c.w)).join(''))], keys: [] })
+    for (const l of g.lines) out.push(gridLine(l))
+    out.push(gridLine(g.sums), ...foot)
   }
-  out.push({ segs: [dim(' '.repeat(lay.lw) + lay.cols.map(c => ' ' + c.head.padStart(c.w)).join(''))], keys: [] })
-  for (const l of g.lines) out.push(gridLine(l))
-  out.push(gridLine(g.sums))
+  if (m.grid.lines.length) block(m.grid, [recentHint(s)])
+  const fails = failNote(m.testers)
+  block(m.testers, [...(fails ? [{ segs: [dim(cut(fails, s.cols))], keys: [] }] : []), { segs: [dim(cut(TESTER_HINT, s.cols))], keys: [] }])
   return out
+}
+
+// F234: the key to the Recently closed list, under the grid
+const recentHint = (s: State): { segs: Seg[]; keys: string[] } =>
+  ({ segs: [{ text: cut('d recently closed', s.cols), dim: true, action: { kind: 'key', key: { name: 'd' } } }], keys: [] })
+
+// F234: the Recently closed list - a heading with its window and count, then a line per close, newest first:
+// the day, the ID, the title, the owner in its hue. The cursor row inverse; a window keeps it in view.
+function recentBody(s: State, room: number): Seg[][] {
+  const r = s.recent!
+  const rows = recentlyClosed(s.board, s.now, r.days)
+  const sel = Math.max(0, Math.min(rows.length - 1, r.sel))
+  const keys: Seg[] = [hot('d back', 'd'), dim(' · '), hot(`w ${r.days === 7 ? 30 : 7} days`, 'w')]
+  const head = spread([{ text: 'Recently closed', color: HEADING, bold: true }, { text: '  ' }, dim(recentNote(r.days, rows.length))], keys, s.cols)
+  if (!rows.length) return [head, [dim(`Nothing closed with a Done date in the last ${r.days} days`)]].slice(0, Math.max(0, room))
+  const idW = Math.max(...rows.map(t => cells(t.id)))
+  const line = (t: Ticket, i: number): Seg[] => {
+    const owner = t.owner ?? ''
+    const left = `${dayText(t.done!).padEnd(6)}  `
+    const tag = t.archived ? '  archived' : ''   // F235: in TICKETS-archive.md - not on the Tickets tab, so no link
+    const titleRoom = Math.max(0, s.cols - cells(left) - idW - 2 - cells(tag) - (owner ? cells(owner) + 2 : 0))
+    const title = cut(recentTitle(t), titleRoom)
+    const segs: Seg[] = [dim(left), { text: t.id.padEnd(idW), inverse: i === sel, bold: i === sel }, { text: '  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title))) },
+      ...(tag ? [dim(tag)] : []), ...(owner ? [{ text: '  ' }, { text: owner, color: hueOf(owner) }] : [])]
+    return t.archived ? segs : segs.map(x => ({ ...x, action: { kind: 'recent' as const, id: t.id } }))
+  }
+  const body = room - 1
+  if (body <= 0) return [head].slice(0, Math.max(0, room))
+  if (rows.length <= body) return [head, ...rows.map(line)]
+  const top = Math.max(0, Math.min(sel - (body - 2), rows.length - (body - 1)))
+  const shown = rows.slice(top, top + body - 1).map((t, i) => line(t, top + i))
+  const more = rows.length - top - shown.length
+  return [head, ...shown, [dim(more ? `  … ${more} more · ↓ to scroll · enter opens the ticket` : '  enter opens the ticket')]]
 }
 
 // The block in `room` lines. Taller than that: the window keeps the cursor's line in view and the
@@ -1430,10 +1478,11 @@ function insightBody(s: State, room: number, sel: string | null): Seg[][] {
 }
 
 function dashboardBody(s: State, room: number): Seg[][] {
+  if (s.recent && s.board && !s.board.error) return recentBody(s, room)   // F234: a broken board keeps its message
   if (s.dashInsights) return insightBody(s, room, insightCursor(s))
   const base = overviewBody(s, room)
   const left = room - base.length - 1
-  if (left >= 5 && ticketInsights(s.board)) return [...base, [], ...insightBody(s, left, null)]
+  if (left >= 5 && ticketInsights(s.board, s.now)) return [...base, [], ...insightBody(s, left, null)]
   // F224 review: no Tickets panel, so when the insights do not fit (or the board is unread or broken)
   // one line keeps the board's state, blocked and decide in view - the panel's old summary, nothing more
   // only when it fits: below 8 rows the overview is one line a panel whatever the room

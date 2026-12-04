@@ -7,9 +7,9 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm } from './state'
+import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
-import { parseBoard, withWorkingStates } from '../hooks/lib/board'
+import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
 import { parseRuns, scriptPathOf } from '../hooks/lib/runs'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
@@ -81,6 +81,12 @@ export function makeEngine(o: EngineOpts): Engine {
     draw()
     for (const e of step.effects) await runEffect(e)
   }
+  // F156: a piece of a git action's output, folded in and drawn as it comes; nothing after stop()
+  const streamed = (fold: (stream: 'stdout' | 'stderr', text: string) => (s: State) => State) => (stream: 'stdout' | 'stderr', text: string) => {
+    if (stopped) return
+    state = fold(stream, text)(state)
+    draw()
+  }
   const runEffect = async (e: Effect): Promise<void> => {
     if (stopped) return
     if (e.kind === 'quit') { o.onQuit(); return }
@@ -89,7 +95,7 @@ export function makeEngine(o: EngineOpts): Engine {
     if (e.kind === 'job') return startJob(e.argv, e.cwd)
     if (e.kind === 'stop') { job?.stop(); return }
     if (e.kind === 'git') {                     // F75: read-only, so --once runs it too
-      const g = await command('git', async () => host.git ? host.git(e.args) : { code: 127, out: '', err: NO_GIT, argv: [] })
+      const g = await command('git', async () => host.git ? host.git(e.args, { env: e.env, timeoutMs: e.timeoutMs, ...(e.stream ? { onOut: streamed(e.stream) } : {}) }) : { code: 127, out: '', err: NO_GIT, argv: [] })
       if (stopped) return
       return apply(afterRun(e, g, state, Date.now()))
     }
@@ -220,7 +226,11 @@ export function makeEngine(o: EngineOpts): Engine {
     const path = root + '/TICKETS.md'
     const st = await host.stat(path)
     if (stopped) return
-    const sig = st ? `${st.mtimeMs}:${st.size}` : 'none'
+    // F235: the archive beside it - its closed rows count on the Dashboard; missing or over MAX_READ, none
+    const archivePath = root + '/' + ARCHIVE_FILE
+    const ast = st ? await host.stat(archivePath).catch(() => null) : null
+    if (stopped) return
+    const sig = (st ? `${st.mtimeMs}:${st.size}` : 'none') + '|' + (ast ? `${ast.mtimeMs}:${ast.size}` : 'none')
     let board = state.board
     let moved = false
     if (force || !board || sig !== boardSig) {
@@ -232,6 +242,10 @@ export function makeEngine(o: EngineOpts): Engine {
         // there but unreadable is its own error, never "no TICKETS.md" (same as the mod's loadBoard)
         try { board = parseBoard(await host.read(path), path, st.mtimeMs, st.size) }
         catch (e) { board = failed(path, `TICKETS.md not loaded: ${String((e as Error)?.message ?? e)} - /archive-zordon moves the closed rows out`) }
+        if (stopped) return
+        if (!board.error && ast && ast.size <= MAX_READ) {
+          try { board = { ...board, archive: parseArchive(await host.read(archivePath)) } } catch { /* an unreadable archive counts none */ }
+        }
       }
     }
     if (stopped) return
@@ -354,6 +368,8 @@ export function makeEngine(o: EngineOpts): Engine {
       if (stopped) return
       if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) await runEffect(e) }   // F229: the listener line
       if (stopped) return
+      if (state.tab === 'dashboard') await runEffect(releaseCheck)   // F206: push when a release is ready
+      if (stopped) return
       if (state.tab === 'help') {
         if (!state.help) await apply(openHelp(state))
         else await runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -370,6 +386,7 @@ export function makeEngine(o: EngineOpts): Engine {
       if (state.tab === 'run') void runEffect(enterRunEffect())
       if (state.tab === 'priorities') void runEffect(loadRulesEffect())
       if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
+      if (state.tab === 'dashboard') void runEffect(releaseCheck)   // F206
       if (state.tab === 'help') {
         if (!state.help) void apply(openHelp(state))
         else void runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -379,7 +396,12 @@ export function makeEngine(o: EngineOpts): Engine {
       timers.push(setInterval(() => { void guarded('slow', pollSlow) }, SLOW_MS))
       timers.push(setInterval(() => { if (state.tab === 'runs') void guarded('runs', pollRuns) }, RUNS_MS))
       // F229: a listener that died shows so within a minute while the Dashboard is up
-      timers.push(setInterval(() => { const e = state.tab === 'dashboard' ? dashboardArm(state) : null; if (e) void runEffect(e) }, ARM_MS))
+      // F206: and whether a release is ready (push in the quick row)
+      timers.push(setInterval(() => {
+        if (state.tab !== 'dashboard') return
+        const e = dashboardArm(state); if (e) void runEffect(e)
+        void runEffect(releaseCheck)
+      }, ARM_MS))
     },
     stop() {
       if (stopped) return

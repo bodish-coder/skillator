@@ -1459,11 +1459,17 @@ export async function run() {
       editButtons: () => new Promise(() => {}),
       answerCallback: async () => {},
     };
-    const b = new br.Bridge({
+    const opts = {
       host: "pi", cwd: proj, home: h, channel: stalled, clock: clk.now, bin: BINS.pi,
       allowedUserId: UID, env: envFor(h), token: TOKEN, ttlMs: 1000, deadmanMs: 20, remoteTimeoutMs: 50,
       confirm: async () => true,
-    });
+    };
+    // The production guard still refuses an elevated arm before any lock is taken; the
+    // teardown proof below then stubs elevation off so it runs from any terminal.
+    let refused = null; try { await new br.Bridge({ ...opts, elevated: true }).arm(); } catch (x) { refused = x; }
+    assert(refused?.kind === "refused:elevated", `elevated arm not refused: ${refused?.message}`);
+    assert(!fs.existsSync(path.join(core.stateDir(h), "lock")), "lock taken although elevated");
+    const b = new br.Bridge({ ...opts, elevated: false });
     await b.arm();
     b.session.paired = true; b.session.chatId = UID;
     let ans = "pending";

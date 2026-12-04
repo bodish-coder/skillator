@@ -49,17 +49,17 @@ export const PRIORITY_FILTERS = [
 
 // F203: with `ranked` true every open ticket is eligible (the rules editor), not only the unprioritized ones.
 export function priorityFilterOptions(board: Board | null, ranked = false): { key: string; label: string; values: string[] }[] {
-  const eligible = (board?.tickets ?? []).filter(ticket => isOpen(ticket) && (ranked || !/\[priority:/i.test(ticket.line)))
+  const tagsOf = new Map((board?.tickets ?? []).map(ticket => [ticket, lineTags(ticket.line)] as const))   // B52: the tag area only
+  const eligible = (board?.tickets ?? []).filter(ticket => isOpen(ticket) && (ranked || !tagsOf.get(ticket)!.some(t => t.key === 'priority')))
   const status = ['pending', 'in-progress', 'coded', 'testing', 'live', 'blocked', 'decide']
   const types = ['bug', 'feature', 'agent-found']
   const severities = ['critical', 'high', 'medium', 'low', 'trivial']
   return PRIORITY_FILTERS.map(({ key, label }) => {
     if (key === 'type') return { key, label, values: types }
     if (key === 'status') return { key, label, values: status }
-    const tagPattern = new RegExp('\\[' + key + ':\\s*([^\\]]*)\\]', 'i')
     const observed = new Set(key === 'severity' ? severities : [])
     for (const ticket of eligible) {
-      const raw = key === 'id' ? ticket.id : tagPattern.exec(ticket.line)?.[1] ?? ''
+      const raw = key === 'id' ? ticket.id : tagIn(tagsOf.get(ticket)!, key) ?? ''
       for (const item of key === 'app' || key === 'depends-on' ? raw.split(',') : [raw]) {
         const value = item.trim()
         if (!value || value === '-' || /[\p{Cc}\p{Cf}]/u.test(value)) continue
@@ -114,7 +114,30 @@ const TICKET = /^([ \t]*)- \[([ ~c%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:[
 const ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
 const HIST_ALIAS = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))/
 const handles = (s: string) => s.split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
-const tag = (s: string, name: string) => new RegExp('\\[' + name + ':\\s*([^\\]]*)\\]').exec(s)?.[1]?.trim() ?? null
+// B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes and the (@sid..) trailer,
+// **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>" pointer, each standing alone
+// (blank or line start before it). Scanned from the line's end; the first token that is none of those ends
+// it, so example tags in the description - backticked, or bare mid-text - are text. ticket-meta.sh
+// (SETTAG_AWK area()), ticket-meta.ps1 (Get-AreaTags) and queue-jarvis keep this same rule.
+const AREA_TAG = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$/i
+const AREA_WORD = /(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/
+export type LineTag = { key: string; value: string; index: number }
+export function lineTags(s: string): LineTag[] {
+  const tags: LineTag[] = []
+  for (let e = s.length; ;) {
+    while (e > 0 && (s[e - 1] === ' ' || s[e - 1] === '\t' || s[e - 1] === '\r')) e--
+    if (!e) break
+    let b = -1, t: RegExpExecArray | null = null
+    if (s[e - 1] === ']') { const i = s.lastIndexOf('[', e - 1); if (i >= 0 && (t = AREA_TAG.exec(s.slice(i, e)))) b = i }
+    else if (s[e - 1] === ')') { for (let i = e - 1, d = 0; i >= 0; i--) { if (s[i] === ')') d++; else if (s[i] === '(' && --d === 0) { b = i; break } } }
+    else b = AREA_WORD.exec(s.slice(0, e))?.index ?? -1
+    if (b < 0 || (b > 0 && s[b - 1] !== ' ' && s[b - 1] !== '\t')) break
+    if (t) tags.unshift({ key: t[1]!.toLowerCase(), value: t[2]!.trim(), index: b })
+    e = b
+  }
+  return tags
+}
+const tagIn = (tags: LineTag[], name: string) => tags.find(t => t.key === name)?.value ?? null
 const SESSION_TAIL = /\s\((@[\w.]+-[\w.:-]+)\)\s*$/      // (@cc-4ae496), F109 (@cc-k7q2:asha:run); a dashless (@asha) is title text
 
 export function parseBoard(text: string, path: string, mtimeMs: number, size: number): Board {
@@ -134,33 +157,48 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
     let session: string | null = null
     const s = SESSION_TAIL.exec(body)
     if (s) { session = s[1]!; body = body.slice(0, s.index) }
-    let cut = body.search(/ \[(?:app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|working|work-history|tester|live-tester|verified|by):/)
+    // B52: the title ends at the first tag of the tag area, else before a trailing (..) note
+    const tags = lineTags(body)
+    let cut = tags[0]?.index ?? -1
     if (cut < 0) cut = body.search(/ \([^()]*\)\s*$/)
     const baseTitle = (cut < 0 ? body : body.slice(0, cut)).trim()
     const title = al ? `${al} ${baseTitle}` : baseTitle
     while (stack.length && stack[stack.length - 1]!.indent >= indent) stack.pop()
-    const priority = tag(body, 'priority')?.toUpperCase()
+    const priority = tagIn(tags, 'priority')?.toUpperCase()
     const ranked = !!priority && Object.hasOwn(PRIORITIES, priority)
     // A253/F217/F221: only beside a priority; any case; N, critical, depends-on or default - the markers queue.mjs writes
-    const mark = /\[priority-rule:\s*(\d+|critical|depends-on|default)\s*\]/i.exec(body)?.[1]?.toLowerCase()
+    const mark = /^(\d+|critical|depends-on|default)$/i.exec(tagIn(tags, 'priority-rule') ?? '')?.[1]?.toLowerCase()
     const rule = mark && /^\d+$/.test(mark) ? Number(mark) : mark as 'critical' | 'depends-on' | 'default' | undefined
+    // F234: the closed date - the latest `**Done YYYY-MM-DD` (or a cancel's `**Cancelled YYYY-MM-DD`) stamp on
+    // the line, so a reopened ticket dates by its last close; a bare "Done <date>" is prose
+    const done = [...body.matchAll(/\*\*(?:Done|Cancelled) (\d{4}-\d{2}-\d{2})/g)].map(x => x[1]!).sort().at(-1)
     const t: Ticket = {
       ...(ranked ? { priority: priority as Priority } : {}),
+      ...(done ? { done } : {}),
       ...(ranked && rule ? { rule } : {}),
       id: m[3]!, box: boxOf(m[2]!), title, line, parent: stack.length ? stack[stack.length - 1]!.id : null,
       indent, section,
-      apps: handles(tag(body, 'app') ?? ''), decide: tag(body, 'decide')?.toLowerCase() ?? null,
-      owner: tag(body, 'owner')?.toLowerCase() ?? null, tester: tag(body, 'tester')?.toLowerCase() ?? null,
-      liveTester: tag(body, 'live-tester')?.toLowerCase() ?? null, by: handles(tag(body, 'by') ?? ''), session,
-      verified: tag(body, 'verified'),
-      workingSession: tag(body, 'working')?.toLowerCase() ?? null,
-      assignedSession: tag(body, 'session')?.toLowerCase() ?? null,
+      apps: handles(tagIn(tags, 'app') ?? ''), decide: tagIn(tags, 'decide')?.toLowerCase() ?? null,
+      owner: tagIn(tags, 'owner')?.toLowerCase() ?? null, tester: tagIn(tags, 'tester')?.toLowerCase() ?? null,
+      liveTester: tagIn(tags, 'live-tester')?.toLowerCase() ?? null, by: handles(tagIn(tags, 'by') ?? ''), session,
+      verified: tagIn(tags, 'verified'),
+      workingSession: tagIn(tags, 'working')?.toLowerCase() ?? null,
+      assignedSession: tagIn(tags, 'session')?.toLowerCase() ?? null,
+      progress: tagIn(tags, 'progress') || null,
     }
     tickets.push(t)
     stack.push(t)
   }
   return { path, mtimeMs, size, tickets, error: null }
 }
+
+// F235: TICKETS-archive.md beside the board - /archive-zordon moves closed rows older than 14 days there.
+// Its closed rows by the board's own parser, marked archived; only what the counts and the Recently closed
+// list read is kept (no line, the title's head), so a long archive stays small in the pane's state (B4).
+export const ARCHIVE_FILE = 'TICKETS-archive.md'
+export const parseArchive = (text: string): Ticket[] =>
+  parseBoard(text, '', 0, 0).tickets.filter(t => t.box === 'x' || t.box === '-')
+    .map(t => ({ ...t, line: '', title: [...t.title].length > 200 ? [...t.title].slice(0, 199).join('') + '…' : t.title, archived: true as const }))
 
 // The short code is a file name, not proof of identity. Only a heartbeat
 // matching the full identity in the owner's record is evidence of liveness.
@@ -197,6 +235,17 @@ export async function withWorkingStates(
   return changed ? { ...board, tickets } : board
 }
 
+// F238: the holder chips both surfaces draw, [key, value]. In progress: `working: <code> (<state>)` - a stale
+// or ended holder adds `take over` (ticket-meta takeover <ID> --from <code>) - and `partial: <progress>`.
+// Ruling: out of [~] the [working:] tag stays on the line as the last worker (A143), drawn `last: <code>`.
+export function holderChips(t: Ticket): [string, string][] {
+  if (!t.workingSession) return []
+  if (t.box !== '~') return [['last', t.workingSession]]
+  const st = t.workingState
+  const w = t.workingSession + (st ? ' (' + st + (st === 'stale' || st === 'ended' ? ', take over' : '') + ')' : '')
+  return t.progress ? [['working', w], ['partial', t.progress]] : [['working', w]]
+}
+
 // F215 (orchestrator ruling): the priority an insight row counts - the [priority: Pn] tag, else the
 // first Pn; / Pn, / Pn. word in the description, the rule F212 uses, since the board writes priority as
 // prose ("P1; user report"). Bracketed tags are left out first ([depends-on: P1, F3] is no level).
@@ -207,10 +256,26 @@ export function insightPriority(t: Ticket): Priority | null {
   return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(prose)?.[1] as Priority | undefined) ?? null
 }
 
+// F237: the tester a ticket is counted under on the Testers grid - its [live-tester: @x] while in live testing
+// [^] (closed: the last tester to hold it, live first), else its [tester: @x]; null is Unassigned
+export const testerOf = (t: Ticket): string | null =>
+  (t.box === '^' || t.box === 'x' || t.box === '-' ? t.liveTester || t.tester : t.tester) || null
+// F237: a Testing row's verdict - the LATEST [verified: PASS|OWNER|FAIL] tag on the line (Ticket.verified is the
+// first one); none is 'owner' - nothing has passed it, so a person has to look
+export type TesterCol = 'coded' | 'pass' | 'owner' | 'fail' | 'live'
+export const verdictOf = (t: Ticket): 'pass' | 'owner' | 'fail' =>
+  (lineTags(t.line).filter(x => x.key === 'verified').map(x => /^(PASS|OWNER|FAIL)\b/i.exec(x.value)?.[1]).filter(Boolean).at(-1)?.toLowerCase() as 'pass' | 'owner' | 'fail' | undefined) ?? 'owner'
+// F237: the Testers column a ticket sits in - [c] coded, [%] by its verdict, [^] live; null outside testing
+export const testerCol = (t: Ticket): TesterCol | null =>
+  t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === '^' ? 'live' : null
+
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
 // (unranked, unowned, no app). Priority, owner and app rows are of open tickets.
+// F234: cl:<handle>/<from>..<to> - closed ([x] or [-]) tickets of that owner that carry a Done date, from <from>
+// to <to> (YYYY-MM-DD, both kept; cl:<handle>/ is any date) - the Open + closed grid's Closed and Last 7d cells;
+// id:<ID> - one ticket. F237: ts:<tester>/<column> and tcl:<tester>/<from>..<to> - the Testers grid's cells.
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
   const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
@@ -226,6 +291,21 @@ export function insightMatch(t: Ticket, key: string): boolean {
     case 'op': {   // F223: op:<owner>/<priority>, one Owner priority cell; either side empty is the unset one
       const slash = value.lastIndexOf('/'), owner = value.slice(0, slash), p = value.slice(slash + 1)
       return slash >= 0 && isOpen(t) && (owner ? t.owner === owner : !t.owner) && (p ? insightPriority(t) === p : !insightPriority(t))
+    }
+    case 'cl': {   // F234: the dates sit in the key, so a count and its link agree whatever the clock says later
+      const slash = value.lastIndexOf('/'), owner = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
+      return slash >= 0 && (t.box === 'x' || t.box === '-') && !!t.done && (owner ? t.owner === owner : !t.owner)
+        && (!from || t.done >= from) && (!to || t.done <= to)
+    }
+    case 'id': return t.id === value
+    case 'ts': {   // F237: ts:<tester>/<column> - a Testers cell (coded, pass, owner, fail, live; '' is the line's Total)
+      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), col = value.slice(slash + 1), in_ = testerCol(t)
+      return slash >= 0 && in_ !== null && (!col || in_ === col) && (who ? testerOf(t) === who : !testerOf(t))
+    }
+    case 'tcl': {   // F237: tcl:<tester>/<from>..<to> - that tester's dated closes, as cl: is an owner's
+      const slash = value.lastIndexOf('/'), who = value.slice(0, slash), [from = '', to = ''] = value.slice(slash + 1).split('..')
+      return slash >= 0 && (t.box === 'x' || t.box === '-') && !!t.done && (who ? testerOf(t) === who : !testerOf(t))
+        && (!from || t.done >= from) && (!to || t.done <= to)
     }
     default: return false
   }

@@ -11,9 +11,13 @@ export type Ticket = {
   session: string | null                                 // "(@cc-4ae496)" or F109 "(@cc-k7q2:asha:run)" tag, without parens
   workingSession?: string | null
   workingState?: 'active' | 'ended' | 'stale' | 'unknown'
+  progress?: string | null                               // F238: [progress: ..] - the holder's last commit or stage, what is left
   assignedSession?: string | null                        // F178: [session: cc-1ir0] - the session the ticket is for
+  done?: string                                          // F234: YYYY-MM-DD of the line's `**Done YYYY-MM-DD` stamp
+  archived?: true                                        // F235: a row of TICKETS-archive.md, not of the board
 }
-export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null }
+// F235: archive - the closed rows of TICKETS-archive.md beside the board (missing: none)
+export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null; archive?: Ticket[] }
 export type Member = { handle: string; emails: string[]; name?: string; lead?: true; roles?: string[] }   // name: the `  name:` line under it; lead: the `lead:` line names it; F207 roles: the `  role: a, b` line
 export type Filter = { app: string | null; who: string | null; mine: boolean; showDone: boolean
                        only?: string | null }   // F215: an insight key (hooks/lib/board.ts insightMatch) - the Dashboard row the list is cut to
@@ -234,6 +238,7 @@ declare module 'claude-code' {
       openTickets: Ticket[]             // F113/A196: open tickets cached for Start Run form
       diagnose: Diagnose | null         // F99: the Diagnose view up in the Workflows tab
       relay: string | null   // F48 band: "RUN-0012 2/4", the first relay run not all done
+      release: boolean       // F206: a release commit not yet on the upstream - the quick rows add push
       teamView: TeamView | null; person: PersonDraft | null
       statusFlight: number | null
       status: StatusDraft | null

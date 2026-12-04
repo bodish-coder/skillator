@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SiteScroll } from 'claude-code'
-import type { Board, Machine, Member, Usage, Watch } from '../types'
-import { listView, parseBoard, withWorkingStates } from './lib/board'
+import type { Board, Machine, Member, Ticket, Usage, Watch } from '../types'
+import { ARCHIVE_FILE, listView, parseArchive, parseBoard, withWorkingStates } from './lib/board'
 import { meOf, parseGitConfigEmail, parseTeam, sessionTag } from './lib/team'
 import { clean, yodaOf } from './lib/bandlines'
 import type { Yoda } from './lib/bandlines'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, muteKv, mutedWords, muteText, parseMachine, unmuteDue, usageFrom } from './lib/facts'
 import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
+import { RELEASE_ARGS, releaseReady } from './lib/dashboard'
 import { continuePrompt } from './lib/runlines'
 import type { RunView } from '../types'
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
@@ -27,6 +28,7 @@ import { arrowExplorer, cancelAction, dropAction, enterExplorer, focusExplorer, 
 import { arrowHelp, enterHelp, focusHelp, isHelpItem } from './helptab'
 import { readLog, say } from './logtab'
 import { closeRulePicker, loadRules, runRulesPreview } from './rules'
+import { honoured } from './lib/abort'
 
 // Wiring only (design §4): /ops, the 2 s TICKETS.md poll, team and me, the pane
 // and its keys; the 60 s machine / relay / usage poll, the band, the watchdog hold on
@@ -52,12 +54,16 @@ const profilesA = atom({ plugin: 'ops-board', key: 'profiles' } as const, null a
 const watchA = atom({ plugin: 'ops-board', key: 'watch' } as const, { level: 'green', reasons: [] })
 const notesA = atom({ plugin: 'ops-board', key: 'notes' } as const, [])
 const relayA = atom({ plugin: 'ops-board', key: 'relay' } as const, null)
+const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
 const runsA = atom<RunView[]>({ plugin: 'ops-board', key: 'runs' } as const, [])
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
+// F235: TICKETS-archive.md's closed rows, in a state value of their own - a big archive never pushes the
+// board's value over the host's cap (B4); pane.tsx joins them to the board for the Dashboard
+const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])
 
 const MAX_READ = 4 * 1024 * 1024
 const POLL_MS = 2000
@@ -79,6 +85,7 @@ let scriptsNoted = false
 let decidedLine: string | null = null      // the level line relay-morpheus last decided on
 let holdOutcome: string | null = null      // while red: '' held, else why the hold failed; null = not red
 let yodaSeen = ''                           // F219: grayskull.md's path|mtime:size last read
+let archiveSeen = ''                        // F235: TICKETS-archive.md's path|mtime:size last read
 const mainRoots: Record<string, string> = {} // F219: repo root -> its main checkout, resolved once
 
 async function setBoard($: EngineInterface, next: Board, force = false) {
@@ -97,6 +104,19 @@ const notLoaded = (e: unknown) =>
 async function loadBoard($: EngineInterface, path: string, st: { mtimeMs: number; size: number }): Promise<Board> {
   if (st.size > MAX_READ) return failed(path, TOO_BIG)
   try { return parseBoard(await $.fs.read(path), path, st.mtimeMs, st.size) } catch (e) { return failed(path, notLoaded(e)) }
+}
+// F235: TICKETS-archive.md beside the board, re-read when it moved. Missing, over MAX_READ, unreadable or
+// too big for its state value: none - the board loads all the same.
+async function loadArchive($: EngineInterface, root: string, force: boolean) {
+  const path = root + '/' + ARCHIVE_FILE
+  let st: { mtimeMs: number; size: number } | null = null
+  try { st = await $.fs.stat(path) } catch { /* no archive */ }
+  const sig = st ? `${path}|${st.mtimeMs}:${st.size}` : path + '|none'
+  if (!force && sig === archiveSeen) return
+  archiveSeen = sig
+  let rows: Ticket[] = []
+  if (st && st.size <= MAX_READ) { try { rows = parseArchive(await $.fs.read(path)) } catch { rows = [] } }
+  try { await update($, archiveA, () => rows) } catch { await update($, archiveA, () => []).catch(() => {}) }
 }
 
 // B4: the pane holds the board in one $.state value, which the host caps at 4194304
@@ -144,6 +164,7 @@ async function poll($: EngineInterface, force = false) {
       try { await setBoard($, held(await loadBoard($, path, st)), force) } catch (e) { await setBoard($, failed(path, notLoaded(e))) }
     }
   }
+  await loadArchive($, root, force)
   // F219: the band's yoda segment - the level is per repo, so the main checkout's grayskull.md
   // (a worktree shows it too); re-read when it moved; missing is off, a failed read keeps the last
   const gsPath = (await mainRoot($, root)) + '/.skillator/grayskull.md'
@@ -370,10 +391,24 @@ async function pollUsage($: EngineInterface) {
   await setUsage($, u)
 }
 
+// F206: a release commit not yet on the upstream adds push to the quick rows (Dashboard and band).
+// A failed or absent read is not ready - the word only shows on a reading that says so.
+async function pollRelease($: EngineInterface) {
+  const repo = await $.session.repo()
+  const bin = repo ? await gitBin($) : null
+  let ready = false
+  if (repo && bin) {
+    const r = await $.process.run([bin, ...RELEASE_ARGS], { cwd: repo.root, timeoutMs: 10000 })
+    ready = releaseReady(r.exitCode, r.stdout)
+  }
+  if (ready !== await read($, releaseA)) await update($, releaseA, () => ready)
+}
+
 async function slowPoll($: EngineInterface) {
   await pollMachine($).catch(() => {})
   await pollRelay($).catch(() => {})
   await pollUsage($).catch(() => {})
+  await pollRelease($).catch(() => {})
 }
 
 // /ops resume: re-read the facts; only a fresh reading that is not red releases (a
@@ -505,7 +540,7 @@ const USAGE = `usage: /ops ${OPS_ARGS} - runs and agents open Workflows too, run
   + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)'
 
 export const register: Register = on => {
-  on('session.start', async ($, e, next) => {
+  on('session.start', ($, e, next) => honoured(next.signal, async () => {
     const env = ((await $.env.get('SKILLATOR_ASCII')) ?? '').toLowerCase()
     const stored = await $.store.get('ascii')
     await update($, asciiA, () => ['1', 'true', 'yes'].includes(env) || stored === true)
@@ -527,10 +562,10 @@ export const register: Register = on => {
     void arm($).catch(() => {})
     void openPane($, false).catch(() => {})
     return next(e)
-  })
+  }))
 
   // F50: /list-tickets and /pending answer on their own - { text }, no next, no model turn.
-  on('command.run', { command: 'list-tickets' }, async ($, e) => {
+  on('command.run', { command: 'list-tickets' }, ($, e, next) => honoured(next.signal, async () => {
     const repo = await $.session.repo()
     if (!repo) return { text: 'not a git repo - no TICKETS.md board here' }
     const path = norm(repo.root) + '/TICKETS.md'
@@ -538,17 +573,17 @@ export const register: Register = on => {
     try { st = await $.fs.stat(path) } catch { return { text: `no TICKETS.md at ${norm(repo.root)}` } }
     const board = await loadBoard($, path, st)
     return { text: board.error ?? listView(board, e.args) }
-  })
+  }))
 
-  on('command.run', { command: 'pending' }, async ($) => {
+  on('command.run', { command: 'pending' }, ($, e, next) => honoured(next.signal, async () => {
     const r = await runCall($, 'pending', [])
     if (!r.argv.length) return { text: r.err || NO_SCRIPTS }
     if (r.code === 0) return { text: r.out }
     const why = r.err.trim() || r.out.trim() || `exit ${r.code}`
     return { text: `pending failed (exit ${r.code}): ${why}\nran: ${r.argv.join(' ')}` }
-  })
+  }))
 
-  on('command.run', { command: 'ops' }, async ($, e) => {
+  on('command.run', { command: 'ops' }, ($, e, next) => honoured(next.signal, async () => {
     void arm($).catch(() => {})
     const word = e.args.trim().toLowerCase().split(/\s+/).join(' ')
     if (word === 'ascii') {
@@ -609,32 +644,32 @@ export const register: Register = on => {
     if (word === 'runs') return { text: 'ops board opened on Workflows, Runs open.' }
     if (word === 'agents') return { text: 'ops board opened on Workflows, Agents open.' }
     return { text: tab ? `ops board opened on ${TAB_NAME[tab]}.` : 'ops board opened.' }
-  })
+  }))
 
-  on('ui.render', { component: 'Pane', requestId: 'ops-board' }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: 'ops-board' }, ($, e, next) => honoured(next.signal, async () => {
     if (!armed) $.clock.after(0, () => { void arm($).catch(() => {}) })
     lastScroll = e.props.scroll
     lastCols = Math.max(20, e.props.bodyColumns)
     return renderPane($, e)
-  })
+  }))
 
   // F48: the band above the prompt, always drawn (green when fine); a survey has it.
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => honoured(next.signal, async () => {
     if (e.props.hasSurvey) return next(e)
     if (!armed) $.clock.after(0, () => { void arm($).catch(() => {}) })
     return renderBand($, e)
-  })
+  }))
 
-  on('session.measure', async ($, e, next) => {
+  on('session.measure', ($, e, next) => honoured(next.signal, async () => {
     const now = await $.clock.now()
     if (e.rateLimits.length) await setUsage($, usageFrom(e.rateLimits, e.cost?.usd ?? null, now)).catch(() => {})
     else await pollUsage($).catch(() => {})
     return next(e)
-  })
+  }))
 
   // Session end: a CLAUDE.md the baseline harness left hidden goes back, said in the
   // log and kept for the next session's band.
-  on('session.end', async ($, e, next) => {
+  on('session.end', ($, e, next) => honoured(next.signal, async () => {
     const last = heartbeat
     if (last && await $.session.id().catch(() => null) === last.sid) {
       try {
@@ -649,40 +684,40 @@ export const register: Register = on => {
       if (lines.length) await addNotes($, lines, isHiddenNote)
     } catch { /* the next start reports it */ }
     return next(e)
-  })
+  }))
 
   // F53: the Agents tab and the Workflows tab's Workflows section read the engine's own events; each passes its
   // event through as it came (the spawn, the turn, the tool call untouched).
-  on('agent.spawn', async ($, e, next) => {
+  on('agent.spawn', ($, e, next) => honoured(next.signal, async () => {
     const r = await next(e)
     await noteSpawn($, e, r).catch(() => {})
     return r
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 
-  on('turn.start', async ($, e, next) => {
+  on('turn.start', ($, e, next) => honoured(next.signal, async () => {
     if (e.agentId !== undefined) await noteTurnStart($, e.agentId).catch(() => {})
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 
-  on('turn.complete', async ($, e, next) => {
+  on('turn.complete', ($, e, next) => honoured(next.signal, async () => {
     if (e.agentId !== undefined) await noteTurnEnd($, e.agentId, e.reason).catch(() => {})
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 
   // Every tool call in an agent's loop stamps its last activity, unawaited so no tool
   // waits on it; the Workflow tool's answer names its run.
-  on('tool.call', async ($, e, next) => {
+  on('tool.call', ($, e, next) => honoured(next.signal, async () => {
     if (e.agentId !== undefined) void noteActivity($, e.agentId).catch(() => {})
     if (e.tool !== 'Workflow') return next(e)
     const r = await next(e)
     await noteWorkflowCall($, e.tool_use_id, r).catch(() => {})
     return r
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 
   // B5: while an assign / add person form is up in the board, Esc (the form opens
   // the pane closeOnEscape) or the close mark is its Cancel: the form goes, the
   // view it came from is back, the board stays open. An unload passes, form cleared.
-  on('ui.close', async ($, e, next) => {
+  on('ui.close', ($, e, next) => honoured(next.signal, async () => {
     // F66: the Teams setup form up - Esc is its Cancel (an unload just drops it)
     if (e.id === PANE_ID && (await isSetupUp($))) {
       await closeSetup($)
@@ -712,14 +747,14 @@ export const register: Register = on => {
     if (await closeRulePicker($)) return { value: undefined }        // F203: Esc closes the value picker first
     await cancelPerson($)                                   // what the form's Cancel does
     return { value: undefined }
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 
   // Up/down: the arrows on a focused pane arrive as scrolls with no pointer. One
   // row moves the selection instead of the window; the window follows only when
   // the selection would leave it. Wheel/page input moves the pinned list's own window.
   // F61: the selection walks the group headers and the rows of open groups, and the
   // focus ring follows it, so Enter opens or closes the header shown selected.
-  on('ui.scroll', { requestId: 'ops-board' }, async ($, e, next) => {
+  on('ui.scroll', { requestId: 'ops-board' }, ($, e, next) => honoured(next.signal, async () => {
     if ((await read($, tabA)) === 'tickets' && !(await isFormUp($)) && !(await isSetupUp($))) {
       const tv = await read($, teamViewA)
       if (tv) {
@@ -766,15 +801,15 @@ export const register: Register = on => {
       if (handled) return lastScroll.offset ? next({ ...e, offset: 0 }) : {}
     }
     return next(e)   // other tabs and forms keep the host's scrolling
-  }).catch(($, e, next) => next(e))   // failing, the arrow scrolls as the engine would
+  })).catch(($, e, next) => next(e))   // failing, the arrow scrolls as the engine would
 
   // F78: the Tickets tab's `r` - a forced poll here, where the poll lives.
-  on('ui.press', { plugin: 'ops-board', element: 'key:refresh' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:refresh' }, ($, e, next) => honoured(next.signal, async () => {
     await refresh($)
     return { element: e.element }
-  })
+  }))
 
-  on('ui.press', { plugin: 'ops-board', element: 'key:health-refresh' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:health-refresh' }, ($, e, next) => honoured(next.signal, async () => {
     decidedLine = null
     await pollUsage($).catch(() => {})
     await pollMachine($).catch(() => {})
@@ -786,11 +821,11 @@ export const register: Register = on => {
       : '↻ Usage & health refreshed (usage unobservable)'
     say($, toastMsg)
     return { element: e.element }
-  })
+  }))
 
   // F176: p on Health - every profile and its model rows (ops --status --refresh: a blank
   // logged-in profile read once, under usage-watch's lock and backoff). One in flight.
-  on('ui.press', { plugin: 'ops-board', element: 'key:health-profiles' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:health-profiles' }, ($, e, next) => honoured(next.signal, async () => {
     // the callback may run again on a version conflict; a busy left by a reload expires with the call
     const now = await $.clock.now()
     let started = false
@@ -804,14 +839,14 @@ export const register: Register = on => {
     await update($, profilesA, cur => ({ text: ok ? r.out : (cur?.text ?? null), busy: false }))
     say($, ok ? '↻ profiles read' : `profiles not read: ${(r.err.trim() || `exit ${r.code}`).split(/\r?\n/)[0]}`)
     return { element: e.element }
-  })
+  }))
 
-  on('ui.press', { plugin: 'ops-board', element: 'key:resume' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:resume' }, ($, e, next) => honoured(next.signal, async () => {
     say($, await resume($))
     return { element: e.element }
-  })
+  }))
 
-  on('ui.press', { plugin: 'ops-board', element: 'key:resume-cli' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:resume-cli' }, ($, e, next) => honoured(next.signal, async () => {
     await pollUsage($).catch(() => {})
     await pollMachine($).catch(() => {})
     const m = await read($, machineA)
@@ -835,48 +870,48 @@ export const register: Register = on => {
       () => { say($, `✓ Resume sent to CLI: ${cmd}${redNote}`) },
       err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
     return { element: e.element }
-  })
+  }))
 
   // F87: the Health tab's `f` - /ops resume force, answered in a toast.
-  on('ui.press', { plugin: 'ops-board', element: 'key:force' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'key:force' }, ($, e, next) => honoured(next.signal, async () => {
     say($, await forceResume($))
     return { element: e.element }
-  })
+  }))
 
-  on('ui.press', { plugin: 'ops-board', element: 'status:apply' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'status:apply' }, ($, e, next) => honoured(next.signal, async () => {
     const before = await read($, statusA)
     const changed = await applyStatus($)
     const after = await read($, statusA)
     if (changed || (before && !before.busy && after?.generation === before.generation && /board changed|check the board/i.test(after.result ?? ''))) await poll($, true)
     return { element: e.element }
-  })
+  }))
 
-  on('ui.press', { plugin: 'ops-board', element: 'priority:auto-save' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'priority:auto-save' }, ($, e, next) => honoured(next.signal, async () => {
     if (await runAutoPriority($, true)) await poll($, true)
     return { element: e.element }
-  })
+  }))
 
   // F203: Save in the rules preview applies the previewed token, then the board is read again
-  on('ui.press', { plugin: 'ops-board', element: 'rule:apply' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'rule:apply' }, ($, e, next) => honoured(next.signal, async () => {
     if (await runRulesPreview($, true)) await poll($, true)
     return { element: e.element }
-  })
+  }))
 
   // F81: the reconcile form's Accept all / Apply picked - ticket-meta writes each row
   // (reconcile.tsx), then the board is re-read here, where the poll lives.
-  on('ui.press', { plugin: 'ops-board', element: 'reconcile:all' }, async ($, e) => {
+  on('ui.press', { plugin: 'ops-board', element: 'reconcile:all' }, ($, e, next) => honoured(next.signal, async () => {
     await applyReconcile($, true)
     await poll($, true)
     return { element: e.element }
-  })
-  on('ui.press', { plugin: 'ops-board', element: 'reconcile:picked' }, async ($, e) => {
+  }))
+  on('ui.press', { plugin: 'ops-board', element: 'reconcile:picked' }, ($, e, next) => honoured(next.signal, async () => {
     await applyReconcile($, false)
     await poll($, true)
     return { element: e.element }
-  })
+  }))
 
   // Tab and shift-Tab walk the row and header buttons: the ring landing on one selects it.
-  on('ui.focus', { requestId: 'ops-board' }, async ($, e, next) => {
+  on('ui.focus', { requestId: 'ops-board' }, ($, e, next) => honoured(next.signal, async () => {
     const el = e.element
     // F115: only the element key; form renderers validate membership and entries reset it.
     // Await this before the host continues focus, so Input focus disarms letters first.
@@ -891,5 +926,5 @@ export const register: Register = on => {
     else if (el && isExplorerItem(el)) await focusExplorer($, el)          // F75
     else if (el && isHelpItem(el)) await focusHelp($, el)
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })).catch(($, e, next) => next(e))
 }

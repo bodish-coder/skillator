@@ -313,6 +313,15 @@ test('A253: the live count reads the last of two same-named tags, as rules previ
   assert.equal(ruleMatchLine(board.tickets, { app: ['old'] }), 'Matches 1 ticket now: B2')
 })
 
+test('B52: the live count reads only the tag area - an example tag in the text is not the ticket\'s', () => {
+  const board = parseBoard('- [ ] B1 — Says `[app: web]` and [owner: @x] in its words [app: old]\n- [ ] B2 — Once [app: web]\n', 'T', 1, 1)
+  assert.equal(ruleMatchLine(board.tickets, { app: ['web'] }), 'Matches 1 ticket now: B2')
+  assert.equal(ruleMatchLine(board.tickets, { owner: ['@x'] }), 'Matches no ticket now')
+  assert.equal(board.tickets[0]!.rule, undefined)
+  const marked = parseBoard('- [ ] B3 — Was `[priority: P1] [priority-rule: default]` [priority: P2]\n', 'T', 1, 1).tickets[0]!
+  assert.deepEqual([marked.priority, marked.rule], ['P2', undefined])
+})
+
 test('F221: the rule chip reads the default marker', () => {
   const board = parseBoard('- [ ] B1 — Loose [app: web] [priority: P3] [priority-rule: default]\n', 'T', 1, 1)
   assert.equal(board.tickets[0]!.rule, 'default')

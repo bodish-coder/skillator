@@ -1009,7 +1009,8 @@ export class Bridge {
       try { fs.unlinkSync(this.attachLog); } catch { /* none */ }
       fs.mkdirSync(path.dirname(this.attachLog), { recursive: true });
       fs.writeFileSync(this.attachLog, "", { mode: 0o600 });
-      mirror = (s) => { try { fs.appendFileSync(this.attachLog, s + "\n", { mode: 0o600 }); } catch { /* removed at disarm */ } };
+      // Teardown removes the log before the session's last notices; appending after it would recreate the file.
+      mirror = (s) => { if (this.tornDown) return; try { fs.appendFileSync(this.attachLog, s + "\n", { mode: 0o600 }); } catch { /* removed at disarm */ } };
     }
     this.session = new Session({
       channel: this.channel, audit: this.audit, clock: this.clock, home, allowedUserId: this.allowedUserId,

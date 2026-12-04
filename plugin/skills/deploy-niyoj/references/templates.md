@@ -158,7 +158,10 @@ say "Configuring nginx"
 export APP_DIR SUBDOMAIN
 envsubst '$APP_DIR $SUBDOMAIN' < deploy/nginx.conf.template > /etc/nginx/sites-available/<app>
 ln -sf /etc/nginx/sites-available/<app> /etc/nginx/sites-enabled/<app>
-nginx -t && systemctl reload nginx
+# Two separate gates: under set -e a failing `nginx -t` inside `a && b` does
+# NOT abort the script, so each command dies on its own.
+nginx -t               || die "nginx config test failed"
+systemctl reload nginx || die "nginx reload failed"
 
 certbot --nginx -d "$SUBDOMAIN" -m "$EMAIL" \
         --agree-tos --non-interactive --redirect || die "TLS setup failed"

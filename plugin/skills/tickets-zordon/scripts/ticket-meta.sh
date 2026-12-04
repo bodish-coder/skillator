@@ -18,7 +18,8 @@
 #   ticket-meta.sh tested <ID> pass|fail [--no-live system-test|not-possible]
 #                                       pass: [^] -> [x], or [%] -> [x] with --no-live, which writes
 #                                       ` (no live test: planned for system test|not possible)`;
-#                                       fail: [%] or [^] -> [~] (drops a (verified PASS ..) note and tag, A255); the note stays
+#                                       fail: [%] or [^] -> [~]; fail and a --no-live close drop a
+#                                       (verified PASS ..) note and tag (A255); the (testing: ..) note stays
 #   ticket-meta.sh live <ID> @handle    F207: [%] -> [^] live testing, [live-tester: @handle] (a team member
 #                                       with `  role: live-tester`); on [^] it changes the live tester
 #   ticket-meta.sh verify <ID> pass|fail|owner <evidence>  F216/F218: on [c], or a [%] row with a [verified:] tag -
@@ -51,7 +52,11 @@
 #   ticket-meta.sh reconcile [ID...]    F81: read-only, `ID [now] -> [proposed]  reason` per open row
 #   ticket-meta.sh unblock <ID>         F81: [!] -> [ ], the (blocked: ..) note dropped; F217: then queue-jarvis
 #                                       `auto pending <ID>` (as `status <ID> pending` does), its ASK lines after the row
-#   ticket-meta.sh start <ID>           F81: [ ] -> [~]; F221: then queue-jarvis `auto start <ID>`, its lines after the row
+#   ticket-meta.sh start <ID>           F81: [ ] -> [~]; F221: then queue-jarvis `auto start <ID>`, its lines after the row;
+#                                       F238: on a [~] row with no [working:], claims it for this session (another holder: refused, takeover)
+#   ticket-meta.sh takeover <ID> --from <code>   [working:] to this session, the old one into [work-history:]
+#   ticket-meta.sh progress <ID> <text>  F238: [progress: <text>] on a [~] row - last commit or stage, what is left
+#   ticket-meta.sh holder <ID>          F238: `<code> <active|stale|ended|unknown>` of its [working:], `- none` without
 #   ticket-meta.sh selftest             fixture repo, every subcommand, prints ok
 #
 # F80 claims: a ticket owned by someone else is reassigned (assign, claim) only by
@@ -97,6 +102,7 @@ GUARDED_STATUS='' EXPECT_ROW='' DROP_WAIT='' KEEP_SESSION='' SET_SESSION='' DROP
 FILL_APP='' SET_SRC=''
 SET_TESTER='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE='' DROP_VPASS=''
 FLOW_KEY='' SET_DECIDE_FROM='' DROP_DECIDE_FROM='' VERIFY_TAG=''
+START_CLAIM='' SET_PROGRESS='' CLAIMED_ONLY=''   # F238
 
 die() { board_unlock; echo "ticket-meta: $*" >&2; exit 1; }
 
@@ -461,10 +467,70 @@ flow_allowed() {
   printf '%s\n' "$fa_out"
 }
 
+# B52: the tag area of a line - the trailing run of known [key: value] tags, (..) notes and the
+# (@sid..) trailer, **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>" pointer,
+# each standing alone (blank or line start before it). Scanned from the end, the first other token
+# ends it, so example tags in the description - backticked, or bare mid-text - are text. Every tag
+# read and write goes through it. ticket-meta.ps1 Get-AreaTags and the ops board lineTags (board.ts)
+# keep this same rule.
+# area(line): NT tags, TS/TE (first and last char of each) and TK (key, lower case), in line order.
+# tagval(line, key): the value of the first tag of that key, "" without.
+AREA_AWK='
+    function area(line,    e, b, i, d, c, t, k, n) {
+      n = 0; e = length(line)
+      while (1) {
+        while (e > 0 && substr(line, e, 1) ~ /[ \t\r]/) e--
+        if (e == 0) break
+        c = substr(line, e, 1); b = 0; k = ""
+        if (c == "]") {
+          for (i = e - 1; i > 0 && substr(line, i, 1) != "["; i--) ;
+          if (i > 0) { t = tolower(substr(line, i, e - i + 1)); if (t ~ /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^]]*\]$/) { b = i; k = substr(t, 2, index(t, ":") - 2) } }
+        } else if (c == ")") {
+          d = 0
+          for (i = e; i > 0; i--) { c = substr(line, i, 1); if (c == ")") d++; else if (c == "(" && --d == 0) break }
+          b = i
+        } else if (match(substr(line, 1, e), /(\*\*(Done|Cancelled) ([^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/)) b = RSTART
+        if (b == 0 || (b > 1 && substr(line, b - 1, 1) !~ /[ \t]/)) break
+        if (k != "") { n++; AS[n] = b; AE[n] = e; AK[n] = k }
+        e = b - 1
+      }
+      for (i = 1; i <= n; i++) { TS[i] = AS[n + 1 - i]; TE[i] = AE[n + 1 - i]; TK[i] = AK[n + 1 - i] }
+      NT = n
+      return e + 1
+    }
+    function tagval(line, key,    i, v) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == key) {
+        v = substr(line, TS[i], TE[i] - TS[i] + 1); v = substr(v, index(v, ":") + 1); sub(/\]$/, "", v)
+        gsub(/^[ \t]+|[ \t]+$/, "", v); return v
+      }
+      return ""
+    }
+'
+# B52: the value of the first [<key>: ..] tag in the tag area of line $1, empty without.
+line_tag() { printf '%s\n' "$1" | K=$2 awk "$AREA_AWK"'{ print tagval($0, ENVIRON["K"]) }'; }
+
 # settag - awk shared by edit_line and migrate-verified (F218).
-SETTAG_AWK='
-    function find(line, key) { return match(line, "[ \t]*\\[" key ":[ \t]*[^]]*\\]") }
-    # A tag goes where it is, else before the next tag in ORD,
+SETTAG_AWK="$AREA_AWK"'
+    # B52: the first [key: ..] tag of the tag area, with the blanks before it (RSTART, RLENGTH); 0 without.
+    function find(line, key,    i, s) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == key) {
+        s = TS[i]; while (s > 1 && substr(line, s - 1, 1) ~ /[ \t]/) s--
+        RSTART = s; RLENGTH = TE[i] - s + 1; return s
+      }
+      RSTART = 0; RLENGTH = -1; return 0
+    }
+    # A255/B52: the line without its tag area first [verified: PASS ..] (and the blanks before it).
+    function droppass(line,    i, s) {
+      area(line)
+      for (i = 1; i <= NT; i++) if (TK[i] == "verified" && substr(line, TS[i], TE[i] - TS[i] + 1) ~ /:[ \t]*PASS/) {
+        s = TS[i]; while (s > 1 && substr(line, s - 1, 1) ~ /[ \t]/) s--
+        return substr(line, 1, s - 1) substr(line, TE[i] + 1)
+      }
+      return line
+    }
+    # A tag goes where it is in the tag area, else before the area next tag in ORD,
     # else before the trailing (..) groups and a bare "Plan: S<n>" before them
     # (check-tickets must still see that pointer as bare).
     function settag(line, key, val,    i, pos, head) {
@@ -476,7 +542,7 @@ SETTAG_AWK='
         if (find(line, ORD[i]) && (pos == 0 || RSTART < pos)) pos = RSTART
       if (pos == 0) {
         pos = length(line) + 1
-        if (match(line, /([ \t]*\([^()]*\))+[ \t]*$/)) pos = RSTART
+        if (match(line, /([ \t]+\([^()]*\))+[ \t]*$/)) pos = RSTART   # B52: a note stands alone, so the tag lands in the tag area
         head = substr(line, 1, pos - 1)
         if (match(head, /[ \t]*Plan: S[0-9]+\.?$/)) pos = RSTART
       }
@@ -504,14 +570,29 @@ edit_line() {
   WAS_MARK=$mk   # A255: the box before this edit, for the Teams post
   # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
   if [ "$mk" = v ]; then mk='%'; [ -n "${SET_MARK:-}" ] || { SET_MARK='%'; export SET_MARK; }; fi
+  # F238: start on a [~] row is the claim - no box move; the row's own holder decides
+  if [ -n "${START_CLAIM:-}" ] && [ "$mk" = '~' ]; then
+    FLOW_KEY='' SET_MARK='' CLAIMED_ONLY=1
+    old_worker=$(worker_of "$cur")
+    if [ -z "$WORKING" ]; then board_unlock; printf '%s\n' "$cur"; echo "no change: $ID is [~] and this session has no tag to claim it with"; return 0; fi
+    if [ "$old_worker" = "$WORKING" ]; then board_unlock; printf '%s\n' "$cur"; echo "no change: $ID is already worked by $WORKING"; return 0; fi
+    [ -z "$old_worker" ] || die "$ID is in progress under $old_worker ($(holder_state "$old_worker")) - take it over: ticket-meta takeover $ID --from $old_worker"
+  fi
+  # F238: progress is the holder's - another session's row is taken over first
+  if [ -n "${SET_PROGRESS:-}" ]; then
+    old_worker=$(worker_of "$cur")
+    if [ -n "$old_worker" ] && [ -n "$STAG" ] && [ "$old_worker" != "$STAG" ]; then
+      die "$ID is worked by $old_worker, not this session ($STAG) - takeover $ID --from $old_worker first"
+    fi
+  fi
   if [ -n "${WORKING:-}" ]; then
-    old_worker=$(printf '%s\n' "$cur" | sed -n 's/.*\[working: \([a-z0-9_]*-[a-z0-9_-]*\)\].*/\1/p')
+    old_worker=$(worker_of "$cur")
     if [ -n "${EXPECTED_WORKER:-}" ] && [ "$old_worker" != "$EXPECTED_WORKER" ]; then
       die "$ID: working session is '$old_worker'; refresh before transferring work"
     fi
     WORK_HISTORY=''
     if [ -n "$old_worker" ] && [ "$old_worker" != "$WORKING" ]; then
-      WORK_HISTORY=$(printf '%s\n' "$cur" | sed -n 's/.*\[work-history: \([^]]*\)\].*/\1/p')
+      WORK_HISTORY=$(line_tag "$cur" work-history)
       WORK_HISTORY="${WORK_HISTORY:+$WORK_HISTORY, }$old_worker"
     fi
     export WORKING WORK_HISTORY
@@ -521,7 +602,7 @@ edit_line() {
     body=$(printf '%s\n' "$cur" | sed 's/^[ \t]*- \[.\][ \t]*//')
     [ "[$mk] $body" = "$EXPECT_ROW" ] || die "$ID: board changed since displayed; reopen status and reselect the change"
     me_of || :; lead_of
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     [ -z "$ow" ] || may_take "$ow" || die "$ID is owned by $ow - only its owner or lead may change status (you: ${ME:-$ME_WHY})"
   fi
   if [ -n "${NEED_MARK:-}" ] && [ "$mk" != "$NEED_MARK" ]; then
@@ -544,7 +625,7 @@ edit_line() {
       decide) case $mk in '~') SET_DECIDE_FROM='~' ;; ' ') DROP_DECIDE_FROM=1 ;; esac ;;
       # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
       decided)
-        if printf '%s\n' "$cur" | grep -Eq '\[decide-from:[[:space:]]*~[[:space:]]*\]'; then SET_MARK='~'; KEEP_SESSION=1; else SET_MARK=' '; fi
+        if [ "$(line_tag "$cur" decide-from)" = '~' ]; then SET_MARK='~'; KEEP_SESSION=1; else SET_MARK=' '; fi
         DROP_DECIDE_FROM=1 ;;
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
       assign) [ "$mk" != '~' ] || KEEP_SESSION=1 ;;
@@ -552,7 +633,7 @@ edit_line() {
       'verify fail') KEEP_SESSION=1 ;;
     esac
     # F218: re-verify on [%] only once verified
-    case $FLOW_KEY in 'verify '*) [ "$mk" != '%' ] || printf '%s\n' "$cur" | grep -q '\[verified:' ||
+    case $FLOW_KEY in 'verify '*) [ "$mk" != '%' ] || printf '%s\n' "$cur" | awk "$SETTAG_AWK"'{ exit !find($0, "verified") }' ||
       die "$ID is [%] testing with no [verified: ..] tag - $FLOW_KEY is allowed from: [c] coded, or [%] testing once verified" ;; esac
     export SET_MARK SET_DECIDE_FROM DROP_DECIDE_FROM
   fi
@@ -577,8 +658,7 @@ edit_line() {
     board_unlock; printf '%s\n' "$cur"; echo "no change: $ID is already [$mk] ($NOTE_KEY: $NOTE_VAL)"; return 0
   fi
   if [ -n "${SAME_KEY:-}" ]; then
-    v=$(printf '%s\n' "$cur" | K=$SAME_KEY awk '{ if (match($0, "\\[" ENVIRON["K"] ":[ \t]*[^]]*\\]")) {
-          v = substr($0, RSTART, RLENGTH); sub(/^\[[^:]*:[ \t]*/, "", v); sub(/[ \t]*\]$/, "", v); print v } }')
+    v=$(line_tag "$cur" "$SAME_KEY")
     # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
     if [ "$WAS_MARK" != v ] && [ "$v" = "$SAME_VAL" ] && { [ "$mk" = "${SET_MARK:-}" ] || [ -z "${SET_MARK:-}" ]; }; then
       board_unlock
@@ -591,7 +671,7 @@ edit_line() {
   # hand (ME, LEAD from the caller). A team convention, not security.
   # F131: once a lead is assigned, only the lead can change the assignment.
   if [ -n "${OWN_CHECK:-}" ]; then
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     if [ -n "$ow" ]; then
       if [ -n "$LEAD" ]; then
         if [ "$(lc "$LEAD")" != "$(lc "$ME")" ]; then
@@ -609,7 +689,7 @@ edit_line() {
   # F106: a start claims an unowned ticket to me; another's is left alone and said.
   CLAIM_NOTE=''
   if [ -n "${CLAIM_FREE:-}" ]; then
-    ow=$(printf '%s\n' "$cur" | awk '{ if (match($0, /\[owner:[ \t]*[^]]*\]/)) { v = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", v); print v } }')
+    ow=$(line_tag "$cur" owner)
     if [ -z "$ow" ] && [ -n "$ME" ]; then SET_OWNER=$ME
     elif [ -z "$ow" ]; then CLAIM_NOTE="note: $ID not claimed - $ME_WHY"
     elif [ "$(lc "$ow")" != "$(lc "$ME")" ]; then CLAIM_NOTE="note: $ID is owned by $ow - not claimed (you: ${ME:-$ME_WHY})"
@@ -658,7 +738,7 @@ edit_line() {
       sub(/[ \t]+$/, "", line)
       return line note
     }
-    BEGIN { ord_count = split("app src priority severity release depends-on decide decide-from owner session tester live-tester by working work-history verified", ORD); re = ENVIRON["RE"] }
+    BEGIN { ord_count = split("app src priority severity release depends-on decide decide-from owner session tester live-tester by working work-history progress verified", ORD); re = ENVIRON["RE"] }
     { line = $0; cr = ""
       if (sub(/\r$/, "", line)) cr = "\r"
       if (line ~ re) {
@@ -677,6 +757,7 @@ edit_line() {
         if (ENVIRON["SET_DECIDE_FROM"] != "") line = settag(line, "decide-from", ENVIRON["SET_DECIDE_FROM"])
         if (ENVIRON["WORK_HISTORY"] != "") line = settag(line, "work-history", ENVIRON["WORK_HISTORY"])
         if (ENVIRON["WORKING"] != "") line = settag(line, "working", ENVIRON["WORKING"])
+        if (ENVIRON["SET_PROGRESS"] != "") line = settag(line, "progress", ENVIRON["SET_PROGRESS"])   # F238
         if (ENVIRON["SET_TESTER"] != "") line = settag(line, "tester", ENVIRON["SET_TESTER"])
         if (ENVIRON["SET_LIVE_TESTER"] != "") line = settag(line, "live-tester", ENVIRON["SET_LIVE_TESTER"])
         if (ENVIRON["DROP_LIVE_TESTER"] != "" && find(line, "live-tester")) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
@@ -694,10 +775,10 @@ edit_line() {
           line = setnote(line, " **Done " ENVIRON["DONE_NOTE"] "**", "[ \t]*\\*\\*Done [^*]*\\*\\*")
         # F207: one (no live test: ..) note; live drops it
         if (ENVIRON["DROP_NOLIVE"] != "") sub(/[ \t]*\(no live test:[^()]*\)/, "", line)
-        # A255: a failed test drops a (verified PASS ..) note - no longer true
+        # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
         if (ENVIRON["DROP_VPASS"] != "") {
           sub(/[ \t]*\(verified PASS [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: [^()]*\)/, "", line)
-          if (match(line, /[ \t]*\[verified:[ \t]*PASS[^]]*\]/)) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
+          line = droppass(line)   # B52: the tag area first [verified: PASS ..]
         }
         if (ENVIRON["NOLIVE_NOTE"] != "")
           line = setnote(line, " (no live test: " ENVIRON["NOLIVE_NOTE"] ")", "[ \t]*\\(no live test:[^()]*\\)")
@@ -1001,14 +1082,15 @@ cmd_pick() {
     ME=''; you='- (no .skillator/team.md: every ticket)'
   fi
   rows=''
-  [ ! -f "$bf" ] || rows=$(tr -d '\r' < "$bf" | awk '
+  # B52: owner, priority and verdict from the tag area only
+  [ ! -f "$bf" ] || rows=$(tr -d '\r' < "$bf" | awk "$AREA_AWK"'
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
-      mk = substr($0, index($0, "- [") + 3, 1); o = ""; p = ""
-      if (match($0, /\[owner:[ \t]*[^]]*\]/)) { o = substr($0, RSTART + 7, RLENGTH - 8); gsub(/^[ \t]+|[ \t]+$/, "", o) }
-      if (match(tolower($0), /\[priority:[ \t]*p[1-5][ \t]*\]/)) { p = substr($0, RSTART, RLENGTH); gsub(/[^1-5]/, "", p); p = "P" p }
+      mk = substr($0, index($0, "- [") + 3, 1); o = tagval($0, "owner"); p = tolower(tagval($0, "priority"))
+      if (p ~ /^p[1-5]$/) p = "P" substr(p, 2, 1)
       else if (match($0, /\. P[1-5][;,.]/)) p = substr($0, RSTART + 2, 2)
-      print id "\t" mk "\t" o "\t" p "\t" ($0 ~ /\[verified:[ \t]*PASS/ ? "v" : "") }')
+      else p = ""
+      print id "\t" mk "\t" o "\t" p "\t" (tagval($0, "verified") ~ /^PASS/ ? "v" : "") }')
   echo "you: $you"
   ROWS=$rows IDS=$ids ME=$ME TEAM=$team PRI=$PRI OWN=$OWN PERMIT=$PERMIT awk 'BEGIN {
     n = split(ENVIRON["ROWS"], R, "\n")
@@ -1079,6 +1161,7 @@ cmd_tested() {
   [ "$mk" = x ] && [ -z "$nl" ] && need="tested $ID pass"
   dv=''
   [ "$mk" = '~' ] && dv=1
+  [ -n "$nl" ] && dv=1   # A255: a --no-live close drops a (verified PASS ..) note and tag too
   fk='tested fail'; [ "$mk" = x ] && fk='tested pass'; [ -n "$nl" ] && fk='tested pass --no-live'
   SET_MARK=$mk SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} DROP_VPASS=$dv FLOW_KEY=$fk edit_line
 }
@@ -1137,7 +1220,7 @@ cmd_done() {
   need=''
   [ -n "$nl" ] || need="done $ID"
   fk=done; [ -n "$nl" ] && fk='done --no-live'
-  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} FLOW_KEY=$fk edit_line
+  SET_MARK='x' SET_APP=$a FILL_APP=1 SET_DECIDE='' SET_OWNER='' SET_BY=$b NOTE_VAL='' DONE_NOTE=$dn SAME_KEY='' NEED_MARK='' NOLIVE_NOTE=$nl NOLIVE_NEEDED=$need DROP_LIVE_TESTER=${nl:+1} DROP_VPASS=${nl:+1} FLOW_KEY=$fk edit_line
 }
 
 # F216/F218: verify-shifu's verdict on a coded [c] ticket (or a verified [%] one) - PASS -> [%], FAIL -> [~],
@@ -1201,13 +1284,57 @@ cmd_unblock() {
 
 # F81: work on it has begun: [ ] -> [~]. Only from [ ]. F106: an unowned ticket is claimed
 # to me on the way (a team file and a known me); another's is left alone and said.
+# F238: start is a session's first step on a ticket - on a [~] row it is the claim: no [working:]
+# takes it, this session's is no change, another's is refused with its state and the takeover line.
 cmd_start() {
   [ $# -eq 1 ] || die "usage: start <ID>"
   norm_id "$1"
   cf=''
   if team_file > /dev/null; then cf=1; me_of || :; fi
   session_tag
-  SET_MARK='~' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='' CLAIM_FREE=$cf WORKING="$STAG" KEEP_SESSION=1 FLOW_KEY=start edit_line
+  SET_MARK='~' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SAME_KEY='' NEED_MARK='' CLAIM_FREE=$cf WORKING="$STAG" KEEP_SESSION=1 START_CLAIM=1 FLOW_KEY=start edit_line
+}
+
+# F238: a session's liveness as the ops board reads it (board.ts withWorkingStates): its
+# <main>/.skillator/sessions/<code>.live heartbeat against line 2 of <code>.owner -
+# `session: <id>` under 5 minutes old is active, older stale, `ended: <id>` ended, else unknown.
+holder_state() {
+  hs_d="$MAIN/.skillator/sessions"
+  [ -f "$hs_d/$1.live" ] && [ -f "$hs_d/$1.owner" ] || { echo unknown; return 0; }
+  hs_id=$(tr -d '\r' < "$hs_d/$1.owner" | sed -n '2s/^session: //p')
+  hs_p=$(tr -d '\r' < "$hs_d/$1.live" | head -n 1)
+  if [ -z "$hs_id" ]; then echo unknown
+  elif [ "$hs_p" = "ended: $hs_id" ]; then echo ended
+  elif [ "$hs_p" != "session: $hs_id" ]; then echo unknown
+  elif [ -n "$(find "$hs_d/$1.live" -mmin -5 2>/dev/null)" ]; then echo active
+  else echo stale; fi
+}
+
+# F238: the [working: <code>] of a row, empty without
+worker_of() { line_tag "$1" working | grep -E '^[a-z0-9_]*-[a-z0-9_-]*$' || :; }
+
+# F238: holder <ID> - `<code> <state>` of the row's [working:], `- none` when it has none.
+cmd_holder() {
+  [ $# -eq 1 ] || die "usage: holder <ID>"
+  norm_id "$1"
+  bf="$MAIN/TICKETS.md"; [ -f "$bf" ] || die "no TICKETS.md at $bf"
+  hl=$(worker_of "$(RE="^[ \t]*- \\[.\\][ \t]+$ID[ \t]*($EMD|$ENDASH|-)" awk '$0 ~ ENVIRON["RE"]' "$bf" | tr -d '\r' | head -n 1)")
+  if [ -n "$hl" ]; then echo "$hl $(holder_state "$hl")"; else echo "- none"; fi
+}
+
+# F238: progress <ID> <text> - [progress: <text>] on a [~] row: the last commit or stage and what
+# is left, so a session taking the ticket over resumes it. One tag, replaced each time.
+cmd_progress() {
+  CMD=progress
+  [ $# -ge 2 ] || die "usage: progress <ID> <last commit or stage, what is left>"
+  norm_id "$1"; shift
+  pt=$*
+  one_line "$pt" || die "the progress is one line"
+  pt=$(printf '%s' "$pt" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  [ -n "$pt" ] || die "usage: progress <ID> <text> - it is blank"
+  case $pt in *'['*|*']'*) die "the progress cannot hold [ or ] - it sits on the line as a tag" ;; esac
+  session_tag
+  SET_MARK='' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_VAL='' SET_PROGRESS=$pt SAME_KEY=progress SAME_VAL=$pt NEED_MARK='~' KEEP_SESSION=1 edit_line
 }
 
 # F216: the work has landed: [~] -> [c] coded, waiting on verify-shifu. Only from [~].
@@ -1233,7 +1360,10 @@ cmd_takeover() {
   one_line "$3" && printf '%s\n' "$3" | grep -Eq '^[a-z0-9_]+-[a-z0-9_-]+$' || die "invalid session code"
   session_tag
   [ -n "$STAG" ] || die "takeover requires a session identity"
+  # F238: once taken, the old holder's state is said - a live one is told; a stale or ended one is why it was taken
+  to_state=$(holder_state "$3")
   NEED_MARK='~' WORKING="$STAG" EXPECTED_WORKER="$3" KEEP_SESSION=1 edit_line
+  [ "$3" = "$STAG" ] || echo "note: $ID taken over from $3 ($to_state)" >&2
 }
 
 # F81: read-only - the status each open row really has, from evidence. One line per
@@ -1496,15 +1626,15 @@ team_remove() {
   echo "removed: $TH"
   b="$MAIN/TICKETS.md"
   [ -f "$b" ] || return 0
-  ids=$(tr -d '\r' < "$b" | H=$TH awk '
+  ids=$(tr -d '\r' < "$b" | H=$TH awk "$AREA_AWK"'
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1)
       if (mk != " " && mk != "~" && mk != "c" && mk != "v" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
-      s = $0; hit = 0
-      while (match(s, /\[(owner|decide|tester|live-tester|by):[^]]*\]/)) {
-        t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-        sub(/^\[[a-z-]+:/, "", t); sub(/\]$/, "", t)
+      hit = 0; area($0)   # B52: the tag area only
+      for (j = 1; j <= NT; j++) {
+        if (TK[j] !~ /^(owner|decide|tester|live-tester|by)$/) continue
+        t = substr($0, TS[j], TE[j] - TS[j] + 1); sub(/^\[[^:]*:/, "", t); sub(/\]$/, "", t)
         n = split(t, p, ",")
         for (i = 1; i <= n; i++) { x = p[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == ENVIRON["H"]) hit = 1 }
       }
@@ -1921,6 +2051,7 @@ selftest() {
     printf -- '- [^] F213 %s Done live [live-tester: @vidul]\n' "$D"
     printf -- '- [%%] F214 %s Two roles (testing: unit run)\n' "$D"
     printf -- '- [x] F215 %s Closed [live-tester: @vidul]\n' "$D"
+    printf -- '- [%%] F216 %s Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)\n' "$D"
   } > TICKETS.md
   commit vidul@ikran.in "init" README.md
   commit vidul@ikran.in "F208: work" src/a.txt
@@ -1966,7 +2097,8 @@ selftest() {
   eq "F207: live from legacy [v]" "$(run live F207 @vidul)" "- [^] F207 $D Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
   eq "A255/F218: fail from [%] drops the verified note and tag" "$(run tested F210 fail)" "- [~] F210 $D Verified fails"
   eq "A255: done from [%], planned for system test" "$(run done F211 --no-live system-test)" "- [x] F211 $D Done sys (testing: unit run) (no live test: planned for system test)"
-  eq "A255: done from [%], not possible, evidence" "$(run done F212 --no-live not-possible shipped)" "- [x] F212 $D Done nope (verified PASS 2026-01-01: ok) **Done $(date -u +%Y-%m-%d): shipped** (no live test: not possible)"
+  eq "A255: done from [%], not possible, evidence" "$(run done F212 --no-live not-possible shipped)" "- [x] F212 $D Done nope **Done $(date -u +%Y-%m-%d): shipped** (no live test: not possible)"
+  eq "A255: tested pass --no-live drops the verified note and tag" "$(run tested F216 pass --no-live system-test)" "- [x] F216 $D Tested nolive (testing: unit run) (no live test: planned for system test)"
   eq "A255: done from [^] takes no reason" "$(run done F213)" "- [x] F213 $D Done live [live-tester: @vidul]"
   eq "F216: done from [ ] refused, the box kept" "$(grep ' F204 ' TICKETS.md | tr -d '\r')" "- [ ] F204 $D Not built"
   eq "A255: last role: live-tester wins" "$(run live F214 @dlive)" "- [^] F214 $D Two roles [live-tester: @dlive] (testing: unit run)"
@@ -2044,7 +2176,8 @@ selftest() {
   no216 'F322 is [c] coded - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F322 @asha
   no216 'F316 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F316 @asha
   no216 'F317 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F317 @asha
-  no216 'F301 is [~] in progress - start is allowed from: [ ] pending' start F301
+  # F238: start on a [~] row is the claim, not a move - with no session tag to claim it with, no change
+  eq 'F238: start on [~] with no session' "$(run start F301 | sed 's/.*no change/no change/')" "no change: F301 is [~] and this session has no tag to claim it with"
   no216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
   no216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
   no216 'F322 is [c] coded - live is allowed from: [%] testing, [^] live testing' live F322 @asha
@@ -2466,6 +2599,34 @@ selftest() {
   eq 'handoff preserves owner and stamp' "$(SKILLATOR_SESSION=@cc-o0kb run handoff F14 cx-next)" "- [~] F14 $D Fresh two [owner: @asha] [working: cx-next] [work-history: cc-o0kb] (@cc-o0kb:asha:direct)"
   SKILLATOR_SESSION=@cx-third sh "$self" takeover F14 --from cc-o0kb > /dev/null 2>&1 && { echo 'FAIL: takeover accepted a stale worker'; fail=1; }
   eq 'takeover preserves worker history' "$(SKILLATOR_SESSION=@cc-o0kb run takeover F14 --from cx-next)" "- [~] F14 $D Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:direct)"
+  # F238 repro: relay-morpheus's `board <ID> ~` flip (box, claim, stamp) leaves a [~] row with no [working:] -
+  # the ops board's This session section counts it 0. start on that [~] row is now the claim.
+  printf -- '- [~] F260 %s Flipped [owner: @asha] (@cc-o0kb:asha:run)\n- [ ] F261 %s Two sessions [owner: @asha]\n' "$D" "$D" >> TICKETS.md
+  commit asha@x.com "board: f238 rows"
+  eq 'F238 repro: a flipped [~] row has no holder' "$(run holder F260)" "- none"
+  eq 'F238 start claims a [~] row with no holder' "$(SKILLATOR_SESSION=@cc-o0kb run start F260)" "- [~] F260 $D Flipped [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:run)"
+  eq 'F238 start again is no change' "$(SKILLATOR_SESSION=@cc-o0kb run start F260)" "- [~] F260 $D Flipped [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:run) no change: F260 is already worked by cc-o0kb"
+  eq 'F238 start, no session tag' "$(run start F260 | sed 's/.*no change/no change/')" "no change: F260 is [~] and this session has no tag to claim it with"
+  # F238 two sessions: A starts F261, records progress and stops (its heartbeat goes stale); B sees A stale
+  # with its progress, start refuses and names the takeover, B takes over - history and progress kept
+  mkdir -p .skillator/sessions; printf '*\n' > .skillator/sessions/.gitignore
+  printf '@asha\nsession: cx-aaaa\n' > .skillator/sessions/cx-aaaa.owner; printf 'session: cx-aaaa\n' > .skillator/sessions/cx-aaaa.live
+  eq 'F238 A starts' "$(SKILLATOR_SESSION=@cx-aaaa run start F261)" "- [~] F261 $D Two sessions [owner: @asha] [working: cx-aaaa] (@cx-aaaa:asha:direct)"
+  eq 'F238 A is active' "$(run holder F261)" "cx-aaaa active"
+  eq 'F238 A records progress' "$(SKILLATOR_SESSION=@cx-aaaa run progress F261 'abc1234 stage 2 of 3 - tests left')" "- [~] F261 $D Two sessions [owner: @asha] [working: cx-aaaa] [progress: abc1234 stage 2 of 3 - tests left] (@cx-aaaa:asha:direct)"
+  SKILLATOR_SESSION=@cx-aaaa sh "$self" progress F261 'a [tag]' > /dev/null 2>&1 && { echo 'FAIL: progress took brackets'; fail=1; }
+  touch -t 202001010000 .skillator/sessions/cx-aaaa.live
+  eq 'F238 B sees A stale' "$(run holder F261)" "cx-aaaa stale"
+  SKILLATOR_SESSION=@cx-bbbb sh "$self" start F261 > "$T/out" 2>&1 && { echo 'FAIL: start replaced another holder'; fail=1; }
+  grep -q 'F261 is in progress under cx-aaaa (stale) - take it over: ticket-meta takeover F261 --from cx-aaaa' "$T/out" || { echo "FAIL: start refusal names the takeover: $(cat "$T/out")"; fail=1; }
+  SKILLATOR_SESSION=@cx-bbbb sh "$self" progress F261 'mine' > /dev/null 2>&1 && { echo 'FAIL: progress by a non-holder'; fail=1; }
+  SKILLATOR_SESSION=@cx-bbbb sh "$self" takeover F261 --from cx-aaaa > "$T/out" 2>&1 || { echo "FAIL: takeover from a stale holder: $(cat "$T/out")"; fail=1; }
+  eq 'F238 B took over, history and progress kept' "$(head -n 1 "$T/out" | tr -d '\r')" "- [~] F261 $D Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: abc1234 stage 2 of 3 - tests left] (@cx-aaaa:asha:direct)"
+  grep -q 'note: F261 taken over from cx-aaaa (stale)' "$T/out" || { echo "FAIL: takeover note says the holder was stale: $(cat "$T/out")"; fail=1; }
+  eq 'F238 B progresses' "$(SKILLATOR_SESSION=@cx-bbbb run progress F261 'def5678 done - review left')" "- [~] F261 $D Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-aaaa:asha:direct)"
+  # Ruling (F238 #5): leaving [~] keeps [working:] as the last worker (A143) - the board labels it last
+  eq 'F238 coded keeps the last worker' "$(SKILLATOR_SESSION=@cx-bbbb run coded F261)" "- [c] F261 $D Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-bbbb:asha:direct)"
+  SKILLATOR_SESSION=@cx-bbbb sh "$self" progress F261 'late' > /dev/null 2>&1 && { echo 'FAIL: progress off [~]'; fail=1; }
   # F216: [~] -> [c] (coded) is the working session's own next step - stamped, no "was in progress"
   eq "stamp replaces, mode run" "$(CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_MODE=run sh "$self" coded F14 2>&1 | tr -d '\r')" "- [c] F14 $D Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:run)"
   eq "stamp replaces an old-shape tag" "$(CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_MODE=agent sh "$self" tag F7 2>/dev/null | head -n 1 | tr -d '\r')" "- [~] F7 $D Working [owner: @asha] (@cc-o0kb:asha:agent)"
@@ -2619,7 +2780,7 @@ selftest() {
   eq "unblock" "$(run unblock F1)" "- [ ] F1 $D Waits on F2"
   sh "$self" unblock F4 > /dev/null 2>&1 && { echo "FAIL: unblock took a ticket that is not [!]"; fail=1; }
   eq "start" "$(run start F6)" "- [~] F6 $D Committed"
-  sh "$self" start F7 > /dev/null 2>&1 && { echo "FAIL: start took a ticket that is not [ ]"; fail=1; }
+  sh "$self" start F5 > /dev/null 2>&1 && { echo "FAIL: start took a ticket that is not [ ] or [~]"; fail=1; }
 
   # --- solo, non-monorepo: no workspace folders, no team.md
   S="$T/solo"
@@ -2714,6 +2875,24 @@ selftest() {
   eq "F82: behind and clean - fast-forwarded, then written" "$(run start F1)" "- [~] F1 $D One"
   eq "F82: written on the upstream's tip, committed" "$(git log -2 --format=%s | tr '\n' ' ')" "board: start F1 other "
 
+  # B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags count
+  # only in the line's tag area (the trailing run of tags, notes and handles); writes go there.
+  mkdir -p "$T/b52/.skillator" && cd "$T/b52" && git init -q .
+  git config user.email asha@x.com
+  printf -- '- @asha: asha@x.com\n- @vidul: vidul@x.com\n' > .skillator/team.md
+  printf -- '- [ ] F401 %s Backticked `[owner: @vidul]` and `[working: cc-zzzz]` stay text. More words [app: web]\n' "$D" > TICKETS.md
+  printf -- "- [ ] F402 %s The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web]\n" "$D" >> TICKETS.md
+  printf -- '- [~] F403 %s Holder text says [working: cc-zzzz] here [owner: @asha]\n' "$D" >> TICKETS.md
+  printf -- '- [%%] F404 %s Says [verified: PASS 2026-01-01] in text [app: web]\n' "$D" >> TICKETS.md
+  commit asha@x.com "board: b52 rows"
+  eq 'B52 start: the backticked owner and worker are text' "$(SKILLATOR_SESSION=@cc-o0kb run start F401)" \
+    "- [~] F401 $D Backticked \`[owner: @vidul]\` and \`[working: cc-zzzz]\` stay text. More words [app: web] [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)"
+  eq 'B52 pick: a mid-text owner is not the owner' "$(run pick F402)" "you: @asha pick F402"
+  eq 'B52 assign: written to the tag area' "$(run assign F402 @asha)" \
+    "- [ ] F402 $D The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web] [owner: @asha]"
+  eq 'B52 holder: a mid-text worker holds nothing' "$(run holder F403)" "- none"
+  sh "$self" verify F404 pass ok > /dev/null 2>&1 && { echo 'FAIL: B52: a [verified:] example in the text let a re-verify through'; fail=1; }
+
   cd "$T/.." || true
   [ "$fail" = 0 ] || exit 1
   echo ok
@@ -2800,7 +2979,7 @@ cmd_migrate_verified() {
           tag = "PASS " ENVIRON["TODAY"]
           if (match(line, "\\(verified PASS " dp ":")) tag = "PASS " substr(line, RSTART + 15, 10)
           line = substr(line, 1, index(line, "- [") + 2) "%" substr(line, index(line, "- [") + 4)
-        } else if (line !~ /\[verified:/ && match(line, "\\(verified (PASS|FAIL|OWNER) " dp ":"))
+        } else if (!find(line, "verified") && match(line, "\\(verified (PASS|FAIL|OWNER) " dp ":"))
           tag = substr(line, RSTART + 10, RLENGTH - 11)
         if (tag != "") {
           line = settag(line, "verified", tag)   # ord_count 0: verified is last in ORD, so only the (..) / Plan: S<n> rule applies
@@ -2835,7 +3014,7 @@ auto_priority() {
   return 0
 }
 
-[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|migrate-verified|flow|selftest"
+[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|selftest"
 c=$1; shift
 SUB=$c
 [ "$c" = selftest ] && { selftest; exit 0; }
@@ -2875,9 +3054,11 @@ case $c in
   reconcile) cmd_reconcile "$@" ;;
   status) cmd_status "$@" && { [ "${2:-}" != pending ] || auto_priority pending "$ID"; } ;;
   unblock) cmd_unblock "$@" && auto_priority pending "$ID" ;;
-  start) cmd_start "$@" && auto_priority start "$ID" ;;
+  start) cmd_start "$@" && { [ -n "$CLAIMED_ONLY" ] || auto_priority start "$ID"; } ;;   # F238: a claim of a [~] row is no start
   handoff) cmd_handoff "$@" ;;
   takeover) cmd_takeover "$@" ;;
+  progress) cmd_progress "$@" ;;
+  holder) cmd_holder "$@" ;;
   migrate-verified) cmd_migrate_verified "$@" ;;
   *) die "unknown subcommand: $c" ;;
 esac

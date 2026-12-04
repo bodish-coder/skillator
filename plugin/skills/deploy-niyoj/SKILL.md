@@ -196,6 +196,11 @@ closed and reopened while the deploy keeps running.
 
 ## Phase 3 — the human-only checklist and deployment runbook
 
+When a deploy fails or the app is down, keep an incident record per
+[references/incidents.md](references/incidents.md) (severity, owner, timestamped facts,
+uncertainty, mitigation, resolution evidence, follow-up ticket IDs; no automatic paging
+or posting).
+
 Print an ordered, repeatable **deployment runbook** (see `references/runbooks.md` for
 template and schema) with the user's non-secret values filled in. Never attempt these steps
 yourself. Each runbook specifies:

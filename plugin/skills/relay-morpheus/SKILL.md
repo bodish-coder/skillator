@@ -124,6 +124,10 @@ creates the run's own worktree, `<repo>/.skillator/worktrees/RUN-0007-<slug>`
 (git-ignored, inside the repo so dispatched agents may work there), on
 branch `run/RUN-0007-<slug>`, and writes both into the run file's header. Every
 stage of the run works and commits **there** - say so in each dispatch prompt -
+and each prompt on a board ticket opens with the claim (F238): `ticket-meta start <ID>`
+first (another session's row: `takeover <ID> --from <code>`, it was handed over), then
+`ticket-meta progress <ID> <commit - what is left>` after each commit; `board <ID> ~`
+claims `[working:]` for the driver too -
 never in the main checkout, whose index another run may be using. The run
 file itself stays in the main checkout's `.skillator/`, whichever worktree
 calls the script. `resume` names the worktree and recreates it from its branch

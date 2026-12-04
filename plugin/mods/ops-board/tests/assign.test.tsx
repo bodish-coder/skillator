@@ -61,7 +61,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
   on('process.run', ($, e) => {
     if (e.argv.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
     // The band's background polls (pending --machine, relay list: F48; the inbox: A175) are not the form's calls.
-    if (e.argv.some(a => /(pending|relay-morpheus)\.(sh|ps1)$/.test(a)) || e.argv.includes('--git-common-dir')) return { value: ran('', 1, 'not in this test') }
+    if (e.argv.some(a => /(pending|relay-morpheus)\.(sh|ps1)$/.test(a)) || e.argv.includes('--git-common-dir') || e.argv.includes('@{upstream}..HEAD')) return { value: ran('', 1, 'not in this test') }
     w.runs.push({ argv: e.argv, init: e.init })
     return { value: w.answer(e.argv) ?? ran('', 1, 'unexpected call') }
   })

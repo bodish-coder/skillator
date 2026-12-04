@@ -21,7 +21,7 @@ const MS = 15_000
 const KINDS: [cli: string, def: string, prefix: string][] = [
   ['claude', '.claude', '.claude-'], ['codex', '.codex', '.codex-'],
   ['cursor', '.cursor', '.cursor-'], ['agy', '.gemini/antigravity-cli', '.agy-'],
-  ['muse', '.muse', '.muse-'],
+  ['muse', '.muse', '.muse-'], ['grok', '.grok', '.grok-'],
 ]
 const key = (d: string) => (process.platform === 'win32' ? norm(d).toLowerCase() : norm(d))
 
@@ -291,6 +291,12 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, 
     }
     return r('no quota source: cursor-agent has no usage command')
   }
+  // F239: grok's plan usage is `grok usage --json`, which reads it only on grok's daemon
+  // route (its background service); on the shell route it exits 1 without reading the
+  // account. Per-session token totals are no quota, so no reader is started.
+  if (p.cli === 'grok') {
+    return r(loggedIn(p, darwin) ? 'no quota source: grok usage reads the plan only on its daemon route; /usage in grok' : 'not logged in')
+  }
   if (p.cli !== 'claude' && p.cli !== 'codex' && p.cli !== 'agy' && p.cli !== 'muse') return r(`profiles file: unknown cli ${p.cli}`)
   const res = await read(plain ? { ...readerEnv(p, base), SKILLATOR_NO_REFRESH: '1' } : readerEnv(p, base), MS)
   if (res.err.startsWith('timed out')) return r(res.err.trim())
@@ -307,8 +313,19 @@ export async function row(p: Profile, read: Reader, base: Env, darwin: boolean, 
 }
 
 function loggedIn(p: Profile, darwin: boolean): boolean {
-  const cred = p.cli === 'claude' ? '.credentials.json' : (p.cli === 'agy' ? 'antigravity-oauth-token' : 'auth.json')
-  return (darwin && p.cli === 'claude') || existsSync(`${p.dir}/${cred}`) || (p.cli === 'agy' && existsSync(`${p.dir}/oauth_credentials.json`))
+  if (p.cli === 'agy') return agyLoggedIn(p.dir)
+  // F239: a named grok launcher's profile is its own home, GROK_HOME the nested .grok.
+  if (p.cli === 'grok') return existsSync(`${p.dir}/auth.json`) || existsSync(`${p.dir}/.grok/auth.json`)
+  const cred = p.cli === 'claude' ? '.credentials.json' : 'auth.json'
+  return (darwin && p.cli === 'claude') || existsSync(`${p.dir}/${cred}`)
+}
+
+// B51: a named agy launcher's profile is its own home, its token in the nested
+// .gemini/antigravity-cli. A .gemini/antigravity-cli dir (the default) may hold its login in
+// the OS keyring, which no file shows - usage-watch's read says when it does not.
+function agyLoggedIn(dir: string): boolean {
+  return existsSync(`${dir}/antigravity-oauth-token`) || existsSync(`${dir}/oauth_credentials.json`) ||
+    existsSync(`${dir}/.gemini/antigravity-cli/antigravity-oauth-token`) || /\/\.gemini\/antigravity-cli\/?$/.test(norm(dir))
 }
 
 const FRESH_MS = 3 * 3600 * 1000
@@ -430,10 +447,14 @@ function loadPolicy(skills: string | null): QuotaPolicy | null {
 // F176: a profile's row and its model rows. `refresh`: a supported logged-in profile
 // is first read by usage-watch level with SKILLATOR_QUOTA_REFRESH_WAIT - it reads the CLI
 // in the foreground only when the cache is blank or stale, under its lock and backoff (a
-// plain read first would take that lock for a background read); never at a last 7d >= 90%
-// under 7 days old (a failure record's carried `last`, or a legacy `weekly`) or one that is
-// there but not a number (unknown), nor past `deadline`. A turn that gave no limits
-// (`turned_at`) holds only the paid turn - usage-watch's gate keeps it 24 h - not this read.
+// plain read first would take that lock for a background read); never on a last 7d that is
+// there but not a number (unknown), nor past `deadline`. B50 owner ruling 2026-12-03: a last
+// 7d >= 90% under 7 days old (`held`) still gets this free read - only the paid turn stays
+// blocked, by usage-watch's quota-policy gate. A turn that gave no limits (`turned_at`)
+// holds only the paid turn - that gate keeps it 24 h - not this read.
+// B50: the row itself is always read plain (SKILLATOR_NO_REFRESH=1). A background refresh
+// started here would land after ops --status printed and exited - a standing 'refresh
+// pending' that never showed its result.
 export async function profileRows(p: Profile, read: Reader, base: Env, darwin: boolean, refresh: boolean, deadline = Infinity,
   policy = loadPolicy(findSkillsDir(import.meta.dirname, base, existsSync, file => JSON.parse(readFileSync(file, 'utf8')))),
 ): Promise<Row[]> {
@@ -443,12 +464,12 @@ export async function profileRows(p: Profile, read: Reader, base: Env, darwin: b
     const decision = policy?.quotaPolicy(cache.c, (cache.mtime ?? NaN) / 1000)
     unknown = decision?.unknown ?? true
     held = decision?.held ?? null
-    if (!unknown && held === null) {
+    if (!unknown) {
       if (Date.now() + REFRESH_MS > deadline) late = true
       else await read({ ...readerEnv(p, base), SKILLATOR_QUOTA_REFRESH_WAIT: '1' }, REFRESH_MS)
     }
   }
-  let main = await row(p, read, base, darwin, !refresh)
+  let main = await row(p, read, base, darwin, true)
   cache = loadCache(p)   // after row() and any forced read: via and models as they are now
   const pending = FORCED.has(p.cli) && refreshPending(p)
   if (pending) {
@@ -456,8 +477,10 @@ export async function profileRows(p: Profile, read: Reader, base: Env, darwin: b
     else main = lastKnownRow(p, cache) ?? [main[0], '-', '-', PENDING]
   }
   else if (unknown && main[1] === '-' && main[2] === '-') main = [main[0], '-', '-', 'not refreshed: last 7d unknown']
-  else if (policy && held !== null && main[1] === '-' && main[2] === '-') main = [main[0], '-', '-', `not refreshed: last 7d ${Math.round(held)}% >= ${policy.WEEKLY_CAP}%`]
   else if (late && main[1] === '-' && main[2] === '-') main = [main[0], '-', '-', 'not refreshed: out of time - press p again']
+  // The free read ran and gave nothing (or limits with no windows, whose turn quota-policy
+  // withheld: 'no plan rate limits'); a reason it stated (e.g. not logged in) stays.
+  else if (policy && held !== null && !hasQuota(main) && /^(no quota source|no cached quota|no plan rate limits$|$)/.test(main[3])) main = [main[0], '-', '-', `no reading, and no paid turn at last 7d ${Math.round(held)}% >= ${policy.WEEKLY_CAP}%`]
   else if (!main[3] && (main[1] !== '-' || main[2] !== '-') && cache.c?.via === 'turn') main = [main[0], main[1], main[2], 'via one turn']
   return [main, ...modelRows(p, cache, pending)]
 }

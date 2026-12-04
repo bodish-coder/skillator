@@ -3,14 +3,15 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import { clean } from './lib/bandlines'
 import { gitBin } from './lib/host'
 import {
-  abortConflictArgs, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
+  abortConflictArgs, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
   COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
-  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, OUTGOING_ARGS, parseFiles, parseStatus,
-  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature, staleAction,
-  STATUS_ARGS, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError, withFiles,
-  withIncoming, withLog, withUpstream, withWorktree, xwItem,
+  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
+  OUTGOING_LOG_ARGS, outputTail, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
+  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, stageArgs, stagedSignature, staleAction,
+  STATUS_ARGS, syncDiffArgs, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
+  withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
 } from './lib/explorer'
-import type { Action, ActionKind, Explorer, Here, Need } from './lib/explorer'
+import type { Action, ActionKind, AiReviewResult, Commit, Explorer, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
 import type { Member } from '../types'
 import { say } from './logtab'
 
@@ -55,6 +56,45 @@ async function git($: EngineInterface, name: string, args: string[], timeoutMs =
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const OUT_KEEP = 65536                        // F156: an action's output held for its result line, at most
+
+// F156: a git action, its output streamed piece by piece to `onOut` as git writes it (progress
+// included), then how it ended - the same Git result `git` gives. The time limit is the clock's:
+// past it the child is killed (leaving the loop kills it) and the outcome is a timeout.
+async function gitStream($: EngineInterface, name: string, args: string[], timeoutMs: number, env: Record<string, string>,
+  onOut: (stream: 'stdout' | 'stderr', text: string) => Promise<unknown>): Promise<Git> {
+  const repo = await $.session.repo()
+  if (!repo) return { ok: false, err: 'not a git repo - nothing to explore', code: null }
+  const bin = await gitBin($)
+  if (!bin) return { ok: false, err: NO_GIT, code: null }
+  const stop = new AbortController()
+  let timedOut = false
+  let out = '', err = ''
+  const timeout = `git ${name} timed out after ${timeoutMs / 1000}s - .git/index.lock may be left; remove it once no git runs`
+  try {
+    const child = $.process.spawn({ argv: [bin, ...args], cwd: repo.root, env })
+    void $.clock.sleep(timeoutMs, { signal: stop.signal }).then(() => { timedOut = true; void child.return(undefined as never).catch(() => {}) }, () => {})
+    let step = await child.next()
+    while (!step.done) {
+      const c = step.value
+      if (c.stream === 'stdout') out = (out + c.text).slice(0, OUT_KEEP)
+      else err = (err + c.text).slice(-OUT_KEEP)
+      await onOut(c.stream, c.text)
+      step = await child.next()
+    }
+    if (timedOut || !step.value) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    const end = step.value
+    const said = [err.trim(), out.trim()].filter(Boolean).join('\n') || 'exit ' + (end.code ?? end.signal)
+    if (end.code !== 0) return { ok: false, err: `git ${name} failed: ${said}`, code: end.code, out, said: err }
+    return { ok: true, out, said: err, cut: false }
+  } catch (e) {
+    const said = errText(e)
+    if (timedOut || /timed? ?out/i.test(said)) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    return { ok: false, err: `git ${name} failed: ${said}`, code: null, out, said: err }   // it could not start: nothing ran
+  } finally {
+    stop.abort()
+  }
+}
 
 // The file list; a list the host cut short loses its last (partial) name and says so.
 async function readFiles($: EngineInterface): Promise<{ list: string[] | null; err: string | null }> {
@@ -198,20 +238,78 @@ export async function openAction($: EngineInterface, kind: ActionKind): Promise<
   if ('refused' in p) { say($, '■ ' + p.refused); return }
 
   let action: Action = p.action
+  let review: Review | null = null
   if (kind === 'commit') {
     const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
     const diff = diffRes.ok ? diffRes.out : ''
-    const aiReview = reviewStagedCommit(x, { diff, ticketId: activeTicket })
-    action = { ...action, stagedSig: stagedSignature(x.worktree, diff), aiReview }
+    const local = reviewStagedCommit(x, { diff, ticketId: activeTicket })
+    action = { ...action, stagedSig: stagedSignature(x.worktree, diff), aiReview: pendingReview(local, 'the session model') }
+    review = { kind: 'commit', x, diff, ticketId: activeTicket, root: (await $.session.repo())?.root ?? '' }
   } else if (kind === 'pull' || kind === 'push' || kind === 'sync') {
-    const aiReview = reviewSyncChanges({ ...x, upstream }, kind, { outgoingRaw: outgoing?.ok ? outgoing.out : undefined })
-    action = { ...action, aiReview }
+    // F152: the actual commits and diff each way, read now; a read that fails leaves that side empty, said by the review
+    const wantIn = kind !== 'push', wantOut = kind !== 'pull'
+    const outLog = wantOut && up?.ok ? await git($, 'log', OUTGOING_LOG_ARGS) : null
+    const inDiff = wantIn && up?.ok ? await git($, 'diff', syncDiffArgs('incoming')) : null
+    const outDiff = wantOut && up?.ok ? await git($, 'diff', syncDiffArgs('outgoing')) : null
+    const diff = [inDiff, outDiff].map(r => (r?.ok ? r.out : '')).filter(Boolean).join('\n')
+    const sx: Explorer = { ...x, upstream }
+    const opts = { outgoingRaw: outgoing?.ok ? outgoing.out : undefined, outgoingCommits: outLog?.ok ? parseLog(outLog.out) : undefined, diff }
+    const local = reviewSyncChanges(sx, kind, opts)
+    action = { ...action, aiReview: local.source === 'no-upstream' ? local : pendingReview(local, 'the session model') }
+    if (local.source !== 'no-upstream') review = { kind, x: sx, ...opts }
   }
 
   await update($, actionA, () => action)
   await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
   const first = action.pick?.[0]
   void $.ui.focus({ requestId: PANE, key: first ? 'xb:' + first : action.args.length ? 'xa:go' : 'xa:cancel' }).catch(() => {})
+  if (review) void askReview($, action, review).catch(e => { say($, '■ ' + errText(e)) })
+}
+
+// --- F151 / F152: the session's own model reviews the real diff (the host delegate) ---
+
+type Review = { kind: 'commit'; x: Explorer; diff: string; ticketId?: string; root: string }
+  | { kind: 'pull' | 'push' | 'sync'; x: Explorer; outgoingRaw?: string; outgoingCommits?: Commit[]; diff: string }
+let reviewStop: AbortController | null = null   // the review in flight; Cancel, Run or a new confirm cut it
+
+function stopReview(): void {
+  reviewStop?.abort()
+  reviewStop = null
+}
+
+// One model call, as lib/explorer.ts's ModelAsk: $.model.complete through the session's own client.
+async function askModel($: EngineInterface, model: string, signal: AbortSignal, req: Parameters<ModelAsk>[0]): Promise<ModelAnswer> {
+  const r = await $.model.complete({ model, system: req.system, prompt: req.prompt, schema: req.schema, maxTokens: req.maxTokens, timeoutMs: req.timeoutMs }, { signal })
+  if (r.isAnswered) return { isAnswered: true, text: r.text }
+  return { isAnswered: false, reason: r.reason, ...('status' in r ? { status: r.status } : {}), ...('error' in r ? { error: String(r.error) } : {}) }
+}
+
+// The repo's instruction file, bounded; none read is no instructions.
+async function repoInstructions($: EngineInterface, root: string): Promise<string | undefined> {
+  if (!root) return undefined
+  try { return (await $.fs.read(root + '/CLAUDE.md')).slice(0, MAX_INSTRUCTIONS) } catch { return undefined }
+}
+
+async function askReview($: EngineInterface, asked: Action, r: Review): Promise<void> {
+  stopReview()
+  const stop = new AbortController()
+  reviewStop = stop
+  let result: AiReviewResult
+  try {
+    const model = await $.session.model()
+    const delegate = modelDelegate(req => askModel($, model, stop.signal, req), model)
+    result = r.kind === 'commit'
+      ? await reviewStagedCommitAsync(r.x, { diff: r.diff, ticketId: r.ticketId, delegate, repoInstructions: await repoInstructions($, r.root) })
+      : await reviewSyncChangesAsync(r.x, r.kind, { outgoingRaw: r.outgoingRaw, outgoingCommits: r.outgoingCommits, diff: r.diff, delegate })
+  } catch (e) {
+    // no model to ask (the host refused the call): said, never a completed review
+    result = { ...(asked.aiReview ?? { findings: [] }), status: 'unavailable', source: 'deterministic-local',
+      findings: [...(asked.aiReview?.findings ?? []), `session model unavailable: ${errText(e)}`], error: errText(e) }
+  }
+  if (stop.signal.aborted) return                // cancelled, run or replaced meanwhile: nothing laid on
+  if (reviewStop === stop) reviewStop = null
+  // only on the confirm it was asked for, still open and not yet run
+  await update($, actionA, a => (a && a.kind === asked.kind && a.head === asked.head && a.stagedSig === asked.stagedSig ? withReview(a, result) : a))
 }
 
 let running: string | null = null          // the action's argv while git runs: one at a time
@@ -263,26 +361,30 @@ export async function actionGo($: EngineInterface): Promise<void> {
         return
       }
     }
-    await update($, actionA, cur => (cur ? beginActionRun(cur) : cur))
-    await cancelAction($)
+    // F156: the confirm stays up as the action's lifecycle - running, its output as it comes - and goes when it ends
+    stopReview()
+    const started = beginActionRun(a)
+    await update($, actionA, cur => (cur ? { ...cur, runState: started.runState } : cur))
+    const refuse = async (why: string) => { await cancelAction($); say($, `■ ${why} - nothing run`) }
     // the plan as shown still stands: nothing moved while the confirm was up
     const here = await readHere($)
     const why = 'err' in here ? here.err : staleAction(a, here)
-    if (why) { say($, `■ ${why} - nothing run`); return }
+    if (why || 'err' in here) { await refuse(why ?? ''); return }
     if (a.kind === 'commit' && a.stagedSig) {
+      // F151: the stage as reviewed, read again; a read that fails is no proof it still stands
       const st = await git($, 'status', STATUS_ARGS)
       const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
-      if (st.ok) {
-        const currentWt = parseStatus(st.out)
-        const currentDiff = diffRes.ok ? diffRes.out : ''
-        const commitErr = verifyCommitPreconditions(a, here.head, here.branch, currentWt, currentDiff)
-        if (commitErr) { say($, `■ ${commitErr} - nothing run`); return }
-      }
+      if (!st.ok || !diffRes.ok) { await refuse(!st.ok ? st.err : (diffRes as { err: string }).err); return }
+      const commitErr = verifyCommitPreconditions(a, here.head, here.branch, parseStatus(st.out), diffRes.out)
+      if (commitErr) { await refuse(commitErr); return }
     }
     const cmd = a.args.join(' ')
     running = cmd
-    // fetch/pull/push talk to a remote; a credential prompt (terminal or GCM window) would wait unseen until the timeout
-    const r = await git($, cmd, a.args, 120000, { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' })
+    // fetch/pull/push talk to a remote; a credential prompt (terminal or GCM window) would wait unseen until the timeout.
+    // Output lands only on this run's confirm (its start stamp): never on a later one, never after it was dropped.
+    const r = await gitStream($, cmd, a.args, ACTION_TIMEOUT_MS, ACTION_ENV, (stream, text) =>
+      update($, actionA, cur => (cur && cur.runState?.startedAt === started.runState?.startedAt ? appendActionOutput(cur, stream, text) : cur)))
+    await cancelAction($)
     if (r.ok) {
       conflictPlan = null
       say($, `✓ git ${cmd}: ${(r.out.trim() || r.said.trim()).split(/\r?\n/)[0] || 'done'}`)
@@ -297,12 +399,15 @@ export async function actionGo($: EngineInterface): Promise<void> {
     }
   } finally {
     running = null
+    // a throw part way (the repo read refused) never leaves the confirm wedged as running
+    if (isActionRunning(await read($, actionA))) await cancelAction($)
   }
   await enterExplorer($)
 }
 
 // Cancel, Esc: nothing run, the tab back and Esc the pane's own again.
 export async function cancelAction($: EngineInterface): Promise<void> {
+  stopReview()                                   // F151: a review still asked is cut; nothing written
   if ((await read($, actionA)) === null) return
   await update($, actionA, () => null)
   await $.ui.open({ id: PANE, title: PANE_NAME })
@@ -310,6 +415,7 @@ export async function cancelAction($: EngineInterface): Promise<void> {
 
 // /ops to another tab and an unload: the confirm just goes.
 export async function dropAction($: EngineInterface): Promise<void> {
+  stopReview()
   if ((await read($, actionA)) !== null) await update($, actionA, () => null)
 }
 
@@ -332,7 +438,11 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ? (a.pick?.length ? 'switch to which local branch?' : 'no other local branch to switch to')
     : (a.pick?.length ? 'merge which branch into this one?' : 'no other branch to merge')
   return [
-    <Box key="xa:title"><Text bold>{`git ${a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
+    isActionRunning(a)
+      ? <Box key="xa:title"><Text bold>{`git ${a.kind}`}</Text><Text color="warning">{'  running…'}</Text></Box>
+      : <Box key="xa:title"><Text bold>{`git ${a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
+    // F156: what git is writing, as it writes it (its last lines)
+    ...(isActionRunning(a) ? outputTail(a, 4).map((l, i) => <Box key={'xa:out:' + i}><Text dimColor wrap="truncate-end">{'  ' + clean(l)}</Text></Box>) : []),
     <Text> </Text>,
     a.args.length
       ? <Box key="xa:argv" flexDirection="row" flexWrap="wrap"><Text dimColor>{'runs    '}</Text><Text wrap="wrap">{'git ' + a.args.join(' ')}</Text></Box>
@@ -347,7 +457,9 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ] : []),
     ...(a.aiReview ? [
       <Box key="xa:review_source"><Text dimColor>{`Review (${clean(a.aiReview.source)} · ${a.aiReview.status}):`}</Text></Box>,
-      ...(a.aiReview.findings ?? []).filter(f => !a.warn.includes(f)).slice(0, 4).map((f, i) => <Box key={'xa:finding:' + i}><Text dimColor>{'  • ' + clean(f)}</Text></Box>),
+      // F151/F152: what the model said the changes do (the refs line first), then its findings
+      ...(a.aiReview.status === 'ready' ? (a.aiReview.summary ?? []).slice(0, 4) : []).map((s, i) => <Box key={'xa:summary:' + i}><Text wrap="wrap">{'  ' + clean(s)}</Text></Box>),
+      ...(a.aiReview.findings ?? []).filter(f => !a.warn.includes(f)).slice(0, 6).map((f, i) => <Box key={'xa:finding:' + i}><Text dimColor wrap="wrap">{'  • ' + clean(f)}</Text></Box>),
     ] : []),
     ...(a.conflictAi && !a.args.length ? [<Box key="xa:ai_note"><Text dimColor>{'/skillator:merge-smith conflict handoff available if conflicts occur.'}</Text></Box>] : []),
     ...(a.result ? [<Box key="xa:result"><Text color="error" wrap="wrap">{clean(a.result)}</Text></Box>] : []),
@@ -355,10 +467,10 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ...(a.pick ?? []).map(name => <Button key={'xb:' + name} hotkey={name === current ? 'o' : undefined} plain onPress={() => { void pickAction($, name).catch(e => { say($, '■ ' + errText(e)) }) }}>{'  ' + clean(name)}</Button>),
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      {a.args.length && !a.result ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>Run</Button> : null}
+      {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>Run</Button> : null}
       {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>hand off to /skillator:merge-smith</Button> : null}
       {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>abort</Button> : null}
-      <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>Cancel</Button>
+      {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>Cancel</Button>}
     </Box>,
   ]
 }

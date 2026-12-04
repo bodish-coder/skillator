@@ -381,3 +381,8 @@ test('Offline fixtures: executes all scenarios using fixtures/connectors.json', 
   assert.equal(srcFail.reason, 'source_failed');
   assert.notEqual(srcFail.status, 'read-success');
 });
+
+test('F146: skill-prometheus SKILL.md links references/connectors.md (its consumer)', () => {
+  const skill = readFileSync(join(SKILL_ROOT, 'SKILL.md'), 'utf8');
+  assert.match(skill, /\]\(references\/connectors\.md\)/);
+});

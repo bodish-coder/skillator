@@ -353,18 +353,68 @@ function Get-AppsFrom($info) {
   return (Sort-C (Map-Paths ([string[]]$info.p.ToArray())))
 }
 
-function Find-Tag([string]$line, [string]$key) {
-  return [regex]::Match($line, '[ \t]*\[' + $key + ':[ \t]*[^\]]*\]')
+# B52: the tags of a line's tag area, in line order - each @{ k (lower-case key); v (trimmed value);
+# i (index of its [); n (length) }. The area is the trailing run of known [key: value] tags, (..) notes
+# and the (@sid..) trailer, **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>"
+# pointer, each standing alone; scanned from the end, the first other token ends it. Example tags in
+# the description - backticked, or bare mid-text - are text. ticket-meta.sh area() and board.ts
+# lineTags keep this same rule.
+function Get-AreaTags([string]$s) {
+  $tags = New-Object System.Collections.ArrayList
+  $e = $s.Length
+  while ($true) {
+    while ($e -gt 0 -and " `t`r".Contains([string]$s[$e - 1])) { $e-- }
+    if ($e -eq 0) { break }
+    $c = $s[$e - 1]; $b = -1; $t = $null
+    if ($c -eq [char]']') {
+      $i = $s.LastIndexOf([char]'[', $e - 1)
+      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
+    } elseif ($c -eq [char]')') {
+      $d = 0
+      for ($i = $e - 1; $i -ge 0; $i--) { if ($s[$i] -eq [char]')') { $d++ } elseif ($s[$i] -eq [char]'(') { $d--; if ($d -eq 0) { $b = $i; break } } }
+    } else {
+      $m = [regex]::Match($s.Substring(0, $e), '(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$')
+      if ($m.Success) { $b = $m.Index }
+    }
+    if ($b -lt 0 -or ($b -gt 0 -and $s[$b - 1] -ne [char]' ' -and $s[$b - 1] -ne [char]"`t")) { break }
+    if ($null -ne $t) { $tags.Insert(0, @{ k = $t.Groups[1].Value.ToLowerInvariant(); v = $t.Groups[2].Value.Trim(' ', "`t"); i = $b; n = $e - $b }) }
+    $e = $b
+  }
+  return ,$tags.ToArray()
 }
 
-# A tag goes where it is, else before the next tag in metadata order, else
+# B52: the first [key: ..] tag of the tag area, with the blanks before it (Index, Length; Success false without).
+function Find-Tag([string]$line, [string]$key) {
+  foreach ($t in (Get-AreaTags $line)) {
+    if ($t.k -cne $key) { continue }
+    $s = $t.i
+    while ($s -gt 0 -and ($line[$s - 1] -eq [char]' ' -or $line[$s - 1] -eq [char]"`t")) { $s-- }
+    return [pscustomobject]@{ Success = $true; Index = $s; Length = $t.i + $t.n - $s; Value = $line.Substring($s, $t.i + $t.n - $s) }
+  }
+  return [pscustomobject]@{ Success = $false; Index = -1; Length = 0; Value = '' }
+}
+
+# B52: the value of the first [key: ..] tag of the tag area, '' without.
+function Get-TagVal([string]$line, [string]$key) {
+  foreach ($t in (Get-AreaTags $line)) { if ($t.k -ceq $key) { return $t.v } }
+  return ''
+}
+
+# F238: the [working: <code>] of a row (its tag area), '' without or when not a session code.
+function Get-Worker([string]$line) {
+  $w = Get-TagVal $line 'working'
+  if ($w -cmatch '\A[a-z0-9_]+-[a-z0-9_-]+\z') { return $w }
+  return ''
+}
+
+# A tag goes where it is in the tag area (B52), else before the area's next tag in metadata order, else
 # before the trailing (..) groups and a bare "Plan: S<n>" before them
 # (check-tickets must still see that pointer as bare).
 function Set-Tag([string]$line, [string]$key, [string]$val) {
   $tag = " [$key" + ": $val]"
   $m = Find-Tag $line $key
   if ($m.Success) { return $line.Substring(0, $m.Index) + $tag + $line.Substring($m.Index + $m.Length) }
-  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'decide-from', 'owner', 'session', 'tester', 'live-tester', 'by', 'working', 'work-history', 'verified')
+  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'decide-from', 'owner', 'session', 'tester', 'live-tester', 'by', 'working', 'work-history', 'progress', 'verified')
   $pos = -1
   for ($i = [array]::IndexOf($ord, $key) + 1; $i -lt $ord.Length; $i++) {
     $m = Find-Tag $line $ord[$i]
@@ -372,7 +422,7 @@ function Set-Tag([string]$line, [string]$key, [string]$val) {
   }
   if ($pos -lt 0) {
     $pos = $line.Length
-    $m = [regex]::Match($line, '([ \t]*\([^()]*\))+[ \t]*$')
+    $m = [regex]::Match($line, '([ \t]+\([^()]*\))+[ \t]*$')   # B52: a note stands alone, so the tag lands in the tag area
     if ($m.Success) { $pos = $m.Index }
     $m = [regex]::Match($line.Substring(0, $pos), '[ \t]*Plan: S[0-9]+\.?$')
     if ($m.Success) { $pos = $m.Index }
@@ -480,13 +530,26 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $script:WasMark = $mk   # A255: the box before this edit, for the Teams post
     # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
     if ($mk -ceq 'v') { $mk = '%'; if (-not $o.mark) { $o.mark = '%' } }
+    # F238: start on a [~] row is the claim - no box move; the row's own holder decides
+    $holder = Get-Worker $line
+    if ($o.startclaim -and $mk -ceq '~') {
+      $o.flow = $null; $o.mark = $null; $script:ClaimedOnly = $true
+      if (-not $o.working) { return @($line, "no change: $id is [~] and this session has no tag to claim it with") }
+      if ($holder -ceq $o.working) { return @($line, "no change: $id is already worked by $($o.working)") }
+      if ($holder) { Fail "$id is in progress under $holder ($(Get-HolderState $holder)) - take it over: ticket-meta takeover $id --from $holder" }
+    }
+    # F238: progress is the holder's - another session's row is taken over first
+    if ($o.progress) {
+      $mine = Get-SessionTag
+      if ($holder -and $mine -and $holder -cne $mine) { Fail "$id is worked by $holder, not this session ($mine) - takeover $id --from $holder first" }
+    }
     if ($o.guarded) {
       $body = [regex]::Replace($line, '^[ \t]*- \[.\][ \t]+', '')
       if (-not [string]::Equals("[$mk] $body", [string]$o.expected, [StringComparison]::Ordinal)) { Fail "${id}: board changed since displayed; reopen status and reselect the change" }
       $me = Get-Me; $o.me = $me.me; $o.mewhy = $me.why; $o.lead = Get-Lead
-      $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      if ($om.Success -and $om.Groups[1].Value -ne '' -and -not (Test-MayTake $om.Groups[1].Value $o.me $o.lead)) {
-        Fail "$id is owned by $($om.Groups[1].Value) - only its owner or lead may change status (you: $($o.me))"
+      $ow = Get-TagVal $line 'owner'
+      if ($ow -ne '' -and -not (Test-MayTake $ow $o.me $o.lead)) {
+        Fail "$id is owned by $ow - only its owner or lead may change status (you: $($o.me))"
       }
     }
     if ($o.need -and $mk -cne $o.need) { Fail "$id is [$mk], not [$($o.need)] - nothing to change" }
@@ -507,7 +570,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($o.flow -ceq 'decide') { if ($mk -ceq '~') { $o.decidefrom = '~' } elseif ($mk -ceq ' ') { $o.dropdecidefrom = $true } }
       # back to [~]: the worker's session tag stays; back to [ ]: the deciding session stamps it
       if ($o.flow -ceq 'decided') {
-        if ($line -cmatch '\[decide-from:[ \t]*~[ \t]*\]') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
+        if ((Get-TagVal $line 'decide-from') -ceq '~') { $o.mark = '~'; $o.keepsession = $true } else { $o.mark = ' ' }
         $o.dropdecidefrom = $true
       }
       # Q2: assign keeps the box - on [~] the worker's session tag stays, not the assigner's stamp
@@ -515,7 +578,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       # O3: a failed verify hands the row back to its worker - the worker's session tag stays
       if ($o.flow -ceq 'verify fail') { $o.keepsession = $true }
       # F218: re-verify on [%] only once verified
-      if ($o.flow.StartsWith('verify ') -and $mk -ceq '%' -and -not $line.Contains('[verified:')) {
+      if ($o.flow.StartsWith('verify ') -and $mk -ceq '%' -and -not (Find-Tag $line 'verified').Success) {
         Fail "$id is [%] testing with no [verified: ..] tag - $($o.flow) is allowed from: [c] coded, or [%] testing once verified"
       }
     }
@@ -539,9 +602,9 @@ function Edit-Line([string]$id, [hashtable]$o) {
       }
     }
     if ($o.samekey) {
-      $m = [regex]::Match($line, '\[' + $o.samekey + ':[ \t]*([^\]]*?)[ \t]*\]')
+      $m = Find-Tag $line $o.samekey
       # a no-op only when the box is already where this assignment puts it (a claim keeps the box)
-      if ($script:WasMark -cne 'v' -and $m.Success -and $m.Groups[1].Value -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
+      if ($script:WasMark -cne 'v' -and $m.Success -and (Get-TagVal $line $o.samekey) -ceq $o.sameval -and ($mk -ceq $o.mark -or -not $o.mark)) {
         return @($line, "no change: $id already has [$($o.samekey): $($o.sameval)]")
       }
     }
@@ -550,9 +613,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # hand ($o.me, $o.lead from the caller). A team convention, not security.
     # F131: once a lead is assigned, only the lead can change the assignment.
     if ($o.owncheck) {
-      $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      $ow = ''
-      if ($om.Success) { $ow = $om.Groups[1].Value.Trim() }
+      $ow = Get-TagVal $line 'owner'
       $you = $o.me
       if (-not $you) { $you = $o.mewhy }
       if ($ow -ne '') {
@@ -572,7 +633,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     # F106: a start claims an unowned ticket to me; another's is left alone and said.
     $claimNote = ''
     if ($o.claimfree) {
-      $ow = ''; $om = [regex]::Match($line, '\[owner:[ \t]*([^\]]*)\]'); if ($om.Success) { $ow = $om.Groups[1].Value.Trim() }
+      $ow = Get-TagVal $line 'owner'
       if ($ow -eq '' -and $o.me) { $o.owner = $o.me }
       elseif ($ow -eq '') { $claimNote = "note: $id not claimed - $($o.mewhy)" }
       elseif ($ow.ToLowerInvariant() -cne ([string]$o.me).ToLowerInvariant()) {
@@ -591,14 +652,15 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $tagText = ''
     if (-not $moved -and -not $o.src) { $tagText = Get-TagText ([string]$o.me) }
     if ($o.working) {
-      $oldWorker = [regex]::Match($line, '\[working: ([a-z0-9_]+-[a-z0-9_-]+)\]').Groups[1].Value
+      $oldWorker = Get-Worker $line
       if ($o.expectedworker -and $oldWorker -cne $o.expectedworker) { Fail "${id}: working session is '$oldWorker'; refresh before transferring work" }
       if ($oldWorker -and $oldWorker -cne $o.working) {
-        $history = [regex]::Match($line, '\[work-history: ([^\]]+)\]').Groups[1].Value
+        $history = Get-TagVal $line 'work-history'
         $line = Set-Tag $line 'work-history' (@($history, $oldWorker).Where({ $_ }) -join ', ')
       }
       $line = Set-Tag $line 'working' $o.working
     }
+    if ($o.progress) { $line = Set-Tag $line 'progress' $o.progress }   # F238
     if ($o.keepsession -and $line -cmatch '\(@[A-Za-z0-9_.]+-[A-Za-z0-9_.:-]+\)[ \t]*$') { $tagText = '' }
     if ($moved) {
       $sm = [regex]::Match($line, '[ \t]*\((@[A-Za-z0-9_.]+-[A-Za-z0-9_.:-]+)\)[ \t]*$')
@@ -613,7 +675,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($k -ceq 'app' -and $o.fillapp -and (Find-Tag $line 'app').Success) { continue }
       if ($o[$k]) { $line = Set-Tag $line $k $o[$k] }
     }
-    if ($o.dropsession) { $m = Find-Tag $line 'session'; $line = $line.Remove($m.Index, $m.Length) }
+    if ($o.dropsession) { $m = Find-Tag $line 'session'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     if ($o.dropdecide) { $m = Find-Tag $line 'decide'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     # F216: [decide-from: ~] - where a [?] ticket returns on decided
     if ($o.dropdecidefrom) { $m = Find-Tag $line 'decide-from'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
@@ -642,10 +704,15 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.done) { $line = Set-Note $line (' **Done ' + $o.done + '**') '[ \t]*\*\*Done [^*]*\*\*' }
     # F207: one (no live test: ..) note; live drops it
     if ($o.dropnolive) { $line = ([regex]'[ \t]*\(no live test:[^()]*\)').Replace($line, '', 1) }
-    # A255: a failed test drops a (verified PASS ..) note - no longer true
+    # A255: a failed test or a --no-live close drops a (verified PASS ..) note and tag - no longer true
     if ($o.dropvpass) {
       $line = ([regex]'[ \t]*\(verified PASS [0-9]{4}-[0-9]{2}-[0-9]{2}: [^()]*\)').Replace($line, '', 1)
-      $line = ([regex]'[ \t]*\[verified:[ \t]*PASS[^\]]*\]').Replace($line, '', 1)
+      foreach ($vt in (Get-AreaTags $line)) {   # B52: the tag area's first PASS verdict, with the blanks before it
+        if ($vt.k -ceq 'verified' -and $vt.v -cmatch '\APASS') {
+          $vs = $vt.i; while ($vs -gt 0 -and ($line[$vs - 1] -eq [char]' ' -or $line[$vs - 1] -eq [char]"`t")) { $vs-- }
+          $line = $line.Remove($vs, $vt.i + $vt.n - $vs); break
+        }
+      }
     }
     if ($o.nolive) { $line = Set-Note $line (' (no live test: ' + $o.nolive + ')') '[ \t]*\(no live test:[^()]*\)' }
     # F72/F167: one verify note - it drops every earlier dated one, new
@@ -984,14 +1051,12 @@ function Do-Pick([string[]]$a) {
       $id = $m.Groups[2].Value
       if ($mk.ContainsKey($id)) { continue }
       $mk[$id] = $m.Groups[1].Value
-      $om = [regex]::Match($bl, '\[owner:[ \t]*([^\]]*?)[ \t]*\]')
-      $ow[$id] = ''
-      if ($om.Success) { $ow[$id] = $om.Groups[1].Value }
-      $pm = [regex]::Match($bl, '(?i)\[priority:[ \t]*p([1-5])[ \t]*\]')
+      $ow[$id] = Get-TagVal $bl 'owner'   # B52: tags of the tag area only
+      $pm = [regex]::Match((Get-TagVal $bl 'priority'), '(?i)\Ap([1-5])\z')
       if (-not $pm.Success) { $pm = [regex]::Match($bl, '\. P([1-5])[;,.]') }
       $pr[$id] = ''
       if ($pm.Success) { $pr[$id] = 'P' + $pm.Groups[1].Value }
-      $vf[$id] = $bl -cmatch '\[verified:[ \t]*PASS'
+      $vf[$id] = (Get-TagVal $bl 'verified') -cmatch '\APASS'
       [void]$ord.Add($id)
     }
   }
@@ -1081,7 +1146,7 @@ function Do-Done([string[]]$a) {
   $apps = [string]::Join(', ', @(Get-AppsFrom $info))
   $by = [string]::Join(', ', @(Get-ByFrom $info))
   $need = ''; $fk = 'done --no-live'; if ($nl -eq '') { $need = "done $id"; $fk = 'done' }
-  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); cmd = 'done'; flow = $fk })
+  return (Edit-Line $id @{ mark = 'x'; app = $apps; fillapp = $true; by = $by; done = $dn; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($nl -ne ''); cmd = 'done'; flow = $fk })
 }
 
 # F64: can't proceed until something outside it lands: [!], ` (blocked: <on what>)`. F216: from [ ] or [~].
@@ -1117,7 +1182,7 @@ function Do-Tested([string[]]$a) {
   }
   $need = ''; if ($mk -ceq 'x' -and $nl -eq '') { $need = "tested $id pass" }
   $fk = 'tested fail'; if ($mk -ceq 'x') { $fk = 'tested pass' }; if ($nl -ne '') { $fk = 'tested pass --no-live' }
-  return (Edit-Line $id @{ mark = $mk; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~'); cmd = 'tested'; flow = $fk })
+  return (Edit-Line $id @{ mark = $mk; nolive = $nl; noliveneeded = $need; droplivetester = ($nl -ne ''); dropvpass = ($mk -ceq '~' -or $nl -ne ''); cmd = 'tested'; flow = $fk })
 }
 
 # F207: --no-live <reason> -> the (no live test: ..) note; $tu is the caller's usage.
@@ -1181,7 +1246,7 @@ function Do-MigrateVerified([string[]]$a) {
         $m = [regex]::Match($line, '\(verified PASS (' + $dp + '):')
         if ($m.Success) { $tag = 'PASS ' + $m.Groups[1].Value }
         $line = $line.Substring(0, $b) + '%' + $line.Substring($b + 1)
-      } elseif (-not $line.Contains('[verified:')) {
+      } elseif (-not (Find-Tag $line 'verified').Success) {
         $m = [regex]::Match($line, '\(verified ((PASS|FAIL|OWNER) ' + $dp + '):')
         if ($m.Success) { $tag = $m.Groups[1].Value }
       }
@@ -1238,7 +1303,8 @@ function Do-Start([string[]]$a) {
   if ($a.Count -ne 1) { Fail 'usage: start <ID>' }
   $id = Get-NormId $a[0]
   # F106: an unowned ticket is claimed to me on the way; another's is left alone and said.
-  $opt = @{ mark = '~'; working = (Get-SessionTag); keepsession = $true; flow = 'start' }
+  # F238: on a [~] row start is the claim - no [working:] takes it, mine is no change, another's is refused
+  $opt = @{ mark = '~'; working = (Get-SessionTag); keepsession = $true; flow = 'start'; startclaim = $true }
   if ($null -ne (Get-TeamFile)) { $me = Get-Me; $opt.claimfree = $true; $opt.me = $me.me; $opt.mewhy = $me.why }
   return (Edit-Line $id $opt)
 }
@@ -1260,7 +1326,58 @@ function Do-Takeover([string[]]$a) {
   if ($a.Count -ne 3 -or $a[1] -cne '--from' -or $a[2] -cnotmatch '\A[a-z0-9_]+-[a-z0-9_-]+\z') { Fail 'usage: takeover <ID> --from <current-session-code>' }
   $worker = Get-SessionTag
   if (-not $worker) { Fail 'takeover requires a session identity' }
-  return (Edit-Line (Get-NormId $a[0]) @{ need = '~'; working = $worker; expectedworker = $a[2]; keepsession = $true })
+  # F238: once taken, the old holder's state is said - a live one is told; a stale or ended one is why it was taken
+  $id = Get-NormId $a[0]; $was = Get-HolderState $a[2]
+  $row = Edit-Line $id @{ need = '~'; working = $worker; expectedworker = $a[2]; keepsession = $true }
+  if ($a[2] -cne $worker) { [Console]::Error.WriteLine("note: $id taken over from $($a[2]) ($was)") }
+  return $row
+}
+
+# F238: a session's liveness as the ops board reads it (board.ts withWorkingStates): its
+# <main>/.skillator/sessions/<code>.live heartbeat against line 2 of <code>.owner -
+# `session: <id>` under 5 minutes old is active, older stale, `ended: <id>` ended, else unknown.
+function Get-HolderState([string]$code) {
+  $sd = (Get-MainRoot) + '/.skillator/sessions/' + $code
+  if (-not (Test-Path -LiteralPath "$sd.live" -PathType Leaf) -or -not (Test-Path -LiteralPath "$sd.owner" -PathType Leaf)) { return 'unknown' }
+  $ol = @([System.IO.File]::ReadAllText("$sd.owner") -split "`r?`n")
+  $sid = ''
+  if ($ol.Count -ge 2 -and $ol[1] -cmatch '^session: (.+)$') { $sid = $Matches[1] }
+  $pulse = @([System.IO.File]::ReadAllText("$sd.live") -split "`r?`n")[0]
+  if (-not $sid) { return 'unknown' }
+  if ($pulse -ceq "ended: $sid") { return 'ended' }
+  if ($pulse -cne "session: $sid") { return 'unknown' }
+  if (((Get-Date) - (Get-Item -LiteralPath "$sd.live").LastWriteTime).TotalMinutes -lt 5) { return 'active' }
+  return 'stale'
+}
+
+# F238: holder <ID> - `<code> <state>` of the row's [working:], `- none` when it has none.
+function Do-Holder([string[]]$a) {
+  if ($a.Count -ne 1) { Fail 'usage: holder <ID>' }
+  $id = Get-NormId $a[0]
+  $f = (Get-MainRoot) + '/TICKETS.md'
+  if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Fail "no TICKETS.md at $f" }
+  $re = '^[ \t]*- \[.\][ \t]+' + $id + '[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
+  foreach ($l in $Utf8.GetString([System.IO.File]::ReadAllBytes($f)).Split([char]10)) {
+    if ($l -cmatch $re) {
+      $h = Get-Worker $l
+      if ($h) { return "$h $(Get-HolderState $h)" }
+      return '- none'
+    }
+  }
+  return '- none'
+}
+
+# F238: progress <ID> <text> - [progress: <text>] on a [~] row: the last commit or stage and what
+# is left, so a session taking the ticket over resumes it. One tag, replaced each time.
+function Do-Progress([string[]]$a) {
+  if ($a.Count -lt 2) { Fail 'usage: progress <ID> <last commit or stage, what is left>' }
+  $id = Get-NormId $a[0]
+  $t = [string]::Join(' ', @($a[1..($a.Count - 1)]))
+  if (-not (Test-OneLine $t)) { Fail 'the progress is one line' }
+  $t = $t.Trim()
+  if ($t -eq '') { Fail 'usage: progress <ID> <text> - it is blank' }
+  if ($t.Contains('[') -or $t.Contains(']')) { Fail 'the progress cannot hold [ or ] - it sits on the line as a tag' }
+  return (Edit-Line $id @{ need = '~'; progress = $t; samekey = 'progress'; sameval = $t; keepsession = $true; cmd = 'progress' })
 }
 
 # F81: read-only - the status each open row really has, from evidence. The rules
@@ -1566,8 +1683,9 @@ function Do-TeamRemove([string[]]$a) {
     if (-not $m.Success) { continue }
     if (@(' ', '~', 'c', 'v', '!', '?', '%', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
     $hit = $false
-    foreach ($tg in [regex]::Matches($bl, '\[(owner|decide|tester|live-tester|by):([^\]]*)\]')) {
-      foreach ($x in ($tg.Groups[2].Value -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
+    foreach ($tg in (Get-AreaTags $bl)) {   # B52: the tag area only
+      if (@('owner', 'decide', 'tester', 'live-tester', 'by') -cnotcontains $tg.k) { continue }
+      foreach ($x in ($tg.v -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
     }
     if ($hit) { [void]$ids.Add($m.Groups[2].Value) }
   }
@@ -1770,9 +1888,11 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'reconcile' { return (Do-Reconcile $a) }
     'status' { $row = Do-Status $a; if ($a[1] -ceq 'pending') { return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }; return $row }
     'unblock' { $row = Do-Unblock $a; return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }
-    'start' { $row = Do-Start $a; return (@($row) + @(Invoke-AutoPriority start (Get-NormId $a[0]))) }
+    'start' { $script:ClaimedOnly = $false; $row = Do-Start $a; if ($script:ClaimedOnly) { return $row }; return (@($row) + @(Invoke-AutoPriority start (Get-NormId $a[0]))) }   # F238: a claim of a [~] row is no start
     'handoff' { return (Do-Handoff $a) }
     'takeover' { return (Do-Takeover $a) }
+    'progress' { return (Do-Progress $a) }
+    'holder' { return (Do-Holder $a) }
     'migrate-verified' { return (Do-MigrateVerified $a) }
     default { Fail "unknown subcommand: $c" }
   }
@@ -2174,7 +2294,8 @@ function Invoke-Selftest {
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
       "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [%] F210 $dash Verified fails [verified: PASS 2026-01-01] (verified PASS 2026-01-01: ok)`n" +
       "- [%] F211 $dash Done sys (testing: unit run)`n- [%] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
-      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n")
+      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n" +
+      "- [%] F216 $dash Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
     $board = "$L/TICKETS.md"
@@ -2224,7 +2345,8 @@ function Invoke-Selftest {
     Eq 'F207: live from legacy [v]' (Run live F207 '@vidul') "- [^] F207 $dash Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
     Eq 'A255/F218: fail from [%] drops the verified note and tag' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
     Eq 'A255: done from [%], planned for system test' (Run done F211 '--no-live' 'system-test') "- [x] F211 $dash Done sys (testing: unit run) (no live test: planned for system test)"
-    Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope (verified PASS 2026-01-01: ok) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
+    Eq 'A255: tested pass --no-live drops the verified note and tag' (Run tested F216 pass '--no-live' 'system-test') "- [x] F216 $dash Tested nolive (testing: unit run) (no live test: planned for system test)"
     Eq 'A255: done from [^] takes no reason' (Run done F213) "- [x] F213 $dash Done live [live-tester: @vidul]"
     Eq 'F216: done from [ ] refused, the box kept' ([regex]::Match($Utf8.GetString([System.IO.File]::ReadAllBytes($board)), '(?m)^.* F204 .*$').Value) "- [ ] F204 $dash Not built"
     Eq 'A255: last role: live-tester wins' (Run live F214 '@dlive') "- [^] F214 $dash Two roles [live-tester: @dlive] (testing: unit run)"
@@ -2283,7 +2405,8 @@ function Invoke-Selftest {
     No216 'F322 is [c] coded - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F322 '@asha'
     No216 'F316 is [>] deferred - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F316 '@asha'
     No216 'F317 is [x] done - decide is allowed from: [ ] pending, [~] in progress, [?] decide' decide F317 '@asha'
-    No216 'F301 is [~] in progress - start is allowed from: [ ] pending' start F301
+    # F238: start on a [~] row is the claim, not a move - with no session tag to claim it with, no change
+    Eq 'F238: start on [~] with no session' @(Run start F301)[1] 'no change: F301 is [~] and this session has no tag to claim it with'
     No216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
     No216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
     No216 'F322 is [c] coded - live is allowed from: [%] testing, [^] live testing' live F322 '@asha'
@@ -2662,6 +2785,32 @@ function Invoke-Selftest {
     Eq 'handoff preserves owner and stamp' (AsSess '' '@cc-o0kb' { Run handoff F14 cx-next }) "- [~] F14 $dash Fresh two [owner: @asha] [working: cx-next] [work-history: cc-o0kb] (@cc-o0kb:asha:direct)"
     if (-not (AsSess '' '@cx-third' { Refused takeover F14 --from cc-o0kb })) { Write-Output 'FAIL: takeover accepted a stale worker'; $script:fail = 1 }
     Eq 'takeover preserves worker history' (AsSess '' '@cc-o0kb' { Run takeover F14 --from cx-next }) "- [~] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:direct)"
+    # F238 repro: relay-morpheus's `board <ID> ~` flip (box, claim, stamp) leaves a [~] row with no [working:] -
+    # the ops board's This session section counts it 0. start on that [~] row is now the claim.
+    W $board ([System.IO.File]::ReadAllText($board, $Utf8) + "- [~] F260 $dash Flipped [owner: @asha] (@cc-o0kb:asha:run)`n- [ ] F261 $dash Two sessions [owner: @asha]`n")
+    Commit 'asha@x.com' 'board: f238 rows'
+    Eq 'F238 repro: a flipped [~] row has no holder' (Run holder F260) '- none'
+    Eq 'F238 start claims a [~] row with no holder' @(AsSess '' '@cc-o0kb' { Run start F260 })[0] "- [~] F260 $dash Flipped [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:run)"
+    Eq 'F238 start again is no change' @(AsSess '' '@cc-o0kb' { Run start F260 })[1] 'no change: F260 is already worked by cc-o0kb'
+    Eq 'F238 start, no session tag' @(Run start F260)[1] 'no change: F260 is [~] and this session has no tag to claim it with'
+    # F238 two sessions: A starts F261, records progress and stops (its heartbeat goes stale); B sees A stale
+    # with its progress, start refuses and names the takeover, B takes over - history and progress kept
+    $sd = (Split-Path -Parent $board) + '/.skillator/sessions'
+    W "$sd/.gitignore" "*`n"; W "$sd/cx-aaaa.owner" "@asha`nsession: cx-aaaa`n"; W "$sd/cx-aaaa.live" "session: cx-aaaa`n"
+    Eq 'F238 A starts' @(AsSess '' '@cx-aaaa' { Run start F261 })[0] "- [~] F261 $dash Two sessions [owner: @asha] [working: cx-aaaa] (@cx-aaaa:asha:direct)"
+    Eq 'F238 A is active' (Run holder F261) 'cx-aaaa active'
+    Eq 'F238 A records progress' (AsSess '' '@cx-aaaa' { Run progress F261 'abc1234 stage 2 of 3 - tests left' }) "- [~] F261 $dash Two sessions [owner: @asha] [working: cx-aaaa] [progress: abc1234 stage 2 of 3 - tests left] (@cx-aaaa:asha:direct)"
+    if (-not (AsSess '' '@cx-aaaa' { Refused progress F261 'a [tag]' })) { Write-Output 'FAIL: progress took brackets'; $script:fail = 1 }
+    (Get-Item -LiteralPath "$sd/cx-aaaa.live").LastWriteTime = (Get-Date).AddMinutes(-10)
+    Eq 'F238 B sees A stale' (Run holder F261) 'cx-aaaa stale'
+    $msg = AsSess '' '@cx-bbbb' { ErrOf start F261 }
+    if ($msg -notmatch 'F261 is in progress under cx-aaaa \(stale\) - take it over: ticket-meta takeover F261 --from cx-aaaa') { Write-Output "FAIL: start refusal names the takeover: [$msg]"; $script:fail = 1 }
+    if (-not (AsSess '' '@cx-bbbb' { Refused progress F261 'mine' })) { Write-Output 'FAIL: progress by a non-holder'; $script:fail = 1 }
+    Eq 'F238 B took over, history and progress kept' (AsSess '' '@cx-bbbb' { Run takeover F261 --from cx-aaaa }) "- [~] F261 $dash Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: abc1234 stage 2 of 3 - tests left] (@cx-aaaa:asha:direct)"
+    Eq 'F238 B progresses' (AsSess '' '@cx-bbbb' { Run progress F261 'def5678 done - review left' }) "- [~] F261 $dash Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-aaaa:asha:direct)"
+    # Ruling (F238 #5): leaving [~] keeps [working:] as the last worker (A143) - the board labels it last
+    Eq 'F238 coded keeps the last worker' (AsSess '' '@cx-bbbb' { Run coded F261 }) "- [c] F261 $dash Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-bbbb:asha:direct)"
+    if (-not (AsSess '' '@cx-bbbb' { Refused progress F261 'late' })) { Write-Output 'FAIL: progress off [~]'; $script:fail = 1 }
     # F216: [~] -> [c] (coded) is the working session's own next step - stamped, no "was in progress"
     Eq 'stamp replaces, mode run' (AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'run' { Run coded F14 } }) "- [c] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:run)"
     Eq 'stamp replaces an old-shape tag' @(AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'agent' { Run tag F7 } })[0] "- [~] F7 $dash Working [owner: @asha] (@cc-o0kb:asha:agent)"
@@ -2817,7 +2966,7 @@ function Invoke-Selftest {
     Eq 'unblock' (Run unblock F1) "- [ ] F1 $dash Waits on F2"
     if (-not (Refused unblock F4)) { Write-Output 'FAIL: unblock took a ticket that is not [!]'; $script:fail = 1 }
     Eq 'start' (Run start F6) "- [~] F6 $dash Committed"
-    if (-not (Refused start F7)) { Write-Output 'FAIL: start took a ticket that is not [ ]'; $script:fail = 1 }
+    if (-not (Refused start F5)) { Write-Output 'FAIL: start took a ticket that is not [ ] or [~]'; $script:fail = 1 }
 
     # --- solo, non-monorepo: no workspace folders, no team.md
     $S = "$T/solo"
@@ -2908,6 +3057,25 @@ function Invoke-Selftest {
       }
     }
 
+    # --- B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags
+    # count only in the line's tag area (the trailing run of tags, notes and handles); writes go there.
+    Init-Repo "$T/b52"
+    $R = "$T/b52"; $board = "$R/TICKETS.md"
+    & git config user.email asha@x.com
+    W "$R/.skillator/team.md" "- @asha: asha@x.com`n- @vidul: vidul@x.com`n"
+    W $board ("- [ ] F401 $dash Backticked ``[owner: @vidul]`` and ``[working: cc-zzzz]`` stay text. More words [app: web]`n" +
+      "- [ ] F402 $dash The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web]`n" +
+      "- [~] F403 $dash Holder text says [working: cc-zzzz] here [owner: @asha]`n" +
+      "- [%] F404 $dash Says [verified: PASS 2026-01-01] in text [app: web]`n")
+    Commit 'asha@x.com' 'board: b52 rows'
+    Eq 'B52 start: the backticked owner and worker are text' @(AsSess '' '@cc-o0kb' { Run start F401 })[0] `
+      "- [~] F401 $dash Backticked ``[owner: @vidul]`` and ``[working: cc-zzzz]`` stay text. More words [app: web] [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)"
+    Eq 'B52 pick: a mid-text owner is not the owner' (Run pick F402) 'you: @asha pick F402'
+    Eq 'B52 assign: written to the tag area' (Run assign F402 '@asha') `
+      "- [ ] F402 $dash The ticket's [live-tester: @x] and [owner: @vidul] rule, then more words [app: web] [owner: @asha]"
+    Eq 'B52 holder: a mid-text worker holds nothing' (Run holder F403) '- none'
+    if (-not (Refused verify F404 pass ok)) { Write-Output 'FAIL: B52: a [verified:] example in the text let a re-verify through'; $script:fail = 1 }
+
     # --- F82: a stale board is never written. Behind the upstream with a local commit:
     # refused (exit 2), the board as it was; behind and clean: fast-forwarded, then written.
     & git init -q --bare "$T/f82up.git" 2>$null | Out-Null
@@ -2945,7 +3113,7 @@ function Invoke-Selftest {
 }
 
 if ($args.Count -lt 1) {
-  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|migrate-verified|flow|selftest')
+  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|selftest')
   exit 1
 }
 $cmd = [string]$args[0]

@@ -192,6 +192,7 @@ type World = {
   machineFails: boolean        // pending --machine exits 1
   commonDir: string            // F219: what git rev-parse --git-common-dir says
   noRepo: boolean              // F219: session.repo() says none
+  release?: string             // F206: what git log -1 --format=%s @{upstream}..HEAD prints (unset: no upstream)
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -229,6 +230,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     const a = e.argv
     if (a.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
     if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran(w.commonDir + '\n') }
+    if (a.join(' ') === 'git log -1 --format=%s @{upstream}..HEAD') return { value: w.release === undefined ? ran('', 128, 'no upstream') : ran(w.release) }
     w.runs.push(a)
     if (a.includes('--machine') && w.machineFails) return { value: ran('', 1, 'pending: cannot read the disk') }
     if (a.includes('--machine')) return { value: ran(w.held ? w.machine.replace('HOLD=-', 'HOLD=' + w.held) : w.machine) }
@@ -684,5 +686,43 @@ test('A178: serialized inbox handoff flows through pollInbox to AbovePrompt band
   await clock.advance(2000)
   expect(w.statuses.at(-1)).toBe('ops @vidul 2 pending | 1 in progress | 5 total · 5h 41%')
   expect((await ui.find({ key: 'line:0' }))?.text).not.toContain('→')
+  await ui.unmount()
+})
+
+// F206: the quick words under the band - press only (no hotkeys above the prompt); push joins them
+// only while a release commit is ahead of the upstream
+test('F206: the band has the quick row; each press sends its word; push only when a release is ready', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  const submits: string[] = []
+  on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+  await start($, clock)
+  let ui = await mountBand($, 'terminal')
+  const row = (await ui.find({ key: 'quick' }))!
+  expect(row).toBeTruthy()
+  const words = ['next', 'continue', 'resume', 'go', 'status']
+  for (const word of words) {
+    const b = await ui.find({ key: 'band-quick:' + word })
+    expect(b?.text).toBe(word)
+    expect(b?.props.hotkey).toBeUndefined()
+  }
+  expect(await ui.find({ key: 'band-quick:push' })).toBeFalsy()
+  for (const word of words) await ui.press({ key: 'band-quick:' + word })
+  await clock.settle()
+  expect(submits).toEqual(words)
+  await ui.unmount()
+
+  w.release = 'release: skillator 9.9.9\n'
+  await clock.advance(60_000)
+  ui = await mountBand($, 'terminal')
+  expect((await ui.find({ key: 'band-quick:push' }))?.text).toBe('push')
+  await ui.press({ key: 'band-quick:push' })
+  await clock.settle()
+  expect(submits.at(-1)).toBe('push')
+  await ui.unmount()
+
+  w.release = 'F206: not a release\n'
+  await clock.advance(60_000)
+  ui = await mountBand($, 'terminal')
+  expect(await ui.find({ key: 'band-quick:push' })).toBeFalsy()
   await ui.unmount()
 })

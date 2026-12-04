@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
-import type { Filter, FilterPicker } from '../types'
-import { HEADING, PRIORITIES, STATE_COLOR } from './lib/board'
+import type { Filter, FilterPicker, Ticket } from '../types'
+import { HEADING, holderChips, PRIORITIES, STATE_COLOR } from './lib/board'
 import { buildModel, chipsOf, groupKey, headKey, isDecidable, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
 import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
@@ -26,9 +26,11 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, QUICK_WORDS } from './lib/dashboard'
-import { INSIGHT_OPEN, insightClosedOnly, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightText, insightWidth, ticketInsights } from './lib/insights'
-import type { InsightRow } from './lib/insights'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, quickWords } from './lib/dashboard'
+import { sendQuick } from './band'
+import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, ticketInsights } from './lib/insights'
+import type { InsightGrid, InsightRow } from './lib/insights'
+import { cells } from './lib/cells'
 
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
 import { loadRules, renderRuleForm, renderRules } from './rules'
@@ -57,6 +59,7 @@ const boardA = atom({ plugin: 'ops-board', key: 'board' } as const, null)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const meA = atom({ plugin: 'ops-board', key: 'me' } as const, null)
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
+const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)   // F206: push in the quick row
 const asciiA = atom({ plugin: 'ops-board', key: 'ascii' } as const, false)
 const selectedA = atom({ plugin: 'ops-board', key: 'selected' } as const, null)
 const ticketOffsetA = atom({ plugin: 'ops-board', key: 'ticketOffset' } as const, null)
@@ -69,6 +72,9 @@ const teamViewA = atom({ plugin: 'ops-board', key: 'teamView' } as const, null)
 // the set is held, never rows: the board's own value stays within $.state's cap (B4).
 const openA = atom({ plugin: 'ops-board', key: 'openGroups' } as const, [])
 const byPriorityA = atom({ plugin: 'ops-board', key: 'ticketsByPriority' } as const, false)   // F201
+const recentA = atom({ plugin: 'ops-board', key: 'recentClosed' } as const, null as number | null)   // F234: the Recently closed list's window in days; null - not up
+const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])   // F235: register.tsx reads TICKETS-archive.md into it
+const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws; the rest are "… n more"
 
 // F202: coming back to Tickets from another tab: every group closed, the selection at the top
 export async function collapseTickets($: EngineInterface, keepSections = false) {
@@ -204,14 +210,14 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     )
     if (chipsOf(t)) {
       const parts: (RenderElement | string)[] = ['    ']
-      const groupCount = [t.apps.length, t.owner, t.workingSession, t.assignedSession, t.decide, t.tester, t.liveTester, t.verified, t.by.length, t.rule, t.session].filter(Boolean).length
+      const groupCount = [t.apps.length, t.owner, ...holderChips(t), t.assignedSession, t.decide, t.tester, t.liveTester, t.verified, t.by.length, t.rule, t.session].filter(Boolean).length
       let room = v.cols - 4 - (isDecidable(t) ? (isSel ? 13 : 10) : 0) - Math.max(0, groupCount - 1) * 2
       const take = (s: string) => { const text = cutTo(s, Math.max(0, room), glyphs.cut); room -= text.length; return text }
       const chip = (k: string, val: string) => [<Text color={k === 'decide' ? 'autoAccept' : CHIP_KEY}>{take(k + ':')}</Text>, <Text color={CHIP_VALUE}>{take(val)}</Text>]
       const groupsOf: (RenderElement | string)[][] = []
       if (t.apps.length) groupsOf.push(t.apps.flatMap((a, i) => [...(i ? [take(' ')] : []), ...chip('app', a)]))
       if (t.owner) groupsOf.push(chip('owner', t.owner))
-      if (t.box === '~' && t.workingSession) groupsOf.push(chip('working', t.workingSession + (t.workingState ? ' (' + t.workingState + ')' : '')))
+      for (const [k, val] of holderChips(t)) groupsOf.push(chip(k, val))   // F238
       if (t.assignedSession) groupsOf.push(chip('session', t.assignedSession))
       if (t.decide) groupsOf.push(chip('decide', t.decide))
       if (t.tester) groupsOf.push(chip('tester', t.tester))
@@ -407,12 +413,17 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
     if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
-    const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
-      read($, boardA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
+    const [rawBoard, archived, health, { runs, loaded }, workflow, listener] = await Promise.all([
+      read($, boardA), read($, archiveA), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
     ])
+    // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide
+    // F235: the archive's closed rows join the board for the Dashboard's counts and Recently closed
+    const board = rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard
     const wide = cols >= DASHBOARD_WIDE
-    const room = wide ? Math.floor((cols - 4) / 2) : cols
-    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener }).map((panel, i) => (
+    const half = wide ? Math.floor((cols - 4) / 2) : cols
+    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) }).map((panel, i) => {
+      const room = i ? half : cols
+      return (
       <Box key={panel.title} width={room} flexDirection="column">
         {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
@@ -426,25 +437,22 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
             ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
       </Box>
-    ))
+      )
+    })
     // F206: the words the owner types most, sent to the session as if typed
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
-        {QUICK_WORDS.map(([word, hotkey]) => (
-          <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => {
-            void $.prompt.submit({ text: word }).then(
-              () => { say($, `✓ Sent to session: ${word}`, { timeoutMs: 8000 }) },
-              err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
-            )
-          }}>{word}</Button>
+        {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
+          <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => sendQuick($, word)}>{word}</Button>
         ))}
       </Box>
     )
     // F215: ticket insights under the panels. A press takes only the row's own key from this
     // drawing; every state value is written at press time (B44), the collapse before the switch (F202).
     // The handler returns its promise, as the tab buttons do, so the press settles after the switch.
-    const insights = ticketInsights(board)
+    const insights = ticketInsights(board, at)
     const columns = insightCols(cols), colWidth = insightWidth(cols)
+    const recentDays = await read($, recentA)
     const openInsight = async (key: string) => {
       await collapseTickets($).catch(() => {})
       await update($, filterOpenA, () => false)
@@ -454,16 +462,46 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       await update($, openA, () => INSIGHT_OPEN)
       await update($, tabA, () => 'tickets')
     }
-    const insightRow = (r: InsightRow, text: string) => r.count && !r.note
+    // F235: a count only of archived rows keeps its colour but is text (they are not on the Tickets tab)
+    const insightRow = (r: InsightRow, text: string) => insightLinkable(r)
       ? <Button key={'insight:' + r.key} plain onPress={() => openInsight(r.key)}><Text color={r.color}>{text}</Text></Button>
+      : r.count && !r.note ? <Box key={'insight:' + r.key}><Text color={r.color}>{text}</Text></Box>
       : <Box key={'insight:' + r.key}><Text dimColor={!(r.strong && r.count)} bold={!!(r.strong && r.count)}>{text}</Text></Box>   // the host keeps a Box's key, not a Text's; F227: a Sum or Total bold
     const bands = insights && insights.totals[3]!.count
       ? Array.from({ length: Math.ceil(insights.sections.length / columns) }, (_, i) => insights.sections.slice(i * columns, (i + 1) * columns))
       : []
-    // F223: the Owner priority grid under the bands, once there is an open ticket to place
-    const grid = bands.length > 0 && insights!.grid.lines.length > 0 ? insightGridLayout(insights!.grid, cols) : null
     // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link to
     // the Tickets tab as theirs are (F195), kept over an unread or broken board too (as ops/draw.ts)
+    const bar1 = ascii ? '|' : '│'
+    const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => { void update($, recentA, () => RECENT_WINDOWS[0]) }}>recently closed</Button>
+    // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
+    // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
+    const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
+      const lay = insightGridLayout(g, cols), since = sinceNote(g)
+      return (
+        <Box key={'insight:' + id} flexDirection="column">
+          <Box key={'insight:' + id + ':title'} flexDirection="row" gap={2}>
+            <Text bold color={g.color}>{g.title}</Text>
+            {since ? <Text dimColor>{since}</Text> : null}
+          </Box>
+          {!lay && <Box key={'insight:' + id + ':narrow'}><Text dimColor>needs a wider pane</Text></Box>}
+          {lay && <Box key={'insight:' + id + ':head'}><Text dimColor>{' '.repeat(lay.lw) + lay.cols.map(c => ' ' + (c.pri === 'sep' ? bar1 : c.head).padStart(c.w)).join('')}</Text></Box>}
+          {lay && [...g.lines, g.sums].map(l => (
+            <Box key={'insight:' + id + ':' + l.owner.key} flexDirection="row">
+              <Text color={l.owner.strong || l.owner.key === 'owner:' ? undefined : l.owner.color} dimColor={!l.owner.strong && (!l.owner.color || l.owner.key === 'owner:')} bold={l.owner.strong}>{insightGridLabel(l.owner.label, lay.lw, glyphs.cut)}</Text>
+              {lay.cols.map(c => {
+                const r = insightGridRow(g, l, c.pri)
+                // F234: the '│' between Total and the closed counts
+                if (!r) return <Box key={'sep:' + l.owner.key} flexDirection="row"><Text dimColor>{' ' + bar1}</Text></Box>
+                return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>
+              })}
+            </Box>
+          ))}
+          {foot}
+        </Box>
+      )
+    }
+    const fails = insights ? failNote(insights.testers) : ''
     const ticketsHeading = <Box key="insight:heading"><Button key="insight:tickets" plain onPress={() => switchTab('tickets')}><Text bold underline color={HEADING}>TICKETS</Text></Button></Box>
     const insightBlock = insights && (
       <Box key="insights" flexDirection="column" gap={1}>
@@ -486,27 +524,53 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
             ))}
           </Box>
         ))}
-        {bands.length > 0 && insights.grid.lines.length > 0 && !grid && (
-          <Box key="insight:grid" flexDirection="column">
-            <Text bold color={insights.grid.color}>{insights.grid.title}</Text>
-            <Box key="insight:grid:narrow"><Text dimColor>needs a wider pane</Text></Box>
-          </Box>
-        )}
-        {grid && (
-          <Box key="insight:grid" flexDirection="column">
-            <Text bold color={insights.grid.color}>{insights.grid.title}</Text>
-            <Box key="insight:grid:head"><Text dimColor>{' '.repeat(grid.lw) + grid.cols.map(c => ' ' + c.head.padStart(c.w)).join('')}</Text></Box>
-            {[...insights.grid.lines, insights.grid.sums].map(l => (
-              <Box key={'insight:grid:' + l.owner.key} flexDirection="row">
-                <Text color={l.owner.strong || l.owner.key === 'owner:' ? undefined : l.owner.color} dimColor={!l.owner.strong && (!l.owner.color || l.owner.key === 'owner:')} bold={l.owner.strong}>{insightGridLabel(l.owner.label, grid.lw, glyphs.cut)}</Text>
-                {grid.cols.map(c => {
-                  const r = c.pri === 'total' ? l.total : l.cells[insights.grid.pris.indexOf(c.pri)]!
-                  return <Box key={r.key} flexDirection="row"><Text> </Text>{insightRow(r, insightGridCell(r.count, c.w, glyphs.sep))}</Box>
-                })}
-              </Box>
-            ))}
-          </Box>
-        )}
+        {bands.length > 0 && insights.grid.lines.length > 0 && gridBlock(insights.grid, 'grid', [recentHint])}
+        {bands.length > 0 && gridBlock(insights.testers, 'testers', [
+          ...(fails ? [<Box key="insight:testers:fails"><Text dimColor>{fails}</Text></Box>] : []),
+          <Box key="insight:testers:hint"><Text dimColor>{TESTER_HINT}</Text></Box>,
+        ])}
+      </Box>
+    )
+    // F234: the Recently closed list in place of the ticket numbers - newest first, a row opens its ticket
+    // as the Tickets tab opens one (that ticket alone, closed shown, selected and expanded)
+    const openRecent = async (id: string) => {
+      await collapseTickets($).catch(() => {})
+      await update($, filterOpenA, () => false)
+      await update($, teamViewA, () => null)
+      await update($, byPriorityA, () => false)
+      await update($, filterA, () => insightFilter('id:' + id))
+      await update($, openA, () => INSIGHT_OPEN)
+      await update($, selectedA, () => id)
+      await update($, expandedA, () => id)
+      await update($, recentA, () => null)
+      await update($, tabA, () => 'tickets')
+    }
+    const recent = recentDays === null ? [] : recentlyClosed(board, at, recentDays)
+    const idW = Math.max(0, ...recent.map(t => t.id.length))
+    // a broken or unread board keeps its own message below; a long 30-day list stops at RECENT_PANE_MAX rows
+    const recentBlock = recentDays !== null && insights && (
+      <Box key="recent" flexDirection="column">
+        <Box key="recent:head" flexDirection="row" flexWrap="wrap" gap={2}>
+          <Text bold color={HEADING}>Recently closed</Text>
+          <Text dimColor>{recentNote(recentDays, recent.length)}</Text>
+          <Button key="recent:back" plain dimColor hotkey="d" onPress={() => { void update($, recentA, () => null) }}>back</Button>
+          <Button key="recent:window" plain dimColor hotkey="w" onPress={() => { void update($, recentA, d => RECENT_WINDOWS.find(x => x !== d) ?? RECENT_WINDOWS[0]) }}>{`${recentDays === 7 ? 30 : 7} days`}</Button>
+        </Box>
+        {!recent.length && <Box key="recent:none"><Text dimColor>{`Nothing closed with a Done date in the last ${recentDays} days`}</Text></Box>}
+        {recent.slice(0, RECENT_PANE_MAX).map(t => {
+          const owner = t.owner ?? ''
+          const tag = t.archived ? '  archived' : ''   // F235: in TICKETS-archive.md - not on the Tickets tab, so text
+          const titleRoom = Math.max(0, cols - 8 - idW - 2 - cells(tag) - (owner ? cells(owner) + 2 : 0) - 2)
+          const title = cut(recentTitle(t), titleRoom)
+          const day = <Text dimColor>{dayText(t.done!).padEnd(6) + '  '}</Text>
+          const id = <Text bold>{t.id.padEnd(idW)}</Text>
+          const text = <Text>{'  ' + title + ' '.repeat(Math.max(0, titleRoom - cells(title)))}</Text>
+          const who = owner ? <Text color={hueOf(owner)}>{'  ' + owner}</Text> : null
+          return t.archived
+            ? <Box key={'recent:' + t.id} flexDirection="row">{day}{id}{text}<Text dimColor>{tag}</Text>{who}</Box>
+            : <Button key={'recent:' + t.id} plain onPress={() => openRecent(t.id)}>{day}{id}{text}{who}</Button>
+        })}
+        {recent.length > RECENT_PANE_MAX && <Box key="recent:more"><Text dimColor>{`${glyphs.more} ${recent.length - RECENT_PANE_MAX} more`}</Text></Box>}
       </Box>
     )
     return (
@@ -516,11 +580,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {quick}
         <Text> </Text>
         {wide ? <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row" gap={4}>{panels.slice(0, 2)}</Box>
-          <Box flexDirection="row" gap={4}>{panels.slice(2)}</Box>
+          {panels[0]}
+          <Box flexDirection="row" gap={4}>{panels.slice(1)}</Box>
         </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>}
         <Text> </Text>
-        {insightBlock || (
+        {recentBlock || insightBlock || (
           // F224 review: no Tickets panel, so an unread or broken board says so here
           <Box key="insight:board" flexDirection="column">{ticketsHeading}<Text color={board?.error ? 'warning' : undefined} dimColor={!board?.error}>
             {board?.error ? 'Board unavailable: ' + board.error : 'Reading TICKETS.md'}</Text></Box>

@@ -31,7 +31,7 @@ const selectors = [
   'SKILLATOR_CLI', 'SKILLATOR_PROFILE_DIR', 'CODEX_HOME',
   'CLAUDE_CONFIG_DIR', 'CLAUDE_USAGE_WATCH_DIR', 'AGY_CONFIG_DIR',
   'ANTIGRAVITY_APP_DATA_DIR', 'ANTIGRAVITY_GEMINI_DIR', 'MUSE_CONFIG_DIR', 'CURSOR_LEDGER_PATH',
-  'SKILLATOR_CONFIG_DIR', 'CLAUDE_USAGE_HANDOFF_PCT', 'CLAUDE_USAGE_HANDOFF_WEEKLY_PCT',
+  'SKILLATOR_CONFIG_DIR', 'SSH_CONNECTION', 'CLAUDE_USAGE_HANDOFF_PCT', 'CLAUDE_USAGE_HANDOFF_WEEKLY_PCT',
 ]
 
 function makeFixture(port) {
@@ -114,7 +114,11 @@ function makeFixture(port) {
 
   const cleanup = () => rmSync(root, { recursive: true, force: true })
 
-  const cliCalls = () => existsSync(argsFile) ? readFileSync(argsFile, 'utf8').trim().split('\n').filter(Boolean) : []
+  // B50: the free `claude auth status` login check is listed apart (authCalls), so call counts
+  // stay reads and turns.
+  const allCalls = () => existsSync(argsFile) ? readFileSync(argsFile, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
+  const cliCalls = () => allCalls().filter(c => !/\|auth status/.test(c))
+  const authCalls = () => allCalls().filter(c => /\|auth status/.test(c))
   const cliStdin = () => existsSync(stdinFile) ? readFileSync(stdinFile, 'utf8') : ''
 
   const cliWaits = () => existsSync(`${root}/cli-wait.log`) ? readFileSync(`${root}/cli-wait.log`, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
@@ -145,7 +149,7 @@ function makeFixture(port) {
     return child
   }
 
-  return { root, runLevel, runRefresh, launchCount, setCliResponse, setCliResponses, cleanup, cliCalls, cliStdin, cliWaits, spawnLevel, spawnOrphan }
+  return { root, runLevel, runRefresh, launchCount, setCliResponse, setCliResponses, cleanup, cliCalls, authCalls, cliStdin, cliWaits, spawnLevel, spawnOrphan }
 }
 
 for (const port of ['ps1', 'sh']) {
@@ -394,6 +398,7 @@ for (const port of ['ps1', 'sh']) {
     try {
       const profile = `${fx.root}/agy-models`
       mkdirSync(profile, { recursive: true })
+      writeFileSync(`${profile}/antigravity-oauth-token`, '{}')   // B51: not HOME's, so its own login
       const env = { SKILLATOR_CLI: 'agy', SKILLATOR_PROFILE_DIR: profile, AGY_CONFIG_DIR: profile }
       fx.setCliResponse(fixture('agy-usage.json'), 0)
       fx.runRefresh('agy', profile, env)
@@ -419,10 +424,14 @@ for (const port of ['ps1', 'sh']) {
         const { HOME, USERPROFILE, ANTIGRAVITY_GEMINI_DIR, ANTIGRAVITY_APP_DATA_DIR } = process.env;
         const app = resolve(ANTIGRAVITY_APP_DATA_DIR);
         const home = resolve(USERPROFILE);
+        // B51: as agy does - SSH_CONNECTION set reads <app>/antigravity-oauth-token, else the
+        // one OS keyring entry, the default account (home/.gemini/antigravity-cli here).
+        const fileLogin = !!process.env.SSH_CONNECTION && existsSync(resolve(app, 'antigravity-oauth-token'));
         const valid = resolve(HOME) === home && ANTIGRAVITY_GEMINI_DIR &&
           resolve(ANTIGRAVITY_GEMINI_DIR) === resolve(home, '.gemini') &&
           app === resolve(home, '.gemini/antigravity-cli') && existsSync(resolve(app, 'usage.json'));
-        const selected = valid ? app : ${JSON.stringify(`${fx.root}/home/.gemini/antigravity-cli`)};
+        const selected = valid && fileLogin ? app : ${JSON.stringify(`${fx.root}/home/.gemini/antigravity-cli`)};
+        require('node:fs').appendFileSync(${JSON.stringify(`${fx.root}/agy-ssh.log`)}, (process.env.SSH_CONNECTION || '-') + '\\n');
         process.stdout.write(readFileSync(resolve(selected, 'usage.json'), 'utf8'));
       `)
       for (let n = 0; n < 6; n++) {
@@ -437,6 +446,7 @@ for (const port of ['ps1', 'sh']) {
             { window: 'week', remaining_fraction: 1 - week / 100 },
           ] },
         ] } } }))
+        if (n) writeFileSync(`${app}/antigravity-oauth-token`, '{}')   // B51: each launcher's own login
         const profile = n ? home : app
         const inherited = { ANTIGRAVITY_GEMINI_DIR: `${fx.root}/home/.gemini`, ANTIGRAVITY_APP_DATA_DIR: `${fx.root}/home/.gemini/antigravity-cli` }
         const env = { ...inherited, SKILLATOR_CLI: 'agy', SKILLATOR_PROFILE_DIR: profile }
@@ -447,6 +457,31 @@ for (const port of ['ps1', 'sh']) {
         })
         assert.equal(fx.runLevel(env), `src=agy 5h=0.0 7d=${week}.0 ctx=- max=${week}.0`)
       }
+      // B51: the default profile keeps the keyring; every named one reads its own token file.
+      assert.deepEqual(readFileSync(`${fx.root}/agy-ssh.log`, 'utf8').trim().split(/\r?\n/),
+        ['-', ...Array(5).fill('agy-isolated-profile')])
+    } finally {
+      fx.cleanup()
+    }
+  })
+
+  // B51: a named home with no antigravity-oauth-token of its own would read the shared keyring
+  // (another account) - it is never read, and says so; a sibling with a token still reads.
+  test(`${port}: B51 two agy profiles, one without its own token: that one is not read and says why`, { skip }, () => {
+    const fx = makeFixture(port)
+    try {
+      const own = `${fx.root}/home/.agy-own`, bare = `${fx.root}/home/.agy-bare`
+      mkdirSync(`${own}/.gemini/antigravity-cli`, { recursive: true })
+      mkdirSync(`${bare}/.gemini/antigravity-cli`, { recursive: true })
+      writeFileSync(`${own}/.gemini/antigravity-cli/antigravity-oauth-token`, '{}')
+      fx.setCliResponse(fixture('agy-usage.json'), 0)
+      fx.runRefresh('agy', bare, { SKILLATOR_CLI: 'agy', SKILLATOR_PROFILE_DIR: bare })
+      assert.equal(fx.cliCalls().length, 0, 'agy is not called for a profile with no token of its own')
+      assert.equal(JSON.parse(readFileSync(`${bare}/quota-cache.json`, 'utf8')).note,
+        'not logged in - no own antigravity-oauth-token, sign in with its launcher')
+      fx.runRefresh('agy', own, { SKILLATOR_CLI: 'agy', SKILLATOR_PROFILE_DIR: own })
+      assert.equal(fx.cliCalls().length, 1)
+      assert.equal(JSON.parse(readFileSync(`${own}/quota-cache.json`, 'utf8'))['7d'], 24.5)
     } finally {
       fx.cleanup()
     }
@@ -567,6 +602,33 @@ for (const port of ['ps1', 'sh']) {
       fx.setCliResponses([fixture('claude-get-usage-unavailable.jsonl'), fixture('claude-turn.jsonl')])
       fx.runRefresh('claude', profile, { ...env, ...FORCED })
       assert.equal(fx.cliCalls().length, 1)
+      assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'no plan rate limits (API key or limited-scope login)')
+    } finally { fx.cleanup() }
+  })
+
+  // B50: a logged-out profile (its tokens emptied, e.g. a time-limited login that ended) also
+  // answers rate_limits_available false or null limits; `claude auth status` says which.
+  test(`${port}: B50 a logged-out profile reads 'not logged in - run claude /login', no turn`, { skip }, () => {
+    for (const shape of ['claude-get-usage-unavailable.jsonl', 'claude-get-usage-null.jsonl']) {
+      const fx = makeFixture(port)
+      try {
+        const { profile, env } = turnSetup(fx, 'logged-out')
+        fx.setCliResponses([fixture(shape), '{"loggedIn": false, "authMethod": "none"}', fixture('claude-turn.jsonl')])
+        fx.runRefresh('claude', profile, { ...env, ...FORCED })
+        assert.equal(fx.cliCalls().length, 1, `${shape}: get_usage only, no turn`)
+        assert.match(fx.authCalls().join('\n'), /\|auth status --json$/, shape)
+        assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'not logged in - run claude /login', shape)
+      } finally { fx.cleanup() }
+    }
+  })
+
+  test(`${port}: B50 a logged-in API-key profile keeps its no-plan-rate-limits note`, { skip }, () => {
+    const fx = makeFixture(port)
+    try {
+      const { profile, env } = turnSetup(fx, 'logged-in-key')
+      fx.setCliResponses([fixture('claude-get-usage-unavailable.jsonl'), '{"loggedIn": true, "authMethod": "api_key"}'])
+      fx.runRefresh('claude', profile, { ...env, ...FORCED })
+      assert.equal(fx.authCalls().length, 1)
       assert.equal(JSON.parse(readFileSync(`${profile}/quota-cache.json`, 'utf8')).note, 'no plan rate limits (API key or limited-scope login)')
     } finally { fx.cleanup() }
   })

@@ -392,6 +392,9 @@ write the ticket.**
 
 - Starting → `ticket-meta start <ID>`: `[~]`, an unowned ticket claimed to you (F106), your session tag stamped (F109; a subagent prefixes `SKILLATOR_MODE=agent`), see **Who touched it**.
    - Start records the identified session as `[working: CODE]`. The current worker can run `ticket-meta handoff <ID> <session-code>`. To take over explicitly, run `ticket-meta takeover <ID> --from <current-session-code>`. The commands check the previous worker under the board lock and keep it in the ticket history.
+   - **Claim first (F238).** `ticket-meta start <ID>` is the **first step** of any session that takes a ticket for work - before reading code. On a `[~]` row it is the claim: no `[working:]` → this session's; this session's → no change; another session's → refused, naming its state (`active`, `stale`, `ended`, `unknown` - its `.skillator/sessions/<code>.live` heartbeat, as the ops board reads it) and `ticket-meta takeover <ID> --from <code>`. Stale, ended or unknown: take it over (the note says so). Active: ask that session or the user first - unless your dispatcher handed you the ticket, then take it over. `ticket-meta holder <ID>` prints `<code> <state>` (`- none`). relay-morpheus's `board <ID> ~` flip runs the same claim.
+   - **Progress (F238).** `ticket-meta progress <ID> <last commit or stage - what is left>` writes one `[progress: ..]` tag on the `[~]` row (replaced each time; no `[` `]`; only its holder), after each commit or stage - so a session that takes the ticket over resumes, not restarts. The ops board draws `working: <code> (<state>[, take over])` and `partial: <progress>`.
+   - **Ruling (F238): leaving In progress keeps `[working:]`** (and `[progress:]`) on the line as the last worker (A143's rule for the session tag) - the board draws it `last: <code>`, never as a live holder.
 - Landed (reviewed, committed) → `ticket-meta coded <ID>`: `[~]` → `[c]` coded,
   waiting on verify-shifu (F216). Every landing goes here - a gauntlet, a chain
   stage, `/pending-sentinel`, build-jarvis - never straight to `[x]`. Coded is
@@ -614,27 +617,34 @@ or only the IDs given as arguments — and propose the status it really has.
 tickets"), re-check **every** `[c]` row or the explicit IDs given; an explicit ID
 not in Coded `[c]` is reported unavailable (F216: `verify` rules on `[c]` only). A ticket in live testing `[^]` is a
 person's check, not an agent's - it is never eligible. Check against evidence obtained **now**,
-never against the line's own claim.
+never against the line's own claim. The steps each verifier runs, and whether a
+failed step stops the ticket, come from `node scripts/shifu.mjs sequence` - the
+project's `.skillator/verify.md`, or the default (F228; format and steps in
+`commands/verify-shifu.md`). Its result goes on the line as per-step evidence.
 
 1. **One fresh agent per ticket**, no session history, its own prompt: the ID,
-   the line verbatim, the repo root. A read-only agent type where the host has
+   the line verbatim, the repo root, the resolved sequence. A read-only agent type where the host has
    one; no subagents on the host → check each ticket yourself in turn, same
    rules. The prompt says:
-   - Read the line's Done criterion (`Done = ..`, the `(testing: ..)` note) and
+   - Run the sequence's steps 0-6 that are on, in order (`record` is the main
+     session's): read the line's Done criterion (`Done = ..`, the `(testing: ..)` note) and
      check every part of it: `git log --oneline -F --grep=<ID>` (subjects naming
-     the ID as a word), the files and baselines it cites, and **run** the tests
-     or checks it names. Evidence is what you saw this run, never a quote of the line.
+     the ID as a word), the files and baselines it cites, the gates, and - with
+     `tests` on - **run** the tests or checks it names. Evidence is what you saw this run, never a quote of the line.
    - **Read and run tests only** - never edit code, write or delete files in the
      repo, commit, or touch `TICKETS.md`. A check that would need an edit to run
      is not run: FAIL, "needs an edit to check".
-   - Answer exactly `VERDICT: PASS|FAIL|OWNER` and `EVIDENCE: <one line>` (no
+   - Answer `STEPS:` with one `{step, result, evidence}` per step 0-6, then
+     exactly `VERDICT: PASS|FAIL|OWNER` and `EVIDENCE: <one line>` (no
      parentheses, no `*`), and on FAIL also `WHY: <one line>` - why it failed,
      when you can tell. PASS only when every part is shown met. Anything
      failing, missing or not runnable is FAIL, the EVIDENCE line naming what failed.
      **OWNER** when any part needs the owner's own eyes - `testing: owner ..`, a
      live look, a picker or UI check, an account or credentials, a device - even
      if the rest passed.
-   - **`--deep` only** (`/verify-shifu --deep [IDs]`; off by default): after
+   - **code-review step** (on in verify.md; off by default): `/code-review` on the
+     ticket's commit range below; a `critical` or `high` finding fails it.
+   - **code-vader step** (on in verify.md, or `/verify-shifu --deep [IDs]`; off by default): after
      the Done check, judge the ticket's code. The commits naming the ID as a
      word, `board:` commits left out, give the range `<oldest>^..<newest>`; run
      code-vader on it (`code-vader.sh collect --range <oldest>^..<newest>`,
@@ -654,6 +664,8 @@ never against the line's own claim.
    with a `[verified: PASS|FAIL|OWNER <date>]` tag. The current verdict replaces the
    earlier tag and note. It closes from testing `[%]` with `done|tested pass --no-live <reason>`,
    or from live testing `[^]` on the live tester's `tested pass`. The verdict calls:
+   - The evidence opens with the per-step results, `steps pre-check PASS, done-list PASS, .. -`
+     (the form `commands/verify-shifu.md` gives).
    - PASS → `ticket-meta verify <ID> pass <evidence>`:
      `[verified: PASS <date>]` and ` (verified PASS <date>: <evidence>)` on the line.
    - FAIL → `ticket-meta verify <ID> fail <what failed> - <why>` (` - <why>`

@@ -416,3 +416,10 @@ test('UPSTREAM.md manifests: handoff-cortana, deploy-merlin, and deploy-niyoj re
     assert.match(content, /Apache-2\.0/, `${name} UPSTREAM.md must retain Apache-2.0 license`);
   }
 });
+
+test('F148: handoff-cortana, deploy-merlin and deploy-niyoj SKILL.md each link references/incidents.md', () => {
+  for (const root of [CORTANA_ROOT, MERLIN_ROOT, NIYOJ_ROOT]) {
+    const skill = readFileSync(join(root, 'SKILL.md'), 'utf8');
+    assert.match(skill, /\]\(references\/incidents\.md\)/, `${root} SKILL.md must link references/incidents.md`);
+  }
+});

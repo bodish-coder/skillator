@@ -174,18 +174,25 @@ EOF
   # A193: PowerShell review package validation and parity
   mkdir -p "$tmp/psreview"
   cp "$tmp/design.md" "$tmp/psreview/design.md"
-  ppkg=$("$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" "$base" "$head" | tr -d '\r')
+  ppkg=$(cd "$r" && "$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" "$base" "$head" | tr -d '\r')
   [ -f "$ppkg" ] || die 'A193: taskwork.ps1 produced no review packet'
   cmp -s "$p" "$ppkg" || die 'A193: taskwork.ps1 review packet differs from taskwork.sh'
 
   # A193: reject bad ref, noncommit blob ref, leave no packet
   blob=$(git -C "$r" rev-parse HEAD:f.txt)
-  if "$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" nosuchref "$head" >/dev/null 2>&1; then
+  if (cd "$r" && "$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" nosuchref "$head" >/dev/null 2>&1); then
     die 'A193: taskwork.ps1 accepted bad ref'
   fi
-  if "$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" "$base" "$blob" >/dev/null 2>&1; then
+  if (cd "$r" && "$ps" -NoProfile -ExecutionPolicy Bypass -File "$here/taskwork.ps1" review "$tmp/psreview/design.md" "$base" "$blob" >/dev/null 2>&1); then
     die 'A193: taskwork.ps1 accepted noncommit blob ref'
   fi
+  # the sh port rejects the same blob ref and leaves no packet either
+  mkdir -p "$tmp/shreview"
+  cp "$tmp/design.md" "$tmp/shreview/design.md"
+  if (cd "$r" && sh "$tw" review "$tmp/shreview/design.md" HEAD~1 "$blob" >/dev/null 2>&1); then
+    die 'A193: taskwork.sh accepted noncommit blob ref'
+  fi
+  ls "$tmp/shreview/.taskwork"/review-*.md 2>/dev/null | grep -q . && die 'A193: taskwork.sh left a partial packet for a blob ref' || :
   echo "  twin: review packages match and reject noncommit/bad refs"
 else
   echo "  twin: no pwsh/powershell on PATH - taskwork.ps1 NOT checked"

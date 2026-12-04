@@ -120,7 +120,7 @@ and review. Everything below assumes it.
    Recommend from the grade row and how coupled the work reads. **Never
    workflow without the user's opt-in**: unasked, the most you pick is per-task.
 
-**Start the ticket.** An F ticket worked from the board is started with tickets-zordon's `ticket-meta start <ID>` (`scripts/ticket-meta.sh`, Windows `.ps1`) before the first edit: it flips `[~]`, claims an unowned ticket to the session owner (`whoami`) and prints `note: .. is owned by` when someone else holds it - that note is a stop-and-ask, not a build. A subagent starting a ticket runs the same command. When the build has landed (reviewed, committed), mark it `ticket-meta coded <ID>` - `[c]`; `/verify-shifu` rules on it from there.
+**Start the ticket - claim first (F238).** An F ticket worked from the board is started with tickets-zordon's `ticket-meta start <ID>` (`scripts/ticket-meta.sh`, Windows `.ps1`) as the session's first step, before reading code: on a `[~]` row it claims `[working:]` for this session; held by another session it is refused with that holder's state and the `ticket-meta takeover <ID> --from <code>` to run (stale or ended: take it over; active: ask). Record `ticket-meta progress <ID> <last commit or stage - what is left>` after each commit. Start it flips `[~]`, claims an unowned ticket to the session owner (`whoami`) and prints `note: .. is owned by` when someone else holds it - that note is a stop-and-ask, not a build. A subagent starting a ticket runs the same command. When the build has landed (reviewed, committed), mark it `ticket-meta coded <ID>` - `[c]`; `/verify-shifu` rules on it from there.
 
 **Ceremony** is `full` when the work is architectural, has 4+ tasks, runs
 inside a relay run, or is said to outlive this session ("keep going after",
@@ -197,6 +197,10 @@ width and the frame each must show; those captures go into VERIFICATION as the
 render proof. Ops-board pane work: its `claude plugin test` frame assertions
 are the render proof; a width matrix only for the standalone ops app.
 `ui arwen+tron`: both passes, arwen then tron, each on its own surface's tasks.
+
+A design handed over as a design-to-build contract (arwen's `references/handoff.md`)
+is read per [references/handoff.md](references/handoff.md): build what it specifies,
+ask on its open questions, never fill an unspecified measurement with a guess.
 
 Then self-review once (PRACTICE §3), both sections, and fix inline. A
 `ui tron` VERIFICATION without the captured frames is unmet (Phase 3). A

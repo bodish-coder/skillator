@@ -37,6 +37,12 @@ with this line, and without it does not (A155):
 
 > Load skillator:code-yoda first (restraint, full): the smallest diff that meets the ticket - no speculative abstraction, no new dependency, no refactor outside the ticket, no ceremony; run its review lens on your diff before /code-review and cut what it flags.
 
+A task that works a board ticket carries the claim (F238), as the first step of
+the prompt's job: `ticket-meta start <ID>` (tickets-zordon) - on another session's
+row, `ticket-meta takeover <ID> --from <code>`, since the dispatcher handed it over -
+and `ticket-meta progress <ID> <last commit - what is left>` after each commit.
+Those two ticket-meta calls are the only board writes an implementer makes.
+
 ## What this skill does not restate
 
 | You need | Read |
