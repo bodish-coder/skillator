@@ -1871,7 +1871,7 @@ function saveSetup(s: State): Step {
       const y = toast(x, [`✗ Teams settings not saved: ${failed}`, ran(r.argv)].join('\n'))
       return y.setup ? { ...y, setup: { ...y.setup, result: failed } } : y
     }
-    return { state: { ...x, setup: null, toast: [`✓ Teams settings saved - ${said.line}`, ran(r.argv)].join('\n') }, effects: [showCfg(false)] }
+    return { state: { ...x, setup: null, toast: [`✓ Teams settings saved - ${said.line}`, ran(r.argv)].join('\n') }, effects: [showCfg(false), ...closeSetup(x).effects] }   // a waiting Graph sign-in ends with the form
   }
   return { state: { ...s, setup: { ...v, result: null } }, effects: [run('team-config-save', [], then, setupJson(v))] }
 }
