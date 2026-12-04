@@ -68,7 +68,8 @@ export function entries(list, mkt) {
   const out = [];
   for (const e of list) {
     const [name, m] = String(e.id).split('@');
-    if (m === mkt && PLUGINS.includes(name)) out.push({ name, id: e.id, version: e.version, scope: e.scope, projectPath: e.projectPath });
+    // only an exact <plugin>@<mkt> id and a known scope reach the command line (a .cmd shim runs through cmd)
+    if (m === mkt && PLUGINS.includes(name) && e.id === `${name}@${mkt}` && /^(user|project|local)$/.test(String(e.scope))) out.push({ name, id: e.id, version: e.version, scope: e.scope, projectPath: e.projectPath });
   }
   const rank = e => PLUGINS.indexOf(e.name) * 2 + (e.scope === 'user' ? 0 : 1);
   return out.sort((a, b) => rank(a) - rank(b));
@@ -106,7 +107,8 @@ function claudeRunner(name) {
   const exe = onPath(name);
   return (args, configDir, cwd, timeout) => {
     if (!exe) return { ok: false, out: '', last: `${name} not found on PATH` };
-    const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
+    // NoDefaultCurrentDirectoryInExePath: cmd and a .cmd shim's bare `node` never resolve from the project cwd
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir, NoDefaultCurrentDirectoryInExePath: '1' };
     if (!env.CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS) env.CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = GIT_TIMEOUT;
     const js = /\.[cm]?js$/.test(exe);
     const viaCmd = !js && win && !/\.exe$/i.test(exe)   // a .cmd shim needs cmd; it runs by its quoted absolute path
@@ -202,6 +204,7 @@ function main(argv) {
     else if (['--mkt', '--home', '--claude'].includes(a) && argv[i + 1]) opts[a.slice(2)] = argv[++i];
     else { console.error(usage); return 2; }
   }
+  if (!/^[\w.-]+$/.test(opts.mkt)) { console.error(`bad marketplace name: ${opts.mkt}`); return 2; }
   if (opts.mode === 'plan') { for (const l of plan(opts)) console.log(l); return 0; }
   const r = update(opts);
   for (const l of r.lines) console.log(l);
