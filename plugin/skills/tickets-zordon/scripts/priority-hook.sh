@@ -33,10 +33,10 @@ done
 ids=${ids# }
 [ -n "$ids" ] || exit 0
 
+# Never a queue.mjs from the repo's working tree (a repo could carry its own and get it run on
+# every commit): $SKILLATOR_QUEUE_MJS is the explicit opt-in, else the installed copies only.
 q=''
-for c in "${SKILLATOR_QUEUE_MJS:-}" "$top/plugin/skills/queue-jarvis/scripts/queue.mjs"; do
-  [ -n "$c" ] && [ -f "$c" ] && { q=$c; break; }
-done
+[ -n "${SKILLATOR_QUEUE_MJS:-}" ] && [ -f "$SKILLATOR_QUEUE_MJS" ] && q=$SKILLATOR_QUEUE_MJS
 if [ -z "$q" ]; then
   q=$(for p in "$HOME"/.claude*/plugins/cache/*/skillator/*/skills/queue-jarvis/scripts/queue.mjs; do
         [ -f "$p" ] || continue

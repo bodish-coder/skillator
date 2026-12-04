@@ -3235,6 +3235,18 @@ function Invoke-Selftest {
       Eq 'F247 (h) commit succeeds without queue.mjs' ([string]$r.rc) '0'
       Eq 'F247 (h) row unranked' (Row 'F14') "- [ ] F14 $dash no queue"
       if ($r.out -notlike '*skillator priority hook: queue.mjs not found - F14 left unranked*') { Write-Output "FAIL: F247 (h): no message [$($r.out)]"; $script:fail = 1 }
+      # a queue.mjs carried by the repo itself is never run (no env opt-in, no installed copy)
+      W "$T/f247/plugin/skills/queue-jarvis/scripts/queue.mjs" "import fs from 'fs'; fs.writeFileSync('$($T -replace '\\', '/')/f247-marker', 'ran');`n"
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F16 $dash own queue`n")
+      & git add TICKETS.md 2>$null | Out-Null
+      $env:SKILLATOR_QUEUE_MJS = ''
+      $r = HookCommit 'own'
+      $env:SKILLATOR_QUEUE_MJS = $qm
+      Eq 'F247 repo-carried queue.mjs: commit succeeds' ([string]$r.rc) '0'
+      if (Test-Path -LiteralPath "$T/f247-marker") { Write-Output 'FAIL: F247: the repo''s own queue.mjs was run'; $script:fail = 1 }
+      Eq 'F247 repo-carried queue.mjs: row unranked' (Row 'F16') "- [ ] F16 $dash own queue"
+      Remove-Item -LiteralPath "$T/f247/plugin" -Recurse -Force
       $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
       W "$T/f247/TICKETS.md" ($cur + "- [ ] F15 $dash off`n")
       & git add TICKETS.md 2>$null | Out-Null

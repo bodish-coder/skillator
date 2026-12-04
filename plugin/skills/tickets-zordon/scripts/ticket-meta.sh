@@ -2935,6 +2935,15 @@ selftest() {
     eq "F247 (h) commit succeeds without queue.mjs" "$rc" "0"
     eq "F247 (h) row unranked" "$(git show HEAD:TICKETS.md | grep ' F14 ')" "- [ ] F14 $D no queue"
     case $out in *'skillator priority hook: queue.mjs not found - F14 left unranked'*) ;; *) echo "FAIL: F247 (h): no message [$out]"; fail=1 ;; esac
+    # a queue.mjs carried by the repo itself is never run (no env opt-in, no installed copy)
+    mkdir -p plugin/skills/queue-jarvis/scripts
+    printf 'import fs from "fs"; fs.writeFileSync(%s, "ran");\n' "'$(cygpath -m "$T" 2>/dev/null || echo "$T")/f247-marker'" > plugin/skills/queue-jarvis/scripts/queue.mjs
+    printf -- '- [ ] F16 %s own queue\n' "$D" >> TICKETS.md; git add TICKETS.md
+    out=$(QMJS= hcm own); rc=$?
+    eq "F247 repo-carried queue.mjs: commit succeeds" "$rc" "0"
+    [ ! -f "$T/f247-marker" ] || { echo "FAIL: F247: the repo's own queue.mjs was run"; fail=1; }
+    eq "F247 repo-carried queue.mjs: row unranked" "$(git show HEAD:TICKETS.md | grep ' F16 ')" "- [ ] F16 $D own queue"
+    rm -rf plugin
     printf -- '- [ ] F15 %s off\n' "$D" >> TICKETS.md; git add TICKETS.md; SKILLATOR_PRIORITY_HOOK=off hcm off > /dev/null
     eq "F247 off skips" "$(git show HEAD:TICKETS.md | grep ' F15 ')" "- [ ] F15 $D off"
     # (c)/(i): an existing pre-commit keeps its own lines; uninstall leaves them
