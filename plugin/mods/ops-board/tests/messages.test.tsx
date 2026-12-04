@@ -42,7 +42,8 @@ const KV = (o: Record<string, string> = {}) => Object.entries({ result: 'status'
 const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1 }
 
 type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult
-  graph?: string; graphSave?: ProcessRunResult; signin?: ProcessRunResult; waits?: (ProcessRunResult | Promise<ProcessRunResult>)[] }
+  graph?: string; graphSave?: ProcessRunResult; signin?: ProcessRunResult; waits?: (ProcessRunResult | Promise<ProcessRunResult>)[]
+  teams?: ProcessRunResult[]; channels?: ProcessRunResult; link?: ProcessRunResult[]; auto?: ProcessRunResult; opens?: ProcessRunResult; adds?: ProcessRunResult }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -92,11 +93,19 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
     // F177: the setup script's board modes, answered from the fixture - nothing is started
     if (a[0] === '/bin/sh' && a[1] === SETUP_SH && w.arm[a[2] ?? '']) return { value: await w.arm[a[2]!]! }
     if (a[0] === '/usr/bin/pbcopy') return { value: ran('') }
+    // F245: the one-press add to team.md
+    if (a[1] === ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh' && a[2] === 'team' && a[3] === 'add') return { value: w.adds ?? ran('added\n') }
     if ((a[0] === NODE || a[0] === 'C:/tools/node.exe') && a[1] === TEAM_JS) {
       if (a[2] === 'config' && a[3] === 'show') return { value: w.cfgRun ?? ran(w.cfg) }
       if (a[2] === 'config' && a[3] === 'save') return { value: w.save }
       if (a[2] === 'config' && a[3] === 'clear') return { value: w.clear ?? ran('cleared: /h/.skillator/teams.json\n') }
       if (a[2] === 'inbox' && a[3] === 'tail') return { value: ran(INBOX) }
+      // F245: Connect - the lists, the links, the automatic pull, the sign-in with the browser opened
+      if (a[2] === 'graph' && a[3] === 'teams') return { value: (w.teams!.length > 1 ? w.teams!.shift()! : w.teams![0]!) }
+      if (a[2] === 'graph' && a[3] === 'channels') return { value: w.channels! }
+      if (a[2] === 'graph' && a[3] === 'link-members') return { value: (w.link!.length > 1 ? w.link!.shift()! : w.link![0]!) }
+      if (a[2] === 'pull' && a[3] === '--auto') return { value: w.auto ?? ran('result=off\n') }
+      if (a[2] === 'graph' && a[3] === 'signin' && a.includes('--open')) return { value: w.opens ?? ran('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n') }
       // F240: the Graph part of the form
       if (a[2] === 'graph' && a[3] === 'show') return { value: w.graph ? ran(w.graph) : ran('', 1, 'not in this test') }
       if (a[2] === 'graph' && a[3] === 'save') return { value: w.graphSave ?? ran('saved: /h/.skillator/teams.json (graph app, this user only)\n') }
@@ -885,5 +894,111 @@ test('F240: closing the form while a sign-in waits cancels it', async ($, on) =>
   answer(ran('result=cancelled\n'))
   await clock.settle()
   expect(await ui.find({ key: 'setup:g-signin-message' })).toBeUndefined()
+  await ui.unmount()
+})
+
+const C_TEAM = '0f9a1c2e-1111-4000-8000-00000000beef', C_CHAN = '19:a1b2c3d4e5f6@thread.tacv2'
+const TEAMS_OK = ran(`{"result":"ok","teams":[{"id":"${C_TEAM}","name":"Skillator"}],"more":0}\n`)
+const CHANS_OK = ran(`{"result":"ok","channels":[{"id":"${C_CHAN}","name":"General","kind":"standard"}],"more":0}\n`)
+const LINK_OK = ran('{"result":"ok","linked":[{"handle":"@vidul","email":"vidul@x.com"}],"already":0,"kept":0,"noEmail":0,"others":[{"name":"Eve","email":"eve@x.com"}],"more":0}\n')
+const SECRETS = ['AT1', 'RT1', 'DEVICE-SECRET']
+
+test('F245: Connect - sign in (browser opened, code copied), pick team and channel, modes, save over stdin, link, first pull', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.files['/usr/bin/pbcopy'] = 'ELF'
+  w.teams = [ran('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n', 1), TEAMS_OK]
+  w.channels = CHANS_OK; w.link = [LINK_OK]
+  w.waits = [ran('result=signedin\n')]
+  w.pull = ran('result=pulled\npulled=3\ndropped=0\npartial=0\n')
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  expect((await ui.find({ key: 'setup:connect' }))?.text).toBe('Connect Teams')
+  let release: (r: ProcessRunResult) => void = () => {}
+  w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 1 of 5 · Sign in')
+  expect((await ui.find({ key: 'connect:code' }))?.text).toContain('Browser opened https://microsoft.com/devicelogin - enter the code ABCD-1234 (copied)')
+  expect(w.runs.find(r => r.argv[0] === '/usr/bin/pbcopy')?.stdin).toBe('ABCD-1234')
+  expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open'))).toBe(true)
+  release(ran('result=signedin\n')); await clock.settle()
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 2 of 5 · Team')
+  await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
+  expect(w.runs.some(r => r.argv.slice(2).join(' ') === 'graph channels ' + C_TEAM)).toBe(true)
+  await ui.press({ key: 'connect:pick:' + C_CHAN }); await clock.settle()
+  expect((await ui.find({ key: 'connect:inbound' }))?.text).toContain('Graph, when the board is open')
+  expect((await ui.find({ key: 'connect:outbound' }))?.text).toContain('Graph, as you')
+  w.graph = G_SIGNED.replace('}', ',"inbound":"view","outbound":"graph"}')
+  await ui.press({ key: 'connect:go' }); await clock.settle()
+  const save = w.runs.find(r => r.argv.slice(2).join(' ') === 'graph save' && r.stdin?.includes(C_TEAM))
+  expect(JSON.parse(save!.stdin!)).toEqual({ mode: 'delegated', teamId: C_TEAM, channelId: C_CHAN, inbound: 'view', outbound: 'graph' })
+  expect(save!.argv.join(' ')).not.toContain(C_CHAN)                                    // stdin only
+  expect((await ui.find({ key: 'connect:summary' }))?.text).toContain('✓ Skillator / General · linked @vidul · pulled 3')
+  expect(w.toasts.some(t => t.includes('pulled 3'))).toBe(true)
+  // one press adds the listed person, then links again; nobody is added unpressed
+  expect(w.runs.some(r => r.argv.includes('add'))).toBe(false)
+  await ui.press({ key: 'connect:add:eve@x.com' }); await clock.settle()
+  const add = w.runs.find(r => r.argv.includes('add'))
+  expect(add!.argv.slice(-3)).toEqual(['@eve', 'Eve', 'eve@x.com'])
+  expect(w.runs.filter(r => r.argv.slice(2).join(' ') === 'graph link-members').length).toBe(2)
+  const all = JSON.stringify([w.toasts, w.runs.map(r => r.argv)])
+  for (const s of SECRETS) expect(all).not.toContain(s)
+  await ui.unmount()
+})
+
+test('F245: listing refused after a good sign-in falls back to the channel link, said why; a refused pull offers Grant as admin', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.teams = [ran('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n', 1), ran('{"result":"failed","code":"forbidden","why":"Graph said 403 - Team.ReadBasic.All not granted"}\n', 1)]
+  w.waits = [ran('result=signedin\n')]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  expect((await ui.find({ key: 'connect:error' }))?.text).toContain('Your teams could not be listed (Graph said 403 - Team.ReadBasic.All not granted). Paste the channel link instead')
+  await ui.press({ key: 'connect:link' }); await clock.settle()
+  expect(await ui.find({ key: 'connect:step' })).toBeUndefined()                         // back on the form
+  expect(await ui.find({ key: 'setup:g-link' })).not.toBeNull()
+  // second run: the list works, the pull lacks consent
+  w.teams = [TEAMS_OK]; w.channels = CHANS_OK
+  w.link = [ran('{"result":"failed","code":"consent","why":"TeamMember.Read.All is not approved for your account"}\n', 1)]
+  w.pull = ran('result=failed\nwhy=ChannelMessage.Read.All is not approved for your account\n', 1)
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
+  await ui.press({ key: 'connect:pick:' + C_CHAN }); await clock.settle()
+  await ui.press({ key: 'connect:go' }); await clock.settle()
+  expect((await ui.find({ key: 'connect:note:0' }))?.text).toContain('Team members not read')
+  expect((await ui.find({ key: 'connect:note:1' }))?.text).toContain('Messages not read')
+  expect((await ui.find({ key: 'connect:admin' }))?.text).toBe('Grant as admin')
+  await ui.press({ key: 'connect:admin' }); await clock.settle()
+  expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open --admin'))).toBe(true)
+  await ui.unmount()
+})
+
+test('F245: closing the form during Connect cancels the sign-in; the automatic pull runs on entering Messages and every minute only in poll', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_SIGNED.replace('}', ',"inbound":"view","outbound":"graph"}')
+  w.auto = ran('result=pulled\npulled=2\n')
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  const autos = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'pull --auto').length
+  expect(autos()).toBe(1)
+  expect(w.toasts.at(-1)).toContain('✓ Teams: pulled 2')
+  await clock.advance(61_000); await clock.settle()
+  expect(autos()).toBe(1)                                                                // view: no timer pull
+  w.graph = G_SIGNED.replace('}', ',"inbound":"poll","outbound":"graph"}')
+  await ui.press({ key: 'key:setup' }); await clock.settle()                             // re-reads graph show
+  await clock.advance(61_000); await clock.settle()
+  expect(autos()).toBe(2)
+  // c with Graph inbound starts nothing
+  const before = w.runs.length
+  await ui.press({ key: 'setup:cancel' }); await clock.settle()
+  await ui.press({ key: 'key:connect' }); await clock.settle()
+  expect(w.toasts.at(-1)).toContain('connected through Graph')
+  expect(w.runs.slice(before).some(r => r.argv.includes('--arm'))).toBe(false)
   await ui.unmount()
 })

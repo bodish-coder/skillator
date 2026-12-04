@@ -10,6 +10,8 @@ import type { SetupValues } from './lib/teamsconfig'
 import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { say } from './logtab'
+import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute } from './lib/teamsconnect'
+import type { Connect, Person } from './lib/teamsconnect'
 
 // F66: the Messages tab (teams-uhura's Teams inbox) and the Teams setup form, drawn in
 // the ops-board pane as the Assign / Add person forms are. Messages are data from the
@@ -30,6 +32,7 @@ const teamsCfgA = atom({ plugin: 'ops-board', key: 'teamsCfg' } as const, null)
 const setupA = atom({ plugin: 'ops-board', key: 'setup' } as const, null)
 const armA = atom({ plugin: 'ops-board', key: 'teamsArm' } as const, null)
 const graphCfgA = atom({ plugin: 'ops-board', key: 'graphCfg' } as const, null)
+const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 
 const quote = (a: string) => (/[\s"]/.test(a) || a === '' ? '"' + a.replace(/"/g, '\\"') + '"' : a)
 const ran = (argv: string[]) => 'ran: ' + argv.map(quote).join(' ')
@@ -223,11 +226,169 @@ async function copyCode($: EngineInterface) {
   say($, c.code !== 0 ? `✗ not copied: ${c.err.trim() || 'clipboard unavailable'} - read the code in the form` : '✓ sign-in code copied - paste it on the Microsoft page')
 }
 
+// --- F245: Connect Teams. Its state lives here, as `graph` does; nothing in it is secret (the
+// user code is shown on purpose; team.mjs never prints a token). One flow at a time; the form
+// closing ends it (generation) and cancels a waiting sign-in.
+let connect: Connect | null = null
+async function setC($: EngineInterface, patch: Partial<Connect>) { if (connect) { connect = { ...connect, ...patch }; await bump($) } }
+function failC($: EngineInterface, error: string, askLink = false) { return setC($, { step: 'failed', busy: null, error, askLink }) }
+
+export async function startConnect($: EngineInterface, admin = false) {
+  if (!draft || login.confirm || (connect && connect.busy && connect.step !== 'done')) return
+  const form = generation
+  const live = () => form === generation && !!draft && !!connect
+  const keep = admin && connect ? connect : null
+  connect = keep ? { ...keep, step: 'signin', busy: 'Asking Microsoft for a sign-in code…', admin: true, code: null, askAdmin: false } : freshConnect()
+  await bump($, { result: null })
+  if (!admin) {
+    const first = parseList((await runCall($, 'team-graph-teams', [])).out, 'teams')
+    if (!live()) return
+    if (first.ok) return showTeams($, first.items)
+    if (!needsSignin(first.code)) return failC($, first.why)
+  }
+  // the device code: the browser opened by team.mjs (the fixed Microsoft page), the code copied here
+  let r = await runCall($, admin ? 'team-graph-signin-admin' : 'team-graph-signin-open', [])
+  for (;;) {
+    if (!live()) return
+    const o = parseSignin(r.out)
+    if (o.result === 'code' && o.url && o.code) {
+      const copied = (await copyHost($, o.code)).code === 0
+      if (!live()) return
+      signin = { ...NO_SIGNIN, busy: true }                       // closeSetup cancels it, as F240's
+      await setC($, { url: o.url, code: o.code, copied, opened: /^opened=1$/m.test(r.out), busy: null })
+    } else if (o.result === 'signedin') { signin = NO_SIGNIN; break }
+    else if (o.result !== 'waiting') { signin = NO_SIGNIN; return failC($, o.why ?? `sign-in: ${why(r)}`) }
+    r = await runCall($, 'team-graph-wait', [])
+  }
+  await refreshGraph($)
+  if (!live()) return
+  if (admin) return finish($)                                     // the admin grant: link and pull again
+  await setC($, { busy: 'Reading your teams…', code: null })
+  const again = parseList((await runCall($, 'team-graph-teams', [])).out, 'teams')
+  if (!live()) return
+  if (!again.ok) return failC($, fallback('list', again.code, again.why), true)
+  return showTeams($, again.items)
+}
+function showTeams($: EngineInterface, teams: Connect['teams']) {
+  return teams.length ? setC($, { step: 'team', busy: null, teams }) : failC($, 'you are in no team on this account - join the team in Teams first, or paste the channel link', true)
+}
+
+async function pickC($: EngineInterface, id: string) {
+  if (!connect || connect.busy) return
+  const form = generation
+  if (connect.step === 'team') {
+    const team = connect.teams.find(t => t.id === id)
+    if (!team) return
+    await setC($, { team, busy: 'Reading its channels…' })
+    const c = parseList((await runCall($, 'team-graph-channels', [team.id])).out, 'channels')
+    if (form !== generation || !connect) return
+    if (!c.ok) return failC($, fallback('list', c.code, c.why), true)
+    return setC($, { step: 'channel', busy: null, channels: c.items })
+  }
+  if (connect.step === 'channel') {
+    const channel = connect.channels.find(x => x.id === id)
+    if (channel) await setC($, { channel, step: 'modes' })
+  }
+}
+
+// save (stdin) -> link members -> first pull. A refused piece is a note; only a refused save stops.
+async function finish($: EngineInterface) {
+  if (!connect || !draft) return
+  const form = generation
+  const live = () => form === generation && !!draft && !!connect
+  const notes: string[] = []
+  let askAdmin = false
+  await setC($, { step: 'working', busy: 'Saving…', notes: [], askAdmin: false })
+  const s = await runCall($, 'team-graph-save', [], connectJson(connect!))
+  if (!live()) return
+  const said = resultLine(s.out, SAVED_LINE, 'saved')
+  if (s.code !== 0 || said.bad) return failC($, `not saved: ${s.code !== 0 ? why(s) : said.bad}`)
+  graphTouched = false
+  await setC($, { busy: 'Linking team members…' })
+  const l = parseLinked((await runCall($, 'team-graph-link', [])).out)
+  if (!live()) return
+  if (!l.ok) { notes.push(fallback('members', l.code, l.why)); askAdmin ||= l.code === 'consent' }
+  await setC($, { busy: 'Pulling the channel…', ...(l.ok ? { linked: l.linked, others: l.others } : {}) })
+  const pr = await runCall($, 'team-pull', [])
+  if (!live()) return
+  const p = parsePull(pr.out)
+  if (p.result === 'pulled') say($, pullToast(pr), { timeoutMs: 8000 })
+  else { notes.push(fallback('pull', '', p.why ?? why(pr))); askAdmin ||= /not approved|403/.test(p.why ?? '') }
+  const c = connect!
+  if (c.inbound === 'webhook') notes.push('Instant inbound: 1 First-time setup hosts the tunnel · 2 Teams: Manage team > Apps > Create an outgoing webhook, paste the URL (y copies it) · 3 paste the security token in Token, Save · 4 c connects')
+  if (c.outbound === 'workflow') notes.push('Replies: in the channel ... > Workflows > "Post to a channel when a webhook request is received" · paste its URL in Workflow URL, Save')
+  await refreshCfg($, false); await refreshGraph($)
+  if (live()) await setC($, { step: 'done', busy: null, pulled: p.result === 'pulled' ? p.pulled : null, notes, askAdmin })
+}
+
+async function addPerson($: EngineInterface, p: Person, taken: string[]) {
+  if (!connect || connect.busy) return
+  const form = generation
+  await setC($, { busy: `Adding ${p.email}…` })
+  const r = await runCall($, 'meta-team-add', [handleFor(p.email, taken), p.name || p.email.split('@')[0]!, p.email])
+  if (form !== generation || !connect) return
+  if (r.code !== 0) { say($, `✗ not added: ${why(r)}`, { timeoutMs: 8000 }); return setC($, { busy: null }) }
+  const l = parseLinked((await runCall($, 'team-graph-link', [])).out)
+  if (form !== generation || !connect) return
+  await setC($, { busy: null, others: connect.others.filter(o => o.email !== p.email), ...(l.ok ? { linked: [...new Set([...connect.linked, ...l.linked])] } : {}) })
+}
+
+async function onConnectRow($: EngineInterface, key: string) {
+  const c = connect
+  if (!c) return
+  if (key === 'connect:copy') {
+    if (!c.code) return
+    const r = await copyHost($, c.code)
+    say($, r.code !== 0 ? `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read the code in the form` : '✓ sign-in code copied - paste it on the Microsoft page')
+    return
+  }
+  // Ruling: a second --start would void the code on screen - the page is the fixed one, said again
+  if (key === 'connect:open') { say($, `open ${c.url ?? 'https://microsoft.com/devicelogin'} and enter the code`); return }
+  if (key.startsWith('connect:pick:')) return pickC($, key.slice('connect:pick:'.length))
+  if (c.busy) return
+  if (key === 'connect:inbound') return setC($, { inbound: nextInbound(c.inbound) })
+  if (key === 'connect:minute') return setC($, { inbound: toggleMinute(c.inbound) })
+  if (key === 'connect:outbound') return setC($, { outbound: OUTBOUND.find(o => o !== c.outbound)! })
+  if (key === 'connect:go') return finish($)
+  if (key === 'connect:admin') return startConnect($, true)
+  if (key.startsWith('connect:add:')) {
+    const p = c.others.find(o => o.email === key.slice('connect:add:'.length))
+    if (p) await addPerson($, p, (await read($, teamA)).map(m => m.handle))
+    return
+  }
+  if (key === 'connect:link') {
+    connect = null
+    await bump($)
+    void $.ui.focus({ requestId: 'ops-board', key: 'setup:g-link' }).catch(() => {})
+    return
+  }
+  if (key === 'connect:done') { await closeSetup($); await $.ui.open({ id: 'ops-board', title: 'ops board' }) }
+}
+
+// F245: the board's automatic pull - on entering Messages (view, poll) and on the minute (poll).
+let autoWhy: string | null = null
+export async function autoPull($: EngineInterface, timer: boolean) {
+  if (!autoPulls(await read($, graphCfgA), timer) || pullBusy) return
+  const t = autoPullToast((await runCall($, 'team-pull-auto', [])).out, autoWhy)
+  autoWhy = t.why
+  if (t.toast) say($, t.toast, { timeoutMs: 8000 })
+}
+
+// c on Messages: with Graph inbound nothing starts; with nothing set up it opens Connect; else today's arm.
+async function connectKey($: EngineInterface) {
+  const g = await read($, graphCfgA), cfg = await read($, teamsCfgA)
+  if (g?.inbound === 'view' || g?.inbound === 'poll') say($, 'Teams is connected through Graph - nothing to start; p pulls now')
+  else if (!cfg?.token && !g?.configured) { await openSetup($); await refreshCfg($, false); await refreshGraph($); await startConnect($) }
+  else void runArm($, 'team-arm')
+}
+
 // Entering the tab: the config read and the Teams status (setup --status, a read). Setup
 // opens, and Teams connects, only through their explicit keys.
 export async function enterMessages($: EngineInterface) {
   await refreshCfg($, false)
   await runArm($, 'team-arm-status')
+  await refreshGraph($)          // F245: the inbound mode, then the automatic pull (view / poll)
+  await autoPull($, false)
 }
 
 // F229: the Dashboard's Messages panel names the listener - the same status read, on entering the Dashboard
@@ -244,6 +405,7 @@ export async function openSetup($: EngineInterface) {
   graph = freshGraph(await read($, graphCfgA))
   graphTouched = false
   signin = NO_SIGNIN
+  connect = null
   await update($, actionFocusA, () => null)
   draft = freshSetup(await read($, teamsCfgA))
   touched = false
@@ -263,6 +425,7 @@ export async function closeSetup($: EngineInterface) {
   login = freshLogin()
   if (signin.busy) void runCall($, 'team-graph-cancel', [])   // F240: its --wait sees the code gone and ends
   signin = NO_SIGNIN
+  connect = null
   graphTouched = false
   draft = null
   touched = false
@@ -425,7 +588,7 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number): P
   }
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void runArm($, 'team-arm') }}>connect</Button>
+      <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>connect</Button>
       <Button key="key:disconnect" plain dimColor hotkey="d" onPress={() => { void runArm($, 'team-disarm') }}>disconnect</Button>
       <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>copy URL</Button>
       <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>mark all read</Button>
@@ -447,7 +610,8 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
   const cfg: TeamsCfgView | null = await read($, teamsCfgA)
   const focus = await read($, actionFocusA)
   const confirming = sv.confirmClear || check.confirm || check.walkConfirm || login.confirm
-  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status', 'setup:g-mode', 'setup:g-save', 'setup:g-signin', 'setup:g-copy']).includes(focus)
+  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status', 'setup:g-mode', 'setup:g-save', 'setup:g-signin', 'setup:g-copy', 'setup:connect',
+    ...(connect ? connectRows(connect).filter(r => r.kind === 'action' || r.kind === 'pick').map(r => r.key) : [])]).includes(focus)
   const d = draft
   const g = graph
   const gview: GraphView | null = await read($, graphCfgA)
@@ -458,11 +622,26 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
     void bump($, { result: null })
   }
   const label = (s: string) => <Text dimColor>{s}</Text>
+  const cancel = <Button key="setup:cancel" plain hotkey={armed && !confirming ? 'c' : undefined} onPress={() => { void closeSetup($).then(() => $.ui.open({ id: 'ops-board', title: 'ops board' })) }}>Cancel</Button>
+  // F245: Connect Teams up - its rows replace the form's body; Cancel closes it (and a waiting sign-in)
+  if (connect) return (
+    <Box flexDirection="column">
+      <Box key="form:title"><Text bold>Teams setup · Connect</Text><Text dimColor>{'  Esc cancels'}</Text></Box>
+      <Text> </Text>
+      {connectRows(connect).map(r => r.kind === 'action' || r.kind === 'pick'
+        ? <Button key={r.key} plain onPress={() => { void onConnectRow($, r.key) }}>{plainText(r.text)}</Button>
+        : <Box key={r.key}><Text wrap="wrap" bold={r.kind === 'title'} dimColor={r.kind === 'note'} color={r.kind === 'error' ? 'error' : undefined}>{plainText(r.text)}</Text></Box>)}
+      <Text> </Text>
+      <Box key="connect:actions" flexDirection="row" flexWrap="wrap" gap={4}>{cancel}</Box>
+    </Box>
+  )
   return (
     <Box flexDirection="column">
       <Box key="form:title"><Text bold>Teams setup</Text><Text dimColor>{'  Esc cancels'}</Text></Box>
       <Text> </Text>
       <Text dimColor>Tab to actions; letters there</Text>
+      <Box key="connect-row" flexDirection="row" flexWrap="wrap"><Button key="setup:connect" plain variant="primary" onPress={() => { void startConnect($) }}>Connect Teams</Button>
+        <Text dimColor>{'  sign in, pick the channel, first pull'}</Text></Box>
       {Input
         ? [
             <Input key="setup:token" label="Token         " placeholder={d.token ? '' : cfg?.token ? '(set - type to replace)' : '(not set)'}
@@ -538,7 +717,7 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
         <Button key="setup:walk-run" plain hotkey={armed && !confirming ? 'w' : undefined} onPress={() => { if (login.confirm) return; check = { confirm: false, walkConfirm: true, out: null, walk: null }; void bump($, { confirmClear: false, result: null }) }}>First-time setup</Button>
         <Button key="setup:login" plain onPress={() => { void requestLogin($) }}>Sign in to Dev Tunnels</Button>
         <Button key="setup:login-status" plain onPress={() => { void runLogin($, true) }}>Refresh status</Button>
-        <Button key="setup:cancel" plain hotkey={armed && !confirming ? 'c' : undefined} onPress={() => { void closeSetup($).then(() => $.ui.open({ id: 'ops-board', title: 'ops board' })) }}>Cancel</Button>
+        {cancel}
       </Box>}
     </Box>
   )
