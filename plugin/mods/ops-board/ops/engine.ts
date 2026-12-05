@@ -7,7 +7,7 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPullEffect } from './state'
+import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
@@ -382,7 +382,7 @@ export function makeEngine(o: EngineOpts): Engine {
       void guarded('slow', pollSlow)
       if (!once && host.status) void apply(readProfiles(state, false))   // B32: the profile table once at open, plainly
       // F245: the inbound mode, then the automatic Teams pull (Graph inbound) - never in --once (it writes the inbox)
-      if (!once) void (async () => { await runEffect(showGraph); const a = autoPullEffect(state, false); if (a) await runEffect(a) })().catch(() => {})
+      if (!once) void (async () => { await runEffect(showGraph); const a = autoPull(state, false); if (a) await apply(a) })().catch(() => {})
       if (state.tab === 'runs') void guarded('runs', pollRuns)
       if (state.tab === 'explorer') void apply(enterExplorer(state))
       if (state.tab === 'run') void runEffect(enterRunEffect())
@@ -405,7 +405,7 @@ export function makeEngine(o: EngineOpts): Engine {
         void runEffect(releaseCheck)
       }, ARM_MS))
       // F245: every minute while the board is open, only with inbound poll (team.mjs gates and backs off)
-      timers.push(setInterval(() => { const e = autoPullEffect(state, true); if (e) void runEffect(e) }, 60_000))
+      timers.push(setInterval(() => { const a = autoPull(state, true); if (a) void apply(a) }, 60_000))
     },
     stop() {
       if (stopped) return

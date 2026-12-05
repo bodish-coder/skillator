@@ -104,7 +104,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
       if (a[2] === 'graph' && a[3] === 'teams') return { value: (w.teams!.length > 1 ? w.teams!.shift()! : w.teams![0]!) }
       if (a[2] === 'graph' && a[3] === 'channels') return { value: w.channels! }
       if (a[2] === 'graph' && a[3] === 'link-members') return { value: (w.link!.length > 1 ? w.link!.shift()! : w.link![0]!) }
-      if (a[2] === 'pull' && a[3] === '--auto') return { value: w.auto ?? ran('result=off\n') }
+      if (a[2] === 'pull' && a[3] === '--auto') return { value: await (w.auto ?? ran('result=off\n')) }
       if (a[2] === 'graph' && a[3] === 'signin' && a.includes('--open')) return { value: w.opens ?? ran('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n') }
       // F240: the Graph part of the form
       if (a[2] === 'graph' && a[3] === 'show') return { value: w.graph ? ran(w.graph) : ran('', 1, 'not in this test') }
@@ -1071,6 +1071,46 @@ test('F245: the webhook Done step copies the tunnel URL, as its note says and th
   expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Step 5 of 5 · Done')
   expect(w.runs.find(r => r.argv[0] === '/usr/bin/pbcopy')?.stdin).toBe(U1)
   expect(w.toasts.some(t => t.includes('tunnel URL copied'))).toBe(true)
+  await ui.unmount()
+})
+
+test('F245 r3: an automatic pull holds the pull slot - p meanwhile says still pulling and runs nothing', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_SIGNED.replace('}', ',"inbound":"view","outbound":"graph"}')
+  let release: (r: ProcessRunResult) => void = () => {}
+  w.auto = new Promise<ProcessRunResult>(res => { release = res })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  const pulls = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'pull').length
+  await ui.press({ key: 'key:pull' }); await clock.settle()
+  expect(pulls()).toBe(0)
+  expect(w.toasts.at(-1)).toBe('Teams: still pulling - one moment')
+  release(ran('result=pulled\npulled=0\n')); await clock.settle()
+  await ui.press({ key: 'key:pull' }); await clock.settle()
+  expect(pulls()).toBe(1)
+  await ui.unmount()
+})
+
+test('F245 r3: Connect with the backfill saved in app mode switches it to delegated (said), then signs in', async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.files['/usr/bin/pbcopy'] = 'ELF'
+  w.teams = [ran('{"result":"failed","code":"mode","why":"mode: delegated (app mode has no sign-in)"}\n', 1)]
+  w.graphSave = ran('saved: /h/.skillator/teams.json (graph delegated, this user only)\n')
+  let release: (r: ProcessRunResult) => void = () => {}
+  w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  const save = w.runs.find(r => r.argv.slice(2).join(' ') === 'graph save')
+  expect(JSON.parse(save!.stdin!)).toEqual({ mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
+  expect(w.toasts.some(x => /app mode.*delegated.*secret/.test(x))).toBe(true)
+  expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open'))).toBe(true)
+  expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Sign in')
+  release(ran('result=failed\nwhy=access_denied\n')); await clock.settle()   // end the sign-in before the pane goes
   await ui.unmount()
 })
 

@@ -7,10 +7,10 @@ import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, 
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
-import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
+import { certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { say } from './logtab'
-import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
+import { appModeRefusal, APP_TO_DELEGATED, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
 import type { Connect, Person } from './lib/teamsconnect'
 
 // F66: the Messages tab (teams-uhura's Teams inbox) and the Teams setup form, drawn in
@@ -247,7 +247,17 @@ export async function startConnect($: EngineInterface, admin = false) {
     const first = parseList((await runCall($, 'team-graph-teams', [])).out, 'teams')
     if (!live()) return
     if (first.ok) return showTeams($, first.items)
-    if (!needsSignin(first.code)) return failC($, first.why)
+    if (appModeRefusal(first.code, first.why)) {          // r3: app mode has no sign-in - switch to delegated, said
+      await setC($, { busy: 'Switching the Graph backfill to delegated…' })
+      const s = await runCall($, 'team-graph-save', [], JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID }))
+      if (!live()) return
+      const said = resultLine(s.out, SAVED_LINE, 'saved')
+      if (s.code !== 0 || said.bad) return failC($, `not switched to delegated: ${s.code !== 0 ? why(s) : said.bad}`)
+      say($, APP_TO_DELEGATED, { timeoutMs: 10000 })
+      await refreshGraph($)
+      if (!live()) return
+      await setC($, { busy: 'Asking Microsoft for a sign-in code…' })
+    } else if (!needsSignin(first.code)) return failC($, first.why)
   }
   // the device code: the browser opened by team.mjs (the fixed Microsoft page), the code copied here
   let r = await runCall($, admin ? 'team-graph-signin-admin' : 'team-graph-signin-open', [])
@@ -374,8 +384,11 @@ async function onConnectRow($: EngineInterface, key: string) {
 // F245: the board's automatic pull - on entering Messages (view, poll) and on the minute (poll).
 let autoWhy: string | null = null
 export async function autoPull($: EngineInterface, timer: boolean) {
-  if (!autoPulls(await read($, graphCfgA), timer) || pullBusy) return
-  const t = autoPullToast((await runCall($, 'team-pull-auto', [])).out, autoWhy)
+  if (pullBusy || !autoPulls(await read($, graphCfgA), timer) || pullBusy) return   // read first, then re-check: the read awaits
+  pullBusy = true                                    // r3: p meanwhile says still pulling
+  let out = ''
+  try { out = (await runCall($, 'team-pull-auto', [])).out } finally { pullBusy = false }
+  const t = autoPullToast(out, autoWhy)
   autoWhy = t.why
   if (t.toast) say($, t.toast, { timeoutMs: 8000 })
 }

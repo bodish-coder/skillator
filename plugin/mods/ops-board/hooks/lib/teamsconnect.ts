@@ -138,8 +138,11 @@ export function connectRows(c: Connect): Row[] {
 export function autoPullToast(out: string, last: string | null): { toast: string | null; why: string | null } {
   const p = parsePull(out)
   if (p.result === 'pulled' && !p.why) return { toast: p.pulled > 0 ? `✓ Teams: pulled ${p.pulled}` : null, why: null }
-  if (p.result === 'fresh' || p.result === 'off') return { toast: null, why: last }
-  const why = p.why ?? p.result ?? 'no answer'
+  if (p.result === 'fresh' || p.result === 'off' || p.result === 'wait') return { toast: null, why: last }   // r3: a backoff wait is not news
+  const why = p.why || p.result || 'no answer'
   return { toast: why === last ? null : `✗ Teams auto-pull: ${why}`, why }
 }
+// r3: the backfill saved in app mode refuses a sign-in ('mode: …'); Connect switches it to delegated and says so
+export const appModeRefusal = (code: string, why: string) => code === 'mode' && /^mode:/.test(why)
+export const APP_TO_DELEGATED = 'Graph backfill was in app mode: Connect switched it to delegated (your own sign-in) - the saved app secret / certificate is no longer used'
 export const autoPulls = (v: GraphView | null, timer: boolean) => !!v && v.configured && (v.inbound === 'poll' || (!timer && v.inbound === 'view'))

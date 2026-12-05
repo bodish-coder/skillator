@@ -29,9 +29,9 @@ import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } fr
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
-import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
+import { certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
-import { autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
+import { appModeRefusal, APP_TO_DELEGATED, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
 import type { Connect } from '../hooks/lib/teamsconnect'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
@@ -1769,6 +1769,8 @@ export function graphFields(v: Setup): GraphField[] {
 }
 const GRAPH_TEXT: Partial<Record<GraphField, 'link' | 'tenant' | 'clientId' | 'secret' | 'certPath'>> = { gLink: 'link', gTenant: 'tenant', gClient: 'clientId', gSecret: 'secret', gCert: 'certPath' }
 
+// r3: app mode moved outbound from Graph to the webhook - graph save says so; the toast carries it
+const movedOut = (line: string | null | undefined) => { const m = /; (replies now [^)]*)\)/.exec(line ?? ''); return m ? ' - ' + m[1] : '' }
 function saveGraph(s: State): Step {
   const v = s.setup!
   const bad = graphError(v.graph, s.graphCfg)
@@ -1778,7 +1780,7 @@ function saveGraph(s: State): Step {
     const said = resultLine(r.out, SAVED_LINE, 'saved')
     const failed = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
     if (failed) return { ...x, setup: { ...x.setup, result: failed } }
-    return { state: toast({ ...x, setup: { ...x.setup, graph: { ...x.setup.graph, secret: '' }, graphTouched: false, result: null } }, '✓ Graph settings saved'), effects: [showGraph] }
+    return { state: toast({ ...x, setup: { ...x.setup, graph: { ...x.setup.graph, secret: '' }, graphTouched: false, result: null } }, '✓ Graph settings saved' + movedOut(said.line)), effects: [showGraph] }
   }
   return { state: { ...s, setup: { ...v, result: null } }, effects: [run('team-graph-save', [], then, graphJson(v.graph, s.graphCfg))] }
 }
@@ -1833,8 +1835,15 @@ function startConnect(s: State, admin = false): Step {
 const teamsThen = (formId: object, first: boolean): Then => onConnect(formId, (x, _c, r) => {
   const t = parseList(r.out, 'teams')
   if (t.ok) return t.items.length ? withC(x, { step: 'team', busy: null, teams: t.items, index: 0 }) : failC(x, 'you are in no team on this account - join the team in Teams first, or paste the channel link', true)
+  if (first && appModeRefusal(t.code, t.why)) return { state: withC(x, { busy: 'Switching the Graph backfill to delegated…' }), effects: [run('team-graph-save', [], delegatedThen(formId), JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID }))] }
   if (first && needsSignin(t.code)) return { state: withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
   return first ? failC(x, t.why) : failC(x, fallback('list', t.code, t.why), true)
+})
+const delegatedThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
+  const said = resultLine(r.out, SAVED_LINE, 'saved')
+  const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+  if (bad) return failC(x, `not switched to delegated: ${bad}`)
+  return { state: toast(withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), APP_TO_DELEGATED), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
 })
 const kvOf = (out: string, k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(out)?.[1]?.trim() ?? null
 const codeThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
@@ -1950,9 +1959,14 @@ function connectPageLines(s: State): string[] {
 }
 
 // F245: the board's automatic pull - entering Messages (view, poll), the minute timer (poll).
+// r3: it holds pullBusy while in flight (p says still pulling); the answer frees it
 export const autoPullEffect = (s: State, timer: boolean): Effect | null =>
   !autoPulls(s.graphCfg, timer) || s.pullBusy ? null
-    : run('team-pull-auto', [], r => x => { const t = autoPullToast(r.out, x.autoWhy); const y = { ...x, autoWhy: t.why }; return t.toast ? toast(y, t.toast) : y })
+    : run('team-pull-auto', [], r => x => { const t = autoPullToast(r.out, x.autoWhy); const y = { ...x, pullBusy: false, autoWhy: t.why }; return t.toast ? toast(y, t.toast) : y })
+export const autoPull = (s: State, timer: boolean): Step | null => {
+  const e = autoPullEffect(s, timer)
+  return e ? { state: { ...s, pullBusy: true }, effects: [e] } : null
+}
 
 function graphKey(s: State, k: Key): Step {
   const v = s.setup!
@@ -2364,8 +2378,8 @@ function toTab(s: State, tab: Tab): Step {
   const effects: Effect[] = tab === 'runs' && s.tab !== 'runs' ? [{ kind: 'poll', what: 'runs' }] : []
   if (tab === 'messages' && s.tab !== 'messages') {
     effects.push(showCfg(false), armStatus(s.armSeq), showGraph)
-    const a = autoPullEffect(s, false)   // F245: Graph inbound pulls on entering Messages
-    if (a) effects.push(a)
+    const a = autoPull(s, false)   // F245: Graph inbound pulls on entering Messages (r3: holding pullBusy)
+    if (a) { effects.push(...a.effects); s = a.state }
   }
   // F229: the Dashboard's listener line - read on the first visit; the engine re-reads it each minute while shown
   if (tab === 'dashboard' && s.tab !== 'dashboard' && !s.teamsArm && !s.armBusy) effects.push(armStatus(s.armSeq))
