@@ -2912,9 +2912,15 @@ selftest() {
     eq "F247 (a) status after" "$(hsh status)" "priority hook: installed"
     eq "F247 (b) install twice" "$(hsh install)" "priority hook: refreshed"
     eq "F247 (b) one block" "$(grep -c '>>> skillator priority hook >>>' "$hd/pre-commit")" "1"
-    printf -- '- [ ] F1 %s base [priority: P2]\n' "$D" > TICKETS.md; git add TICKETS.md; hcm base > /dev/null
-    printf -- '- [ ] F9 %s x\n' "$D" >> TICKETS.md; git add TICKETS.md; hcm d > /dev/null
+    # A pre-existing unranked subtask should stay untouched by the next commit.
+    printf -- '- [ ] F1 %s base [priority: P2]\n  - [ ] F1a %s existing subtask\n' "$D" "$D" > TICKETS.md
+    git add TICKETS.md; SKILLATOR_PRIORITY_HOOK=off hcm base > /dev/null
+    printf -- '- [ ] F9 %s x\n  - [ ] F9a %s See [priority: P1] for an example\n  - [v] F9b%s legacy testing\n  - [ ] F9c %s hand ranked [priority: P1] (reason)\n' "$D" "$D" "$D" "$D" >> TICKETS.md; git add TICKETS.md; hcm d > /dev/null
     eq "F247 (d) unranked row ranked in the commit" "$(git show HEAD:TICKETS.md | grep ' F9 ')" "- [ ] F9 $D x [priority: P3] [priority-rule: default]"
+    eq "F247 (d) existing indented row untouched" "$(git show HEAD:TICKETS.md | grep ' F1a ')" "  - [ ] F1a $D existing subtask"
+    eq "F247 (d) priority example is prose" "$(git show HEAD:TICKETS.md | grep ' F9a ')" "  - [ ] F9a $D See [priority: P1] for an example [priority: P3] [priority-rule: default]"
+    eq "F247 (d) legacy testing subtask ranked" "$(git show HEAD:TICKETS.md | grep " F9b$D ")" "  - [v] F9b$D legacy testing [priority: P3] [priority-rule: default]"
+    eq "F247 (d) trailing hand-set priority untouched" "$(git show HEAD:TICKETS.md | grep ' F9c ')" "  - [ ] F9c $D hand ranked [priority: P1] (reason)"
     eq "F247 (d) tree clean after" "$(git status --porcelain)" ""
     printf -- '- [ ] F10 %s y [priority: P1]\n' "$D" >> TICKETS.md; git add TICKETS.md; hcm e > /dev/null
     eq "F247 (e) hand-set priority untouched" "$(git show HEAD:TICKETS.md | grep ' F10 ')" "- [ ] F10 $D y [priority: P1]"

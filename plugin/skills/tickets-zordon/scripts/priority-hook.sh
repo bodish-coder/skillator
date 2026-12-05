@@ -25,19 +25,18 @@ fi
 rm -f "$mark"
 git diff --cached --quiet -- TICKETS.md 2>/dev/null && exit 0
 
-# open rows: ' ' ~ c ! ? % ^ ; IDs as ticket-meta's norm_id accepts
-ids_of() {
-  awk -v want_unranked="$1" '/^- \[[ ~c!?%^]\] [A-Za-z][A-Za-z]?[A-Za-z]?[0-9]+[a-z]? / {
-    id = substr($0, 7); sub(/ .*/, "", id)
-    if (want_unranked == 1 && index($0, "[priority:") > 0) next
-    print id }'
+# Compare IDs across the two Git snapshots. Inspect priorities with Queue Jarvis below.
+row_ids() {
+  LC_ALL=C awk -v open_only="$1" '{
+    sub(/^\357\273\277/, "")
+    if (open_only && $0 !~ /^[ \t]*- \[[ ~c!?%v^]\]/) next
+    if (!sub(/^[ \t]*- \[.\][ \t]+/, "") || !match($0, /^[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?/)) next
+    if (substr($0, RLENGTH + 1) ~ /^([ \t-]|\342\200[\223\224])/) print substr($0, 1, RLENGTH)
+  }'
 }
-all_of() {
-  awk '/^- \[.\] [A-Za-z][A-Za-z]?[A-Za-z]?[0-9]+[a-z]? / { id = substr($0, 7); sub(/ .*/, "", id); print id }'
-}
-cand=$(git show :TICKETS.md 2>/dev/null | tr -d '\r' | ids_of 1)
+cand=$(git show :TICKETS.md 2>/dev/null | tr -d '\r' | row_ids 1)
 [ -n "$cand" ] || exit 0
-old=$(git show HEAD:TICKETS.md 2>/dev/null | tr -d '\r' | all_of | tr '\n' ' ')
+old=$(git show HEAD:TICKETS.md 2>/dev/null | tr -d '\r' | row_ids 0 | tr '\n' ' ')
 ids=''
 for i in $cand; do
   case " $old " in *" $i "*) ;; *) ids="$ids $i" ;; esac
@@ -65,9 +64,23 @@ if [ -z "$q" ]; then say "queue.mjs not found - $ids left unranked"; exit 0; fi
 command -v node > /dev/null 2>&1 || { say "node not found - $ids left unranked"; exit 0; }
 
 if ! git diff --quiet -- TICKETS.md 2>/dev/null; then
-  say "TICKETS.md has unstaged edits - run: node $q auto log $ids"
+  say "TICKETS.md has unstaged edits - auto-ranking skipped for new rows: $ids"
   exit 0
 fi
+
+# The staged board matches the worktree. Queue Jarvis understands trailing metadata and
+# therefore keeps a hand-set priority but still ranks a row with an example in its prose.
+if ! preview=$(node "$q" --current-worktree auto-preview 2>&1); then
+  say "auto preview failed ($(printf '%s' "$preview" | tr '\r\n' ' ')) - $ids left unranked"
+  exit 0
+fi
+unranked=$(printf '%s\n' "$preview" | awk '$2 == "Unranked" && $3 == "->" { print $1 }' | tr '\n' ' ')
+new_unranked=''
+for id in $ids; do
+  case " $unranked " in *" $id "*) new_unranked="$new_unranked $id" ;; esac
+done
+ids=${new_unranked# }
+[ -n "$ids" ] || exit 0
 
 # shellcheck disable=SC2086
 if out=$(node "$q" --current-worktree auto log $ids 2>&1); then

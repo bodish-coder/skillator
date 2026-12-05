@@ -3214,11 +3214,18 @@ function Invoke-Selftest {
       Eq 'F247 (a) status after' (Run hook status) 'priority hook: installed'
       Eq 'F247 (b) install twice' (Run hook install) 'priority hook: refreshed'
       Eq 'F247 (b) one block' (@([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8) -split "`n") | Where-Object { $_ -ceq $hookLine }).Count '1'
-      W "$T/f247/TICKETS.md" "- [ ] F1 $dash base [priority: P2]`n"
+      W "$T/f247/TICKETS.md" "- [ ] F1 $dash base [priority: P2]`n  - [ ] F1a $dash existing subtask`n"
+      $env:SKILLATOR_PRIORITY_HOOK = 'off'
       & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'base'
-      W "$T/f247/TICKETS.md" ("- [ ] F1 $dash base [priority: P2]`n- [ ] F9 $dash x`n")
+      $env:SKILLATOR_PRIORITY_HOOK = $savedHk[2]
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F9 $dash x`n  - [ ] F9a $dash See [priority: P1] for an example`n  - [v] F9b $dash legacy testing`n  - [ ] F9c $dash hand ranked [priority: P1] (reason)`n")
       & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'd'
       Eq 'F247 (d) unranked row ranked in the commit' (Row 'F9') "- [ ] F9 $dash x [priority: P3] [priority-rule: default]"
+      Eq 'F247 (d) existing indented row untouched' (Row 'F1a') "  - [ ] F1a $dash existing subtask"
+      Eq 'F247 (d) priority example is prose' (Row 'F9a') "  - [ ] F9a $dash See [priority: P1] for an example [priority: P3] [priority-rule: default]"
+      Eq 'F247 (d) legacy testing subtask ranked' (Row 'F9b') "  - [v] F9b $dash legacy testing [priority: P3] [priority-rule: default]"
+      Eq 'F247 (d) trailing hand-set priority untouched' (Row 'F9c') "  - [ ] F9c $dash hand ranked [priority: P1] (reason)"
       Eq 'F247 (d) tree clean after' (& git status --porcelain) ''
       $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
       W "$T/f247/TICKETS.md" ($cur + "- [ ] F10 $dash y [priority: P1]`n")
