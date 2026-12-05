@@ -289,7 +289,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.intake?.draft) return [move, h('a accept', 'a'), ...(s.intake.draft.ticketId ? [] : [h('e edit', 'e'), h('x reject', 'x')]), h('i import files', 'i'), cancel]
   if (s.engage) return [h('enter engage', 'return'), cancel]
   if (s.startRun) return [field, h('space change', 'space'), h('enter confirm', 'return'), cancel]
-  if (s.filterField) return [[{ text: '[←', color: 'suggestion', action: { kind: 'key', key: { name: 'left' } } }, { text: '→ field]', color: 'suggestion', action: { kind: 'key', key: { name: 'right' } } }], [{ text: '[↑', color: 'suggestion', action: { kind: 'key', key: { name: 'up' } } }, { text: '↓ value]', color: 'suggestion', action: { kind: 'key', key: { name: 'down' } } }], h('enter/esc leave', 'escape')]
+  if (s.filterField) return [h('v reset view', 'v'), [{ text: '[←', color: 'suggestion', action: { kind: 'key', key: { name: 'left' } } }, { text: '→ field]', color: 'suggestion', action: { kind: 'key', key: { name: 'right' } } }], [{ text: '[↑', color: 'suggestion', action: { kind: 'key', key: { name: 'up' } } }, { text: '↓ value]', color: 'suggestion', action: { kind: 'key', key: { name: 'down' } } }], h('enter/esc leave', 'escape')]
   if (s.tab === 'run') {
     if (s.runForm?.mode === 'confirm') return [h('enter run', 'return'), h('n rename', 'n'), cancel]
     if (s.runForm) return [[dim('type the name')], h('enter save', 'return'), cancel]

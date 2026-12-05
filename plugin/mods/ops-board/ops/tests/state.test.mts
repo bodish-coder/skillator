@@ -545,6 +545,10 @@ test('tabs, filter mode, team view, refresh, quit', () => {
   assert.deepEqual(buildModel(viewOf(mine)).rows.map(t => t.id), [])        // @vidul owns nothing
   const app = reduce(onBoard(f, parseBoard('- [ ] F1 — a [app: web]\n- [ ] F2 — b [app: cli]\n', 'T', 1, 1), team, null), key('down')).state
   assert.equal(app.filter.app, 'cli')
+  const reset = reduce(app, key('v')).state
+  assert.equal(reset.filterField, null)
+  assert.equal(reset.filter.app, null)
+  assert.equal(reset.selected, null)
   assert.equal(reduce(f, key('escape')).state.filterField, null)
   assert.equal(reduce(f, key('return')).state.filterField, null)
 

@@ -177,8 +177,8 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
   const hasTeam = v.team.length > 0
   const setFilter = (fn: (f: Filter) => Filter) => { void update($, ticketOffsetA, () => null); void update($, filterA, fn) }
 
-  // F201: g flips the list between state groups and P1..P5 groups; it rides on the filter
-  // row (one row always), not the keys line, so the chrome budget does not move
+  // F201: g switches between state and priority groups. Move it to the shortcut
+  // row while the selectors occupy the filter row.
   const byPriority = (
     <Button key="key:by-priority" plain dimColor hotkey="g" onPress={() => {
       void update($, byPriorityA, x => !x)
@@ -192,6 +192,9 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
   const pick = (key: 'app' | 'who', val: string) => setFilter(x => key === 'app'
     ? { ...x, app: val === 'all' ? null : val } : { ...x, who: val === 'all' ? null : val, mine: false })
   const setPicker = (p: FilterPicker) => { void update($, filterPickerA, () => p) }
+  const reset = !viewIsDefault(v) && (
+    <Button key="key:reset" plain dimColor hotkey="v" onPress={() => { void resetView($) }}>reset view</Button>
+  )
   // B35: past 64 choices the filter pages in place of the list, as B33's Auto-assign filters do
   const pk = v.filterOpen ? v.filterPicker : null
   if (pk) {
@@ -199,7 +202,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     const pageSize = v.rows ? Math.max(3, v.rows - chromeRows(v, m, glyphs).tabs - 2) : 12, values = choices[pk.key]
     const page = Math.min(pk.page, Math.max(0, Math.ceil(values.length / pageSize) - 1)), start = page * pageSize   // the values can shrink under it
     return [
-      <Text key="filter:title" bold>{pk.key}</Text>,
+      <Box key="filter:title" flexDirection="row" gap={2}><Text bold>{pk.key}</Text>{reset}</Box>,
       ...values.slice(start, start + pageSize).map(value =>
         <Button key={'filter:option:' + value} plain variant={(pk.key === 'who' && f.mine ? v.me : (f[pk.key] ?? 'all')) === value ? 'primary' : undefined}
           onPress={() => { setPicker(null); pick(pk.key, value) }}>{value}</Button>),
@@ -228,9 +231,10 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     // F215: the insight row the list is cut to, as a button that clears it; its width comes off the
     // text. It is cut to what the g button, the two hotkey prefixes and the gaps leave, so the row
     // stays the one row chromeRows budgets.
-    const onlyRoom = Math.max(4, v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - 3 - 2)
+    const groupingRoom = v.filterOpen ? 0 : (v.byPriority ? 8 : 11) + 3 + 2
+    const onlyRoom = Math.max(4, v.cols - groupingRoom - 3 - 2)
     const only = f.only ? cutTo('only ' + cutTo(insightLabel(f.only), 16, glyphs.cut), onlyRoom, glyphs.cut) : ''
-    const textRoom = v.cols - (v.byPriority ? 8 : 11) - 3 - 2 - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
+    const textRoom = v.cols - groupingRoom - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
     // B57: each part a button - app and who open the filter (the picker where there is no Select), mine and done
     // toggle as m and x do. Parts are laid left to right while they fit textRoom (each after a 2-cell gap but the
     // first); one that does not fit is left off, so the row stays one row.
@@ -255,7 +259,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       return true
     })
     out.push(
-      <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{byPriority}
+      <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{v.filterOpen ? null : byPriority}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
         {shown.map(p => <Button key={p.key} plain dimColor onPress={p.press}>{p.text}</Button>)}</Box>,
     )
@@ -386,9 +390,10 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       {m.ticket && <Button key="key:priority" plain dimColor hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>priority</Button>}
       <Button key="key:decide" plain dimColor hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>decide</Button>
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
+      {v.filterOpen && byPriority}
       <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
-      {!viewIsDefault(v) && <Button key="key:reset" plain dimColor hotkey="v" onPress={() => { void resetView($) }}>reset view</Button>}
+      {reset}
       <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>team</Button>
       <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>reconcile</Button>
       <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>intake</Button>
@@ -535,12 +540,13 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const columns = insightCols(cols), colWidth = insightWidth(cols)
     const recentDays = await read($, recentA)
     const openInsight = async (key: string) => {
+      const keepPriority = key.startsWith('app:') && await read($, byPriorityA)
       await collapseTickets($).catch(() => {})
       await update($, filterOpenA, () => false)
       await update($, teamViewA, () => null)   // a Team view left open on Tickets would hide the list
-      await update($, byPriorityA, () => false)
+      await update($, byPriorityA, () => keepPriority)
       await update($, filterA, () => insightFilter(key))
-      await update($, openA, () => INSIGHT_OPEN)
+      await update($, openA, () => keepPriority ? [...INSIGHT_OPEN, ...Object.keys(PRIORITIES), 'unranked'] : INSIGHT_OPEN)
       await update($, tabA, () => 'tickets')
     }
     // F235: a count only of archived rows keeps its colour but is text (they are not on the Tickets tab)

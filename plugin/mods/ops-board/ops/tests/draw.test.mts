@@ -202,6 +202,13 @@ test('F248: [v reset view] shows on the keys line only when the view is not the 
     assert.ok(hit, `${cols}: v hint is clickable`)
   }
 })
+test('B58: reset stays visible and clickable while choosing an app at 40 and 80 columns', () => {
+  for (const cols of [40, 80]) {
+    const choosing = { ...s, cols, filterField: 'app' as const, filter: { ...s.filter, app: 'web' } }
+    assert.ok(frame(choosing, P).some(line => line.includes('[v reset view]')))
+    assert.ok(screen(choosing, P).hits.some(hit => hit.action.kind === 'key' && hit.action.key.name === 'v'))
+  }
+})
 test('the keys line as the mock; D decided only on a decidable row', () => {
   const keys = (x: State) => frame({ ...x, cols: 170 }, P).find(l => l.includes('a assign'))!
   assert.equal(keys(s), '[↑↓ move] · [enter line] · [a assign] · [d decide] · [t team] · [c reconcile] · [i intake] · [u ask] · [r reload] · [p priority] · [q quit]')

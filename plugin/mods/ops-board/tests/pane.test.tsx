@@ -467,6 +467,7 @@ for (const surface of SURFACES) {
     await ui.press({ key: 'filter:mine' })
     await ui.press({ key: 'key:by-priority' })
     await ui.press({ key: 'filter:app' })
+    expect(await label('key:by-priority')).toBe('by state')
     expect(await label('filter:done')).toBeUndefined()            // the filter is open on its Selects
     await ui.press({ key: 'key:filter' })
     expect(await label('filter:done')).toBe('[x] done')
@@ -1211,6 +1212,11 @@ test('B35 the Tickets filter pages app and who past 64 options', WITH, async ($,
   await ui.press({ key: 'sel:who' })
   await ui.press({ key: 'filter:back' })
   expect((await ui.find({ key: 'sel:who' }))?.text).toBe('who @m03')
+  await ui.press({ key: 'sel:app' })
+  expect((await ui.find({ key: 'key:reset' }))?.props.hotkey).toBe('v')
+  await ui.press({ key: 'key:reset' })
+  expect(await ui.find({ key: 'sel:app' })).toBeUndefined()
+  expect((await ui.find({ key: 'filter:app' }))?.text).toContain('all')
   await ui.unmount()
 })
 
@@ -1320,6 +1326,22 @@ test('F215: an insight row opens Tickets showing exactly its tickets; the only b
   await ui.press({ key: 'tab:dashboard' })
   await ui.press({ key: 'insight:box:~' })
   expect(await rowKeys(ui)).toEqual(['row:F1', 'row:F2'])
+  await ui.unmount()
+})
+
+test('Dashboard app insight keeps priority grouping and opens matching tickets', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': INSIGHT_BOARD })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 100 })
+  await ui.press({ key: 'key:by-priority' })
+  await ui.press({ key: 'tab:dashboard' })
+  await ui.press({ key: 'insight:app:ui' })
+  expect((await ui.find({ key: 'key:by-priority' }))?.text).toBe('by state')
+  expect(await rowKeys(ui)).toEqual(['row:B1', 'row:F6'])
+  expect((await ui.find({ key: 'key:reset' }))?.props.hotkey).toBe('v')
+  await ui.press({ key: 'key:reset' })
+  expect((await ui.find({ key: 'key:by-priority' }))?.text).toBe('by priority')
+  expect(await ui.find({ key: 'key:only' })).toBeUndefined()
   await ui.unmount()
 })
 

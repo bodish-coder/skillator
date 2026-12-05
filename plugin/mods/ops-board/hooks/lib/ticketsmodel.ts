@@ -158,7 +158,9 @@ export function chromeRows(v: View, m: Model, g: Glyphs) {
     ...(c.closed.length ? v.filter.showDone ? [g.sep.length, ...c.closed.map(d => (g.dot + d.n).length), 6]
       : [`${g.sep} ${c.closed.reduce((s, d) => s + d.n, 0)} done hidden`.length] : [])]
   const count = packRows(countItems, v.cols, 1)
-  const labels = [...KEY_LABELS.slice(1, 2), ...(m.ticket ? ['p priority'] : []), ...KEY_LABELS.slice(2, 5), ...(viewIsDefault(v) ? [] : ['v reset view']), ...KEY_LABELS.slice(5)]
+  const labels = [...KEY_LABELS.slice(1, 2), ...(m.ticket ? ['p priority'] : []), ...KEY_LABELS.slice(2, 4),
+    ...(v.filterOpen ? [v.byPriority ? 'g by state' : 'g by priority'] : []), KEY_LABELS[4]!,
+    ...(viewIsDefault(v) ? [] : ['v reset view']), ...KEY_LABELS.slice(5)]
   const keys = packRows([g.move.length + 5, ...labels.map(l => l.length + 1), ...(v.me ? [v.me.length] : [])], v.cols, v.cols <= 40 ? 0 : 1)
   return { tabs, count, keys, total: tabs + 3 + count + keys }
 }
