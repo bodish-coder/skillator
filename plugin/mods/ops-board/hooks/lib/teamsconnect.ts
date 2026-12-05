@@ -12,7 +12,8 @@ export type Person = { name: string; email: string }
 export type Connect = { step: Step; busy: string | null; admin: boolean; url: string | null; code: string | null; copied: boolean; opened: boolean
   teams: Pick[]; team: Pick | null; channels: Pick[]; channel: Pick | null; index: number
   inbound: Inbound; outbound: Outbound; linked: string[]; others: Person[]; pulled: number | null; notes: string[]; error: string | null; askAdmin: boolean; askLink: boolean
-  scroll?: { step: Step; top: number } }   // the terminal page's PgUp / PgDn: the first body line shown, for the step it was set on
+  scroll?: { step: Step; top: number }   // the terminal page's PgUp / PgDn: the first body line shown, for the step it was set on
+  appMode?: boolean }   // r4: the backfill is in app mode - Switch and sign in, or Cancel (nothing changed)
 
 export const INBOUND: Inbound[] = ['view', 'poll', 'webhook']
 export const OUTBOUND: Outbound[] = ['graph', 'workflow']
@@ -103,6 +104,10 @@ export function connectRows(c: Connect): Row[] {
   // Grant as admin: graph.mjs keeps whoever completes the code - an admin who is not the owner is then who
   // this machine runs as. Right under the step line, which the terminal page pins with it.
   if (c.step === 'signin' && c.admin) rows.push({ key: 'connect:admin-note', kind: 'note', text: ADMIN_NOT_YOU })
+  if (c.step === 'signin' && c.appMode) {
+    rows.push({ key: 'connect:app-note', kind: 'text', text: APP_MODE_ASK })
+    rows.push({ key: 'connect:switch', kind: 'action', text: 'Switch and sign in' }, { key: 'connect:keep', kind: 'action', text: 'Cancel' })
+  }
   if (c.step === 'signin' && c.code) {
     rows.push({ key: 'connect:code', kind: 'text', text: `${c.opened ? 'Browser opened' : 'Open'} ${c.url ?? 'https://microsoft.com/devicelogin'} - enter the code ${c.code}${c.copied ? ' (copied)' : ''}` })
     rows.push({ key: 'connect:copy', kind: 'action', text: 'Copy the code' }, { key: 'connect:open', kind: 'action', text: 'Open the page again' })
@@ -142,7 +147,10 @@ export function autoPullToast(out: string, last: string | null): { toast: string
   const why = p.why || p.result || 'no answer'
   return { toast: why === last ? null : `✗ Teams auto-pull: ${why}`, why }
 }
-// r3: the backfill saved in app mode refuses a sign-in ('mode: …'); Connect switches it to delegated and says so
+// r3/r4: the backfill saved in app mode refuses a sign-in ('mode: …'); Connect asks before switching it to delegated
 export const appModeRefusal = (code: string, why: string) => code === 'mode' && /^mode:/.test(why)
-export const APP_TO_DELEGATED = 'Graph backfill was in app mode: Connect switched it to delegated (your own sign-in) - the saved app secret / certificate is no longer used'
+export const APP_MODE_ASK = 'Graph backfill is in app mode. Connect switches it to your own sign-in: this removes the saved app secret / certificate path and replaces the client id in teams.json.'
+export const APP_TO_DELEGATED = 'Graph backfill switched to your own sign-in - the app secret / certificate path removed from teams.json, the client id replaced'
+export const APP_MODE_KEPT = 'cancelled - nothing changed: the Graph backfill stays in app mode (its secret / certificate path and client id kept in teams.json)'
+export const appSwitchFailed = (why: string) => `not switched to your own sign-in: ${why} - nothing removed from teams.json, the client id kept`
 export const autoPulls = (v: GraphView | null, timer: boolean) => !!v && v.configured && (v.inbound === 'poll' || (!timer && v.inbound === 'view'))

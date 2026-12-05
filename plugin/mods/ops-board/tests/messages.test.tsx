@@ -1092,7 +1092,7 @@ test('F245 r3: an automatic pull holds the pull slot - p meanwhile says still pu
   await ui.unmount()
 })
 
-test('F245 r3: Connect with the backfill saved in app mode switches it to delegated (said), then signs in', async ($, on) => {
+test('F245 r4: Connect with the backfill in app mode asks first - Cancel changes nothing; Switch saves delegated (said), then signs in', async ($, on) => {
   const [w, clock] = world(on, CFG_NONE)
   w.graph = G_NONE
   w.files['/usr/bin/pbcopy'] = 'ELF'
@@ -1104,11 +1104,27 @@ test('F245 r3: Connect with the backfill saved in app mode switches it to delega
   const ui = await mount($)
   await ui.press({ key: 'tab:messages' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
+  const saves = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'graph save')
+  const signins = () => w.runs.filter(r => r.argv.join(' ').endsWith('graph signin --start --open'))
+  // the refusal asks: nothing saved, no sign-in
   await ui.press({ key: 'setup:connect' }); await clock.settle()
-  const save = w.runs.find(r => r.argv.slice(2).join(' ') === 'graph save')
-  expect(JSON.parse(save!.stdin!)).toEqual({ mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
-  expect(w.toasts.some(x => /app mode.*delegated.*secret/.test(x))).toBe(true)
-  expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open'))).toBe(true)
+  expect((await ui.find({ key: 'connect:app-note' }))?.text).toBe('Graph backfill is in app mode. Connect switches it to your own sign-in: this removes the saved app secret / certificate path and replaces the client id in teams.json.')
+  expect((await ui.find({ key: 'connect:switch' }))?.text).toBe('Switch and sign in')
+  expect((await ui.find({ key: 'connect:keep' }))?.text).toBe('Cancel')
+  expect(saves().length).toBe(0); expect(signins().length).toBe(0)
+  // Cancel: Connect ends, graph save never runs
+  await ui.press({ key: 'connect:keep' }); await clock.settle()
+  expect(saves().length).toBe(0); expect(signins().length).toBe(0)
+  expect((await ui.find({ key: 'connect:error' }))?.text).toMatch(/nothing changed.*app mode/)
+  // Connect again, then Switch: saves delegated over stdin, says what it removed, then signs in
+  await ui.press({ key: 'setup:cancel' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: 'setup:connect' }); await clock.settle()
+  await ui.press({ key: 'connect:switch' }); await clock.settle()
+  expect(saves().length).toBe(1)
+  expect(JSON.parse(saves()[0]!.stdin!)).toEqual({ mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
+  expect(w.toasts.some(x => /removed from teams\.json.*client id/.test(x))).toBe(true)
+  expect(signins().length).toBe(1)
   expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Sign in')
   release(ran('result=failed\nwhy=access_denied\n')); await clock.settle()   // end the sign-in before the pane goes
   await ui.unmount()

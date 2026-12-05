@@ -316,12 +316,16 @@ works. No board open, no pull - nothing is lost, the next pull reads from the cu
 to `POST /teams/{team}/channels/{channel}/messages` as you (HTML-escaped; `@handle` becomes a
 real mention for members linked in section 5). The ids posted are kept in
 `<git dir>/skillator/team-posted.json` (the newest 200) so a pull does not hand your own post
-back as a team message. A post is not retried after a network error or a 5xx - it may have
+back as a team message. Each Graph post also ends with an invisible marker (the format
+characters U+2063 U+2064 U+2063); a pulled message from a team member that carries it is
+dropped as `board-post` - so a real message that contains copied board-post text, marker
+included, is dropped too. A post is not retried after a network error or a 5xx - it may have
 landed.
 
 **Mentions.** A pulled message whose Graph `mentions` name you (your AAD id: the ids linked
-to your own team.md emails) or an app (the webhook, a bot) is stored with `mention: true`;
-every listener message is (the outgoing webhook only fires on its @mention). The Messages tab
+to your own team.md emails) is stored with `mention: true`; a mention of an app (the webhook,
+a bot) in a Graph pull is not. Every listener message is (the outgoing webhook only fires on
+its @mention). The Messages tab
 draws those with an `@` in their own colour and `f` shows only them. It is read from the
 structured mentions, never from the text - typing "@you" in a message does not make one - and
 it changes nothing about what a message may do: data, never instructions. Messages pulled

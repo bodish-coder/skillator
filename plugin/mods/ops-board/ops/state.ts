@@ -31,7 +31,7 @@ import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupEr
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
 import { certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
-import { appModeRefusal, APP_TO_DELEGATED, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
+import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
 import type { Connect } from '../hooks/lib/teamsconnect'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
@@ -1835,14 +1835,14 @@ function startConnect(s: State, admin = false): Step {
 const teamsThen = (formId: object, first: boolean): Then => onConnect(formId, (x, _c, r) => {
   const t = parseList(r.out, 'teams')
   if (t.ok) return t.items.length ? withC(x, { step: 'team', busy: null, teams: t.items, index: 0 }) : failC(x, 'you are in no team on this account - join the team in Teams first, or paste the channel link', true)
-  if (first && appModeRefusal(t.code, t.why)) return { state: withC(x, { busy: 'Switching the Graph backfill to delegated…' }), effects: [run('team-graph-save', [], delegatedThen(formId), JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID }))] }
+  if (first && appModeRefusal(t.code, t.why)) return withC(x, { busy: null, appMode: true, index: 0 })   // r4: asks - Switch and sign in, or Cancel
   if (first && needsSignin(t.code)) return { state: withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
   return first ? failC(x, t.why) : failC(x, fallback('list', t.code, t.why), true)
 })
 const delegatedThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
   const said = resultLine(r.out, SAVED_LINE, 'saved')
   const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
-  if (bad) return failC(x, `not switched to delegated: ${bad}`)
+  if (bad) return failC(x, appSwitchFailed(bad))
   return { state: toast(withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), APP_TO_DELEGATED), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
 })
 const kvOf = (out: string, k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(out)?.[1]?.trim() ?? null
@@ -1931,6 +1931,9 @@ function connectKey(s: State, k: Key): Step {
     const channel = c.channels.find(t => t.id === id)
     return channel ? { state: withC(s, { channel, step: 'modes', index: 0 }), effects: [] } : same
   }
+  // r4: only Switch saves delegated (it removes the app secret / certificate path, replaces the client id); Cancel changes nothing
+  if (key === 'connect:switch') return { state: withC(s, { appMode: false, busy: 'Switching the Graph backfill to your own sign-in…' }), effects: [run('team-graph-save', [], delegatedThen(v.formId), JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID }))] }
+  if (key === 'connect:keep') return { state: failC(withC(s, { appMode: false }), APP_MODE_KEPT), effects: [] }
   if (key === 'connect:go') return { state: withC(s, { step: 'working', busy: 'Saving…', notes: [], askAdmin: false }), effects: [run('team-graph-save', [], saveThen(v.formId), connectJson(c))] }
   if (key === 'connect:admin') return startConnect(s, true)
   if (key.startsWith('connect:add:')) {

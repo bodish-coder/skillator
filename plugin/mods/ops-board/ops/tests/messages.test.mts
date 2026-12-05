@@ -2,8 +2,9 @@
 // standalone app, pi and the Antigravity IDE all draw these).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect, autoPull } from '../state'
+import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect, autoPull, connectFields } from '../state'
 import type { State, Effect } from '../state'
+import { connectRows } from '../../hooks/lib/teamsconnect'
 import { frame, cells } from '../draw'
 import { parseInbox, unreadCount, messageLines, shownMsgs, windowLines, moveSel } from '../../hooks/lib/inbox'
 import { setupError, unmask, freshSetup, parseCfgView } from '../../hooks/lib/teamsconfig'
@@ -729,18 +730,31 @@ test('F245 r3: an automatic pull holds pullBusy - p meanwhile says still pulling
   assert.equal(autoPull(st.state, true), null)                                            // one at a time
 })
 
-test('F245 r3: Connect with the backfill saved in app mode switches it to delegated (said), then signs in', () => {
+test('F245 r4: Connect with the backfill in app mode asks first - Cancel changes nothing; Switch saves delegated (said), then signs in', () => {
   const st = openConnect()
-  const refused = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"mode: delegated (app mode has no sign-in)"}\n'))(st.state))
-  const save = one(refused.effects)
+  const asked = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"mode: delegated (app mode has no sign-in)"}\n'))(st.state))
+  assert.deepEqual(runs(asked.effects), [])                                                   // nothing saved on the refusal
+  const page = text(asked.state)
+  assert.match(page, /Graph backfill is in app mode\./)
+  assert.equal(connectRows(asked.state.setup!.connect!).find(r => r.key === 'connect:app-note')?.text, 'Graph backfill is in app mode. Connect switches it to your own sign-in: this removes the saved app secret / certificate path and replaces the client id in teams.json.')
+  assert.match(page, /\[ Switch and sign in \]/); assert.match(page, /\[ Cancel \]/)
+  assert.deepEqual(connectFields(asked.state.setup!.connect!), ['connect:switch', 'connect:keep'])
+  // Cancel: Connect ends, graph save never runs
+  const kept = reduce(reduce(asked.state, { name: 'down' }).state, { name: 'return' })
+  assert.deepEqual(runs(kept.effects), [])
+  assert.equal(kept.state.setup?.connect?.step, 'failed')
+  assert.match(kept.state.setup?.connect?.error ?? '', /nothing changed.*app mode/)
+  // Switch: saves delegated over stdin, then the sign-in
+  const sw = reduce(asked.state, { name: 'return' })
+  const save = one(sw.effects)
   assert.equal(save.call, 'team-graph-save')
   assert.deepEqual(JSON.parse(save.stdin!), { mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
-  assert.notEqual(refused.state.setup?.connect?.step, 'failed')
-  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(refused.state))
-  assert.match(saved.state.toast ?? '', /app mode.*delegated.*secret/)
+  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(sw.state))
+  assert.match(saved.state.toast ?? '', /removed from teams\.json.*client id/)
   assert.equal(one(saved.effects).call, 'team-graph-signin-open')
-  const notSaved = settle(save.then(bad('team: tenant: a tenant id or domain'))(refused.state)).state
+  const notSaved = settle(save.then(bad('team: tenant: a tenant id or domain'))(sw.state)).state
   assert.equal(notSaved.setup?.connect?.step, 'failed')
+  assert.match(notSaved.setup?.connect?.error ?? '', /nothing removed from teams\.json.*client id/)
   // a 'mode' refusal for another reason (a bad tenant) is not an app-mode switch
   const other = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"tenant: a tenant id or domain"}\n'))(st.state))
   assert.equal(other.state.setup?.connect?.step, 'failed')
