@@ -1,3 +1,5 @@
+declare function setTimeout(callback: () => void, delay: number): unknown
+
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
@@ -348,7 +350,7 @@ test('Health tab exposes refresh, resume, resume-cli and force buttons with hotk
   // old ACTIONS heading and its '[r refresh]  [u resume] ..' text line are gone
   const rows = (await ui.findAll({ type: 'Box' })).filter(b => b.key === 'keys')
   expect(rows.length).toBe(1)
-  const hotkeys = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(k => ['r', 'u', 'c', 'f'].includes(k))
+  const hotkeys = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(k => typeof k === 'string' && ['r', 'u', 'c', 'f'].includes(k))
   expect(hotkeys.sort()).toEqual(['c', 'f', 'r', 'u'])
   expect(await ui.find({ key: 'actions' })).toBeFalsy()
   expect(await ui.find({ key: 'h:actions' })).toBeFalsy()
@@ -391,7 +393,7 @@ test('B48: resume-cli with no open run runs /skillator:relay-morpheus resume thr
   await clock.settle()
   expect(commands).toEqual(['/skillator:relay-morpheus resume'])
   expect(submits).toEqual([])
-  await new Promise(r => setTimeout(r, 0))   // the sent toast follows the host's acceptance
+  await new Promise<void>(r => setTimeout(r, 0))   // the sent toast follows the host's acceptance
   expect(w.toasts.some(t => t.startsWith('✓ Resume sent to CLI: /skillator:relay-morpheus resume'))).toBe(true)
   await ui.unmount()
 })
@@ -405,7 +407,7 @@ test('B48 review: a refused relay-morpheus resume is toasted as a failure, never
   const ui = await health($, 'terminal')
   await ui.press({ key: 'key:resume-cli' })
   await clock.settle()
-  await new Promise(r => setTimeout(r, 0))   // flush the fire-and-forget command's rejection
+  await new Promise<void>(r => setTimeout(r, 0))   // flush the fire-and-forget command's rejection
   expect(toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(false)
   expect(toasts.at(-1)).toContain('■ Resume not sent: /skillator:relay-morpheus resume')
   await ui.unmount()

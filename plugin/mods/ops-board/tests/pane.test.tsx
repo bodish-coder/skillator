@@ -82,7 +82,7 @@ function world(on: On, files: Record<string, string>, placed = true, readErr?: s
     return { value: w.placed ? { isPlaced: true as const } : { isPlaced: false as const, reason: 'narrow: 100 columns, 144 needed' } }
   })
   on('ui.scroll', ($, e) => { w.scrolls++; w.offsets.push(e.offset); return {} })
-  on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
   return [w, clock]
 }

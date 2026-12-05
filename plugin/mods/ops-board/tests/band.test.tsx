@@ -273,7 +273,7 @@ async function start($: Engine, clock: MockClock) {
   await clock.settle()
 }
 const SURFACES = ['terminal', 'desktop'] as const
-const BAND = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 139, scroll: { offset: 0, bodyRows: 12 }, view: {} }
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 139, scroll: { offset: 0, bodyRows: 12 }, view: {} }
 const mountBand = ($: Engine, surface: (typeof SURFACES)[number], columns = 144, props = BAND) =>
   $.ui.mount({ plugin: 'ops-board', surface, component: 'AbovePrompt', props: { ...props, bodyColumns: columns - 5 },
     viewport: { columns, rows: 40 } })

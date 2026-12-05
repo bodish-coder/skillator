@@ -74,7 +74,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
   on('ui.scroll', ($, e) => { w.scrolls.push(e.offset); return {} })
   // The person's ring moves (select). Nothing beneath the plugins moves a ring, so the
   // call on $ is answered with no value; the ring's landing is the owner's live check.
-  on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   return [w, clock]
 }
 

@@ -43,7 +43,7 @@ const ARMED = { result: 'armed', hosted: '1', listener: 'up', url: U1 }
 
 type World = { repoRoot: string; gitResult: ProcessRunResult | Error; files: Record<string, string>; runs: { argv: readonly string[]; stdin?: string; env?: Record<string, string> }[]; toasts: string[]; cfg: string; save: ProcessRunResult; auth: ProcessRunResult | Promise<ProcessRunResult>; check?: ProcessRunResult | Promise<ProcessRunResult>; focuses: string[]; arm: Record<string, ProcessRunResult | Promise<ProcessRunResult>>; cfgRun?: ProcessRunResult; clear?: ProcessRunResult; pull?: ProcessRunResult
   graph?: string; graphSave?: ProcessRunResult; signin?: ProcessRunResult; waits?: (ProcessRunResult | Promise<ProcessRunResult>)[]
-  teams?: ProcessRunResult[]; channels?: ProcessRunResult; link?: ProcessRunResult[]; auto?: ProcessRunResult; opens?: ProcessRunResult; adds?: ProcessRunResult; scrolls?: number[] }
+  teams?: ProcessRunResult[]; channels?: ProcessRunResult; link?: ProcessRunResult[]; auto?: ProcessRunResult | Promise<ProcessRunResult>; opens?: ProcessRunResult; adds?: ProcessRunResult; scrolls?: number[] }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -125,7 +125,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
-  on('ui.focus', { plugin: '*' }, ($, e) => { if (e.element) w.focuses.push(e.element); return { value: undefined } })
+  on('ui.focus', { plugin: '*' }, ($, e) => { if (e.element) w.focuses.push(e.element); return {} })
   on('ui.scroll', ($, e) => { w.scrolls?.push(e.by); return {} })   // F245: a scroll the board lets through (the setup form up)
   return [w, clock]
 }

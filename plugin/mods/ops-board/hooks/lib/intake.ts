@@ -1,8 +1,5 @@
-export type Draft = {
-  id: string; revision: string; type: 'B' | 'F'; title: string; description?: string
-  steps?: string; severity?: string; reporter?: string; screenshot?: string; source?: string; sourceId?: string
-  duplicates: string[]; ticketId?: string
-}
+import type { IntakeDraft as Draft, IntakePaths } from '../../types'
+export type { IntakeDraft as Draft, IntakePaths } from '../../types'
 
 export function firstDraft(output: string): Draft | undefined {
   return (JSON.parse(output) as Draft[])[0]
@@ -24,7 +21,6 @@ export function intakeDetails(draft: Draft): string[] {
 
 export const cleanIntakeText = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 export const draftEdit = (title: string, description: string) => encodeURIComponent(JSON.stringify({ title, description }))
-export type IntakePaths = { file: string; mapping: string; folder: string }
 export const newIntakePaths = (): IntakePaths => ({ file: '', mapping: '', folder: '' })
 
 export function intakeImportArgs(paths: IntakePaths): string[] {

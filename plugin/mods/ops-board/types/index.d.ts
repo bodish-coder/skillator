@@ -18,6 +18,13 @@ export type Ticket = {
 }
 // F235: archive - the closed rows of TICKETS-archive.md beside the board (missing: none)
 export type Board = { path: string; mtimeMs: number; size: number; tickets: Ticket[]; error: string | null; archive?: Ticket[] }
+export type IntakeDraft = {
+  id: string; revision: string; type: 'B' | 'F'; title: string; description?: string
+  steps?: string; severity?: string; reporter?: string; screenshot?: string; source?: string; sourceId?: string
+  duplicates: string[]; ticketId?: string
+}
+export type IntakePaths = { file: string; mapping: string; folder: string }
+export type IntakeView = { draft?: IntakeDraft; paths?: IntakePaths; edit?: { title: string; description: string }; busy?: boolean; picking?: boolean }
 export type Member = { handle: string; emails: string[]; name?: string; lead?: true; roles?: string[] }   // name: the `  name:` line under it; lead: the `lead:` line names it; F207 roles: the `  role: a, b` line
 export type Filter = { app: string | null; who: string | null; mine: boolean; showDone: boolean
                        only?: string | null }   // F215: an insight key (hooks/lib/board.ts insightMatch) - the Dashboard row the list is cut to
@@ -219,7 +226,7 @@ declare module 'claude-code' {
   interface PluginState {
     'ops-board': {
       actionFocus: string | null // F115: element key only, never input content
-      board: Board | null; team: Member[]; me: string | null
+      board: Board | null; archive: Ticket[]; team: Member[]; me: string | null
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
       model: string | null          // F222: $.session.model(), the band's model segment after yoda
@@ -234,7 +241,8 @@ declare module 'claude-code' {
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
       runsOpen: ('runs' | 'workflows' | 'agents')[]   // F76: the Workflows tab's open sections this session
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
-      runs: RunView[]; assign: AssignDraft | null; priorityDraft: PriorityDraft | null; narrow: boolean
+      profiles: { text: string | null; busy: boolean; at?: number } | null
+      runs: RunView[] | null; assign: AssignDraft | null; intake: IntakeView | null; priorityDraft: PriorityDraft | null; narrow: boolean
       autoPriority: AutoPriorityDraft | null
       priorityRules: RulesView | null; ruleDraft: RuleDraft | null; rulesPreview: RulesPreviewDraft | null   // F203
       engage: Engage | null             // F85: the engage confirm up in the Workflows tab

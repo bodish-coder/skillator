@@ -106,7 +106,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   on('ui.scroll', () => ({}))
-  on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   return [w, clock]
 }
 

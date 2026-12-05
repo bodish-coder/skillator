@@ -210,7 +210,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       </Box>,
     ]
   }
-  const filterSelect = (key: 'app' | 'who') => choices[key].length <= 64
+  const filterSelect = (key: 'app' | 'who') => Select && choices[key].length <= 64
     ? <Select key={'sel:' + key} label={key} value={f[key] ?? 'all'} options={choices[key].map(c => ({ value: c, label: c }))}
         onSelect={val => pick(key, val)} />
     : <Button key={'sel:' + key} plain onPress={() => setPicker({ key, page: 0 })}>{key + ' ' + (f[key] ?? 'all')}</Button>

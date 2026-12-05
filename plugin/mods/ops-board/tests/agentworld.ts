@@ -69,7 +69,11 @@ export const spawnIn = (o: Partial<AgentSpawnInput> & Pick<AgentSpawnInput, 'des
   provider: { plugin: 'engine', tier: 'core' }, parentModel: 'claude-opus-4-5', background: true, fork: false, ...o,
 })
 export const info = (o: Partial<AgentInfo> & Pick<AgentInfo, 'id'>): AgentInfo =>
-  ({ description: 'task', type: 'general-purpose', status: 'running', ...o })
+  ({
+    kind: o.teammateId ? 'in_process_teammate' : 'local_agent', taskStatus: 'running',
+    description: 'task', type: 'general-purpose', status: 'running', label: o.description ?? 'task',
+    startTime: 0, cwd: '/r', tokenCount: 0, tokenSamples: [], hasRow: true, ...o,
+  })
 
 export async function mountTab($: Engine, surface: (typeof SURFACES)[number], tab: 'agents' | 'workflows', bodyColumns: number) {
   const ui = await $.ui.mount({ plugin: 'ops-board', surface, component: 'Pane', requestId: 'ops-board',

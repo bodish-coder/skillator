@@ -1,3 +1,5 @@
+declare function setTimeout(callback: () => void, delay: number): unknown
+
 import { test, expect } from 'claude-code/testing'
 import type { ProcessRunResult } from 'claude-code'
 import { register } from '../hooks/register'

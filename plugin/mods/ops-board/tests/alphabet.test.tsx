@@ -77,7 +77,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
   // The person's ring moves (select). The mod's own $.ui.focus onto a form's first
   // element is not answered by the mock engine (no ring beneath it): it is caught,
   // and the ring's landing is the owner's live check.
-  on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   return [w, clock]
 }
 

@@ -339,9 +339,9 @@ export async function readRuns($: EngineInterface, cols: number): Promise<RunsVi
 export async function openStartRun($: EngineInterface): Promise<void> {
   const board = await read($, boardA)
   const tickets = eligibleRunTickets(board).map(t => t.id)
-  await update($, startRunA, () => ({ runner: 'gauntlet-run', mode: 'sequential', tickets, result: null }))
+  await update($, startRunA, (): StartRunDraft => ({ runner: 'gauntlet-run', mode: 'sequential', tickets, result: null }))
   const open = await read($, runsOpenA)
-  if (!open.includes('runs')) await update($, runsOpenA, xs => ['runs', ...xs])
+  if (!open.includes('runs')) await update($, runsOpenA, xs => ['runs' as const, ...xs])
   await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
   void $.ui.focus({ requestId: PANE, key: 'start:go' }).catch(() => {})
 }

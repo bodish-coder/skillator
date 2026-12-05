@@ -498,7 +498,7 @@ const stripLead = (t: string) => t.replace(/^[■✗✓▲]\s*/, '').trim()
 export function explorerBody(s: State, h: number): Seg[][] {
   // B25: what the toast or the confirm's result already says is not drawn again in the tab
   const said = [s.toast, s.explorer.action?.result].filter((t): t is string => !!t).map(stripLead)
-  const isShown = (t: string | null) => !!t && said.some(x => x.includes(stripLead(t)))
+  const isShown = (t: string | null | undefined) => !!t && said.some(x => x.includes(stripLead(t)))
   const x0 = s.explorer.x
   const x = { ...x0, actionNotice: isShown(x0.actionNotice) ? null : x0.actionNotice, error: isShown(x0.error) ? null : x0.error }
   const prefix = s.explorer.action ? actionConfirmSegs(s.explorer.action) : (h >= 6 ? [...actionBar(s.cols), []] : [])

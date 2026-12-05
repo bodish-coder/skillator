@@ -1053,7 +1053,7 @@ function setupBody(s: State, room: number): Seg[][] {
         text: l,
         segs: [
           { text: left, action: !confirming ? { kind: 'setup-field', field: 'setupCheck' } : undefined },
-          ...(right ? [{ text: right, action: !confirming ? { kind: 'setup-field', field: 'setupWalk' } : undefined }] : []),
+          ...(right ? [{ text: right, action: !confirming ? { kind: 'setup-field', field: 'setupWalk' } as const : undefined }] : []),
         ],
       })
       continue

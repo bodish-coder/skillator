@@ -75,7 +75,8 @@ test('Dev Tunnels dynamic calls bypass missing skills and redact process output'
 })
 
 test('Dev Tunnels missing tools, unsupported platform and launch failures never expose raw errors', async () => {
-  for (const env of [{ OS: 'Windows_NT', PATH: '.' }, { OS: 'Windows_NT', PATH: 'C:/tools' }, { PATH: '/usr/bin' }]) {
+  const unsupported: Record<string, string>[] = [{ OS: 'Windows_NT', PATH: '.' }, { OS: 'Windows_NT', PATH: 'C:/tools' }, { PATH: '/usr/bin' }]
+  for (const env of unsupported) {
     const [$, seen] = fake({ env, exists: ['C:/tools/devtunnel.exe'] })
     expect((await runCall($, 'team-login', [])).code).toBe(127)
     expect(seen.runs.length).toBe(0)

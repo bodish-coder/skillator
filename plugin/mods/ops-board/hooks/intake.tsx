@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
+import type { IntakeView as View } from '../types'
 import { closeForm } from './assign'
 import { runCall } from './lib/host'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from './lib/intake'
@@ -7,7 +8,6 @@ import type { Draft, IntakePaths } from './lib/intake'
 import { say } from './logtab'
 
 const intakeA = atom({ plugin: 'ops-board', key: 'intake' } as const, null)
-type View = { draft?: Draft; paths?: IntakePaths; edit?: { title: string; description: string }; busy?: boolean; picking?: boolean }
 
 export async function openIntake($: EngineInterface) {
   const r = await runCall($, 'meta-intake', ['list'])

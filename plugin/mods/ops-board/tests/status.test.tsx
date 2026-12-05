@@ -78,7 +78,7 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
   on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
-  on('ui.focus', { plugin: '*' }, () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
   return [w, clock]
 }
 

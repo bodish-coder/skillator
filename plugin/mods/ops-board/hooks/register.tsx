@@ -10,7 +10,7 @@ import { gitBin, NO_SCRIPTS, readUsage, runCall } from './lib/host'
 import { parseRuns } from './lib/runs'
 import { RELEASE_ARGS, releaseReady } from './lib/dashboard'
 import { continuePrompt } from './lib/runlines'
-import type { RunView } from '../types'
+
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
 import { countsOf, renderBand, statusText } from './band'
 import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
@@ -55,7 +55,7 @@ const watchA = atom({ plugin: 'ops-board', key: 'watch' } as const, { level: 'gr
 const notesA = atom({ plugin: 'ops-board', key: 'notes' } as const, [])
 const relayA = atom({ plugin: 'ops-board', key: 'relay' } as const, null)
 const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
-const runsA = atom<RunView[]>({ plugin: 'ops-board', key: 'runs' } as const, [])
+const runsA = atom({ plugin: 'ops-board', key: 'runs' } as const, [])
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
@@ -876,7 +876,7 @@ export const register: Register = on => {
     }
     const relay = await read($, relayA)
     const runs = await read($, runsA)
-    const run = runs.find(r => r.done < r.total)
+    const run = runs?.find(r => r.done < r.total)
     const runId = relay ? relay.split(' ')[0] : run?.id ?? null
     const cmd = runId ? continuePrompt(runId) : '/skillator:relay-morpheus resume'
     if (runId) {
