@@ -112,8 +112,8 @@ for (const surface of SURFACES) {
     expect(await text('profile')).toBe('profile claude · 5h 41% · 7d 55% · resets today 14:20 · in 2h 05m')
     // the plugin versions under the profile line - moved here from the Dashboard (owner 2026-12-03)
     expect(await text('versions')).toMatch(/^plugins +skillator \S+ · ops-board \S+$/)
-    expect(await text('update:profile')).toBe('/skillator-update  current profile')
-    expect(await text('update:all')).toBe('/skillator-update-all  all hosts')
+    expect(await ui.find({ key: 'update:scope' })).toBeDefined()
+    expect(await text('update:run')).toBe('Update')
     expect(await text('u:five')).toBe(`5-hour  ${bar(41)}  41%`)
     expect(await text('r:five')).toBe('        resets today 14:20 · in 2h 05m')
     expect(await text('u:seven')).toBe(`7-day   ${bar(55)}  55%`)
@@ -130,6 +130,24 @@ for (const surface of SURFACES) {
     expect(await text('disk')).toBe(row('disk C:', '17 GB free of 1000 GB', 'ok'))
     expect(await text('mem')).toBe('memory   3.2 GB free               ok')
     expect(await text('locks')).toBe('locks    none stale                ok')
+    await ui.unmount()
+  })
+
+  test(`${surface}: Health runs only the selected updater on Update`, async ($, on) => {
+    const [, clock] = world(on)
+    const commands: string[] = []
+    for (const command of ['skillator:skillator-update', 'skillator:skillator-update-all']) {
+      on('command.run', { command }, ($, e) => { commands.push(e.command); return { text: 'ok' } })
+    }
+    await start($, clock)
+    const ui = await health($, surface)
+    expect(await ui.find({ key: 'update:profile' })).toBeUndefined()
+    await ui.press({ key: 'update:run' })
+    expect(commands).toEqual(['skillator:skillator-update'])
+    await ui.select({ key: 'update:scope', value: 'all' })
+    expect(commands).toEqual(['skillator:skillator-update'])
+    await ui.press({ key: 'update:run' })
+    expect(commands).toEqual(['skillator:skillator-update', 'skillator:skillator-update-all'])
     await ui.unmount()
   })
 

@@ -242,6 +242,7 @@ declare module 'claude-code' {
       runsOpen: ('runs' | 'workflows' | 'agents')[]   // F76: the Workflows tab's open sections this session
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null
+      updateScope: 'profile' | 'all'
       runs: RunView[] | null; assign: AssignDraft | null; intake: IntakeView | null; priorityDraft: PriorityDraft | null; narrow: boolean
       autoPriority: AutoPriorityDraft | null
       priorityRules: RulesView | null; ruleDraft: RuleDraft | null; rulesPreview: RulesPreviewDraft | null   // F203

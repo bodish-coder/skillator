@@ -72,7 +72,7 @@ export async function arrowHelp($: EngineInterface, by: number): Promise<boolean
   return true
 }
 
-async function runSkill($: EngineInterface, skillId: string, rawArgs?: string): Promise<void> {
+export async function runSkill($: EngineInterface, skillId: string, rawArgs?: string): Promise<void> {
   const curArgs = (rawArgs ?? (await read($, helpArgsA))).trim()
   const command = helpCommand(skillId)
   const cmd = `/${command}${curArgs ? ' ' + curArgs : ''}`

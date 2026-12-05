@@ -1,5 +1,6 @@
-import { atom, read } from 'claude-code'
-import type { BoxProps, ElementConstructor, EngineInterface, RenderElement, TextProps } from 'claude-code'
+import { atom, read, update } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, SelectProps, TextProps } from 'claude-code'
+import { runSkill } from './helptab'
 import { healthLines } from './lib/healthlines'
 import type { HealthView } from './lib/healthlines'
 export { healthLines, resetsText } from './lib/healthlines'
@@ -15,6 +16,7 @@ const usageA = atom({ plugin: 'ops-board', key: 'usage' } as const, null)
 const machineA = atom({ plugin: 'ops-board', key: 'machine' } as const, null)
 const relayA = atom({ plugin: 'ops-board', key: 'relay' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)   // F219: as the band
+const updateScopeA = atom({ plugin: 'ops-board', key: 'updateScope' } as const, 'profile')
 // F176: the last `ops --status --refresh` table (p), and whether one is in flight
 const profilesA = atom({ plugin: 'ops-board', key: 'profiles' } as const, null as { text: string | null; busy: boolean; at?: number } | null)
 
@@ -62,11 +64,24 @@ async function readModels($: EngineInterface): Promise<NonNullable<HealthView['m
   } catch { return [] }
 }
 
-type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps> }
+type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>;
+  Button: ElementConstructor<ButtonProps>; Select: ElementConstructor<SelectProps> | null }
 
-export function HealthTab(els: Els, v: HealthView): RenderElement[] {
-  const { Box, Text } = els
-  return healthLines(v).map(l => l.key
-    ? <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text></Box>
-    : <Text> </Text>)
+export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Promise<RenderElement[]> {
+  const { Box, Text, Button, Select } = els
+  const scope = await read($, updateScopeA)
+  return healthLines(v).flatMap(l => {
+    if (Select && l.key === 'update:all') return []
+    if (Select && l.key === 'update:profile') return [
+      <Box key="update:controls" flexDirection="row" flexWrap="wrap" gap={1}>
+        <Select key="update:scope" label="Skillator" value={scope}
+          options={[{ value: 'profile', label: 'Current profile' }, { value: 'all', label: 'All hosts' }]}
+          onSelect={value => update($, updateScopeA, () => value === 'all' ? 'all' : 'profile')} />
+        <Button key="update:run" onPress={() => runSkill($, scope === 'all' ? 'skillator-update-all' : 'skillator-update', '')}>Update</Button>
+      </Box>,
+    ]
+    return l.key
+      ? [<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text></Box>]
+      : [<Text> </Text>]
+  })
 }

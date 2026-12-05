@@ -300,6 +300,8 @@ their section.
 
 - [x] F251 — Ops Board Health: show the Skillator update commands and identify which command updates the current CLI profile or every installed host. Show both commands in the pane and standalone terminal. Done when both surfaces show the existing command names and their scope at supported widths. [app: opbd] [priority: P3] [priority-rule: default] [owner: @sher] (no live test: planned for system test) (@codex-08801378:sher:direct)
 
+- [~] F252 — Ops Board Health pane: replace the plain update commands with a scope dropdown beside an Update button. Default to the current CLI profile, offer all installed hosts, and run the matching Skillator update skill only when Update is pressed. Keep the standalone terminal's command hints. [app: opbd] [src: F251] [priority: P3] [priority-rule: default] [owner: @sher]
+
 ## Agent-found
 
 - [x] A62 — auto-invocation is untested on cursor, codex, antigravity and pi; `PLATFORMS.md` now says so rather than implying otherwise, which documents the hole without closing it. This is the real remainder of A57. Includes: prime-agent has no markdown-skill loader at all, so a user there must hand-write `.skillator/grayskull.md` — unverified whether anyone has (deferred: every host but prime-agent verified - A62a/b/c; the remainder is A62d, waiting on prime-agent being installed) (@cc-629d8e)
