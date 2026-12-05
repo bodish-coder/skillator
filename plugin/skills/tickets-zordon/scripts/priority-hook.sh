@@ -11,6 +11,18 @@ say() { echo "skillator priority hook: $*" >&2; }
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 cd "$top" 2>/dev/null || exit 0
+mark=$(unset GIT_INDEX_FILE; git rev-parse --git-path skillator-restage 2>/dev/null) || exit 0
+if [ "${1:-}" = post ]; then
+  # post-commit: only after a path-only commit that carried the ranked board, and only if the
+  # working copy is still exactly that blob (so no later edit is swept in)
+  [ -f "$mark" ] || exit 0
+  h=$(cat "$mark"); rm -f "$mark"
+  [ -n "$h" ] && [ "$(git rev-parse HEAD:TICKETS.md 2>/dev/null)" = "$h" ] \
+    && [ "$(git hash-object TICKETS.md 2>/dev/null)" = "$h" ] \
+    && git add -- TICKETS.md > /dev/null 2>&1
+  exit 0
+fi
+rm -f "$mark"
 git diff --cached --quiet -- TICKETS.md 2>/dev/null && exit 0
 
 # open rows: ' ' ~ c ! ? % ^ ; IDs as ticket-meta's norm_id accepts
@@ -61,12 +73,13 @@ fi
 if out=$(node "$q" --current-worktree auto log $ids 2>&1); then
   [ -z "$out" ] || printf '%s\n' "$out" | tr -d '\r'
   git add -- TICKETS.md > /dev/null 2>&1 || say "could not re-stage TICKETS.md"
-  # a path-only commit (commit -o / commit -- <path>) runs us with a temporary GIT_INDEX_FILE:
-  # the real index needs the ranked line too (the unstaged-edits guard above already ran)
+  # a path-only commit (commit -o / commit -- <path>) runs us with a temporary GIT_INDEX_FILE and
+  # holds the real index locked, so it cannot be re-staged now: leave the ranked blob's hash for
+  # the post-commit step (`post`), which stages TICKETS.md once the commit carries that blob
   if [ -n "${GIT_INDEX_FILE:-}" ]; then
     real=$(unset GIT_INDEX_FILE; git rev-parse --git-path index 2>/dev/null)   # with it set, git answers with it
     if [ -n "$real" ] && [ "$real" != "$GIT_INDEX_FILE" ] && ! [ "$real" -ef "$GIT_INDEX_FILE" ]; then
-      GIT_INDEX_FILE=$real git add -- TICKETS.md > /dev/null 2>&1 || say "could not re-stage TICKETS.md in the real index"
+      git hash-object TICKETS.md > "$mark" 2>/dev/null || rm -f "$mark"
     fi
   fi
 else

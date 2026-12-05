@@ -1858,20 +1858,59 @@ function Do-Hook([string[]]$a) {
   if ($a.Count -ne 1 -or @('install', 'uninstall', 'status') -cnotcontains $a[0]) { Fail 'usage: hook install|uninstall|status' }
   $m1 = '# >>> skillator priority hook >>>'
   $m2 = '# <<< skillator priority hook <<<'
-  $blk = $m1 + "`n" + 'sh "$(git rev-parse --git-path hooks)/skillator-priority-hook.sh" || true' + "`n" + $m2
+  $line = 'sh "$(git rev-parse --git-path hooks)/skillator-priority-hook.sh"'
+  $blk = $m1 + "`n" + $line + ' || true' + "`n" + $m2
+  $blkPost = $m1 + "`n" + $line + ' post || true' + "`n" + $m2
   $top = Get-Top
   $h = Git-Out -C $top rev-parse --git-path hooks
   if ($null -eq $h) { Fail 'cannot find the hooks dir' }
   $hd = [string](@($h)[0])
   if (-not [System.IO.Path]::IsPathRooted($hd)) { $hd = "$top/$hd" }
   $hp = "$hd/pre-commit"
+  $hq = "$hd/post-commit"
   $hs = "$hd/skillator-priority-hook.sh"
-  $has = $false
-  $txt = ''
-  if (Test-Path -LiteralPath $hp -PathType Leaf) {
-    $txt = [System.IO.File]::ReadAllText($hp, $Utf8)
-    $has = (@($txt -split "`n") -ccontains $m1)
+  function Test-HasBlock([string]$f) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $false }
+    return (@([System.IO.File]::ReadAllText($f, $Utf8) -split "`n") -ccontains $m1)
   }
+  # appends the block, or - after a trailing exit/exec (husky style), where it would never run -
+  # right after the shebang; a new file gets the shebang and the exec bit off Windows
+  function Add-HookBlock([string]$f, [string]$b) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+      [System.IO.File]::WriteAllText($f, "#!/bin/sh`n$b`n", $Utf8)
+      # not on Windows ($IsWindows is false under pwsh; unset in Windows PowerShell 5.1): executable bit
+      if ($null -ne (Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -and -not $IsWindows) {
+        if (Get-Command chmod -ErrorAction SilentlyContinue) { & chmod +x $f }
+      }
+      return
+    }
+    $txt = [System.IO.File]::ReadAllText($f, $Utf8)
+    $last = @(@($txt -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
+    if ($last.Count -eq 1 -and $last[0] -cmatch '^(exit|exec)([ \t]|$)') {
+      if ($txt.StartsWith('#!')) {
+        $nl = $txt.IndexOf("`n")
+        if ($nl -lt 0) { $new = $txt + "`n" + $b + "`n" } else { $new = $txt.Substring(0, $nl + 1) + $b + "`n" + $txt.Substring($nl + 1) }
+      } else { $new = $b + "`n" + $txt }
+    } else {
+      if ($txt.Length -gt 0 -and -not $txt.EndsWith("`n")) { $txt += "`n" }
+      $new = $txt + $b + "`n"
+    }
+    [System.IO.File]::WriteAllText($f, $new, $Utf8)
+  }
+  function Remove-HookBlock([string]$f) {
+    if (-not (Test-HasBlock $f)) { return }
+    $keep = New-Object System.Collections.ArrayList
+    $skip = $false
+    foreach ($l in @([System.IO.File]::ReadAllText($f, $Utf8) -split "`n")) {
+      if ($l -ceq $m1) { $skip = $true; continue }
+      if ($l -ceq $m2) { $skip = $false; continue }
+      if (-not $skip) { [void]$keep.Add($l) }
+    }
+    $new = [string]::Join("`n", [string[]]$keep.ToArray())
+    $real = @(@($new -split "`n") | Where-Object { $_.Trim() -ne '' -and -not $_.StartsWith('#!') })
+    if ($real.Count -eq 0) { Remove-Item -LiteralPath $f -Force } else { [System.IO.File]::WriteAllText($f, $new, $Utf8) }
+  }
+  $has = Test-HasBlock $hp
   switch -CaseSensitive ($a[0]) {
     'status' {
       if ($has -and (Test-Path -LiteralPath $hs -PathType Leaf)) { return 'priority hook: installed' }
@@ -1882,42 +1921,14 @@ function Do-Hook([string[]]$a) {
       if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { Fail 'priority-hook.sh not found beside ticket-meta' }
       New-Item -ItemType Directory -Force -Path $hd | Out-Null
       [System.IO.File]::WriteAllBytes($hs, [System.IO.File]::ReadAllBytes($src))
+      if (-not (Test-HasBlock $hq)) { Add-HookBlock $hq $blkPost }
       if ($has) { return 'priority hook: refreshed' }
-      if (-not (Test-Path -LiteralPath $hp -PathType Leaf)) {
-        [System.IO.File]::WriteAllText($hp, "#!/bin/sh`n$blk`n", $Utf8)
-        # not on Windows ($IsWindows is false under pwsh; unset in Windows PowerShell 5.1): executable bit
-        if ($null -ne (Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue) -and -not $IsWindows) {
-          if (Get-Command chmod -ErrorAction SilentlyContinue) { & chmod +x $hp }
-        }
-      } else {
-        $last = @(@($txt -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
-        if ($last.Count -eq 1 -and $last[0] -cmatch '^(exit|exec)([ \t]|$)') {
-          # ends with exit or exec (husky style): a block after it would never run - put it right after the shebang
-          if ($txt.StartsWith('#!')) {
-            $nl = $txt.IndexOf("`n")
-            if ($nl -lt 0) { $new = $txt + "`n" + $blk + "`n" } else { $new = $txt.Substring(0, $nl + 1) + $blk + "`n" + $txt.Substring($nl + 1) }
-          } else { $new = $blk + "`n" + $txt }
-        } else {
-          if ($txt.Length -gt 0 -and -not $txt.EndsWith("`n")) { $txt += "`n" }
-          $new = $txt + $blk + "`n"
-        }
-        [System.IO.File]::WriteAllText($hp, $new, $Utf8)
-      }
+      Add-HookBlock $hp $blk
       return 'priority hook: installed'
     }
     'uninstall' {
-      if ($has) {
-        $keep = New-Object System.Collections.ArrayList
-        $skip = $false
-        foreach ($l in @($txt -split "`n")) {
-          if ($l -ceq $m1) { $skip = $true; continue }
-          if ($l -ceq $m2) { $skip = $false; continue }
-          if (-not $skip) { [void]$keep.Add($l) }
-        }
-        $new = [string]::Join("`n", [string[]]$keep.ToArray())
-        $real = @(@($new -split "`n") | Where-Object { $_.Trim() -ne '' -and -not $_.StartsWith('#!') })
-        if ($real.Count -eq 0) { Remove-Item -LiteralPath $hp -Force } else { [System.IO.File]::WriteAllText($hp, $new, $Utf8) }
-      }
+      Remove-HookBlock $hp
+      Remove-HookBlock $hq
       Remove-Item -LiteralPath $hs -Force -ErrorAction SilentlyContinue
       return 'priority hook: not installed'
     }
@@ -3271,6 +3282,42 @@ function Invoke-Selftest {
       Eq 'F247 uninstall leaves the exit hook as it was' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8).Replace("`n", '|')) '#!/bin/sh|echo mine|exit 0|'
       Remove-Item -LiteralPath "$hd/pre-commit" -Force; $null = Run hook install; $null = Run hook uninstall
       if (Test-Path -LiteralPath "$hd/pre-commit") { Write-Output 'FAIL: F247: a shebang-only pre-commit was kept'; $script:fail = 1 }
+      # a husky-style pre-commit ending in exec: the block goes right after the shebang
+      W "$hd/pre-commit" "#!/bin/sh`nexec echo hi`n"; $null = Run hook install
+      Eq 'F247 install before a trailing exec' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8) -split "`n")[1] $hookLine
+      $null = Run hook uninstall
+      Eq 'F247 uninstall leaves the exec hook as it was' ([System.IO.File]::ReadAllText("$hd/pre-commit", $Utf8).Replace("`n", '|')) '#!/bin/sh|exec echo hi|'
+      Remove-Item -LiteralPath "$hd/pre-commit" -Force
+      # the newest cache by version (4.10.0 over 4.9.0), not lexical order
+      $tm = $T -replace '\\', '/'
+      foreach ($v in @('4.9.0', '4.10.0')) {
+        W "$T/f247vh/.claude/plugins/cache/skillator/skillator/$v/skills/queue-jarvis/scripts/queue.mjs" "import fs from 'fs'; fs.writeFileSync('$tm/f247-ran-$v', 'x');`n"
+      }
+      $null = Run hook install
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F17 $dash cache pick`n")
+      & git add TICKETS.md 2>$null | Out-Null
+      $env:HOME = "$T/f247vh"; $env:SKILLATOR_QUEUE_MJS = ''
+      $null = HookCommit 'cache'
+      $env:HOME = "$T/f247home"; $env:SKILLATOR_QUEUE_MJS = $qm
+      if (-not (Test-Path -LiteralPath "$T/f247-ran-4.10.0") -or (Test-Path -LiteralPath "$T/f247-ran-4.9.0")) { Write-Output 'FAIL: F247: the newest cached queue.mjs (4.10.0) did not win'; $script:fail = 1 }
+      # a path-only commit: the real index ends clean too (post-commit step)
+      $cur = [System.IO.File]::ReadAllText("$T/f247/TICKETS.md", $Utf8)
+      W "$T/f247/TICKETS.md" ($cur + "- [ ] F18 $dash path only`n")
+      $o = & git -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false commit -q -m po -o -- TICKETS.md 2>&1
+      Eq 'F247 path-only commit: ranked in HEAD' (Row 'F18') "- [ ] F18 $dash path only [priority: P3] [priority-rule: default]"
+      Eq 'F247 path-only commit: the real index is clean' (& git status --porcelain TICKETS.md) ''
+      # a linked worktree: its own board is ranked, the main checkout's is not touched
+      & git worktree add -q "$T/f247wt" -b f247wt 2>$null | Out-Null
+      $before = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$T/f247/TICKETS.md"))
+      Set-Location -LiteralPath "$T/f247wt"
+      $cur = [System.IO.File]::ReadAllText("$T/f247wt/TICKETS.md", $Utf8)
+      W "$T/f247wt/TICKETS.md" ($cur + "- [ ] F19 $dash in a worktree`n")
+      & git add TICKETS.md 2>$null | Out-Null; $null = HookCommit 'wt'
+      Eq 'F247 linked worktree: its row is ranked' (Row 'F19') "- [ ] F19 $dash in a worktree [priority: P3] [priority-rule: default]"
+      Set-Location -LiteralPath "$T/f247"
+      Eq 'F247 linked worktree: the main checkout''s board untouched' ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$T/f247/TICKETS.md"))) $before
+      & git worktree remove --force "$T/f247wt" 2>$null | Out-Null
       $env:HOME = $savedHk[0]; $env:SKILLATOR_QUEUE_MJS = $savedHk[1]; $env:SKILLATOR_PRIORITY_HOOK = $savedHk[2]
       if ($null -eq $savedHk[1]) { Remove-Item Env:\SKILLATOR_QUEUE_MJS -ErrorAction SilentlyContinue }
       if ($null -eq $savedHk[2]) { Remove-Item Env:\SKILLATOR_PRIORITY_HOOK -ErrorAction SilentlyContinue }

@@ -3116,6 +3116,33 @@ auto_priority() {
 # F247: `hook install|uninstall|status` - the pre-commit step (priority-hook.sh) that ranks the
 # rows a commit adds without a [priority:]. A marked block in <hooks>/pre-commit runs the copy
 # <hooks>/skillator-priority-hook.sh; an existing pre-commit's own lines are never rewritten.
+# A path-only commit (commit -o / commit -- <path>) holds the real index locked while the hook
+# runs, so the hook leaves a marker and a second marked block in <hooks>/post-commit re-stages.
+hook_block_add() {   # $1 = hook file, $2 = block text; appends it, or - after a trailing exit/exec - right after the shebang
+  if [ ! -f "$1" ]; then
+    printf '#!/bin/sh\n%s\n' "$2" > "$1"
+  else
+    _last=$(grep -v '^[[:space:]]*$' "$1" | tail -n 1)
+    case $_last in
+      exit|"exit "*|"exit$(printf '\t')"*|exec|"exec "*|"exec$(printf '\t')"*)
+        # ends with exit or exec (husky style): a block after it would never run
+        _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $1"
+        awk -v b="$2" 'NR == 1 && /^#!/ { print; print b; next } NR == 1 { print b } { print }' "$1" > "$_t" && cat "$_t" > "$1"
+        rm -f "$_t" ;;
+      *)
+        [ -z "$(tail -c 1 "$1")" ] || printf '\n' >> "$1"
+        printf '%s\n' "$2" >> "$1" ;;
+    esac
+  fi
+  chmod +x "$1" 2>/dev/null
+}
+hook_block_del() {   # $1 = hook file; removes the marked block, and the file when only the shebang is left
+  [ -f "$1" ] && grep -qxF "$_hm1" "$1" || return 0
+  _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $1"
+  awk -v s="$_hm1" -v e="$_hm2" '$0 == s { skip = 1; next } $0 == e { skip = 0; next } !skip' "$1" > "$_t" && cat "$_t" > "$1"
+  rm -f "$_t"
+  if ! grep -v '^[[:space:]]*$' "$1" | grep -qv '^#!'; then rm -f "$1"; fi
+}
 cmd_hook() {
   [ $# -eq 1 ] || die "usage: hook install|uninstall|status"
   _hm1='# >>> skillator priority hook >>>'
@@ -3123,9 +3150,13 @@ cmd_hook() {
   _hb="$_hm1
 sh \"\$(git rev-parse --git-path hooks)/skillator-priority-hook.sh\" || true
 $_hm2"
+  _hbp="$_hm1
+sh \"\$(git rev-parse --git-path hooks)/skillator-priority-hook.sh\" post || true
+$_hm2"
   _hd=$(cd "$TOP" && git rev-parse --git-path hooks 2>/dev/null) || die "cannot find the hooks dir"
   case $_hd in /*|[A-Za-z]:*) ;; *) _hd=$TOP/$_hd ;; esac
   _hp=$_hd/pre-commit
+  _hq=$_hd/post-commit
   _hs=$_hd/skillator-priority-hook.sh
   _has=0
   if [ -f "$_hp" ] && grep -qxF "$_hm1" "$_hp"; then _has=1; fi
@@ -3136,31 +3167,13 @@ $_hm2"
       [ -f "$_src" ] || die "priority-hook.sh not found beside ticket-meta"
       mkdir -p "$_hd" || die "cannot create $_hd"
       cp "$_src" "$_hs" && chmod +x "$_hs" 2>/dev/null
+      if [ -f "$_hq" ] && grep -qxF "$_hm1" "$_hq"; then :; else hook_block_add "$_hq" "$_hbp"; fi
       if [ "$_has" = 1 ]; then echo "priority hook: refreshed"; return 0; fi
-      if [ ! -f "$_hp" ]; then
-        printf '#!/bin/sh\n%s\n' "$_hb" > "$_hp"
-      else
-        _last=$(grep -v '^[[:space:]]*$' "$_hp" | tail -n 1)
-        case $_last in
-          exit|"exit "*|"exit$(printf '\t')"*|exec|"exec "*|"exec$(printf '\t')"*)
-            # ends with exit or exec (husky style): a block after it would never run - put it right after the shebang
-            _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $_hp"
-            awk -v b="$_hb" 'NR == 1 && /^#!/ { print; print b; next } NR == 1 { print b } { print }' "$_hp" > "$_t" && cat "$_t" > "$_hp"
-            rm -f "$_t" ;;
-          *)
-            [ -z "$(tail -c 1 "$_hp")" ] || printf '\n' >> "$_hp"
-            printf '%s\n' "$_hb" >> "$_hp" ;;
-        esac
-      fi
-      chmod +x "$_hp" 2>/dev/null
+      hook_block_add "$_hp" "$_hb"
       echo "priority hook: installed" ;;
     uninstall)
-      if [ "$_has" = 1 ]; then
-        _t=$(mktemp "$_hd/.pc.XXXXXX") || die "cannot write $_hp"
-        awk -v s="$_hm1" -v e="$_hm2" '$0 == s { skip = 1; next } $0 == e { skip = 0; next } !skip' "$_hp" > "$_t" && cat "$_t" > "$_hp"
-        rm -f "$_t"
-        if ! grep -v '^[[:space:]]*$' "$_hp" | grep -qv '^#!'; then rm -f "$_hp"; fi
-      fi
+      hook_block_del "$_hp"
+      hook_block_del "$_hq"
       rm -f "$_hs"
       echo "priority hook: not installed" ;;
     *) die "usage: hook install|uninstall|status" ;;
