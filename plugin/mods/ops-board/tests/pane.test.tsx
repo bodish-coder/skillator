@@ -431,6 +431,31 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
+  // F249: Decided is y, leaving v available to reset the view on a decidable row.
+  test(`${surface}: F249 on a decidable selected row y marks Decided and v resets the view`, WITH, async ($, on) => {
+    const [w, clock] = world(on, {
+      '/r/TICKETS.md': BOARD,
+      '/r/.skillator/team.md': TEAM,
+      '/s/skills/tickets-zordon/scripts/ticket-meta.sh': '#!/bin/sh\n',
+    }, true, undefined, { SKILLATOR_ROOT: '/s' })
+    w.answer = argv => argv.slice(-2).join(' ') === 'decided F2'
+      ? ran('- [ ] F2 — /orders endpoint returns the last 20 orders [app: api]\n')
+      : null
+    await start($, clock)
+    const ui = await mountPane($, surface, { ...PANE, bodyColumns: 100 })
+    await ui.press({ key: 'filter:done' })
+    await openAll(ui)
+    await ui.press({ key: 'row:F2' })
+    const byHotkey = async (h: string) => (await ui.findAll({ type: 'Button' })).filter(b => b.props.hotkey === h)
+    expect((await byHotkey('y')).map(b => b.key)).toEqual(['decided:F2'])
+    expect((await byHotkey('v')).map(b => b.key)).toEqual(['key:reset'])
+    await ui.press({ key: 'decided:F2' })
+    expect(w.runs.filter(argv => argv.slice(-2).join(' ') === 'decided F2')).toHaveLength(1)
+    await ui.press({ key: 'key:reset' })
+    expect(await ui.find({ key: 'key:reset' })).toBeUndefined()
+    await ui.unmount()
+  })
+
   // F248: v (reset view) puts grouping, filters, picker and selection back to the default
   test(`${surface}: F248 reset view - key:reset (v) shows only off-default and restores the default view`, WITH, async ($, on) => {
     const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
