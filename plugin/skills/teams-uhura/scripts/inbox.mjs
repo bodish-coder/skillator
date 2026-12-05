@@ -81,7 +81,7 @@ export const linesOf = s => String(s).split(/\r\n|[\r\n\u000b\u000c\u0085\u2028\
 // message is dropped: it did not come from the listener, or it was edited).
 export function cleanRecord(x) {
   if (!x || typeof x !== 'object') return null
-  const { ts, from, to, email, text, id, sent } = x
+  const { ts, from, to, email, text, id, sent, mention } = x
   if (typeof from !== 'string' || !HANDLE_RE.test(from)) return null
   if (to !== undefined && (typeof to !== 'string' || !HANDLE_RE.test(to))) return null
   if (typeof id !== 'string' || !ID_RE.test(id)) return null
@@ -91,6 +91,7 @@ export function cleanRecord(x) {
   const r = { ts, from }
   if (to) r.to = to
   if (sent === true) r.sent = true
+  if (mention === true) r.mention = true   // F245: set at ingest from Graph mentions / the webhook, never the text
   r.email = e
   r.text = text
   r.id = id

@@ -2,11 +2,13 @@
 // standalone app, pi and the Antigravity IDE all draw these).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initial, reduce, onInbox, afterRun, settle, point } from '../state'
+import { initial, reduce, onInbox, afterRun, settle, point, autoPullEffect, autoPull, connectFields } from '../state'
 import type { State, Effect } from '../state'
+import { connectRows } from '../../hooks/lib/teamsconnect'
 import { frame, cells } from '../draw'
-import { parseInbox, unreadCount } from '../../hooks/lib/inbox'
-import { setupError, unmask, freshSetup } from '../../hooks/lib/teamsconfig'
+import { parseInbox, unreadCount, messageLines, shownMsgs, windowLines, moveSel } from '../../hooks/lib/inbox'
+import { setupError, unmask, freshSetup, parseCfgView } from '../../hooks/lib/teamsconfig'
+import { parseGraphView } from '../../hooks/lib/graphsetup'
 import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
 
@@ -38,7 +40,7 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(frame(s0, P)[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages \(2\)/)
   const st = reduce(s0, { name: '4' })
   assert.equal(st.state.tab, 'messages')
-  assert.deepEqual(runs(st.effects).map(e => e.call), ['team-config-show', 'team-arm-status'])
+  assert.deepEqual(runs(st.effects).map(e => e.call), ['team-config-show', 'team-arm-status', 'team-graph-show'])   // F245: the inbound mode too
   const t = text(st.state)
   assert.match(t, /2 unread · 3 messages · Teams channel/)
   const rows = frame(st.state, P)
@@ -49,7 +51,7 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(rows[i2]!, /^  ● 10-23 09:11Z  @vidul +build is red$/)
   assert.doesNotMatch(t, /second line/)                      // collapsed until Enter
   const foot = frame({ ...s0, tab: 'messages' }, P), at = foot.findIndex(l => l.includes('m mark'))   // F177: at 80 the keys wrap to two rows
-  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
+  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[f mentions\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
   for (const l of frame(st.state, P)) assert.ok(cells(l) <= 80, l)
   assert.doesNotMatch(frame(onInbox(s0, INBOX, '3'), P)[0]!, /\(\d+\)/)  // all read: no count
 })
@@ -367,7 +369,7 @@ test('validation rules and the unmask of a masked input', () => {
   assert.match(setupError({ token: TOKEN, url: '', port: '1023', posts: false }, none)!, /1024/)
   assert.match(setupError({ token: TOKEN, url: '', port: '65536', posts: false }, none)!, /1024/)
   assert.match(setupError({ token: 'abc', url: '', port: '3978', posts: false }, none)!, /base64/)
-  assert.equal(setupError(freshSetup({ path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false }), { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false }), null)
+  assert.equal(setupError(freshSetup({ path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false }), { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false }), null)
   assert.equal(unmask('abc', '•••d'), 'abcd')
   assert.equal(unmask('abc', '••'), 'ab')
   assert.equal(unmask('', 'xyz'), 'xyz')
@@ -500,6 +502,10 @@ test('F240: the Graph page shows what is missing; app mode saves over stdin, the
   assert.equal(done.state.setup?.page, 'graph')                        // the form stays: sign in next
   assert.equal(done.state.setup?.graph.secret, '')
   assert.match(done.state.toast ?? '', /✓ Graph settings saved/)
+  assert.doesNotMatch(done.state.toast ?? '', /replies now/)
+  // r3: the save moved replies back to the Workflows webhook (app mode cannot post): said
+  const moved = settle(save!.then(ok('saved: /h/.skillator/teams.json (graph app, this user only; replies now go through the Workflows webhook - app mode cannot post)\n', ['node', 'team.mjs', 'graph', 'save']))(st.state))
+  assert.match(moved.state.toast ?? '', /✓ Graph settings saved - replies now go through the Workflows webhook - app mode cannot post/)
   assert.deepEqual(runs(done.effects).map(e => e.call), ['team-graph-show'])
   assert.ok(!JSON.stringify(done.state).includes(SECRET))
   const no = settle(save!.then({ code: 1, out: '', err: 'team: client id: a GUID', argv: ['node'] })(st.state)).state
@@ -565,4 +571,269 @@ for (const cols of [60, 80, 120]) test(`F240: the Graph page fits ${cols} column
     assert.ok(lines.length <= 24)
     for (const line of lines) assert.ok(cells(line) <= cols, line)
   }
+})
+
+// --- F245: Connect Teams ---
+const C_TEAM = '0f9a1c2e-1111-4000-8000-00000000beef', C_CHAN = '19:a1b2c3d4e5f6@thread.tacv2'
+const TEAMS_OK = `{"result":"ok","teams":[{"id":"${C_TEAM}","name":"Skillator"},{"id":"1f9a1c2e-1111-4000-8000-00000000beef","name":"Other"}],"more":0}\n`
+const CHANS_OK = `{"result":"ok","channels":[{"id":"${C_CHAN}","name":"General","kind":"standard"}],"more":0}\n`
+const LINK_OK = '{"result":"ok","linked":[{"handle":"@vidul","email":"vidul@x.com"}],"already":0,"kept":0,"noEmail":0,"others":[{"name":"Eve","email":"eve@x.com"}],"more":0}\n'
+const bad = (out: string) => ({ code: 1, out, err: '', argv: ['node', 'team.mjs'] })
+// prose in the box is word-wrapped: a phrase may run over a line end - matched with the box's line breaks folded
+const flat = (s: State) => text(s).replace(/ *│\n *│ */g, ' ')
+const one = (effs: Effect[]) => { const r = runs(effs); assert.equal(r.length, 1, r.map(e => e.call).join(',')); return r[0]! }
+
+const openConnect = () => {
+  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const [show, gshow] = runs(st.effects)
+  const s = settle(gshow!.then(ok(G_NONE))(settle(show!.then(ok(CFG_NONE))(st.state)).state)).state
+  assert.match(text(s), /\[ Connect Teams \]/)
+  return reduce({ ...s, setupField: 'connect' }, { name: 'return' })
+}
+
+test('F245: Connect - probe, sign in with the browser opened and the code copied, pick, modes, save over stdin, link, pull', () => {
+  const st = openConnect()
+  assert.equal(st.state.setup?.page, 'connect')
+  const probe = one(st.effects)
+  assert.equal(probe.call, 'team-graph-teams')
+  const need = settle(probe.then(bad('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n'))(st.state))
+  const start = one(need.effects)
+  assert.equal(start.call, 'team-graph-signin-open')
+  const coded = settle(start.then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n'))(need.state))
+  assert.deepEqual(coded.effects.map(e => e.kind === 'copy' ? 'copy:' + e.text : (e as { call?: string }).call), ['copy:ABCD-1234', 'team-graph-wait'])
+  assert.match(text(coded.state), /Step 1 of 5 · Sign in/)
+  assert.match(flat(coded.state), /enter the code ABCD-1234/)
+  const wait = runs(coded.effects)[0]!
+  const signed = settle(wait.then(ok('result=signedin\n'))(coded.state))
+  assert.deepEqual(runs(signed.effects).map(e => e.call).sort(), ['team-graph-show', 'team-graph-teams'])
+  const teams = settle(runs(signed.effects).find(e => e.call === 'team-graph-teams')!.then(ok(TEAMS_OK))(signed.state))
+  assert.match(text(teams.state), /Step 2 of 5 · Team/)
+  assert.match(text(teams.state), /› Skillator/)
+  const picked = reduce(teams.state, { name: 'return' })
+  const ch = one(picked.effects)
+  assert.deepEqual([ch.call, ch.args], ['team-graph-channels', [C_TEAM]])
+  const chans = settle(ch.then(ok(CHANS_OK))(picked.state))
+  const modes = reduce(chans.state, { name: 'return' }).state
+  assert.match(text(modes), /Messages in {3}Graph, when the board is open/)
+  assert.match(text(modes), /Replies out {3}Graph, as you/)
+  assert.match(text(modes), /Every minute {2}\[ \] off/)                                 // Q-1: a toggle, off by default
+  const minute = press(modes, 'down', 'space')
+  assert.match(text(minute), /Every minute {2}\[x\] on/)
+  assert.match(text(minute), /once a day/)
+  assert.doesNotMatch(text(press(modes, 'space')), /Every minute/)                       // Messages in -> the webhook: no toggle
+  const go = reduce(press(modes, 'down', 'down', 'down'), { name: 'return' })
+  const save = one(go.effects)
+  assert.equal(save.call, 'team-graph-save')
+  assert.deepEqual(save.args, [])
+  assert.deepEqual(JSON.parse(save.stdin!), { mode: 'delegated', teamId: C_TEAM, channelId: C_CHAN, inbound: 'view', outbound: 'graph' })
+  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(go.state))
+  const link = one(saved.effects)
+  assert.equal(link.call, 'team-graph-link')
+  const linked = settle(link.then(ok(LINK_OK))(saved.state))
+  const pull = one(linked.effects)
+  assert.equal(pull.call, 'team-pull')
+  const done = settle(pull.then(ok('result=pulled\npulled=3\ndropped=0\npartial=0\n'))(linked.state))
+  assert.match(text(done.state), /✓ Skillator \/ General · linked @vidul · pulled 3/)
+  assert.match(done.state.toast ?? '', /pulled 3/)
+  assert.deepEqual(runs(done.effects).map(e => e.call).sort(), ['team-config-show', 'team-graph-show'])
+  // one press adds Eve, then links again
+  const onAdd = { ...done.state, setupField: 'connect' as const, setup: { ...done.state.setup!, connect: { ...done.state.setup!.connect!, index: 0 } } }
+  const add = reduce(onAdd, { name: 'return' })
+  const meta = one(add.effects)
+  assert.deepEqual([meta.call, meta.args], ['meta-team-add', ['@eve', 'Eve', 'eve@x.com']])
+  assert.equal(one(settle(meta.then(ok('added\n'))(add.state)).effects).call, 'team-graph-link')
+  // esc during the sign-in cancels it; a late answer changes nothing
+  const closed = reduce(coded.state, { name: 'escape' })
+  assert.deepEqual(runs(closed.effects).map(e => e.call), ['team-graph-cancel'])
+  assert.equal(closed.state.setup?.page, undefined)
+  assert.deepEqual(settle(wait.then(ok('result=signedin\n'))(closed.state)).state, closed.state)
+})
+
+test('F245: a refused list after a good sign-in offers the channel link; refused members and pull are notes with Grant as admin', () => {
+  const st = openConnect()
+  const need = settle(one(st.effects).then(bad('{"result":"failed","code":"consent","why":"Team.ReadBasic.All is not approved for your account"}\n'))(st.state))
+  const coded = settle(one(need.effects).then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=0\n'))(need.state))
+  assert.match(text(coded.state), /Open https:\/\/microsoft\.com\/devicelogin/)             // not opened: said so
+  const signed = settle(runs(coded.effects)[0]!.then(ok('result=signedin\n'))(coded.state))
+  const refused = settle(runs(signed.effects).find(e => e.call === 'team-graph-teams')!.then(bad('{"result":"failed","code":"forbidden","why":"Graph said 403"}\n'))(signed.state))
+  assert.match(text(refused.state), /Your teams could not be listed \(Graph said 403\)/)
+  const toLink = reduce(refused.state, { name: 'return' })                               // the only row: Paste the channel link
+  assert.equal(toLink.state.setup?.page, 'graph')
+  assert.equal(toLink.state.setupField, 'gLink')
+  // blocked client at the start: named, no fallback row
+  const blocked = settle(one(need.effects).then(bad('result=failed\ncode=blocked-client\nwhy=device sign-in: your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)\n'))(need.state))
+  assert.match(flat(blocked.state), /does not allow this sign-in app/)
+})
+
+test('F245: c with Graph inbound starts nothing; with nothing set up it opens Connect; the automatic pull effect', () => {
+  const g = (inbound: string) => ({ configured: true, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
+  const view = { ...s0, tab: 'messages' as const, graphCfg: g('view') }
+  const c = reduce(view, { name: 'c' })
+  assert.deepEqual(c.effects, [])
+  assert.match(c.state.toast ?? '', /connected through Graph/)
+  const bare = reduce({ ...s0, tab: 'messages' as const, teamsCfg: parseCfgView(CFG_NONE), graphCfg: parseGraphView(G_NONE) }, { name: 'c' })
+  assert.equal(bare.state.setup?.page, 'connect')
+  assert.equal(autoPullEffect(view, true), null)                                         // view: not on the timer
+  assert.equal((autoPullEffect(view, false) as { call?: string }).call, 'team-pull-auto')
+  assert.equal((autoPullEffect({ ...view, graphCfg: g('poll') }, true) as { call?: string }).call, 'team-pull-auto')
+  assert.equal(autoPullEffect({ ...view, graphCfg: g('webhook') }, false), null)
+  const e = autoPullEffect(view, false) as Extract<Effect, { kind: 'run' }>
+  assert.match(settle(e.then(ok('result=pulled\npulled=2\n'))(view)).state.toast ?? '', /✓ Teams: pulled 2/)
+  assert.equal(settle(e.then(ok('result=pulled\npulled=0\n'))(view)).state.toast, view.toast)
+})
+
+test('F245: c before the setup views are read waits - no Connect, no browser; once both are read and empty it starts Connect', () => {
+  const none = { cfg: parseCfgView(CFG_NONE), g: parseGraphView(G_NONE) }
+  for (const [teamsCfg, graphCfg] of [[null, null], [none.cfg, null], [null, none.g]] as const) {
+    const c = reduce({ ...s0, tab: 'messages' as const, teamsCfg, graphCfg }, { name: 'c' })
+    assert.equal(c.state.setup, null, 'no setup form opened')
+    assert.ok(!runs(c.effects).some(e => /signin|team-graph-teams|team-arm$/.test(e.call)), runs(c.effects).map(e => e.call).join(','))
+    assert.match(c.state.toast ?? '', /reading setup/)
+  }
+  const ready = reduce({ ...s0, tab: 'messages' as const, teamsCfg: none.cfg, graphCfg: none.g }, { name: 'c' })
+  assert.equal(ready.state.setup?.page, 'connect')
+  assert.ok(runs(ready.effects).some(e => e.call === 'team-graph-teams'))
+})
+
+test('F245: policy (MFA-required refresh) offers a sign-in in Connect, as not-signed-in and consent do', () => {
+  const st = openConnect()
+  const need = settle(one(st.effects).then(bad('{"result":"failed","code":"policy","why":"blocked by your organisation sign-in rules (Conditional Access / MFA) - sign in again, or ask your admin"}\n'))(st.state))
+  assert.equal(one(need.effects).call, 'team-graph-signin-open')
+})
+
+test('F245: Grant as admin says, on its sign-in step, what to do when the admin is not you', () => {
+  const st = openConnect()
+  const done = { ...st.state, setup: { ...st.state.setup!, connect: { ...st.state.setup!.connect!, step: 'done' as const, busy: null, askAdmin: true, notes: ['n'], index: 0 } } }
+  const grant = reduce(done, { name: 'return' })
+  assert.equal(one(grant.effects).call, 'team-graph-signin-admin')
+  assert.match(flat(grant.state), /If the admin is not you: graph signout, then Connect again\./)
+  const coded = settle(one(grant.effects).then(ok('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\nopened=1\n'))(grant.state)).state
+  assert.match(flat(coded), /If the admin is not you: graph signout, then Connect again\./)
+  assert.doesNotMatch(flat(st.state), /If the admin is not you/)                          // not on the owner's own sign-in
+})
+
+test('F245 r3: an automatic pull holds pullBusy - p meanwhile says still pulling and runs nothing; the answer frees it', () => {
+  const g = { configured: true, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound: 'view', outbound: 'graph' } as State['graphCfg']
+  const enter = reduce({ ...s0, tab: 'tickets' as const, graphCfg: g }, { name: '4' })
+  assert.equal(enter.state.pullBusy, true)
+  const auto = runs(enter.effects).find(e => e.call === 'team-pull-auto')!
+  assert.ok(auto)
+  const p = reduce(enter.state, { name: 'p' })
+  assert.deepEqual(runs(p.effects).map(e => e.call), [])
+  assert.match(p.state.toast ?? '', /still pulling/)
+  const done = settle(auto.then(ok('result=pulled\npulled=0\n'))(p.state)).state
+  assert.equal(done.pullBusy, false)
+  assert.equal(runs(reduce(done, { name: 'p' }).effects)[0]?.call, 'team-pull')
+  // the engine's start and minute timer take the same step
+  const st = autoPull({ ...s0, graphCfg: { ...g!, inbound: 'poll' } }, true)!
+  assert.equal(st.state.pullBusy, true); assert.equal((st.effects[0] as { call?: string }).call, 'team-pull-auto')
+  assert.equal(autoPull(st.state, true), null)                                            // one at a time
+})
+
+test('F245 r4: Connect with the backfill in app mode asks first - Cancel changes nothing; Switch saves delegated (said), then signs in', () => {
+  const st = openConnect()
+  const asked = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"mode: delegated (app mode has no sign-in)"}\n'))(st.state))
+  assert.deepEqual(runs(asked.effects), [])                                                   // nothing saved on the refusal
+  const page = text(asked.state)
+  assert.match(page, /Graph backfill is in app mode\./)
+  assert.equal(connectRows(asked.state.setup!.connect!).find(r => r.key === 'connect:app-note')?.text, 'Graph backfill is in app mode. Connect switches it to your own sign-in: this removes the saved app secret / certificate path and replaces the client id in teams.json.')
+  assert.match(page, /\[ Switch and sign in \]/); assert.match(page, /\[ Cancel \]/)
+  assert.deepEqual(connectFields(asked.state.setup!.connect!), ['connect:switch', 'connect:keep'])
+  // Cancel: Connect ends, graph save never runs
+  const kept = reduce(reduce(asked.state, { name: 'down' }).state, { name: 'return' })
+  assert.deepEqual(runs(kept.effects), [])
+  assert.equal(kept.state.setup?.connect?.step, 'failed')
+  assert.match(kept.state.setup?.connect?.error ?? '', /nothing changed.*app mode/)
+  // Switch: saves delegated over stdin, then the sign-in
+  const sw = reduce(asked.state, { name: 'return' })
+  const save = one(sw.effects)
+  assert.equal(save.call, 'team-graph-save')
+  assert.deepEqual(JSON.parse(save.stdin!), { mode: 'delegated', clientId: '14d82eec-204b-4c2f-b7e8-296a70dab67e' })
+  const saved = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(sw.state))
+  assert.match(saved.state.toast ?? '', /removed from teams\.json.*client id/)
+  assert.equal(one(saved.effects).call, 'team-graph-signin-open')
+  const notSaved = settle(save.then(bad('team: tenant: a tenant id or domain'))(sw.state)).state
+  assert.equal(notSaved.setup?.connect?.step, 'failed')
+  assert.match(notSaved.setup?.connect?.error ?? '', /nothing removed from teams\.json.*client id/)
+  // a 'mode' refusal for another reason (a bad tenant) is not an app-mode switch
+  const other = settle(one(st.effects).then(bad('{"result":"failed","code":"mode","why":"tenant: a tenant id or domain"}\n'))(st.state))
+  assert.equal(other.state.setup?.connect?.step, 'failed')
+})
+
+// --- F245 Q-3 / Q-1: mentions in their own colour, the mentions-only filter, the list follows the selection, e toggles every minute ---
+const mrec = (id: string, min: number, mention: boolean) =>
+  JSON.stringify({ ts: `2026-10-23T09:${String(min).padStart(2, '0')}:00.000Z`, from: '@asha', email: 'asha@x.com', ...(mention ? { mention: true } : {}), text: 'message ' + id, id })
+const MANY = Array.from({ length: 60 }, (_, i) => mrec('n' + i, i % 60, i % 10 === 0)).join('\n') + '\n'   // n0, n10 … n50 are mentions
+const sm = { ...onInbox(initial(80, 24, 0), MANY, 'n57'), tab: 'messages' as const }
+
+test('F245 Q-3: a mention row carries an @ in the warning colour - a glyph, not colour alone - and an unread one stays bold', () => {
+  const msgs = parseInbox(MANY)
+  assert.equal(msgs.find(m => m.id === 'n50')?.mention, true)
+  assert.equal('mention' in msgs.find(m => m.id === 'n51')!, false)
+  assert.equal(parseInbox(mrec('q', 1, false).replace('"text"', '"mention":"yes","text"'))[0]?.mention, undefined)   // strictly true
+  const lines = messageLines({ msgs, readId: 'n57', selected: 'n59', expanded: null, cols: 80 })
+  const row = (id: string) => lines.find(l => l.key === 'row:' + id)!
+  assert.deepEqual(row('n50').segs[1], { text: '@', color: 'warning', bold: true })
+  assert.ok(row('n50').segs.some(x => x.text.startsWith('@asha') && x.color === 'warning'))
+  assert.ok(!row('n51').segs.some(x => x.color === 'warning'))
+  assert.equal(row('n58').segs[1]!.text, '●')                                           // unread, not a mention: the dot as before
+})
+
+test('F245 Q-3: mentions only - the list, the head, the selection and the read marker all follow the filter', () => {
+  const msgs = parseInbox(MANY)
+  assert.deepEqual(shownMsgs(msgs, true).map(m => m.id), ['n0', 'n10', 'n20', 'n30', 'n40', 'n50'])
+  const lines = messageLines({ msgs, readId: 'n45', selected: null, expanded: null, cols: 80, mentionsOnly: true })
+  assert.deepEqual(lines.filter(l => l.key.startsWith('row:')).map(l => l.key), ['row:n50', 'row:n40', 'row:n30', 'row:n20', 'row:n10', 'row:n0'])
+  assert.ok(lines[0]!.segs.some(x => /mentions only \(6\)/.test(x.text) && x.color === 'warning'))
+  assert.deepEqual(lines.map(l => l.key).slice(0, 4), ['head', 'row:n50', 'mark', 'row:n40'])   // n50 is after the marker: unread
+  const none = messageLines({ msgs: msgs.filter(m => !m.mention), readId: null, selected: null, expanded: null, cols: 80, mentionsOnly: true })
+  assert.match(none[0]!.segs.map(x => x.text).join(''), /no mentions - f shows every message/)
+  // the board: f toggles, the selection lands inside the filtered list, arrows walk it, enter opens (and marks read) as before
+  const f = reduce(sm, { name: 'f' })
+  assert.equal(f.state.msgMentions, true)
+  assert.equal(f.state.msgSelected, 'n50')
+  assert.match(text(f.state), /mentions only \(6\)/)
+  assert.doesNotMatch(text(f.state), /message n59/)
+  const down = press(f.state, 'down', 'down')
+  assert.equal(down.msgSelected, 'n30')
+  const open = reduce(down, { name: 'return' })
+  assert.equal(open.state.msgExpanded, 'n30')
+  assert.equal(reduce(f.state, { name: 'f' }).state.msgMentions, false)
+})
+
+test('F245 Q-3: the list scrolls - the window follows the selection through 60 messages, top to bottom and back', () => {
+  let s = sm
+  assert.match(text(s), /message n59/); assert.doesNotMatch(text(s), /message n20\b/)
+  for (let i = 0; i < 39; i++) s = reduce(s, { name: 'down' }).state
+  assert.equal(s.msgSelected, 'n20')
+  assert.match(text(s), /› .*message n20\b/)                                              // the selected row is on screen
+  assert.doesNotMatch(text(s), /message n59/)
+  for (let i = 0; i < 80; i++) s = reduce(s, { name: 'down' }).state
+  assert.equal(s.msgSelected, 'n0'); assert.match(text(s), /message n0\b/)
+  for (let i = 0; i < 80; i++) s = reduce(s, { name: 'k' }).state
+  assert.equal(s.msgSelected, 'n59'); assert.match(text(s), /message n59/)
+  // the pure window the pane uses: the head stays, the selection is inside, the rest is counted
+  const lines = messageLines({ msgs: parseInbox(MANY), readId: null, selected: 'n20', expanded: null, cols: 80 })
+  const w = windowLines(lines, 'row:n20', 10)
+  assert.equal(w.lines[0]!.key, 'head'); assert.equal(w.lines.length, 11)
+  assert.ok(w.lines.some(l => l.key === 'row:n20'))
+  assert.equal(w.above + w.below + 10, lines.length - 1)
+  assert.deepEqual(windowLines(lines.slice(0, 5), 'row:n59', 10), { lines: lines.slice(0, 5), above: 0, below: 0 })
+})
+
+test('F245 Q-1: e turns every minute on and off through graph save (stdin), says the terms, and needs Graph inbound', () => {
+  const g = (inbound: string, configured = true) => ({ configured, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
+  const on = reduce({ ...sm, graphCfg: g('view') }, { name: 'e' })
+  const save = runs(on.effects)[0]!
+  assert.deepEqual([save.call, save.args, save.stdin], ['team-graph-save', [], '{"inbound":"poll"}'])
+  const said = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(on.state))
+  assert.match(said.state.toast ?? '', /every minute: on .*once a day/)
+  assert.deepEqual(runs(said.effects).map(x => x.call), ['team-graph-show'])
+  const off = reduce({ ...sm, graphCfg: g('poll') }, { name: 'e' })
+  assert.equal(runs(off.effects)[0]!.stdin, '{"inbound":"view"}')
+  for (const cfg of [g('webhook'), g('view', false), null]) {
+    const no = reduce({ ...sm, graphCfg: cfg }, { name: 'e' })
+    assert.deepEqual(no.effects, []); assert.match(no.state.toast ?? '', /need Graph inbound/)
+  }
+  assert.match(text({ ...sm, graphCfg: g('poll') }), /every minute: on/)                 // the key row says the state
 })

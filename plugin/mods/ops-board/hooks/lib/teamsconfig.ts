@@ -8,8 +8,8 @@ import type { TeamsCfgView } from '../../types'
 
 // F240: 'graph' opens the Graph backfill page; the g* fields are on that page (ops/state.ts graphFields).
 export type GraphField = 'gMode' | 'gLink' | 'gTenant' | 'gClient' | 'gSecret' | 'gCert' | 'gSave' | 'gSignin' | 'gCopy'
-export type SetupField = 'token' | 'url' | 'port' | 'posts' | 'clear' | 'login' | 'loginStatus' | 'setupCheck' | 'setupWalk' | 'graph' | GraphField
-export const SETUP_FIELDS: SetupField[] = ['token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph']
+export type SetupField = 'token' | 'url' | 'port' | 'posts' | 'clear' | 'login' | 'loginStatus' | 'setupCheck' | 'setupWalk' | 'graph' | 'connect' | GraphField
+export const SETUP_FIELDS: SetupField[] = ['token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'connect']
 export const DEFAULT_PORT = 3978
 // What the form holds while it is up. The token and URL as typed ('' = keep the saved one).
 export type SetupValues = { token: string; url: string; port: string; posts: boolean }
@@ -22,7 +22,7 @@ const B64 = /^(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$|^(
 // The same checks as team.mjs validateConfig; null = good.
 export function setupError(v: SetupValues, cfg: TeamsCfgView | null): string | null {
   const token = v.token.trim()
-  if (!token && !cfg?.token) return 'token: required - paste the outgoing webhook security token'
+  if (!token && !cfg?.token && !cfg?.tokenOptional) return 'token: required - paste the outgoing webhook security token'
   if (token && !B64.test(token)) return 'token: not base64 - paste the security token Teams showed, whole'
   const url = v.url.trim()
   if (url) {
@@ -67,6 +67,7 @@ export const parseCfgView = (out: string): TeamsCfgView | null => {
       workflowUrl: typeof j.workflowUrl === 'string' ? j.workflowUrl : null,
       port: typeof j.port === 'number' ? j.port : DEFAULT_PORT,
       statusPosts: j.statusPosts === true,
+      tokenOptional: j.tokenOptional === true,
     }
   } catch { return null }
 }

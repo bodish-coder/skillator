@@ -12,6 +12,7 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'usage-level' | 'ops-status'
   | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull'
   | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel'
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-pull-auto'
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
 
@@ -40,7 +41,8 @@ export const up = (p: string, n: number) => {
 // [@handle, name, emails comma-joined]; meta-team-remove / meta-team-lead [@handle]; relay-resume and
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
-type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'>
+type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-pull-auto'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -113,6 +115,14 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'team-graph-signin': { script: TEAM_JS, args: () => ['graph', 'signin', '--start'] },
   'team-graph-wait': { script: TEAM_JS, args: () => ['graph', 'signin', '--wait'] },
   'team-graph-cancel': { script: TEAM_JS, args: () => ['graph', 'signin', '--cancel'] },
+  // F245 Connect: the lists (one JSON line each), the members' links, the sign-in with the browser
+  // opened (--admin: every scope, Grant as admin), and the boards' automatic pull
+  'team-graph-teams': { script: TEAM_JS, args: () => ['graph', 'teams'] },
+  'team-graph-channels': { script: TEAM_JS, args: a => ['graph', 'channels', a[0] ?? ''] },
+  'team-graph-link': { script: TEAM_JS, args: () => ['graph', 'link-members'] },
+  'team-graph-signin-open': { script: TEAM_JS, args: () => ['graph', 'signin', '--start', '--open'] },
+  'team-graph-signin-admin': { script: TEAM_JS, args: () => ['graph', 'signin', '--start', '--open', '--admin'] },
+  'team-pull-auto': { script: TEAM_JS, args: () => ['pull', '--auto'] },
   'holo-ticket': { script: 'holo-r2d2/scripts/holo.mjs', args: a => ['--ticket', a[0] ?? '', '--html'] },
 }
 

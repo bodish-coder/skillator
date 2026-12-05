@@ -19,9 +19,21 @@ export const LOGIN = 'https://login.microsoftonline.com'
 // Microsoft Graph Command Line Tools (the Graph PowerShell SDK's public client): it may ask
 // any delegated Graph scope; the tenant's admin consents to ChannelMessage.Read.All once.
 export const DEFAULT_CLIENT_ID = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
-export const DELEGATED_SCOPE = `${GRAPH}/ChannelMessage.Read.All offline_access`
+// F245: the sign-in asks only what a user may consent to alone; each Graph call then names
+// the one scope it needs and redeems the refresh token for it (an admin-consent scope not
+// yet approved fails that one call with code 'consent', the sign-in kept).
+const scopes = names => names.map(n => `${GRAPH}/${n}`).join(' ') + ' offline_access'
+const USER_SCOPES = ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelMessage.Send']        // a user consents alone
+const ADMIN_SCOPES = ['ChannelMessage.Read.All', 'TeamMember.Read.All']                          // a tenant admin, once
+export const SIGNIN_SCOPE = scopes(USER_SCOPES)
+export const FULL_SCOPE = scopes([...USER_SCOPES, ...ADMIN_SCOPES])
+export const DELEGATED_SCOPE = scopes(['ChannelMessage.Read.All'])
 export const APP_SCOPE = `${GRAPH}/.default`
 export const MODES = ['delegated', 'app']
+export const VERIFY_URI = /^https:\/\/(microsoft\.com\/devicelogin|login\.microsoft\.com\/device|aka\.ms\/devicelogin)$/i
+export const INBOUND = ['view', 'poll', 'webhook']
+export const OUTBOUND = ['graph', 'workflow']
+const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TENANT = /^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/
@@ -59,6 +71,7 @@ export function graphSettings(j, env = process.env) {
     teamId: str('teamId'), channelId: str('channelId'),
     clientSecret: env.TEAMS_GRAPH_CLIENT_SECRET || str('clientSecret'),
     certPath: str('certPath'),
+    inbound: INBOUND.includes(g.inbound) ? g.inbound : 'webhook', outbound: OUTBOUND.includes(g.outbound) ? g.outbound : 'workflow',
   }
 }
 
@@ -73,6 +86,15 @@ export function validateGraph(g) {
     if (['common', 'organizations', 'consumers'].includes(g.tenant.toLowerCase())) return 'tenant: app mode needs your own tenant id'
     if (!g.clientSecret && !g.certPath) return 'app mode: a client secret or a certificate path'
   }
+  if (g.mode === 'app' && g.outbound === 'graph') return 'Graph posting needs delegated mode (an app registration cannot post)'
+  return null
+}
+
+// null when a device-code sign-in may start: no team or channel needed yet (F245 Connect).
+export function validateSignin(g) {
+  if (!g || g.mode !== 'delegated') return 'mode: delegated (app mode has no sign-in)'
+  if (!TENANT.test(g.tenant ?? '')) return 'tenant: a tenant id or domain'
+  if (!GUID.test(g.clientId ?? '')) return 'client id: a GUID'
   return null
 }
 
@@ -95,6 +117,13 @@ export function mergeGraph(saved, input, env = process.env) {
   if (c.mode === 'delegated') { next.clientSecret = ''; next.certPath = '' }   // nothing secret kept that is not used
   if (c.clearSecret === true) next.clientSecret = ''
   if (c.clearCert === true) next.certPath = ''
+  for (const [k, list] of [['inbound', INBOUND], ['outbound', OUTBOUND]]) {
+    if (c[k] !== undefined && c[k] !== '' && !list.includes(c[k])) throw new Error(`${k}: ${list.slice(0, -1).join(', ')} or ${list.at(-1)}`)
+    next[k] = list.includes(c[k]) ? c[k] : list.includes(s[k]) ? s[k] : ''
+  }
+  // F245 r3: app mode cannot post, so a Graph outbound carried over from Connect goes back to the
+  // Workflows webhook when the backfill switches to app (asked for outright, it is still refused)
+  if (next.mode === 'app' && next.outbound === 'graph' && !OUTBOUND.includes(c.outbound)) next.outbound = 'workflow'
   for (const k of Object.keys(next)) if (next[k] === '') delete next[k]
   const bad = validateGraph(graphSettings(next, env ?? {}))
   if (bad) throw new Error(bad)
@@ -107,7 +136,7 @@ export function graphView(j, signedIn = false) {
   const missing = validateGraph(graphSettings(j))
   return { configured: !missing, missing, mode: g.mode, tenant: g.tenant, clientId: g.clientId,
     teamId: g.teamId || null, channelId: g.channelId || null, clientSecret: !!graphSettings(j).clientSecret,
-    certPath: g.certPath || null, signedIn: !!signedIn }
+    certPath: g.certPath || null, signedIn: !!signedIn, inbound: g.inbound, outbound: g.outbound }
 }
 
 // --- tokens ---
@@ -156,28 +185,54 @@ async function tokenPost(g, form, { fetch: f = fetch, timeoutMs = 10_000 } = {})
   return { status: res.status, j: j && typeof j === 'object' ? j : {} }
 }
 
-// A token from the answer: what the cache keeps (never printed).
-const cached = (g, j, now, keepRefresh) => ({
+// What the sign-in service refused, in fixed words: the error word and codes only, never
+// error_description (it can name accounts).
+export function whyAuth(j, status) {
+  const codes = Array.isArray(j?.error_codes) ? j.error_codes.map(Number) : []
+  const e = one(j?.error || 'HTTP ' + status).slice(0, 60)
+  const any = list => codes.some(n => list.includes(n))
+  if (j?.suberror === 'consent_required' || e === 'consent_required' || any([65001, 65004, 90094])) return { code: 'consent', message: 'your organisation has not approved this permission (admin consent needed)' }
+  if (e === 'unauthorized_client' || any([700016, 7000218, 50105, 500011])) return { code: 'blocked-client', message: 'your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)' }
+  if (any([53000, 53003, 50076, 50079])) return { code: 'policy', message: "blocked by your organisation's sign-in rules (Conditional Access / MFA) - sign in again, or ask your admin" }
+  if (e === 'authorization_declined' || e === 'access_denied') return { code: 'declined', message: `the sign-in was declined (${e})` }
+  if (e === 'expired_token' || e === 'code_expired') return { code: 'expired', message: 'the code expired - Connect again' }
+  return { code: 'auth', message: `refused (${e})` }
+}
+
+// The scopes a cached token was granted; a cache from before F245 was asked for the pull's alone.
+const short = s => String(s).toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//, '')
+const granted = t => (typeof t?.scope === 'string' && t.scope ? t.scope.split(/\s+/).map(short) : ['channelmessage.read.all'])
+
+// A token from the answer: what the cache keeps (never printed). `scope`: what Microsoft
+// says it granted (not a secret), else what was asked.
+const cached = (g, j, now, keepRefresh, asked) => ({
   mode: g.mode, clientId: g.clientId, tenant: g.tenant, access_token: j.access_token,
   expires_at: now() + Math.max(60, Number(j.expires_in) || 3600) * 1000,
   ...(j.refresh_token || keepRefresh ? { refresh_token: j.refresh_token || keepRefresh } : {}),
+  ...(typeof j.scope === 'string' && j.scope ? { scope: j.scope } : asked ? { scope: asked } : {}),
 })
 
-// An access token for Graph: the cached one while it has a minute left (unless `force`),
-// else a refresh (delegated) or a new client-credentials token (app). Errors carry a code:
-// not-signed-in (run `graph signin`), auth (refused), network, deadline (`deadline` bounds
-// the token request too).
-export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, force = false, deadline } = {}) {
+// An access token for Graph: the cached one while it has a minute left and was granted
+// `need` (unless `force`), else a refresh for `need` (delegated) or a new client-credentials
+// token (app, which ignores `need`). Errors carry a code: not-signed-in (run `graph signin`),
+// consent (that scope not approved - the sign-in kept), auth (refused), network, deadline
+// (`deadline` bounds the token request too).
+export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, force = false, deadline, need = 'ChannelMessage.Read.All' } = {}) {
   const t = store.read()
-  if (!force && sameApp(t, g) && typeof t.access_token === 'string' && Number(t.expires_at) - 60_000 > now()) return t.access_token
+  const has = g.mode === 'app' || granted(t).includes(need.toLowerCase())
+  if (!force && has && sameApp(t, g) && typeof t.access_token === 'string' && Number(t.expires_at) - 60_000 > now()) return t.access_token
   if (g.mode === 'delegated') {
     if (!sameApp(t, g) || typeof t.refresh_token !== 'string' || !t.refresh_token) throw authErr('not-signed-in', 'not signed in - ops board: Messages, s, Graph: Sign in (or: node team.mjs graph signin)')
-    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'refresh_token', refresh_token: t.refresh_token, scope: DELEGATED_SCOPE }, { fetch: f, timeoutMs: budget(10_000, deadline, now) })
+    const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'refresh_token', refresh_token: t.refresh_token, scope: `${GRAPH}/${need} offline_access` }, { fetch: f, timeoutMs: budget(10_000, deadline, now) })
     if (status !== 200 || typeof j.access_token !== 'string') {
+      // consent first: one unapproved scope says nothing about the sign-in, so the cache stays
+      const w = whyAuth(j, status)
+      if (w.code === 'consent') throw authErr('consent', `${need} is not approved for your account - ${ADMIN_SCOPES.includes(need) ? 'a tenant admin approves it once (Connect: Grant as admin)' : 'sign in again (Connect)'}`)
+      if (w.code === 'policy') throw authErr('policy', w.message)   // not a plain invalid_grant: the cache stays
       if (j.error === 'invalid_grant') { store.clear(); throw authErr('not-signed-in', 'the sign-in expired - ops board: Messages, s, Graph: Sign in (or: node team.mjs graph signin)') }
       throw authErr('auth', `token refresh refused (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
     }
-    const next = cached(g, j, now, t.refresh_token)
+    const next = cached(g, j, now, t.refresh_token, need)
     store.write(next)
     return next.access_token
   }
@@ -196,18 +251,18 @@ export async function accessToken(g, store, { fetch: f = fetch, now = Date.now, 
 // intervalMs, expiresAt }, the device code never shown; devicePoll waits for the owner to
 // enter it - 'signed-in' (tokens to the store, never to say()), 'waiting' (`until` reached,
 // the code still good), 'cancelled' (`keepGoing` said no); an expired or refused code throws.
-export async function deviceStart(g, { fetch: f = fetch, now = Date.now } = {}) {
+export async function deviceStart(g, { fetch: f = fetch, now = Date.now, scope = SIGNIN_SCOPE } = {}) {
   if (g.mode !== 'delegated') throw authErr('mode', 'sign-in is for delegated mode; app mode uses its secret or certificate')
   let res
   try {
     res = await f(`${LOGIN}/${encodeURIComponent(g.tenant)}/oauth2/v2.0/devicecode`, { method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
-      body: new URLSearchParams({ client_id: g.clientId, scope: DELEGATED_SCOPE }).toString(), signal: AbortSignal.timeout(10_000) })
+      body: new URLSearchParams({ client_id: g.clientId, scope }).toString(), signal: AbortSignal.timeout(10_000) })
   } catch (e) { throw authErr('network', `sign-in service unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
   const d = await res.json().catch(() => ({}))
-  if (res.status !== 200 || typeof d.device_code !== 'string') throw authErr('auth', `device sign-in refused (${one(d.error || 'HTTP ' + res.status).slice(0, 60)})`)
+  if (res.status !== 200 || typeof d.device_code !== 'string') { const w = whyAuth(d, res.status); throw authErr(w.code, `device sign-in: ${w.message}`) }
   const code = one(d.user_code)
-  const uri = /^https:\/\/(microsoft\.com\/devicelogin|login\.microsoft\.com\/device|aka\.ms\/devicelogin)$/i.test(one(d.verification_uri)) ? one(d.verification_uri) : 'https://microsoft.com/devicelogin'
+  const uri = VERIFY_URI.test(one(d.verification_uri)) ? one(d.verification_uri) : 'https://microsoft.com/devicelogin'
   if (!/^[A-Za-z0-9-]{4,20}$/.test(code)) throw authErr('auth', 'device sign-in: an unexpected code')
   return { deviceCode: d.device_code, userCode: code, uri, intervalMs: Math.max(1, Number(d.interval) || 5) * 1000,
     expiresAt: now() + Math.max(60, Number(d.expires_in) || 900) * 1000 }
@@ -220,10 +275,11 @@ export async function devicePoll(g, store, d, { fetch: f = fetch, now = Date.now
     await sleep(wait)
     if (!keepGoing()) return 'cancelled'
     const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.deviceCode }, { fetch: f })
-    if (status === 200 && typeof j.access_token === 'string') { store.write(cached(g, j, now)); return 'signed-in' }
+    if (status === 200 && typeof j.access_token === 'string') { store.write(cached(g, j, now, undefined, short(SIGNIN_SCOPE))); return 'signed-in' }
     if (j.error === 'authorization_pending') continue
     if (j.error === 'slow_down') { wait += 5000; continue }
-    throw authErr('auth', `sign-in not finished (${one(j.error || 'HTTP ' + status).slice(0, 60)})`)
+    const w = whyAuth(j, status)
+    throw authErr(w.code, w.code === 'auth' ? `sign-in not finished (${one(j.error || 'HTTP ' + status).slice(0, 60)})` : w.message)
   }
   throw authErr('auth', 'sign-in not finished in time - run it again')
 }
@@ -247,10 +303,12 @@ export const retryAfterMs = (h, attempt) => {
   return Number.isFinite(d) ? Math.min(Math.max(0, d - Date.now()), 120_000) : Math.min(2 ** attempt, 30) * 1000
 }
 
-// One GET: a 401 refreshes the token once; 429 / 503 / 504 wait Retry-After (up to 4
-// times) while the deadline allows. Errors carry a code and never the body or the token.
-export async function graphGet(url, ctx) {
+// One call (GET, or POST with a JSON body): a 401 refreshes the token once; 429 / 503 / 504
+// wait Retry-After (up to 4 times) while the deadline allows - a POST only on 429 (a 5xx may
+// have posted). Errors carry a code and never the body or the token.
+async function graphCall(url, ctx, init) {
   if (!onGraph(url)) throw authErr('bad-link', 'refused: a paging link outside graph.microsoft.com')
+  const post = init?.method === 'POST'
   let force = false, refreshed = false, tries = 0
   for (;;) {
     const left = ctx.deadline - ctx.now()
@@ -259,13 +317,16 @@ export async function graphGet(url, ctx) {
     force = false
     let res
     const ms = budget(15_000, ctx.deadline, ctx.now)   // the token request may have used the time up
-    try { res = await ctx.fetch(url, { headers: { authorization: 'Bearer ' + token, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(ms) }) }
-    catch (e) { throw authErr('network', `Graph unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
+    try {
+      res = await ctx.fetch(url, { ...(post ? { method: 'POST' } : {}),
+        headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(init?.body ? { 'content-type': 'application/json' } : {}) },
+        ...(init?.body ? { body: init.body } : {}), redirect: 'error', signal: AbortSignal.timeout(ms) })
+    } catch (e) { throw authErr('network', `Graph unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
     if (res.status === 401 && !refreshed) { refreshed = true; force = true; await res.arrayBuffer?.().catch(() => {}); continue }
-    if ([429, 503, 504].includes(res.status) && tries < 4) {
+    if ((post ? [429] : [429, 503, 504]).includes(res.status) && tries < 4) {
       const wait = retryAfterMs(res.headers?.get?.('retry-after'), tries++)
       await res.arrayBuffer?.().catch(() => {})
-      if (ctx.now() + wait >= ctx.deadline) throw authErr('throttled', 'Graph is throttling - pull again in a minute')
+      if (ctx.now() + wait >= ctx.deadline) throw Object.assign(authErr('throttled', 'Graph is throttling - pull again in a minute'), { retryAfterMs: wait })
       await ctx.sleep(wait)
       continue
     }
@@ -273,7 +334,7 @@ export async function graphGet(url, ctx) {
       const j = await res.json().catch(() => ({}))
       const code = one(j?.error?.code || '').slice(0, 60)
       if (res.status === 401) throw authErr('auth', 'Graph refused the token (401) - sign in again (graph signin) or check the app registration')
-      if (res.status === 403) throw authErr('forbidden', `Graph said 403${code ? ' ' + code : ''} - ChannelMessage.Read.All not granted (admin consent) or not a member of the team`)
+      if (res.status === 403) throw authErr('forbidden', `Graph said 403${code ? ' ' + code : ''} - ${ctx.need ?? 'ChannelMessage.Read.All'} not granted (admin consent) or not a member of the team`)
       if (res.status === 404) throw authErr('not-found', 'Graph said 404 - check the team id and channel id (paste the channel link again)')
       throw authErr(res.status >= 500 ? 'server' : 'http', `Graph answered HTTP ${res.status}${code ? ' ' + code : ''}`)
     }
@@ -282,6 +343,33 @@ export async function graphGet(url, ctx) {
       throw authErr('network', `Graph unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`)   // the body stalled or the link dropped
     }
   }
+}
+export const graphGet = (url, ctx) => graphCall(url, ctx)
+export const graphPost = (url, body, ctx) => graphCall(url, ctx, { method: 'POST', body: JSON.stringify(body) })
+
+// --- F245: listing for Connect, the team's members, posting to the saved channel ---
+// Display names are untrusted directory text: controls out, cut to 80.
+const label = s => one(s).slice(0, 80)
+async function graphList(url, ctx, maxPages = 5) {
+  const out = []
+  for (let u = url, n = 0; u && n < maxPages; n++) {
+    const page = await graphGet(u, ctx)
+    if (Array.isArray(page?.value)) out.push(...page.value)
+    u = typeof page?.['@odata.nextLink'] === 'string' ? page['@odata.nextLink'] : null
+  }
+  return out
+}
+const guidOrThrow = id => { if (!GUID.test(id ?? '')) throw authErr('bad-id', 'team id: a GUID'); return id }
+// F245 r3: /me/joinedTeams takes no OData query options; /members pages through @odata.nextLink (no $top)
+export const joinedTeams = async ctx => (await graphList(`${GRAPH}/v1.0/me/joinedTeams`, ctx))
+  .filter(t => GUID.test(t?.id ?? '')).map(t => ({ id: t.id.toLowerCase(), name: label(t.displayName) || t.id.toLowerCase() }))
+export const teamChannels = async (teamId, ctx) => (await graphList(`${GRAPH}/v1.0/teams/${guidOrThrow(teamId)}/channels?$select=id,displayName,membershipType`, ctx))
+  .filter(c => CHANNEL.test(c?.id ?? '')).map(c => ({ id: c.id, name: label(c.displayName) || c.id, kind: label(c.membershipType) || 'standard' }))
+export const teamMembers = async (teamId, ctx) => (await graphList(`${GRAPH}/v1.0/teams/${guidOrThrow(teamId)}/members`, ctx))
+  .filter(m => GUID.test(m?.userId ?? '')).map(m => ({ id: m.userId.toLowerCase(), email: EMAIL.test(one(m.email)) ? one(m.email).toLowerCase() : '', name: label(m.displayName) }))
+export async function postChannelMessage(g, payload, ctx) {
+  const j = await graphPost(`${GRAPH}/v1.0/teams/${encodeURIComponent(g.teamId)}/channels/${encodeURIComponent(g.channelId)}/messages`, payload, ctx)
+  return { id: typeof j?.id === 'string' || typeof j?.id === 'number' ? String(j.id) : '' }
 }
 
 const when = m => Date.parse(m?.createdDateTime ?? '') || 0

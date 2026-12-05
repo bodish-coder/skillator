@@ -721,7 +721,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Box flexDirection="column">
         {bar}
         <Text> </Text>
-        {await MessagesTab($, els, cols)}
+        {await MessagesTab($, els, cols, e.props.scroll?.bodyRows ?? null)}
       </Box>
     )
   }

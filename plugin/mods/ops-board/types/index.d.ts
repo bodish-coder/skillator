@@ -119,13 +119,14 @@ export type WorkflowRow = {
 }
 // F66: the Messages tab. Msg is one line of teams-uhura's inbox (<repo>/.git/skillator/
 // team-inbox.jsonl); TeamsCfgView is what `team.mjs config show` says - never a secret.
-export type Msg = { ts: string; from: string; to?: string; sent?: boolean; email: string; text: string; id: string }
-export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean }
+export type Msg = { ts: string; from: string; to?: string; sent?: boolean; mention?: boolean; email: string; text: string; id: string }   // F245: mention = flagged at ingest
+export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean; tokenOptional: boolean }
 // F240: what `team.mjs graph show` says (hooks/lib/graphsetup.ts parseGraphView) - never the
 // client secret, only whether one is saved.
 export type GraphView = {
   configured: boolean; missing: string | null; mode: 'delegated' | 'app'; tenant: string; clientId: string
   teamId: string | null; channelId: string | null; clientSecret: boolean; certPath: string | null; signedIn: boolean
+  inbound: 'view' | 'poll' | 'webhook'; outbound: 'graph' | 'workflow'   // F245: absent = webhook / workflow
 }
 // F177: what `setup --status | --arm | --disarm | --ack` says (hooks/lib/teamsarm.ts parseArm).
 // The URL is the tunnel's public callback URL: drawn on the Messages tab, never in a toast.
@@ -250,6 +251,7 @@ declare module 'claude-code' {
       // F66: the Messages tab - the inbox (newest MSG_MAX), the read marker's id, the
       // row picked / opened, the saved config's view, the setup form's safe part
       messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
+      msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
       teamsCfg: TeamsCfgView | null; setup: SetupView | null; teamsArm: ArmView | null   // F177: what setup --status last said
       graphCfg: GraphView | null   // F240: what graph show last said
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)

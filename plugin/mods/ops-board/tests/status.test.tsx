@@ -68,7 +68,9 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
   on('fs.write', ($, e) => { w.writes.push(e.path); return { deny: 'the mod must not write files' } })
   on('process.run', async ($, e) => {
     if (e.argv.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
-    if (e.argv.some(a => /(pending|relay-morpheus)\.(sh|ps1)$/.test(a)) || e.argv.includes('--git-common-dir') || e.argv.includes('@{upstream}..HEAD')) return { value: ran('', 1, 'not in this test') }
+    // F245: the board opening reads the Teams inbound mode (graph show) - a background read, as pending's is
+    if (e.argv.some(a => /(pending|relay-morpheus)\.(sh|ps1)$/.test(a)) || e.argv.includes('--git-common-dir') || e.argv.includes('@{upstream}..HEAD')
+      || (/team\.mjs$/.test(e.argv[1] ?? '') && e.argv[2] === 'graph' && e.argv[3] === 'show')) return { value: ran('', 1, 'not in this test') }
     w.runs.push(e.argv)
     return { value: (await w.answer(e.argv)) ?? ran('', 1, 'unexpected call') }
   })

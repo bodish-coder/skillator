@@ -108,8 +108,8 @@ test('listener: a signed message from a team member lands in the inbox, @mention
   assert.equal(recs.length, 1)
   // the inbox format: one JSON object per line, exactly these keys in this order
   const line = inboxOf(r).split('\n')[0]
-  assert.deepEqual(Object.keys(JSON.parse(line)), ['ts', 'from', 'email', 'text', 'id'])
-  assert.deepEqual({ ...recs[0], ts: 'x' }, { ts: 'x', from: '@asha', email: 'asha@x.com', text: 'can you look at F12?', id: '1729675200123' })
+  assert.deepEqual(Object.keys(JSON.parse(line)), ['ts', 'from', 'mention', 'email', 'text', 'id'])   // F245: a listener message is a mention
+  assert.deepEqual({ ...recs[0], ts: 'x' }, { ts: 'x', from: '@asha', mention: true, email: 'asha@x.com', text: 'can you look at F12?', id: '1729675200123' })
   assert.match(recs[0].ts, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
   assert.ok(inboxOf(r).endsWith('\n'))
   assert.ok(logs.some(l => /accepted/.test(l)))
@@ -735,11 +735,11 @@ test('config show/save/clear through the CLI: the token over stdin, never printe
   const env = { ...process.env, SKILLATOR_TEAMS_CONFIG: join(d, 'teams.json'), TEAMS_HMAC_TOKEN: '', TEAMS_WORKFLOW_URL: '', TEAMS_PORT: '', TEAMS_STATUS_POSTS: '' }
   const run = (args, input) => spawnSync(process.execPath, [join(HERE, 'team.mjs'), 'config', ...args], { input, encoding: 'utf8', env, cwd: repo() })
   const empty = JSON.parse(run(['show']).stdout)
-  assert.deepEqual(empty, { path: env.SKILLATOR_TEAMS_CONFIG, token: false, workflowUrl: null, port: 3978, statusPosts: false })
+  assert.deepEqual(empty, { path: env.SKILLATOR_TEAMS_CONFIG, token: false, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false })
   const s = run(['save'], JSON.stringify({ token: TOKEN, workflowUrl: 'https://prod.example/w?sig=SECRETSIG', port: 4300, statusPosts: true }))
   assert.equal(s.status, 0, s.stderr)
   const shown = run(['show'])
-  assert.deepEqual(JSON.parse(shown.stdout), { path: env.SKILLATOR_TEAMS_CONFIG, token: true, workflowUrl: 'prod.example', port: 4300, statusPosts: true })
+  assert.deepEqual(JSON.parse(shown.stdout), { path: env.SKILLATOR_TEAMS_CONFIG, token: true, workflowUrl: 'prod.example', port: 4300, statusPosts: true, tokenOptional: false })
   for (const o of [s.stdout + s.stderr, shown.stdout]) { assert.ok(!o.includes(TOKEN)); assert.doesNotMatch(o, /SECRETSIG/) }
   const bad = run(['save'], JSON.stringify({ token: TOKEN, workflowUrl: 'http://prod.example/w', port: 4300, statusPosts: true }))
   assert.equal(bad.status, 1)
@@ -1024,3 +1024,26 @@ test('inbox --mark-read: marks only the 200 displayed messages; 201st stays unre
 })
 
 
+
+test('F245: with Graph inbound the webhook token is optional - a Workflows URL saves without one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uhura-cfg-'))
+  const p = join(dir, 'teams.json')
+  writeFileSync(p, JSON.stringify({ graph: { teamId: 't', inbound: 'view' } }))
+  assert.equal(validateConfig({ token: '', workflowUrl: 'https://x.example/h', port: 3978, statusPosts: false }, { graph: { inbound: 'view' } }), null)
+  assert.match(validateConfig({ token: '', workflowUrl: '', port: 3978, statusPosts: false }, {}), /token: required/)
+  const next = saveConfig(p, { token: '', workflowUrl: 'https://x.example/h', port: 3978, statusPosts: false }, null)
+  assert.equal(next.token, undefined); assert.equal(next.graph.inbound, 'view')
+})
+
+test('F245: setup.md names every scope the code asks for, both new keys, and keeps the threat-model guarantees', async () => {
+  const { SIGNIN_SCOPE, FULL_SCOPE } = await import('./graph.mjs')
+  const doc = readFileSync(join(HERE, '..', 'references', 'setup.md'), 'utf8')
+  for (const s of FULL_SCOPE.split(' ').map(x => x.replace('https://graph.microsoft.com/', ''))) assert.ok(doc.includes(s), `setup.md does not name ${s}`)
+  assert.ok(SIGNIN_SCOPE.length < FULL_SCOPE.length)
+  for (const k of ['Connect Teams', 'graph.inbound', 'graph.outbound', 'link-members', 'pull --auto', 'Grant as admin', 'once a day', 'team-posted.json', 'team-inbox.auto.json']) assert.ok(doc.includes(k), `setup.md does not mention ${k}`)
+  const threat = doc.slice(doc.indexOf('## Threat model'))
+  for (const g of ['The tunnel is public', 'The token is the lock', 'Who counts as a sender is not in the repo', 'Teammates are not the owner', 'The frame cannot be forged', 'No inbox from anyone else', 'Logs hold metadata only', 'Outbound is the owner', 'The terminal is safe from a message',
+    'The Graph sign-in is a second key', 'A polled message is a listener message', 'Posting through Graph is posting as you']) assert.ok(threat.includes(g), `threat model lost or lacks: ${g}`)
+  const skill = readFileSync(join(HERE, '..', 'SKILL.md'), 'utf8')
+  for (const k of ['graph teams', 'graph channels', 'graph link-members', 'pull [--days N] | --auto']) assert.ok(skill.includes(k), `SKILL.md does not list ${k}`)
+})

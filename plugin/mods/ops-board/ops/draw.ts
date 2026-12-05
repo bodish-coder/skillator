@@ -12,10 +12,10 @@ import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
-import { graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewIsDefault, viewOf } from './state'
+import { connectFields, connectWindow, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewIsDefault, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
-import { messageLines, pendingHandoffOf, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
@@ -26,6 +26,7 @@ import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
+import { connectRows } from '../hooks/lib/teamsconnect'
 import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
@@ -250,6 +251,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.help || s.tab === 'help') return [move, h('enter doc', 'return'), helpRun, h('/ filter', '/'), helpCopy, cancel]
   if (s.setup?.confirmLogin) return [h('y sign in', 'y'), h('n cancel', 'n'), cancel]
   if (s.setup?.confirmClear) return [h('y clear', 'y'), h('n cancel', 'n')]
+  if (s.setup?.page === 'connect') return [move, h('enter choose', 'return'), h('space change', 'space'), h('esc back', 'escape')]   // F245
   if (s.setup) return [field, h('space on/off', 'space'), h('enter activate/save', 'return'), cancel]
   if (s.person) return [field, h('enter add', 'return'), cancel]
   if (s.autoPriority) {
@@ -310,7 +312,11 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
   if (s.tab === 'dashboard') return [[dim('copy')], ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
-  if (s.tab === 'messages') return [move, h('enter open', 'return'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'), h('p pull', 'p'), h('s setup', 's'), quit]
+  if (s.tab === 'messages') {
+    const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
+    return [move, h('enter open', 'return'), h(s.msgMentions ? 'f all messages' : 'f mentions', 'f'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'),
+      ...(g?.configured && g.inbound !== 'webhook' ? [h(`e every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, 'e')] : []), h('p pull', 'p'), h('s setup', 's'), quit]
+  }
   if (s.tab === 'explorer' && s.explorer.action) {
     const a = s.explorer.action
     return a.conflictAi && a.result ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
@@ -1020,15 +1026,16 @@ function messagesBody(s: State, h: number): Seg[][] {
   // F177: the Teams lines stay above the list; the list windows in what is left
   const arm = armLines(s.teamsArm, s.now, s.cols).slice(0, Math.max(0, h - 1))
     .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
-  const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols })
-  const sel = selectedOf(s.messages, s.msgSelected)
+  const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols, mentionsOnly: s.msgMentions })
+  const sel = selectedOf(shownMsgs(s.messages, s.msgMentions), s.msgSelected)
   return [...arm, ...windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length), 'messages')]
 }
 
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
 // refusal) in red. The token is never in these lines (setupLines masks it).
-function setupBody(s: State): Seg[][] {
+function setupBody(s: State, room: number): Seg[][] {
   if (s.setup?.page === 'graph') return graphBody(s)
+  if (s.setup?.page === 'connect' && s.setup.connect) return connectBody(s, room)   // F245
   const ls = setupLines(s)
   const res = s.setup?.result ? '  ' + s.setup.result : null
   const rows: Boxed['rows'] = []
@@ -1052,6 +1059,7 @@ function setupBody(s: State): Seg[][] {
       continue
     }
     if (i === 8) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'graph' } : undefined }); continue }   // F240
+    if (i === 9) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'connect' } : undefined }); continue }   // F245
     // Prose wraps; fields and action labels keep a single stable hit row.
     let line = ' '
     for (const word of clean(l).trim().split(/\s+/)) {
@@ -1102,6 +1110,89 @@ function graphBody(s: State): Seg[][] {
   rows.push({ text: '', segs })
   return boxBody(s, { title: ls[0] ?? '', rows })
 }
+
+// F245: the Connect page - connectRows in order. A focusable row is one hit row, cut to the box (… / ... in ASCII);
+// every other row is word-wrapped to the box as graphBody wraps its prose; an error row is red, a note dim.
+// The page keeps to the room it is given: the step line (and the admin's "not you" line under it) stays
+// on top and [ Done ] at the bottom; the body between windows round the cursor - or where PgUp / PgDn
+// put it, since a note cannot take the cursor - the cut said by ↑ / ↓ N more.
+type CLine = Boxed['rows'][number] & { cursor?: boolean }
+type CLayout = { top: CLine[]; mid: CLine[]; last: CLine[]; keyRows: CLine[]; from: number; n: number; total: number }
+const PINNED_TOP = new Set(['connect:step', 'connect:admin-note'])
+
+// The window over `total` body lines in `fit` rows, starting near `want`: a marker row for each cut side.
+function placeWindow(total: number, fit: number, want: number): { from: number; n: number } {
+  if (total <= fit) return { from: 0, n: total }
+  const atEnd = Math.max(1, fit - 1)                                                   // the bottom: only the ↑ marker
+  const from = Math.max(0, Math.min(want, total - 1))
+  if (from >= total - atEnd) return { from: total - atEnd, n: atEnd }
+  return { from, n: Math.max(1, fit - (from > 0 ? 2 : 1)) }
+}
+
+function connectLayout(s: State, room: number): CLayout {
+  const c = s.setup!.connect!
+  const inner = innerOf(s)
+  const keys = connectFields(c)
+  const at = Math.min(c.index, Math.max(0, keys.length - 1))
+  const wrapped = (t: string, color?: Boxed['rows'][number]['color'], dimmed = false): CLine[] => {
+    const out: CLine[] = []
+    let line = ' '
+    for (const word of clean(t).trim().split(/\s+/)) {
+      const w = cells(word) > inner - 2 ? cut(word, inner - 2) : word                     // one over-long word (an address) is cut, never spilled
+      if (cells(line + ' ' + w) > inner && line.trim()) { out.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) }); line = ' ' }
+      line += ' ' + w
+    }
+    if (line.trim()) out.push({ text: line, color, ...(dimmed ? { segs: [dim(line)] } : {}) })
+    return out
+  }
+  const all = connectRows(c)
+  const linesOf = (r: (typeof all)[number]): CLine[] => {
+    const i = keys.indexOf(r.key)
+    if (i < 0) return wrapped(r.text, r.kind === 'error' ? 'error' : undefined, r.kind === 'note')
+    const label = r.kind === 'pick' || r.key === 'connect:inbound' || r.key === 'connect:outbound' ? r.text : `[ ${r.text} ]`
+    return [{ text: cut((i === at ? '› ' : '  ') + clean(label), inner), action: { kind: 'setup-field', field: 'connect', index: i }, cursor: i === at }]
+  }
+  let pinned = 0
+  while (pinned < all.length && PINNED_TOP.has(all[pinned]!.key)) pinned++
+  const top = all.slice(0, pinned).flatMap(linesOf)
+  const end = all.at(-1)?.key === 'connect:done' && all.length > pinned ? 1 : 0
+  const last = end ? linesOf(all.at(-1)!) : []
+  const mid = all.slice(pinned, all.length - end).flatMap(linesOf)
+  // the key row: split across rows before it can spill (as graphBody's)
+  const keyRows: CLine[] = []
+  const actions = [hot('enter choose', 'return'), hot('space change', 'space'), hot('pgup/pgdn scroll', 'pagedown'), hot('esc back', 'escape')]
+  let segs: Seg[] = [dim('  ')]
+  for (const a of actions) {
+    if (width(segs) + cells(a.text) + 3 > inner && segs.length > 1) { keyRows.push({ text: '', segs }); segs = [dim('  ')] }
+    if (segs.length > 1) segs.push(dim(' · '))
+    segs.push(a)
+  }
+  keyRows.push({ text: '', segs })
+  // the body's room: the box edges, the pinned lines and the key rows come first
+  const fit = Math.max(1, room - 2 - top.length - last.length - keyRows.length)
+  const cur = mid.findIndex(l => l.cursor)
+  const auto = cur >= 0 ? cur - Math.floor(Math.max(1, fit - 2) / 2) : last.some(l => l.cursor) ? mid.length : 0
+  const want = c.scroll && c.scroll.step === c.step ? c.scroll.top : auto
+  return { top, mid, last, keyRows, total: mid.length, ...placeWindow(mid.length, fit, want) }
+}
+
+function connectBody(s: State, room: number): Seg[][] {
+  const L = connectLayout(s, room)
+  const below = L.total - L.from - L.n
+  const more = (arrow: string, k: number): CLine => { const t = `  ${arrow} ${k} more`; return { text: t, segs: [dim(t)] } }
+  const rows: Boxed['rows'] = [...L.top, ...(L.from ? [more('↑', L.from)] : []), ...L.mid.slice(L.from, L.from + L.n), ...(below > 0 ? [more('↓', below)] : []), ...L.last, ...L.keyRows]
+  return boxBody(s, { title: 'Teams setup · Connect', rows })
+}
+
+// The window drawn now, for the reducer's PgUp / PgDn (state.ts has no layout of its own): the room as frameSegs gives it.
+export function connectView(s: State): { from: number; n: number; total: number } {
+  const m = buildModel(viewOf(s))
+  const fixed = tabsLines(s).length + (s.tab === 'dashboard' ? 1 : 2) + keysLines(s, m).length + bandSegs(s).length
+  const h = Math.max(0, Math.max(0, s.rows) - fixed)
+  const { from, n, total } = connectLayout(s, h - tailBlock(s, h).length)
+  return { from, n, total }
+}
+connectWindow.of = connectView
 
 // --- the frame ---
 
@@ -1512,15 +1603,20 @@ function ticketLine(s: State): Seg[] {
     { text: `${decide} decide`, color: decide ? paint('?') : undefined, dim: !decide }]
 }
 
-function bodyOf(s: State, m: Model, h: number): Seg[][] {
+// The toast and notes under the body: at most half of it, a blank line first when there is room.
+function tailBlock(s: State, h: number): Seg[][] {
   const tail = tailLines(s).slice(0, Math.floor(h / 2))
-  const block = tail.length && h - tail.length >= 2 ? [[], ...tail] : tail
+  return tail.length && h - tail.length >= 2 ? [[], ...tail] : tail
+}
+
+function bodyOf(s: State, m: Model, h: number): Seg[][] {
+  const block = tailBlock(s, h)
   const room = h - block.length
   const [recTitle = '', ...recRows] = reconcileLines(s)    // F81: [] with no reconcile box up
   const [engTitle = '', ...engRows] = engageLines(s)       // F85: [] with no engage box up
   const [startTitle = '', ...startRows] = startRunLines(s) // F113: [] with no start run box up
   const main = s.help || s.tab === 'help' ? helpBody(s, room)
-    : s.setup ? setupBody(s)
+    : s.setup ? setupBody(s, room)
     : s.person ? formBody(s)
     : s.dialog ? dialogBody(s)
     : s.autoPriority ? autoPriorityBody(s, room)

@@ -30,19 +30,28 @@ pasted one, so it waits for the owner at the prompt.
 
 ## How it fits together
 
+- **Connect (F245).** One action on the ops board (Messages, `s`, **Connect Teams**,
+  or `c` while nothing is set up) signs in to Graph, picks the team and the channel,
+  saves the modes, links the members and runs the first pull. The defaults are Graph
+  in when the board is open and Graph out as you; every-minute pulls are off. A piece
+  that is refused falls back alone (the channel link, `link` by hand, Grant as admin,
+  the webhooks): `references/setup.md` section 0a.
 - **Inbound.** A Teams *outgoing webhook* (the team @mentions it) POSTs each
   message to a URL the owner exposes with Microsoft Dev Tunnels, forwarded to
   `scripts/team.mjs listen` on `127.0.0.1`. Every request: `Authorization:
   HMAC <base64>` checked (HMAC-SHA256 over the raw body, keyed with the
   base64-decoded security token, constant-time compare), unsigned or bad = 401
-  and logged; body capped at 64 KiB; acked within 5 s.
+  and logged; body capped at 64 KiB; acked within 5 s. Or Graph inbound
+  (`graph.inbound` view or poll, F245): the board pulls; no webhook, tunnel or
+  listener is needed.
 - **Who may send.** An outgoing-webhook activity carries the sender's AAD object
   id and display name, **not an email**. The sender's id must be linked by the
   owner (`team.mjs link <aadObjectId> <email>`, kept in the git dir's
   `skillator/teams-ids.json`, never a repo file) to an email on
   `.skillator/team.md`. Anyone else is dropped and logged with their id.
 - **Inbox.** Accepted messages go to `<repo>/.git/skillator/team-inbox.jsonl`
-  (one JSON per line: `ts`, `from`, `email`, `text`, `id`; deduped on `id`),
+  (one JSON per line: `ts`, `from`, `email`, `text`, `id`, and `mention: true` when
+  Graph's mentions or the webhook name you; deduped on `id`),
   inside the git dir, so no commit or pull can carry one in.
 - **Backfill (F230).** What was posted while the listener or tunnel was down is
   read with Microsoft Graph (`team.mjs pull`, on the listener's start, and `p` on
@@ -61,7 +70,8 @@ pasted one, so it waits for the owner at the prompt.
 - **Outbound.** `team.mjs say --file <path>` (the text in a file) posts an Adaptive Card to a Teams
   *Workflows* webhook. Opt-in status posts from ticket-meta (done, testing,
   tested, block, defer, assign) go the same way; a failed post never fails the
-  ticket edit.
+  ticket edit. With `graph.outbound: graph` (F245) they post through Graph as the
+  owner instead.
 - **@mentions.** Every outbound post (`say`, `message`, status posts) turns each
   `@handle` on `.skillator/team.md` into a real Teams @mention: it shows as the
   member's `name:` (else the handle) and tags the member's first email, which must
@@ -94,7 +104,8 @@ side effect outside the worktree (stop #3). No `Ruling:` does either.
    copies the URL. The key press is the owner's act. It runs `scripts/setup.ps1|sh
    --arm` / `--disarm`; a session never runs those itself, and no `Ruling:` does.
    The tab warns when the tunnel URL is no longer the one last shown (a recreated
-   tunnel gets a new one) and shows when the tunnel expires.
+   tunnel gets a new one) and shows when the tunnel expires. With Graph inbound
+   (F245) `c` starts nothing: there is no listener or tunnel to arm.
 
 Never paste the token, the Workflows URL or a tunnel URL into the chat, a
 command line, a repo file or a ticket.
@@ -153,8 +164,9 @@ node <SKILL>/scripts/team.mjs inbox [--unread] [--mark-read] [all] | inbox mark-
 node <SKILL>/scripts/team.mjs message <@handle> --file <path> | --retry <id> | --status <id> # queue locally and post handoff
 node <SKILL>/scripts/team.mjs say --file <path>     # the text in a file you wrote; --stdin for scripts; never argv
 node <SKILL>/scripts/team.mjs config show | save (JSON on stdin) | clear
-node <SKILL>/scripts/team.mjs pull [--days N]        # F230: the channel since the last pull, via Graph (key=value)
-node <SKILL>/scripts/team.mjs graph setup | show | save (JSON on stdin) | signin | signout
+node <SKILL>/scripts/team.mjs pull [--days N] | --auto   # F230: the channel since the last pull, via Graph (key=value); --auto: the board's (F245)
+node <SKILL>/scripts/team.mjs graph setup | show | save (JSON on stdin) | signin [--start [--open] [--admin] | --wait | --cancel] | signout
+node <SKILL>/scripts/team.mjs graph teams | graph channels <team-id> | graph link-members   # F245: one JSON line each (Connect)
 node <SKILL>/scripts/team.mjs selftest               # offline: no tunnel, no Teams
 ```
 

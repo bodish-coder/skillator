@@ -25,12 +25,14 @@ import { parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
-import { moveSel, parseInbox, pullToast, selectedOf, unreadCount } from '../hooks/lib/inbox'
+import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
-import { certShown, clientShown, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
+import { certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
+import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
+import type { Connect } from '../hooks/lib/teamsconnect'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
 import { enterExplorer, EX0, explorerKey, pickExplorerBranch } from './explorer'
@@ -97,7 +99,7 @@ export type PointerAction =
   | { kind: 'person'; index: number }
   | { kind: 'reconcile'; index: number }
   | { kind: 'person-field'; field: PersonField }
-  | { kind: 'setup-field'; field: SetupField }
+  | { kind: 'setup-field'; field: SetupField; index?: number }   // F245: index - a Connect page row
   | { kind: 'filter-field'; field: FilterField }
   | { kind: 'ticket-field' }
   | { kind: 'dialog-kind'; value: 'owner' | 'decide' | 'tester' | 'live' }
@@ -170,8 +172,10 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'person-field') return s.person ? { state: { ...s, personField: a.field }, effects: [] } : same
   if (a.kind === 'setup-field') {
     if (!s.setup || s.setup.confirmClear || s.setup.confirmLogin || s.setup.confirmCheck || s.setup.confirmWalk) return same
+    // F245: a Connect page row - the cursor to it, then enter
+    if (a.field === 'connect' && a.index !== undefined && s.setup.page === 'connect' && s.setup.connect) return reduce(withC(s, { index: a.index }), { name: 'return' })
     const next = { ...s, setupField: a.field }
-    return a.field === 'posts' || a.field === 'gMode' ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'gSave', 'gSignin', 'gCopy'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
+    return a.field === 'posts' || a.field === 'gMode' ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'connect', 'gSave', 'gSignin', 'gCopy'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
   }
   if (s.person || s.setup) return same
   if (a.kind === 'decide-ticket-field') return s.decide ? { state: { ...s, decide: { ...s.decide, field: 'ticket' } }, effects: [] } : same
@@ -238,12 +242,14 @@ export type State = {
   // F66: the Messages tab (teams-uhura's inbox) and the Teams setup form. The form's
   // values live only in this process; the token is drawn masked, never logged.
   messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
+  msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
   teamsCfg: TeamsCfgView | null
   graphCfg: GraphView | null                   // F240: what `graph show` last said (never the secret)
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
   ackAfter: string | null                      // A235: the URL y copied while an arm was in flight
   armSeq: number                               // A235: bumped as each arm / disarm starts; a read started before is stale
   pullBusy: boolean                            // F230: a Graph pull (p) in flight - one at a time
+  autoWhy: string | null                       // F245: the automatic pull's last reason said (toasted once)
   profiles: string | null; profilesBusy: boolean  // F176: the last `ops --status --refresh` table (p on Health); one in flight
   setup: Setup | null; setupField: SetupField
   help: HelpState | null                       // F127: Help & Skills guide viewer
@@ -266,7 +272,8 @@ export type Setup = SetupValues & {
   confirmCheck?: boolean; confirmWalk?: boolean; setupBusy?: boolean; setupOut?: string | null; setupWalkCmd?: string | null
   // F240: the Graph backfill page - its values as typed (the secret masked when drawn), typed
   // since the last save, the sign-in (its code while --wait runs)
-  page?: 'graph'; graph: GraphValues; graphTouched?: boolean; signin: GraphSignin
+  page?: 'graph' | 'connect'; graph: GraphValues; graphTouched?: boolean; signin: GraphSignin
+  connect: Connect | null                      // F245: Connect Teams (page 'connect')
 }
 
 // F203: the rule form - n null for a new rule; option set while a field's picker is open
@@ -303,7 +310,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   ...RUN_INITIAL,
@@ -1731,8 +1738,10 @@ const openSetup = (s: State): State => ({
     setupWalkCmd: null,
     graph: freshGraph(s.graphCfg),
     signin: NO_SIGNIN,
+    connect: null,
   },
-  setupField: 'token',
+  // F245: nothing set up (both views read and empty) - the cursor on Connect Teams
+  setupField: s.teamsCfg && !s.teamsCfg.token && s.graphCfg && !s.graphCfg.configured ? 'connect' : 'token',
 })
 
 // `config show` read: the view kept; a form not typed in yet takes the saved port and posts.
@@ -1756,7 +1765,7 @@ const graphThen: Then = r => x => {
   if (y.setup && !y.setup.graphTouched) return { ...y, setup: { ...y.setup, graph: freshGraph(view) } }
   return y
 }
-const showGraph: Effect = run('team-graph-show', [], graphThen)
+export const showGraph: Effect = run('team-graph-show', [], graphThen)
 
 // The page's fields in order: app mode has the secret and certificate, delegated the sign-in.
 export function graphFields(v: Setup): GraphField[] {
@@ -1769,6 +1778,8 @@ export function graphFields(v: Setup): GraphField[] {
 }
 const GRAPH_TEXT: Partial<Record<GraphField, 'link' | 'tenant' | 'clientId' | 'secret' | 'certPath'>> = { gLink: 'link', gTenant: 'tenant', gClient: 'clientId', gSecret: 'secret', gCert: 'certPath' }
 
+// r3: app mode moved outbound from Graph to the webhook - graph save says so; the toast carries it
+const movedOut = (line: string | null | undefined) => { const m = /; (replies now [^)]*)\)/.exec(line ?? ''); return m ? ' - ' + m[1] : '' }
 function saveGraph(s: State): Step {
   const v = s.setup!
   const bad = graphError(v.graph, s.graphCfg)
@@ -1778,7 +1789,7 @@ function saveGraph(s: State): Step {
     const said = resultLine(r.out, SAVED_LINE, 'saved')
     const failed = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
     if (failed) return { ...x, setup: { ...x.setup, result: failed } }
-    return { state: toast({ ...x, setup: { ...x.setup, graph: { ...x.setup.graph, secret: '' }, graphTouched: false, result: null } }, '✓ Graph settings saved'), effects: [showGraph] }
+    return { state: toast({ ...x, setup: { ...x.setup, graph: { ...x.setup.graph, secret: '' }, graphTouched: false, result: null } }, '✓ Graph settings saved' + movedOut(said.line)), effects: [showGraph] }
   }
   return { state: { ...s, setup: { ...v, result: null } }, effects: [run('team-graph-save', [], then, graphJson(v.graph, s.graphCfg))] }
 }
@@ -1814,6 +1825,159 @@ function copyCode(s: State): Step {
 // The form goes; a sign-in still waiting is cancelled (its --wait sees the code gone and ends).
 function closeSetup(s: State): Step {
   return { state: { ...s, setup: null }, effects: s.setup?.signin.busy ? [run('team-graph-cancel', [], () => x => x)] : [] }
+}
+
+// --- F245: Connect Teams - one page of the setup form. Each answer is checked against the form
+// it was asked for (formId) and the page still up; nothing here is secret (team.mjs prints no token).
+const onConnect = (formId: object, f: (x: State, c: Connect, r: RunResult) => State | Step): Then => r => x =>
+  x.setup?.formId === formId && x.setup.page === 'connect' && x.setup.connect ? f(x, x.setup.connect, r) : x
+const withC = (x: State, patch: Partial<Connect>): State => ({ ...x, setup: { ...x.setup!, connect: { ...x.setup!.connect!, ...patch } } })
+const failC = (x: State, error: string, askLink = false): State => withC(x, { step: 'failed', busy: null, error, askLink, index: 0 })
+
+function startConnect(s: State, admin = false): Step {
+  const v = s.setup!
+  const keep = admin && v.connect ? { ...v.connect, step: 'signin' as const, busy: 'Asking Microsoft for a sign-in code…', admin: true, code: null, askAdmin: false, index: 0 } : freshConnect()
+  const state: State = { ...s, setupField: 'connect', setup: { ...v, page: 'connect', result: null, connect: keep } }
+  return { state, effects: [admin ? run('team-graph-signin-admin', [], codeThen(v.formId)) : run('team-graph-teams', [], teamsThen(v.formId, true))] }
+}
+// the teams list: the first probe may ask for a sign-in; after one, a refusal is the fallback
+const teamsThen = (formId: object, first: boolean): Then => onConnect(formId, (x, _c, r) => {
+  const t = parseList(r.out, 'teams')
+  if (t.ok) return t.items.length ? withC(x, { step: 'team', busy: null, teams: t.items, index: 0 }) : failC(x, 'you are in no team on this account - join the team in Teams first, or paste the channel link', true)
+  if (first && appModeRefusal(t.code, t.why)) return withC(x, { busy: null, appMode: true, index: 0 })   // r4: asks - Switch and sign in, or Cancel
+  if (first && needsSignin(t.code)) return { state: withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
+  return first ? failC(x, t.why) : failC(x, fallback('list', t.code, t.why), true)
+})
+const delegatedThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
+  const said = resultLine(r.out, SAVED_LINE, 'saved')
+  const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+  if (bad) return failC(x, appSwitchFailed(bad))
+  return { state: toast(withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), APP_TO_DELEGATED), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
+})
+const kvOf = (out: string, k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(out)?.[1]?.trim() ?? null
+const codeThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
+  const o = parseSignin(r.out)
+  if (o.result === 'code' && o.url && o.code) {
+    const shown = withC(x, { url: o.url, code: o.code, opened: kvOf(r.out, 'opened') === '1', busy: null, copied: false })
+    const state: State = { ...shown, setup: { ...shown.setup!, signin: { ...NO_SIGNIN, busy: true } } }   // busy: Esc / close cancels it, as F240's
+    const copied: Then = cr => y => (y.setup?.formId === formId && y.setup.connect?.code === o.code && cr.code === 0 ? withC(y, { copied: true }) : y)
+    return { state, effects: [{ kind: 'copy', text: o.code, then: copied }, run('team-graph-wait', [], codeThen(formId))] }
+  }
+  if (o.result === 'waiting') return { state: x, effects: [run('team-graph-wait', [], codeThen(formId))] }
+  const idle: State = { ...x, setup: { ...x.setup!, signin: NO_SIGNIN } }
+  if (o.result === 'signedin') {
+    return c.admin
+      ? { state: withC(idle, { step: 'working', busy: 'Linking team members…', code: null, notes: [] }), effects: [showGraph, run('team-graph-link', [], linkThen(formId))] }
+      : { state: withC(idle, { busy: 'Reading your teams…', code: null }), effects: [showGraph, run('team-graph-teams', [], teamsThen(formId, false))] }
+  }
+  return failC(idle, o.why ?? (timedOut(r) ? 'teams-uhura did not answer in time' : why(r, 'teams-uhura').replace(/^team: /, '')))
+})
+const channelsThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
+  const t = parseList(r.out, 'channels')
+  return t.ok ? withC(x, { step: 'channel', busy: null, channels: t.items, index: 0 }) : failC(x, fallback('list', t.code, t.why), true)
+})
+const saveThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
+  const said = resultLine(r.out, SAVED_LINE, 'saved')
+  const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+  if (bad) return failC(x, `not saved: ${bad}`)
+  return { state: withC({ ...x, setup: { ...x.setup!, graphTouched: false } }, { busy: 'Linking team members…' }), effects: [run('team-graph-link', [], linkThen(formId))] }
+})
+const linkThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
+  const l = parseLinked(r.out)
+  const y = l.ok ? withC(x, { linked: [...new Set([...c.linked, ...l.linked])], others: l.others })
+    : withC(x, { notes: [...c.notes, fallback('members', l.code, l.why)], askAdmin: c.askAdmin || l.code === 'consent' })
+  if (c.step === 'done') return withC(y, { busy: null })                                 // a re-link after a one-press add
+  return { state: withC(y, { busy: 'Pulling the channel…' }), effects: [run('team-pull', [], pullThen(formId))] }
+})
+const pullThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
+  const p = parsePull(r.out)
+  const notes = [...c.notes]
+  let askAdmin = c.askAdmin
+  if (p.result !== 'pulled') { notes.push(fallback('pull', '', p.why ?? teamWhy(r, 'teams-uhura'))); askAdmin ||= /not approved|403/.test(p.why ?? '') }
+  if (c.inbound === 'webhook') notes.push('Instant inbound: 1 First-time setup hosts the tunnel · 2 Teams: Manage team > Apps > Create an outgoing webhook, paste the URL (y copies it) · 3 paste the security token in Token, Save · 4 c connects')
+  if (c.outbound === 'workflow') notes.push('Replies: in the channel ... > Workflows > "Post to a channel when a webhook request is received" · paste its URL in Workflow URL, Save')
+  const done = withC(x, { step: 'done', busy: null, pulled: p.result === 'pulled' ? p.pulled : null, notes, askAdmin, index: 0 })
+  const url = c.inbound === 'webhook' ? x.teamsArm?.url : null
+  return { state: p.result === 'pulled' ? toast(done, pullToast(r)) : done,
+    effects: [showCfg(false), showGraph, ...(url ? [{ kind: 'copy' as const, text: url, then: (() => (z: State) => toast(z, '✓ tunnel URL copied - paste it as the outgoing webhook callback URL')) as Then }] : [])] }
+})
+
+// F245: the Connect window as drawn (draw.ts sets it when it loads - the reducer has no layout of its own)
+export const connectWindow: { of: ((s: State) => { from: number; n: number; total: number }) | null } = { of: null }
+
+// The rows the cursor can stand on, in connectRows' order.
+export const connectFields = (c: Connect): string[] => connectRows(c).filter(r => r.kind === 'action' || r.kind === 'pick').map(r => r.key)
+
+function connectKey(s: State, k: Key): Step {
+  const v = s.setup!, c = v.connect!
+  const same = { state: s, effects: [] }
+  const keys = connectFields(c)
+  const at = Math.min(c.index, Math.max(0, keys.length - 1))
+  const key = keys[at]
+  if (k.name === 'escape') {
+    const back: State = { ...s, setupField: 'connect', setup: { ...v, page: undefined, connect: null, signin: NO_SIGNIN, result: null } }
+    return { state: back, effects: v.signin.busy ? [run('team-graph-cancel', [], () => x => x)] : [] }
+  }
+  // PgUp / PgDn scroll the body (a note cannot take the cursor); a cursor move drops the scroll, so the cursor is in view
+  if (k.name === 'pageup' || k.name === 'pagedown') {
+    const v = connectWindow.of?.(s) ?? { from: c.scroll?.step === c.step ? c.scroll.top : 0, n: Math.max(1, s.rows - 12), total: Number.MAX_SAFE_INTEGER }
+    const page = Math.max(1, v.n - 1)
+    const top = Math.max(0, Math.min(v.total - 1, v.from + (k.name === 'pagedown' ? page : -page)))
+    return { state: withC(s, { scroll: { step: c.step, top } }), effects: [] }
+  }
+  if (k.name === 'up' || (k.name === 'tab' && k.shift)) return keys.length ? { state: withC(s, { index: (at - 1 + keys.length) % keys.length, scroll: undefined }), effects: [] } : same
+  if (k.name === 'down' || k.name === 'tab') return keys.length ? { state: withC(s, { index: (at + 1) % keys.length, scroll: undefined }), effects: [] } : same
+  const cycle = k.name === 'space' || k.name === 'left' || k.name === 'right'
+  if (key === 'connect:inbound' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { inbound: nextInbound(c.inbound) }), effects: [] }
+  if (key === 'connect:minute' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { inbound: toggleMinute(c.inbound) }), effects: [] }
+  if (key === 'connect:outbound' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { outbound: OUTBOUND[(OUTBOUND.indexOf(c.outbound) + 1) % OUTBOUND.length]! }), effects: [] }
+  if (!(k.name === 'return' || k.name === 'enter' || k.name === 'space') || !key || c.busy) return same
+  if (key === 'connect:copy') return c.code ? { state: s, effects: [{ kind: 'copy', text: c.code, then: r => x => toast(x, r.code !== 0 ? `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read the code on the page` : '✓ sign-in code copied') }] } : same
+  if (key === 'connect:open') return { state: toast(s, `open ${c.url ?? 'https://microsoft.com/devicelogin'} in your browser`), effects: [] }
+  if (key.startsWith('connect:pick:')) {
+    const id = key.slice('connect:pick:'.length)
+    if (c.step === 'team') { const team = c.teams.find(t => t.id === id); return team ? { state: withC(s, { team, busy: 'Reading its channels…' }), effects: [run('team-graph-channels', [team.id], channelsThen(v.formId))] } : same }
+    const channel = c.channels.find(t => t.id === id)
+    return channel ? { state: withC(s, { channel, step: 'modes', index: 0 }), effects: [] } : same
+  }
+  // r4: only Switch saves delegated (it removes the app secret / certificate path, replaces the client id); Cancel changes nothing
+  if (key === 'connect:switch') return { state: withC(s, { appMode: false, busy: 'Switching the Graph backfill to your own sign-in…' }), effects: [run('team-graph-save', [], delegatedThen(v.formId), JSON.stringify({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID }))] }
+  if (key === 'connect:keep') return { state: failC(withC(s, { appMode: false }), APP_MODE_KEPT), effects: [] }
+  if (key === 'connect:go') return { state: withC(s, { step: 'working', busy: 'Saving…', notes: [], askAdmin: false }), effects: [run('team-graph-save', [], saveThen(v.formId), connectJson(c))] }
+  if (key === 'connect:admin') return startConnect(s, true)
+  if (key.startsWith('connect:add:')) {
+    const p = c.others.find(o => o.email === key.slice('connect:add:'.length))
+    if (!p) return same
+    const then: Then = onConnect(v.formId, (x, cc, r) => r.code !== 0
+      ? toast(withC(x, { busy: null }), `✗ not added: ${why(r, 'ticket-meta')}`)
+      : { state: withC(x, { others: cc.others.filter(o => o.email !== p.email), busy: 'Linking team members…', index: 0 }), effects: [{ kind: 'poll', what: 'board' }, run('team-graph-link', [], linkThen(v.formId))] })
+    return { state: withC(s, { busy: `Adding ${p.email}…` }), effects: [run('meta-team-add', [handleFor(p.email, s.team.map(m => m.handle)), p.name || p.email.split('@')[0]!, p.email], then)] }
+  }
+  if (key === 'connect:link') return { state: { ...s, setupField: 'gLink', setup: { ...v, page: 'graph', connect: null, result: null } }, effects: [showGraph] }
+  if (key === 'connect:done') return closeSetup(s)
+  return same
+}
+
+// The Connect page as text (connectRows; the draw wraps prose and cuts focusable rows to the box).
+function connectPageLines(s: State): string[] {
+  const c = s.setup!.connect!
+  const keys = connectFields(c)
+  const at = Math.min(c.index, Math.max(0, keys.length - 1))
+  return ['Teams setup · Connect', ...connectRows(c).map(r => {
+    const i = keys.indexOf(r.key)
+    if (i < 0) return `  ${r.text}`
+    return `${i === at ? '› ' : '  '}${r.kind === 'pick' || r.key === 'connect:inbound' || r.key === 'connect:outbound' ? r.text : '[ ' + r.text + ' ]'}`
+  }), '  enter choose · space change · esc back']
+}
+
+// F245: the board's automatic pull - entering Messages (view, poll), the minute timer (poll).
+// r3: it holds pullBusy while in flight (p says still pulling); the answer frees it
+export const autoPullEffect = (s: State, timer: boolean): Effect | null =>
+  !autoPulls(s.graphCfg, timer) || s.pullBusy ? null
+    : run('team-pull-auto', [], r => x => { const t = autoPullToast(r.out, x.autoWhy); const y = { ...x, pullBusy: false, autoWhy: t.why }; return t.toast ? toast(y, t.toast) : y })
+export const autoPull = (s: State, timer: boolean): Step | null => {
+  const e = autoPullEffect(s, timer)
+  return e ? { state: { ...s, pullBusy: true }, effects: [e] } : null
 }
 
 function graphKey(s: State, k: Key): Step {
@@ -1963,6 +2127,7 @@ function setupKey(s: State, k: Key): Step {
   const v = s.setup!
   const same = { state: s, effects: [] }
   if (v.page === 'graph') return graphKey(s, k)
+  if (v.page === 'connect' && v.connect) return connectKey(s, k)
   if (v.confirmLogin) {
     if (k.name === 'y') return runLogin(s, 'team-login')
     return k.name === 'n' || k.name === 'escape' ? { state: { ...s, setupField: 'login', setup: { ...v, confirmLogin: false } }, effects: [] } : same
@@ -1991,6 +2156,7 @@ function setupKey(s: State, k: Key): Step {
     return f === 'loginStatus' ? runLogin(s, 'team-login-status')
       : { state: { ...s, setup: { ...v, confirmClear: false, confirmCheck: false, confirmWalk: false, confirmLogin: true } }, effects: [] }
   }
+  if ((k.name === 'return' || k.name === 'enter' || k.name === 'space') && f === 'connect') return startConnect(s)   // F245
   if ((k.name === 'return' || k.name === 'enter' || k.name === 'space') && f === 'graph') {
     return { state: { ...s, setupField: 'gMode', setup: { ...v, page: 'graph', result: null, confirmClear: false } }, effects: [showGraph] }
   }
@@ -2022,6 +2188,7 @@ export function setupLines(s: State): string[] {
   const v = s.setup
   if (!v) return []
   if (v.page === 'graph') return graphPageLines(s)
+  if (v.page === 'connect' && v.connect) return connectPageLines(s)
   const cur = (f: SetupField) => (s.setupField === f ? '› ' : '  ')
   const caret = (f: SetupField) => (s.setupField === f ? '_' : '')
   const cfg = s.teamsCfg
@@ -2036,6 +2203,7 @@ export function setupLines(s: State): string[] {
     `${cur('loginStatus')}[ Refresh status ]`,
     `${cur('setupCheck')}[ Setup check ]  ${cur('setupWalk')}[ First-time setup ]`,
     `${cur('graph')}[ Graph backfill ] ${graphStatus(s.graphCfg).replace(/^Graph backfill: /, '')}`,
+    `${cur('connect')}[ Connect Teams ] sign in, pick the channel, first pull`,   // F245
     `  ${v.loginMessage ?? 'Sign-in status has not been checked.'}`]
   if (v.setupOut) {
     const summary = v.setupOut.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 2).join(' · ')
@@ -2108,10 +2276,17 @@ function copyUrl(s: State): Step {
 }
 
 function messagesKey(s: State, k: Key): Step {
-  const cur = selectedOf(s.messages, s.msgSelected)
+  const shown = shownMsgs(s.messages, s.msgMentions)
+  const cur = selectedOf(shown, s.msgSelected)
   switch (k.name) {
-    case 'up': case 'k': return { state: { ...s, msgSelected: moveSel(s.messages, s.msgSelected, -1) }, effects: [] }
-    case 'down': case 'j': return { state: { ...s, msgSelected: moveSel(s.messages, s.msgSelected, 1) }, effects: [] }
+    case 'up': case 'k': return { state: { ...s, msgSelected: moveSel(shown, s.msgSelected, -1) }, effects: [] }
+    case 'down': case 'j': return { state: { ...s, msgSelected: moveSel(shown, s.msgSelected, 1) }, effects: [] }
+    case 'f': {   // F245 Q-3: mentions only on / off; the selection lands inside the list shown
+      if (k.ctrl || k.meta) return { state: s, effects: [] }
+      const on = !s.msgMentions
+      return { state: { ...s, msgMentions: on, msgSelected: selectedOf(shownMsgs(s.messages, on), s.msgSelected), msgExpanded: null }, effects: [] }
+    }
+    case 'e': return k.ctrl || k.meta ? { state: s, effects: [] } : minuteToggle(s)   // F245 Q-1
     case 'return': case 'enter': {
       const expanded = cur && s.msgExpanded !== cur ? cur : null
       const next = { ...s, msgSelected: cur, msgExpanded: expanded }
@@ -2121,14 +2296,32 @@ function messagesKey(s: State, k: Key): Step {
     case 'p':   // F230: the Graph backfill; the inbox poll draws what it appended, unread
       if (k.ctrl || k.meta) return { state: s, effects: [] }
       if (s.pullBusy) return { state: toast(s, 'Teams: still pulling - one moment'), effects: [] }
-      return { state: toast({ ...s, pullBusy: true }, 'Pulling Teams messages…'), effects: [run('team-pull', [], r => x => toast({ ...x, pullBusy: false }, pullToast(r)))] }
+      return { state: toast({ ...s, pullBusy: true }, 'Pulling Teams messages…'), effects: [run('team-pull', [], r => x => toast({ ...x, pullBusy: false, ...(/^result=pulled$/m.test(r.out) ? { autoWhy: null } : {}) }, pullToast(r)))] }
     case 's': return { state: openSetup(s), effects: [showCfg(false), showGraph] }
     case 'c': case 'd': case 'y':
       if (k.ctrl || k.meta) return { state: s, effects: [] }   // ctrl+d / alt+c are not c, d or y
+      // F245: with Graph inbound c starts nothing; with nothing set up it opens Connect
+      if (k.name === 'c' && (s.graphCfg?.inbound === 'view' || s.graphCfg?.inbound === 'poll')) return { state: toast(s, 'Teams is connected through Graph - nothing to start; p pulls now'), effects: [] }
+      // only when both views were read and say nothing is set up (as openSetup's guard): an unread view is not "nothing"
+      if (k.name === 'c' && s.teamsCfg && s.graphCfg && !s.teamsCfg.token && !s.graphCfg.configured) { const st = startConnect(openSetup(s)); return { state: st.state, effects: [showCfg(false), showGraph, ...st.effects] } }
+      if (k.name === 'c' && !s.teamsCfg?.token && (!s.teamsCfg || !s.graphCfg)) return { state: toast(s, 'Teams: reading setup… - c again in a moment'), effects: [showCfg(false), showGraph] }
       return k.name === 'y' ? copyUrl(s) : armRun(s, k.name === 'c' ? 'team-arm' : 'team-disarm')
     case 'escape': return { state: { ...s, toast: null }, effects: [] }
     default: return { state: s, effects: [] }
   }
+}
+
+// F245 Q-1: e - every-minute pulls on (inbound poll) / off (view), through graph save; Graph inbound only.
+function minuteToggle(s: State): Step {
+  const g = s.graphCfg
+  if (!g?.configured || g.inbound === 'webhook') return { state: toast(s, MINUTE_NEEDS), effects: [] }
+  const to = toggleMinute(g.inbound)
+  const then: Then = r => x => {
+    const said = resultLine(r.out, SAVED_LINE, 'saved')
+    const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
+    return bad ? toast(x, `✗ every minute not changed: ${bad}`) : { state: toast(x, to === 'poll' ? MINUTE_ON : MINUTE_OFF), effects: [showGraph] }
+  }
+  return { state: s, effects: [run('team-graph-save', [], then, JSON.stringify({ inbound: to }))] }
 }
 
 // --- F215: the Dashboard's ticket insights ---
@@ -2195,7 +2388,11 @@ function recentKey(s: State, k: Key): Step | null {
 function toTab(s: State, tab: Tab): Step {
   if (tab === 'help') return openHelp(s)
   const effects: Effect[] = tab === 'runs' && s.tab !== 'runs' ? [{ kind: 'poll', what: 'runs' }] : []
-  if (tab === 'messages' && s.tab !== 'messages') effects.push(showCfg(false), armStatus(s.armSeq))
+  if (tab === 'messages' && s.tab !== 'messages') {
+    effects.push(showCfg(false), armStatus(s.armSeq), showGraph)
+    const a = autoPull(s, false)   // F245: Graph inbound pulls on entering Messages (r3: holding pullBusy)
+    if (a) { effects.push(...a.effects); s = a.state }
+  }
   // F229: the Dashboard's listener line - read on the first visit; the engine re-reads it each minute while shown
   if (tab === 'dashboard' && s.tab !== 'dashboard' && !s.teamsArm && !s.armBusy) effects.push(armStatus(s.armSeq))
   if (tab === 'dashboard' && s.tab !== 'dashboard') effects.push(releaseCheck)   // F206

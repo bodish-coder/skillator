@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ansi, cells, frame, frameSegs, plain, screen } from '../draw'
-import { initial, onBoard, onRuns, openHelp, openStartRun, reduce } from '../state'
+import { connectFields, initial, onBoard, onRuns, openHelp, openStartRun, reduce, onInbox } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
 import { parseBoard } from '../../hooks/lib/board'
 import { BOARD } from '../../tests/fixtures'
 import { RELEASE_ARGS } from '../../hooks/lib/dashboard'
+import { connectRows, fallback, freshConnect } from '../../hooks/lib/teamsconnect'
+import type { Connect } from '../../hooks/lib/teamsconnect'
 
 const ALL: Box[] = ['~', '%', '!', '?', ' ', '>', 'x', '-']
 const fresh = onBoard(initial(80, 24, 0), parseBoard(BOARD, 'T', 1, 1), [{ handle: '@asha', emails: [] }, { handle: '@vidul', emails: [] }], null)
@@ -259,3 +261,123 @@ test('Health tab bracketed action badges, cell budgets, hitboxes, and ASCII fall
   }
 })
 
+
+// F245: every Connect frame, every width, plain and ASCII - no line past the window, no codepoint
+// above 127 in ASCII mode. A new overflow fails here; there is no quarantine list.
+const CONNECT_WIDTHS = [40, 60, 80, 100, 120]
+const LONG = 'A very long team name that goes on and on past every sensible width'
+const T = (n: number) => ({ id: `0f9a1c2e-1111-4000-8000-0000000000${String(n).padStart(2, '0')}`, name: n === 0 ? LONG : 'Team ' + n })
+const FOUR_NOTES = [fallback('members', 'consent', 'TeamMember.Read.All is not approved for your account - a tenant admin approves it once (Connect: Grant as admin)'),
+  fallback('pull', '', 'ChannelMessage.Read.All is not approved for your account - a tenant admin approves it once (Connect: Grant as admin)'),
+  'Instant inbound: 1 First-time setup hosts the tunnel · 2 Teams: Manage team > Apps > Create an outgoing webhook, paste the URL (y copies it) · 3 paste the security token in Token, Save · 4 c connects',
+  'Replies: in the channel ... > Workflows > "Post to a channel when a webhook request is received" · paste its URL in Workflow URL, Save']
+const FIFTY = Array.from({ length: 50 }, (_, i) => ({ name: 'Person ' + i, email: `p${i}@example.com` }))
+const CONNECT_STATES: [string, Partial<Connect>][] = [
+  ['probe', {}],
+  ['code', { url: 'https://microsoft.com/devicelogin', code: 'ABCD-EFGH', copied: true, opened: true, busy: null }],
+  ['team', { step: 'team', busy: null, teams: Array.from({ length: 30 }, (_, i) => T(i)), index: 29 }],
+  ['team-top', { step: 'team', busy: null, teams: Array.from({ length: 30 }, (_, i) => T(i)), index: 0 }],
+  ['channel', { step: 'channel', busy: null, channels: [{ id: '19:a@thread.tacv2', name: LONG, kind: 'private' }] }],
+  ['modes-poll', { step: 'modes', busy: null, inbound: 'poll', outbound: 'workflow' }],
+  ['working', { step: 'working', busy: 'Linking team members…' }],
+  ['done', { step: 'done', busy: null, team: T(0), channel: { id: '19:a@thread.tacv2', name: LONG }, linked: ['@asha', '@vidul', '@a.very.long.handle'], pulled: 12, askAdmin: true,
+    notes: ['Team members not read (TeamMember.Read.All is not approved for your account - a tenant admin approves it once). Link senders by hand: node team.mjs link <id> <email>.'],
+    others: [{ name: LONG, email: 'someone.with.a.long.address@a-long-domain.example.com' }] }],
+  // the Done page at its tallest: both consent notes, the webhook and the Workflows steps, Grant as admin - the cursor on each
+  ...[0, 1].map((index): [string, Partial<Connect>] => [`done-4-notes-${index}`, { step: 'done', busy: null, team: T(1), channel: { id: '19:a@thread.tacv2', name: 'General' }, askAdmin: true, notes: FOUR_NOTES, index }]),
+  ['done-2-notes', { step: 'done', busy: null, team: T(1), channel: { id: '19:a@thread.tacv2', name: 'General' }, askAdmin: true, notes: FOUR_NOTES.slice(0, 2) }],
+  // team.mjs sends up to 50 unlinked members: the cursor on the first, a middle and the last add row, then on Done
+  ...[0, 25, 49, 50].map((index): [string, Partial<Connect>] => [`done-50-others-${index}`, { step: 'done', busy: null, team: T(1), channel: { id: '19:a@thread.tacv2', name: 'General' }, pulled: 3, notes: ['note one'], others: FIFTY, index }]),
+  ['done-50-others-4-notes', { step: 'done', busy: null, team: T(1), channel: { id: '19:a@thread.tacv2', name: 'General' }, askAdmin: true, notes: FOUR_NOTES, others: FIFTY, index: 30 }],
+  ['failed', { step: 'failed', busy: null, error: 'device sign-in: your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)', askLink: true }],
+]
+// The frame clips to its rows, so a row count proves nothing: what is drawn must hold the cursor
+// row - the focusable row it stands on, found by its label - and, on the Done page, [ Done ] itself.
+for (const cols of CONNECT_WIDTHS) for (const rows of [24, 30]) test(`F245: the Connect page fits ${cols}x${rows} in every state, plain and ASCII - the cursor row and [ Done ] drawn`, () => {
+  const open = reduce({ ...s, tab: 'messages', cols, rows }, { name: 's' }).state
+  const inner = Math.max(4, Math.min(cols - 2, 67)) - 2
+  for (const [name, patch] of CONNECT_STATES) {
+    const c: Connect = { ...freshConnect(), ...patch }
+    const st: State = { ...open, setupField: 'connect', setup: { ...open.setup!, page: 'connect', connect: c } }
+    const keys = connectFields(c)
+    const at = keys[Math.min(c.index, Math.max(0, keys.length - 1))]
+    const r = at ? connectRows(c).find(x => x.key === at)! : null
+    const label = r ? (r.kind === 'pick' || at === 'connect:inbound' || at === 'connect:outbound' ? r.text : `[ ${r.text} ]`) : null
+    for (const ascii of [false, true]) {
+      const lines = frame(st, { ...P, ascii })
+      const f = lines.join('\n')
+      const where = `${name} at ${cols}x${rows}${ascii ? ' ascii' : ''}`
+      assert.equal(lines.length, rows, where)
+      for (const line of lines) assert.ok(cells(line) <= cols, `${where}: ${cells(line)} cells: ${line}`)
+      if (ascii) assert.doesNotMatch(f, /[^\x00-\x7f]/, `${where}: ASCII mode leaked a glyph`)
+      assert.match(f, name === 'failed' ? /Not connected/ : /Step \d of 5/, `${where}: the step line is visible`)
+      if (label) {
+        const want = (ascii ? '|> ' : '│› ') + label.slice(0, inner - 4)
+        assert.ok(lines.some(l => l.includes(want)), `${where}: the cursor row (${at}) is not drawn\n${f}`)
+      }
+      if (c.step === 'done') assert.match(f, /\[ Done \]/, `${where}: [ Done ] is not drawn\n${f}`)
+      if (name.startsWith('done-50')) assert.match(f, ascii ? /[v^] \d+ more/ : /[↑↓] \d+ more/, `${where}: no more marker\n${f}`)
+    }
+  }
+})
+
+// F245: notes cannot take the cursor, so the Connect page scrolls: PgDn / PgUp move its body, every
+// line of it is drawn in some frame they reach, [ Done ] stays drawn, and a cursor move brings the
+// cursor back. The admin's sign-in step keeps its "admin is not you" line in every frame.
+const ADMIN_CODE: Partial<Connect> = { step: 'signin', busy: null, admin: true, url: 'https://microsoft.com/devicelogin', code: 'ABCD-EFGH', copied: true, opened: true }
+const DONE4: Partial<Connect> = { step: 'done', busy: null, team: { id: 'x', name: 'Engineering' }, channel: { id: 'c', name: 'General' }, askAdmin: true, notes: FOUR_NOTES }
+const flatBox = (lines: string[]) => lines.map(l => l.replace(/^\s*[│|]/, '').replace(/[│|]\s*$/, '')).join(' ').replace(/\s+/g, ' ')
+for (const [cols, rows] of [[40, 24], [80, 24], [60, 24], [40, 30]] as const) for (const [name, patch] of [['done-4-notes', DONE4], ['admin-code', ADMIN_CODE]] as const) {
+  test(`F245: the ${name} Connect page at ${cols}x${rows} - PgDn / PgUp reach every line; [ Done ] and the admin line stay`, () => {
+    const open = reduce({ ...s, tab: 'messages', cols, rows }, { name: 's' }).state
+    const c: Connect = { ...freshConnect(), ...patch }
+    let st: State = { ...open, setupField: 'connect', setup: { ...open.setup!, page: 'connect', connect: c } }
+    const words = new Set(connectRows(c).flatMap(r => r.text.split(/\s+/)).filter(w => w.length > 3))
+    const seen = new Set<string>()
+    const look = (x: State, ascii = false) => {
+      const lines = frame(x, { ...P, ascii })
+      const f = flatBox(lines)
+      assert.equal(lines.length, rows)
+      for (const w of words) if (f.includes(w)) seen.add(w)
+      if (c.step === 'done') assert.match(lines.join('\n'), /\[ Done \]/, `${name} ${cols}x${rows}: [ Done ] not drawn`)
+      if (c.admin) assert.ok(f.includes('If the admin is not you: graph signout, then Connect again.'), `${name} ${cols}x${rows}: the admin line is not drawn\n${lines.join('\n')}`)
+      return lines
+    }
+    look(st); look(st, true)
+    for (let i = 0; i < 30; i++) { st = reduce(st, { name: 'pagedown' }).state; look(st); look(st, true) }
+    for (let i = 0; i < 30; i++) { st = reduce(st, { name: 'pageup' }).state; look(st) }
+    assert.deepEqual([...words].filter(w => !seen.has(w)), [], `${name} ${cols}x${rows}: words never drawn`)
+    if (c.step === 'done') {
+      assert.ok(seen.has('linked') && seen.has('nobody'), 'the summary is reachable')
+      const all: string[] = []
+      let x = st
+      for (let i = 0; i < 30; i++) { all.push(flatBox(frame(x, P))); x = reduce(x, { name: 'pagedown' }).state }
+      assert.ok(all.some(f => f.includes('Link senders by hand')), 'the consent note is reachable')
+    }
+    // scrolled to the end, then a cursor move: the cursor row is drawn again
+    let end = st
+    for (let i = 0; i < 30; i++) end = reduce(end, { name: 'pagedown' }).state
+    const moved = reduce(reduce(end, { name: 'up' }).state, { name: 'down' }).state
+    const keys = connectFields(c)
+    if (keys.length) assert.ok(frame(moved, P).some(l => l.includes('│› ')), `${name} ${cols}x${rows}: the cursor is not drawn after a move`)
+  })
+}
+
+// F245 Q-3: the Messages tab with mentions, the filter and a long list - every width, plain and ASCII.
+const MENTION_INBOX = Array.from({ length: 40 }, (_, i) => JSON.stringify({ ts: `2026-10-23T09:${String(i).padStart(2, '0')}:00.000Z`, from: i % 3 ? '@asha' : '@a.very.long.handle', email: 'a@x.com',
+  ...(i % 4 === 0 ? { mention: true } : {}), text: 'a message that is long enough to need cutting at every narrow width, number ' + i, id: 'v' + i })).join('\n') + '\n'
+for (const cols of [40, 60, 80, 100, 120]) test(`F245: Messages with mentions fits ${cols} columns - all, filtered, scrolled, opened`, () => {
+  const base = { ...onInbox({ ...s, cols, rows: 24 }, MENTION_INBOX, 'v30'), tab: 'messages' as const }
+  const filtered = reduce(base, { name: 'f' }).state
+  let scrolled = base
+  for (let i = 0; i < 25; i++) scrolled = reduce(scrolled, { name: 'down' }).state
+  const opened = reduce(filtered, { name: 'return' }).state
+  for (const [name, st] of [['all', base], ['filtered', filtered], ['scrolled', scrolled], ['opened', opened]] as const) for (const ascii of [false, true]) {
+    const lines = frame(st, { ...P, ascii })
+    assert.equal(lines.length, 24, `${name} at ${cols}: ${lines.length} rows`)
+    for (const line of lines) assert.ok(cells(line) <= cols, `${name} at ${cols}${ascii ? ' ascii' : ''}: ${cells(line)} cells: ${line}`)
+    if (ascii) assert.doesNotMatch(lines.join('\n'), /[^\x00-\x7f]/, `${name} at ${cols}: ASCII mode leaked a glyph`)
+    assert.match(lines.join('\n'), /@ /, `${name} at ${cols}: the mention mark is drawn`)
+  }
+  assert.match(frame(scrolled, P).join('\n'), /› .*09:14Z/, `the selected row is on screen at ${cols}`)   // by its time: the text is cut below 120 columns
+})
