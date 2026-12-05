@@ -42,3 +42,6 @@ Design: `C:\Users\Ikran\AppData\Local\Temp\claude\s\196029131585\scratchpad\desi
 ## Owner decisions pending
 - **F248:** in the pane, `v` is Decided on a decidable selected row, so reset view works only by click there. Keep it, or move Decided to another key?
 - **B56:** run tsc where the plugin types exist, then close B56 or reopen it.
+
+## Owner direction (2026-12-05)
+When usage refills: finish F245 first, then F247; merge both, bump to 4.45.0 and push (ask before the push).
