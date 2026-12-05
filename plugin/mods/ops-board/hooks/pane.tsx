@@ -309,7 +309,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       entries.push(
         <Box key={'chips:' + itemKey} flexDirection="row" gap={3}>
           <Text wrap="truncate-end">{parts}</Text>
-          {isDecidable(t) && <Button key={'decided:' + itemKey} plain hotkey={isSel ? 'v' : undefined} onPress={() => { void runDecided($, t.id) }}>Decided</Button>}
+          {isDecidable(t) && <Button key={'decided:' + itemKey} plain hotkey={isSel ? 'y' : undefined} onPress={() => { void runDecided($, t.id) }}>Decided</Button>}
         </Box>,
       )
     }
@@ -388,8 +388,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
       <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
-      {/* F248: v is also the selected decidable row's Decided hotkey - that row keeps it, this stays pressable */}
-      {!viewIsDefault(v) && <Button key="key:reset" plain dimColor hotkey={m.rows.some(t => t.id === m.ticket && isDecidable(t)) ? undefined : 'v'} onPress={() => { void resetView($) }}>reset view</Button>}
+      {!viewIsDefault(v) && <Button key="key:reset" plain dimColor hotkey="v" onPress={() => { void resetView($) }}>reset view</Button>}
       <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>team</Button>
       <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>reconcile</Button>
       <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>intake</Button>
