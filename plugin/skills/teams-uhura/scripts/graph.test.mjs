@@ -1171,7 +1171,7 @@ test('F245: the CLI prints one JSON line for the lists and key=value for pull --
 // --- F245 Q-3: a mention is flagged at ingest, from the structured mentions, never the text ---
 const AAD_ME = '6f0a1c2e-0000-4000-8000-0000000000aa'
 
-test('F245 Q-3: a Graph message that mentions the owner is flagged; an app mention, typed "@me" text and other people\'s mentions are not', async () => {
+test('F245 Q-3: Graph flags structured mentions of the owner and outgoing webhook', async () => {
   const r = repo()
   writeFileSync(join(r, '.skillator/team.md'), '- @asha: asha@x.com\n- @me: me@x.com\n')
   writeFileSync(join(r, '.git/skillator/teams-ids.json'), JSON.stringify({ [AAD_ASHA]: 'asha@x.com', [AAD_ME]: 'me@x.com' }))
@@ -1184,16 +1184,31 @@ test('F245 Q-3: a Graph message that mentions the owner is flagged; an app menti
     plain({ id: 'm2', mentions: [{ id: 0, mentionText: 'Me', mentioned: { user: { id: AAD_ME.toUpperCase(), displayName: 'Me' } } }] }),
     msg('m3', at),                                                                       // the fixture's default: an application mention
     plain({ id: 'm4', mentions: [{ id: 0, mentionText: 'Eve', mentioned: { user: { id: AAD_EVE } } }] }),
+    plain({ id: 'm5', mentions: [null, { id: 0, mentionText: 'skillator', mentioned: { application: { id: 'planner', displayName: 'Planner' } } }] }),
+    plain({ id: 'm6', text: 'just @skillator typed' }),
   ] })] })
   const got = await pullInbox({ root: r, env: e, fetch: net.f, store: signedIn() })
-  assert.equal(got.pulled, 4)
+  assert.equal(got.pulled, 6)
   const by = Object.fromEntries(readInbox(join(r, '.git/skillator')).map(x => [x.id, x.mention]))
-  assert.deepEqual(by, { m1: undefined, m2: true, m3: undefined, m4: undefined })   // round 3: another app (Copilot, Planner) is not the owner
+  assert.deepEqual(by, { m1: undefined, m2: true, m3: true, m4: undefined, m5: undefined, m6: undefined })
   // the flag is a strict boolean in a stored record: anything else is dropped from it
   const rec = { ts: at.replace(/\.\d+Z$/, '.000Z'), from: '@asha', email: 'asha@x.com', text: 'x', id: 'z1' }
   assert.equal(cleanRecord({ ...rec, mention: true }).mention, true)
   assert.equal(cleanRecord({ ...rec, mention: 'true' }).mention, undefined)
   assert.equal('mention' in cleanRecord(rec), false)
+})
+
+test('F245 Q-3: a custom webhook name replaces the default graph mention match', async () => {
+  const r = repo()
+  const at = new Date().toISOString()
+  const custom = msg('m2', at, {
+    mentions: [{ id: 0, mentionText: 'Ops inbox', mentioned: { application: { id: 'bot', displayName: 'Ops inbox' } } }],
+  })
+  const net = fakeFetch({ [BASE]: [() => json({ value: [msg('m1', at), custom] })] })
+  const got = await pullInbox({ root: r, env: { ...env(), TEAMS_WEBHOOK_NAME: ' OPS INBOX ' }, fetch: net.f, store: signedIn() })
+  assert.equal(got.pulled, 2)
+  const by = Object.fromEntries(readInbox(join(r, '.git/skillator')).map(x => [x.id, x.mention]))
+  assert.deepEqual(by, { m1: undefined, m2: true })
 })
 
 test('F245 Q-3: the listener flags what it delivers - an outgoing webhook only fires on its @mention', async t => {

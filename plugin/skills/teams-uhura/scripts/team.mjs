@@ -657,11 +657,20 @@ export function ownerIds(root, team, ids, env = process.env) {
   const emails = (team.find(m => m.handle.toLowerCase() === me)?.emails ?? []).map(e => e.toLowerCase())
   return new Set([...ids].filter(([, email]) => emails.includes(email)).map(([aad]) => aad))
 }
-// A Graph message addressed to the owner: from its mentions[], never its text. r3: an application's
-// mention (Copilot, Planner, another bot) is not the owner's - the outgoing webhook path flags its own.
-const mentionsOwner = (m, mine) => Array.isArray(m?.mentions) && m.mentions.some(x => mine.has(String(x?.mentioned?.user?.id ?? '').toLowerCase()))
+const DEFAULT_WEBHOOK_NAME = 'skillator'
 
-export function graphRecord(m, team, ids, mine = new Set()) {
+// Graph's structured identities tell us who was addressed, even when the displayed text differs.
+function mentionsInbox(m, mine, webhookName) {
+  return Array.isArray(m?.mentions) && m.mentions.some(mention => {
+    const mentioned = mention?.mentioned
+    const userId = mentioned?.user?.id
+    const appName = mentioned?.application?.displayName
+    return (typeof userId === 'string' && mine.has(userId.toLowerCase())) ||
+      (typeof appName === 'string' && appName.trim().toLowerCase() === webhookName)
+  })
+}
+
+export function graphRecord(m, team, ids, mine = new Set(), webhookName = DEFAULT_WEBHOOK_NAME) {
   if (m?.messageType !== 'message') return { drop: 'not-a-message' }
   if (m.deletedDateTime) return { drop: 'deleted' }
   const aad = m?.from?.user?.id
@@ -675,7 +684,7 @@ export function graphRecord(m, team, ids, mine = new Set()) {
   const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
   if (!text) return { drop: 'empty' }
   const t = Date.parse(m.createdDateTime ?? '')
-  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, ...(mentionsOwner(m, mine) ? { mention: true } : {}), text, id } }
+  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, ...(mentionsInbox(m, mine, webhookName) ? { mention: true } : {}), text, id } }
 }
 
 const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
@@ -859,6 +868,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   const team = membersAt(root)
   const ids = readIds(box)
   const owner = ownerIds(root, team, ids, env)   // F245 Q-3: who a mention must name
+  const webhookName = env.TEAMS_WEBHOOK_NAME?.trim().toLowerCase() || DEFAULT_WEBHOOK_NAME
   const own = postedIds(box)   // F245: our own Graph posts, not delivered back as a team message
   const dropped = {}
   const recs = []
@@ -866,7 +876,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   for (const m of got.messages) {
     newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
     if (own.has(String(m?.id))) { dropped['own-post'] = (dropped['own-post'] ?? 0) + 1; continue }
-    const r = graphRecord(m, team, ids, owner)
+    const r = graphRecord(m, team, ids, owner, webhookName)
     if (r.drop) { dropped[r.drop] = (dropped[r.drop] ?? 0) + 1; continue }
     recs.push(r.rec)
   }

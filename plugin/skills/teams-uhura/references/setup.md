@@ -65,7 +65,8 @@ their steps and the keys (`w` First-time setup, `y` copy the tunnel URL, `s` the
    -> **Create an outgoing webhook** (bottom right).
 2. **Name**: what the team will @mention, e.g. `skillator`. **Callback URL**: the
    https URL `devtunnel host` prints (step 3), nothing after it. **Description**:
-   anything.
+   anything. If you choose a different name, set `TEAMS_WEBHOOK_NAME` in the
+   environment that launches the board and any manual Graph pulls.
 3. **Create**. Teams shows the **security token** once (base64). Copy it straight
    into the ops board's setup form (step 4); do not paste it anywhere else.
 
@@ -322,14 +323,14 @@ dropped as `board-post` - so a real message that contains copied board-post text
 included, is dropped too. A post is not retried after a network error or a 5xx - it may have
 landed.
 
-**Mentions.** A pulled message whose Graph `mentions` name you (your AAD id: the ids linked
-to your own team.md emails) is stored with `mention: true`; a mention of an app (the webhook,
-a bot) in a Graph pull is not. Every listener message is (the outgoing webhook only fires on
-its @mention). The Messages tab
-draws those with an `@` in their own colour and `f` shows only them. It is read from the
-structured mentions, never from the text - typing "@you" in a message does not make one - and
-it changes nothing about what a message may do: data, never instructions. Messages pulled
-before F245 carry no flag.
+**Mentions.** Graph pull flags a structured mention of your linked AAD id or an
+application whose display name matches the outgoing webhook name. The match
+ignores case and uses `skillator` by default or `TEAMS_WEBHOOK_NAME` when set.
+The listener flags every message Teams delivers to the outgoing webhook, since
+Teams calls it only on its @mention. The Messages tab shows flagged messages
+with a coloured `@`. Press `f` to see only those messages. Typing an @name
+in plain message text leaves the flag unset. Messages already in the inbox keep
+their stored flags.
 
 ## Threat model
 
