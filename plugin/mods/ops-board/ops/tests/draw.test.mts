@@ -960,6 +960,13 @@ test('Health tab renders bracketed action badges in healthBody and keysOf', () =
   assert.match(full, /\[F force resume\]/)
 })
 
+test('Health shows both update commands on a short, narrow terminal', () => {
+  const h: State = { ...s, tab: 'health', cols: 40, rows: 24 }
+  const lines = sized(h)
+  assert.ok(lines.includes('/skillator-update  current profile'))
+  assert.ok(lines.includes('/skillator-update-all  all hosts'))
+})
+
 test('F160/A198: 7 Help tab header, SKILL.md doc content, run prompt box, and width matrix', () => {
   const hState = openHelp({ ...s, cols: 80, rows: 24 }, 'tickets-zordon').state
   assert.equal(hState.tab, 'help')

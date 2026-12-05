@@ -23,7 +23,7 @@ import { HEADING, holderChips, isOpen, paint, PRIORITIES, STATE_COLOR, priorityF
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
-import { FIVE_HOLD_PCT, resetsText, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
+import { FIVE_HOLD_PCT, resetsText, updateCommandLines, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
 import { explorerBody } from './explorer'
 import { connectRows } from '../hooks/lib/teamsconnect'
@@ -789,6 +789,7 @@ function healthBody(s: State, room: number): Seg[][] {
   ]
   if (u?.spendLimitPct !== null && u?.spendLimitPct !== undefined) out.push(row('Spend limit', [{ text: `${u.spendLimitPct}% used` }]))
   if (u?.costUsd !== null && u?.costUsd !== undefined) out.push(row('Spent', [{ text: `$${u.costUsd.toFixed(2)} this session` }]))
+  out.push(...updateCommandLines.map(l => l.segs))
   // F176: every profile with its model rows, as `ops --status` prints it
   let profiles: Seg[][] = s.profiles
     ? [[{ text: 'Profiles', bold: true }], ...s.profiles.trimEnd().split('\n').map(l => [{ text: '  ' + l }])]

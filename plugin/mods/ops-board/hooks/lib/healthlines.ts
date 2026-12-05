@@ -13,6 +13,11 @@ export type HealthView = { usage: Usage | null; machine: Machine | null; relay: 
   versions?: string | null }   // `skillator <v> · ops-board <v>` (dashboard.ts pluginVersions) - moved here from the Dashboard 2026-12-03
 export type Line = { key: string; segs: Seg[] }
 
+export const updateCommandLines: readonly Line[] = [
+  { key: 'update:profile', segs: [{ text: '/skillator-update' }, { text: '  current profile', dim: true }] },
+  { key: 'update:all', segs: [{ text: '/skillator-update-all' }, { text: '  all hosts', dim: true }] },
+]
+
 // Relay's own thresholds (relay-morpheus chain decide): the 5-hour hold and the
 // 7-day hard stop, env RELAY_CHAIN_HOLD_PCT / RELAY_CHAIN_WEEKLY_PCT there.
 export const FIVE_HOLD_PCT = 80
@@ -179,6 +184,7 @@ export function healthLines(v: HealthView): Line[] {
   const lw = Math.max(LABEL, ...(v.models ?? []).map(m => m.name.length + 1))
   lines.push(profileLine(v, lw))
   if (v.versions) lines.push({ key: 'versions', segs: [{ text: 'plugins'.padEnd(lw) }, { text: v.versions, dim: true }] })
+  lines.push(...updateCommandLines)
   if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] }, { key: '', segs: [] })   // F219: as the band; F225: a blank line before the bars
   lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT, lw))
   lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT, lw))
