@@ -591,6 +591,28 @@ const openConnect = () => {
   return reduce({ ...s, setupField: 'connect' }, { name: 'return' })
 }
 
+for (const connect of [false, true]) test(`Graph PKCE: ${connect ? 'Connect' : 'manual'} opens the browser wait, supports cancel, and handles success`, () => {
+  const initial = connect ? openConnect() : reduce({ ...openGraph(G_DELEGATED), setupField: 'gSignin' }, { name: 'return' })
+  const start = connect
+    ? settle(one(initial.effects).then(bad('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n'))(initial.state))
+    : initial
+  const browser = settle(one(start.effects).then(ok('result=browser\n'))(start.state))
+  assert.match(flat(browser.state), /Complete Microsoft sign-in in your browser/)
+  assert.deepEqual(browser.effects.map(e => e.kind === 'run' ? e.call : e.kind), ['team-graph-wait'])
+  assert.equal(browser.state.setup?.signin.code, null)
+
+  const cancelled = reduce(browser.state, { name: 'escape' })
+  assert.equal(one(cancelled.effects).call, 'team-graph-cancel')
+  const wait = one(browser.effects)
+  assert.deepEqual(settle(wait.then(ok('result=signedin\n'))(cancelled.state)).state, cancelled.state)
+  let reopened = press(cancelled.state, 'return')
+  if (!connect) reopened = press({ ...reopened, setupField: 'gSignin' }, 'return')
+  assert.deepEqual(settle(wait.then(ok('result=signedin\n'))(reopened)).state, reopened)
+  const signed = settle(wait.then(ok('result=signedin\n'))(browser.state))
+  assert.deepEqual(runs(signed.effects).map(e => e.call), connect ? ['team-graph-show', 'team-graph-teams'] : ['team-graph-show'])
+  assert.equal(signed.state.setup?.signin.busy, false)
+})
+
 test('F245: Connect - probe, sign in with the browser opened and the code copied, pick, modes, save over stdin, link, pull', () => {
   const st = openConnect()
   assert.equal(st.state.setup?.page, 'connect')

@@ -29,7 +29,7 @@ import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } fr
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
-import { certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
+import { BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
 import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
 import type { Connect } from '../hooks/lib/teamsconnect'
@@ -1801,6 +1801,7 @@ const signinThen = (formId: object): Then => r => x => {
   if (o.result === 'code' && o.url && o.code) {
     return { state: { ...x, setup: { ...x.setup, signin: { busy: true, url: o.url, code: o.code, message: signinPrompt(o.url, o.code) } } }, effects: [run('team-graph-wait', [], signinThen(formId))] }
   }
+  if (o.result === 'browser') return { state: { ...x, setup: { ...x.setup, signin: BROWSER_SIGNIN } }, effects: [run('team-graph-wait', [], signinThen(formId))] }
   if (o.result === 'waiting') return { state: x, effects: [run('team-graph-wait', [], signinThen(formId))] }
   if (o.result === 'signedin') return { state: end('✓ signed in to Microsoft Graph - p on Messages pulls'), effects: [showGraph] }
   if (o.result === 'cancelled') return end('sign-in cancelled')
@@ -1812,7 +1813,7 @@ function startSignin(s: State): Step {
   const v = s.setup!
   if (v.signin.busy) return { state: toast(s, 'Graph: a sign-in is already waiting'), effects: [] }
   if (v.graphTouched) return { state: { ...s, setup: { ...v, result: 'save the Graph settings first (enter on Save)' } }, effects: [] }
-  return { state: { ...s, setup: { ...v, result: null, signin: { ...NO_SIGNIN, busy: true, message: 'Asking Microsoft for a sign-in code…' } } }, effects: [run('team-graph-signin', [], signinThen(v.formId))] }
+  return { state: { ...s, setup: { ...v, result: null, signin: { ...NO_SIGNIN, busy: true, message: 'Starting Microsoft sign-in…' } } }, effects: [run('team-graph-signin', [], signinThen(v.formId))] }
 }
 
 function copyCode(s: State): Step {
@@ -1836,7 +1837,8 @@ const failC = (x: State, error: string, askLink = false): State => withC(x, { st
 
 function startConnect(s: State, admin = false): Step {
   const v = s.setup!
-  const keep = admin && v.connect ? { ...v.connect, step: 'signin' as const, busy: 'Asking Microsoft for a sign-in code…', admin: true, code: null, askAdmin: false, index: 0 } : freshConnect()
+  if (v.signin.busy) return { state: toast(s, 'Graph: a sign-in is already waiting'), effects: [] }
+  const keep = admin && v.connect ? { ...v.connect, step: 'signin' as const, busy: 'Starting Microsoft sign-in…', admin: true, code: null, browser: false, askAdmin: false, index: 0 } : freshConnect()
   const state: State = { ...s, setupField: 'connect', setup: { ...v, page: 'connect', result: null, connect: keep } }
   return { state, effects: [admin ? run('team-graph-signin-admin', [], codeThen(v.formId)) : run('team-graph-teams', [], teamsThen(v.formId, true))] }
 }
@@ -1845,14 +1847,14 @@ const teamsThen = (formId: object, first: boolean): Then => onConnect(formId, (x
   const t = parseList(r.out, 'teams')
   if (t.ok) return t.items.length ? withC(x, { step: 'team', busy: null, teams: t.items, index: 0 }) : failC(x, 'you are in no team on this account - join the team in Teams first, or paste the channel link', true)
   if (first && appModeRefusal(t.code, t.why)) return withC(x, { busy: null, appMode: true, index: 0 })   // r4: asks - Switch and sign in, or Cancel
-  if (first && needsSignin(t.code)) return { state: withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
+  if (first && needsSignin(t.code)) return { state: withC(x, { busy: 'Starting Microsoft sign-in…' }), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
   return first ? failC(x, t.why) : failC(x, fallback('list', t.code, t.why), true)
 })
 const delegatedThen = (formId: object): Then => onConnect(formId, (x, _c, r) => {
   const said = resultLine(r.out, SAVED_LINE, 'saved')
   const bad = r.code !== 0 ? teamWhy(r, 'teams-uhura') : said.bad
   if (bad) return failC(x, appSwitchFailed(bad))
-  return { state: toast(withC(x, { busy: 'Asking Microsoft for a sign-in code…' }), APP_TO_DELEGATED), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
+  return { state: toast(withC(x, { busy: 'Starting Microsoft sign-in…' }), APP_TO_DELEGATED), effects: [run('team-graph-signin-open', [], codeThen(formId))] }
 })
 const kvOf = (out: string, k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(out)?.[1]?.trim() ?? null
 const codeThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
@@ -1863,12 +1865,16 @@ const codeThen = (formId: object): Then => onConnect(formId, (x, c, r) => {
     const copied: Then = cr => y => (y.setup?.formId === formId && y.setup.connect?.code === o.code && cr.code === 0 ? withC(y, { copied: true }) : y)
     return { state, effects: [{ kind: 'copy', text: o.code, then: copied }, run('team-graph-wait', [], codeThen(formId))] }
   }
+  if (o.result === 'browser') {
+    const shown = withC(x, { browser: true, code: null, busy: null })
+    return { state: { ...shown, setup: { ...shown.setup!, signin: BROWSER_SIGNIN } }, effects: [run('team-graph-wait', [], codeThen(formId))] }
+  }
   if (o.result === 'waiting') return { state: x, effects: [run('team-graph-wait', [], codeThen(formId))] }
   const idle: State = { ...x, setup: { ...x.setup!, signin: NO_SIGNIN } }
   if (o.result === 'signedin') {
     return c.admin
       ? { state: withC(idle, { step: 'working', busy: 'Linking team members…', code: null, notes: [] }), effects: [showGraph, run('team-graph-link', [], linkThen(formId))] }
-      : { state: withC(idle, { busy: 'Reading your teams…', code: null }), effects: [showGraph, run('team-graph-teams', [], teamsThen(formId, false))] }
+      : { state: withC(idle, { busy: 'Reading your teams…', browser: false, code: null }), effects: [showGraph, run('team-graph-teams', [], teamsThen(formId, false))] }
   }
   return failC(idle, o.why ?? (timedOut(r) ? 'teams-uhura did not answer in time' : why(r, 'teams-uhura').replace(/^team: /, '')))
 })
@@ -1915,7 +1921,7 @@ function connectKey(s: State, k: Key): Step {
   const at = Math.min(c.index, Math.max(0, keys.length - 1))
   const key = keys[at]
   if (k.name === 'escape') {
-    const back: State = { ...s, setupField: 'connect', setup: { ...v, page: undefined, connect: null, signin: NO_SIGNIN, result: null } }
+    const back: State = { ...s, setupField: 'connect', setup: { ...v, formId: {}, page: undefined, connect: null, signin: NO_SIGNIN, result: null } }
     return { state: back, effects: v.signin.busy ? [run('team-graph-cancel', [], () => x => x)] : [] }
   }
   // PgUp / PgDn scroll the body (a note cannot take the cursor); a cursor move drops the scroll, so the cursor is in view
@@ -1996,7 +2002,11 @@ function graphKey(s: State, k: Key): Step {
     return saveGraph({ ...s, setupField: f })
   }
   switch (k.name) {
-    case 'escape': return { state: { ...s, setupField: 'graph', setup: { ...v, page: undefined, result: null } }, effects: [] }
+    case 'escape': {
+      const back: State = { ...s, setupField: 'graph', setup: { ...v, page: undefined, result: null } }
+      if (!v.signin.browser) return { state: back, effects: [] }
+      return { state: { ...back, setup: { ...back.setup!, formId: {}, signin: NO_SIGNIN } }, effects: closeSetup(s).effects }
+    }
     case 'tab': return move(k.shift ? -1 : 1)
     case 'up': return move(-1)
     case 'down': return move(1)

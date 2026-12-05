@@ -904,6 +904,35 @@ const CHANS_OK = ran(`{"result":"ok","channels":[{"id":"${C_CHAN}","name":"Gener
 const LINK_OK = ran('{"result":"ok","linked":[{"handle":"@vidul","email":"vidul@x.com"}],"already":0,"kept":0,"noEmail":0,"others":[{"name":"Eve","email":"eve@x.com"}],"more":0}\n')
 const SECRETS = ['AT1', 'RT1', 'DEVICE-SECRET']
 
+for (const connect of [false, true]) test(`Graph PKCE: ${connect ? 'Connect' : 'manual'} waits for the browser without a copy action`, async ($, on) => {
+  const [w, clock] = world(on, CFG_NONE)
+  w.graph = G_NONE
+  w.signin = w.opens = ran('result=browser\n')
+  w.teams = [ran('{"result":"failed","code":"not-signed-in","why":"not signed in"}\n', 1), TEAMS_OK]
+  w.files['/usr/bin/pbcopy'] = 'ELF'
+  let release: (r: ProcessRunResult) => void = () => {}
+  w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'key:setup' }); await clock.settle()
+  await ui.press({ key: connect ? 'setup:connect' : 'setup:g-signin' }); await clock.settle()
+  expect((await ui.find({ key: connect ? 'connect:browser' : 'setup:g-signin-message' }))?.text).toContain('Complete Microsoft sign-in in your browser')
+  expect(await ui.find({ key: connect ? 'connect:copy' : 'setup:g-copy' })).toBeUndefined()
+  expect(w.runs.some(r => r.argv[0] === '/usr/bin/pbcopy')).toBe(false)
+  expect(w.runs.filter(r => r.argv[4] === '--wait')).toHaveLength(1)
+  if (connect) {
+    release(ran('result=signedin\n')); await clock.settle()
+    expect((await ui.find({ key: 'connect:step' }))?.text).toContain('Team')
+  } else {
+    await ui.press({ key: 'setup:cancel' }); await clock.settle()
+    expect(w.runs.some(r => r.argv[4] === '--cancel')).toBe(true)
+    release(ran('result=cancelled\n')); await clock.settle()
+    expect(await ui.find({ key: 'setup:g-signin-message' })).toBeUndefined()
+  }
+  await ui.unmount()
+})
+
 test('F245: Connect - sign in (browser opened, code copied), pick team and channel, modes, save over stdin, link, first pull', async ($, on) => {
   const [w, clock] = world(on, CFG_NONE)
   w.graph = G_NONE

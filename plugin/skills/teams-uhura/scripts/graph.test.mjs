@@ -5,7 +5,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync, readdirSync, openSync, closeSync } from 'node:fs'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
+import { get } from 'node:http'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -14,7 +15,7 @@ import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, 
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
   SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds,
-  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, graphSigninStart, graphTokenPath, readIds, ownerIds, BOARD_MARK, isBoardPost } from './team.mjs'
+  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, openGraphBrowser, graphOf, graphSigninStart, graphSigninWait, cancelGraphSignin, graphDevicePath, graphTokenPath, readIds, ownerIds, BOARD_MARK, isBoardPost } from './team.mjs'
 import { readInbox, after, writeMarker, READ, appendRecord, cleanRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -45,6 +46,195 @@ function env(graph = { mode: 'delegated', teamId: TEAM_ID, channelId: CHAN, tena
 
 const memStore = (t = {}) => { let v = t; return { read: () => v, write: x => { v = x }, clear: () => { v = {} }, get value() { return v } } }
 const signedIn = (over = {}) => memStore({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID, tenant: TENANT, access_token: 'AT1', expires_at: Date.now() + 3600_000, refresh_token: 'RT1', ...over })
+
+const BROWSER_CLIENT = 'abc00000-0000-4000-8000-000000000001'
+const browserEnv = () => ({ ...env(), TEAMS_GRAPH_BROWSER_CLIENT_ID: BROWSER_CLIENT, TEAMS_GRAPH_BROWSER_TENANT: TENANT })
+const localCallback = (location, path, host = location.host) => new Promise((resolve, reject) => {
+  get({ hostname: '127.0.0.1', port: location.port, path, headers: { host } }, res => {
+    let body = ''
+    res.setEncoding('utf8')
+    res.on('data', chunk => { body += chunk })
+    res.on('end', () => resolve({ status: res.statusCode, body }))
+    res.on('error', reject)
+  }).on('error', reject)
+})
+
+test('Graph browser sign-in uses the tenant public client, an IPv4 loopback listener and S256 PKCE', async () => {
+  const e = browserEnv()
+  assert.equal(graphOf(e).clientId, BROWSER_CLIENT)
+  assert.equal(graphOf(e).tenant, TENANT)
+  assert.equal(graphSettings({ mode: 'app', clientId: TEAM_ID }, e).clientId, TEAM_ID)
+  expectBrowserProfileError(await graphSigninStart({ env: { ...e, TEAMS_GRAPH_BROWSER_TENANT: '' } }))
+  expectBrowserProfileError(await graphSigninStart({ env: { ...e, TEAMS_GRAPH_BROWSER_CLIENT_ID: DEFAULT_CLIENT_ID } }))
+  const start = await graphSigninStart({ env: e, admin: true, fetch: () => assert.fail('no device endpoint') })
+  assert.deepEqual(start, { result: 'browser' })
+  const pending = readFileSync(graphDevicePath(e), 'utf8')
+  assert.doesNotMatch(pending, /code|token|verifier/i)
+  let url
+  let interactions
+  const authCode = 'example-authorization-code'
+  const result = await graphSigninWait({ env: e, capMs: 15_000, opener: value => {
+    url = new URL(value)
+    const location = new URL(url.searchParams.get('redirect_uri'))
+    const state = url.searchParams.get('state')
+    interactions = (async () => {
+      assert.equal(location.hostname, 'localhost')
+      assert.ok(Number(location.port) > 0)
+      assert.equal((await localCallback(location, '/other')).status, 404)
+      assert.equal((await localCallback(location, '/?state=wrong&code=refuse')).status, 400)
+      assert.equal((await localCallback(location, `/?state=${state}&code=refuse`, 'remote.example')).status, 404)
+      const res = await localCallback(location, `/?state=${state}&code=${authCode}`)
+      assert.equal(res.status, 200)
+      assert.ok(!res.body.includes(authCode) && !res.body.includes(state))
+    })()
+    return true
+  }, fetch: async (address, request) => {
+    const q = url.searchParams
+    assert.equal(url.origin, 'https://login.microsoftonline.com')
+    assert.equal(url.pathname, `/${TENANT}/oauth2/v2.0/authorize`)
+    assert.equal(q.get('client_id'), BROWSER_CLIENT)
+    assert.equal(q.get('code_challenge_method'), 'S256')
+    assert.equal(q.get('prompt'), 'select_account')
+    assert.equal(q.get('scope'), FULL_SCOPE)
+    assert.equal(address, `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`)
+    assert.equal(request.redirect, 'error')
+    const form = new URLSearchParams(request.body)
+    assert.equal(form.get('grant_type'), 'authorization_code')
+    assert.equal(form.get('client_id'), BROWSER_CLIENT)
+    assert.equal(form.get('redirect_uri'), q.get('redirect_uri'))
+    assert.equal(form.get('code'), authCode)
+    assert.equal(form.has('client_secret'), false)
+    assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'), q.get('code_challenge'))
+    return new Response(JSON.stringify({ access_token: 'private-access', refresh_token: 'private-refresh' }))
+  } })
+  await interactions
+  assert.deepEqual(result, { result: 'signedin' })
+  assert.equal(existsSync(graphDevicePath(e)), false)
+  const cache = JSON.parse(readFileSync(graphTokenPath(e), 'utf8'))
+  assert.equal(cache.refresh_token, 'private-refresh')
+  assert.equal(cache.clientId, BROWSER_CLIENT)
+  assert.equal(cache.scope, FULL_SCOPE)
+})
+
+function expectBrowserProfileError(result) {
+  assert.equal(result.result, 'failed')
+  assert.match(result.why, /TEAMS_GRAPH_BROWSER_CLIENT_ID and TEAMS_GRAPH_BROWSER_TENANT/)
+}
+
+test('Graph browser sign-in closes on cancellation, timeout, or browser launch failure', async () => {
+  const e = browserEnv()
+  const noNetwork = () => assert.fail('no token exchange')
+  await graphSigninStart({ env: e })
+  assert.equal((await graphSigninWait({ env: e, opener: () => false, fetch: noNetwork })).code, 'browser')
+  assert.equal(existsSync(graphDevicePath(e)), false)
+  await graphSigninStart({ env: e })
+  assert.equal((await graphSigninWait({ env: e, opener: () => true, capMs: 25, fetch: noNetwork })).code, 'expired')
+  assert.equal(existsSync(graphDevicePath(e)), false)
+  await graphSigninStart({ env: e })
+  assert.deepEqual(await graphSigninWait({ env: e, opener: () => {
+    rmSync(graphDevicePath(e))
+    return true
+  }, fetch: noNetwork }), { result: 'cancelled' })
+  assert.equal(existsSync(graphTokenPath(e)), false)
+})
+
+test('Graph browser sign-in cancels a pending exchange without writing a late token', async () => {
+  const e = browserEnv()
+  await graphSigninStart({ env: e })
+  let interaction
+  const result = await graphSigninWait({ env: e, opener: value => {
+    const url = new URL(value)
+    const location = new URL(url.searchParams.get('redirect_uri'))
+    interaction = localCallback(location, `/?state=${url.searchParams.get('state')}&code=late`)
+    return true
+  }, fetch: async () => {
+    await cancelGraphSignin({ env: e })
+    return new Response(JSON.stringify({ access_token: 'late-access', refresh_token: 'late-refresh' }))
+  } })
+  await interaction
+  assert.deepEqual(result, { result: 'cancelled' })
+  assert.equal(existsSync(graphTokenPath(e)), false)
+})
+
+test('Graph browser sign-in serializes signout before a waiting token commit', async () => {
+  const e = browserEnv()
+  await graphSigninStart({ env: e })
+  let interaction
+  let signout
+  const filename = 'graph-signin.lock'
+  const result = await graphSigninWait({ env: e, opener: value => {
+    const url = new URL(value)
+    const location = new URL(url.searchParams.get('redirect_uri'))
+    interaction = localCallback(location, `/?state=${url.searchParams.get('state')}&code=late`)
+    return true
+  }, fetch: async () => {
+    const lock = tryInboxLock(e.SKILLATOR_TEAMS_STATE, { filename })
+    assert.ok(lock)
+    signout = cancelGraphSignin({ env: e, signout: true })
+    setTimeout(() => releaseInboxLock(e.SKILLATOR_TEAMS_STATE, lock, filename), 80)
+    return new Response(JSON.stringify({ access_token: 'late-access', refresh_token: 'late-refresh' }))
+  } })
+  await interaction
+  await signout
+  assert.deepEqual(result, { result: 'cancelled' })
+  assert.equal(existsSync(graphTokenPath(e)), false)
+})
+
+test('Graph browser completion cannot erase a replacement attempt', async () => {
+  const e = browserEnv()
+  await graphSigninStart({ env: e })
+  const first = JSON.parse(readFileSync(graphDevicePath(e), 'utf8')).browserAttempt
+  let replacement
+  let interaction
+  const result = await graphSigninWait({ env: e, opener: value => {
+    const url = new URL(value)
+    const location = new URL(url.searchParams.get('redirect_uri'))
+    interaction = localCallback(location, `/?state=${url.searchParams.get('state')}&code=old`)
+    return true
+  }, fetch: async () => {
+    assert.deepEqual(await graphSigninStart({ env: e }), { result: 'browser' })
+    replacement = JSON.parse(readFileSync(graphDevicePath(e), 'utf8'))
+    return new Response(JSON.stringify({ access_token: 'late-access', refresh_token: 'late-refresh' }))
+  } })
+  await interaction
+  assert.deepEqual(result, { result: 'cancelled' })
+  assert.equal(existsSync(graphTokenPath(e)), false)
+  assert.notEqual(replacement.browserAttempt, first)
+  assert.deepEqual(JSON.parse(readFileSync(graphDevicePath(e), 'utf8')), replacement)
+})
+
+test('Graph browser denial does not disclose the authorization error description', async () => {
+  const e = browserEnv()
+  await graphSigninStart({ env: e })
+  let interaction
+  const result = await graphSigninWait({ env: e, capMs: 15_000, opener: value => {
+    const url = new URL(value)
+    const location = new URL(url.searchParams.get('redirect_uri'))
+    interaction = localCallback(location, '/?' + new URLSearchParams({
+      state: url.searchParams.get('state'),
+      error: 'access_denied',
+      error_description: 'AADSTS50011: private account metadata',
+    }))
+    return true
+  }, fetch: () => assert.fail('no token exchange') })
+  assert.doesNotMatch((await interaction).body, /private account metadata/)
+  assert.equal(result.result, 'failed')
+  assert.equal(result.code, 'blocked-client')
+  assert.match(result.why, /register http:\/\/localhost/)
+  assert.doesNotMatch(result.why, /private account metadata/)
+  assert.equal(existsSync(graphTokenPath(e)), false)
+})
+
+test('Graph browser opener accepts only the Entra authorization endpoint and device-code policy has a recovery path', () => {
+  const options = { platform: 'win32', spawn: () => ({ on() {}, unref() {} }) }
+  const uri = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/authorize?response_type=code`
+  assert.equal(openBrowser(uri, options), false)
+  assert.equal(openGraphBrowser(uri, options), true)
+  assert.equal(openGraphBrowser(uri.replace('microsoftonline.com', 'microsoftonline.com.example'), options), false)
+  assert.equal(openGraphBrowser(uri.replace('/authorize', '/token'), options), false)
+  assert.equal(openGraphBrowser(uri + '#unexpected', options), false)
+  assert.match(whyAuth({ error_codes: [530035] }, 400).message, /Security Defaults.*configure browser sign-in/)
+})
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 const msg = (id, created, over = {}) => ({

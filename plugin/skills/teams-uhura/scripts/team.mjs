@@ -44,7 +44,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
 import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, deviceStart, devicePoll, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID,
-  SIGNIN_SCOPE, FULL_SCOPE, VERIFY_URI, validateSignin, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
+  LOGIN, SIGNIN_SCOPE, FULL_SCOPE, VERIFY_URI, validateSignin, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
+import { browserSignIn } from './graph-browser.mjs'
 
 export const BODY_MAX = 64 * 1024
 export const MSG_TEXT_MAX = 8000
@@ -527,11 +528,32 @@ export function tokenStore(path) {
 // gone at its next poll and ends. ---
 export const graphDevicePath = (env = process.env) => join(stateDir(env), 'graph-device.json')
 const sameSignin = (p, g) => p && p.mode === g.mode && p.clientId === g.clientId && p.tenant === g.tenant
+const GRAPH_SIGNIN_LOCK = 'graph-signin.lock'
+
+// Serialize writes to one profile's pending sign-in and token cache. A blocked lock is
+// an explicit failure: unlike inbox delivery, these mutations cannot proceed unlocked.
+async function withGraphSigninLock(env, fn) {
+  const box = stateDir(env)
+  const deadline = Date.now() + 5000
+  let token = tryInboxLock(box, { filename: GRAPH_SIGNIN_LOCK })
+  while (!token && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    token = tryInboxLock(box, { filename: GRAPH_SIGNIN_LOCK })
+  }
+  if (!token) throw Object.assign(new Error('another Graph sign-in operation is busy - try again'), { code: 'busy' })
+  try { return fn() } finally { releaseInboxLock(box, token, GRAPH_SIGNIN_LOCK) }
+}
+
+export function cancelGraphSignin({ env = process.env, signout = false } = {}) {
+  return withGraphSigninLock(env, () => {
+    rmSync(graphDevicePath(env), { force: true })
+    if (signout) tokenStore(graphTokenPath(env)).clear()
+  })
+}
 
 // F245: the device-login page in the owner's browser. Only Microsoft's own page (VERIFY_URI:
 // no query, no fragment - nothing secret can ride on it), an absolute opener, an argv array.
-export function openBrowser(uri, { platform = process.platform, spawn: sp = spawn, exists = existsSync } = {}) {
-  if (typeof uri !== 'string' || !VERIFY_URI.test(uri)) return false
+function launchBrowser(uri, { platform = process.platform, spawn: sp = spawn, exists = existsSync } = {}) {
   const bin = platform === 'win32' ? sys32('rundll32.exe') : platform === 'darwin' ? '/usr/bin/open' : ['/usr/bin/xdg-open', '/bin/xdg-open', '/usr/local/bin/xdg-open'].find(p => exists(p))
   if (!bin) return false
   try {
@@ -542,6 +564,17 @@ export function openBrowser(uri, { platform = process.platform, spawn: sp = spaw
   } catch { return false }
 }
 
+export function openBrowser(uri, options) {
+  return typeof uri === 'string' && VERIFY_URI.test(uri) && launchBrowser(uri, options)
+}
+
+export function openGraphBrowser(uri, options) {
+  let url
+  try { url = new URL(uri) } catch { return false }
+  return url.origin === LOGIN && !url.username && !url.password && !url.hash &&
+    /^\/[0-9a-f-]{36}\/oauth2\/v2\.0\/authorize$/i.test(url.pathname) && launchBrowser(url.href, options)
+}
+
 // F245: the sign-in needs no team or channel (Connect picks them after it); `admin` asks every
 // scope (Grant as admin), else only what a user consents to alone; `open` opens the page.
 export async function graphSigninStart({ env = process.env, fetch: f = fetch, now = Date.now, admin = false, open = false, opener = openBrowser } = {}) {
@@ -549,28 +582,96 @@ export async function graphSigninStart({ env = process.env, fetch: f = fetch, no
   if (g.mode !== 'delegated') return { result: 'app', why: 'app mode: no sign-in - it uses the app registration\'s secret or certificate' }
   const bad = validateSignin(g)
   if (bad) return { result: 'failed', why: `Graph not set up (${bad}) - save the Graph settings first` }
+  if (g.browserSignin) {
+    try {
+      return await withGraphSigninLock(env, () => {
+        const current = graphOf(env)
+        if (!sameSignin(g, current) || !current.browserSignin) return { result: 'failed', why: 'the Graph settings changed - start the sign-in again' }
+        writePrivate(graphDevicePath(env), JSON.stringify({ mode: g.mode, clientId: g.clientId, tenant: g.tenant,
+          browserAttempt: randomBytes(18).toString('hex'), admin, expiresAt: now() + 540_000 }) + '\n')
+        return { result: 'browser' }
+      })
+    } catch (e) { return failed(e) }
+  }
   let d
-  try { d = await deviceStart(g, { fetch: f, now, scope: admin ? FULL_SCOPE : SIGNIN_SCOPE }) } catch (e) { return { result: 'failed', code: e?.code ?? 'error', why: String(e?.message ?? e) } }
-  writePrivate(graphDevicePath(env), JSON.stringify({ mode: g.mode, clientId: g.clientId, tenant: g.tenant, deviceCode: d.deviceCode,
-    intervalMs: d.intervalMs, expiresAt: d.expiresAt }) + '\n')
+  try {
+    d = await deviceStart(g, { fetch: f, now, scope: admin ? FULL_SCOPE : SIGNIN_SCOPE })
+    await withGraphSigninLock(env, () => {
+      writePrivate(graphDevicePath(env), JSON.stringify({ mode: g.mode, clientId: g.clientId, tenant: g.tenant, deviceCode: d.deviceCode,
+        intervalMs: d.intervalMs, expiresAt: d.expiresAt }) + '\n')
+    })
+  } catch (e) { return failed(e) }
   return { result: 'code', url: d.uri, code: d.userCode, expires: new Date(d.expiresAt).toISOString(), ...(open ? { opened: opener(d.uri) ? 1 : 0 } : {}) }
 }
 
-export async function graphSigninWait({ env = process.env, fetch: f = fetch, now = Date.now, sleep, capMs = 540_000 } = {}) {
+async function waitForBrowser(path, p, g, { env, fetch, now, opener, capMs, serverFactory }) {
+  const sameAttempt = () => readConfigFile(path).browserAttempt === p.browserAttempt
+  const stillMine = () => {
+    const current = graphOf(env)
+    return sameAttempt() && current.browserSignin && sameSignin(p, current)
+  }
+  let claimed = false
+  try {
+    const refused = await withGraphSigninLock(env, () => {
+      if (!stillMine()) return { result: 'cancelled' }
+      if (readConfigFile(path).waiting) return { result: 'failed', why: 'the browser sign-in is already waiting' }
+      writePrivate(path, JSON.stringify({ ...p, waiting: true }) + '\n')
+      claimed = true
+      return null
+    })
+    if (refused) return refused
+    const deadline = Math.min(now() + capMs, p.expiresAt)
+    const left = deadline - now()
+    if (!Number.isFinite(left) || left <= 0) return { result: 'failed', code: 'expired', why: 'browser sign-in expired - Connect again' }
+    const token = await browserSignIn(g, {
+      scope: p.admin ? FULL_SCOPE : SIGNIN_SCOPE, opener, fetch, now, capMs: left, keepGoing: stillMine, serverFactory,
+    })
+    return await withGraphSigninLock(env, () => {
+      if (!token || !stillMine()) return { result: 'cancelled' }
+      if (now() >= deadline) return { result: 'failed', code: 'expired', why: 'browser sign-in expired - Connect again' }
+      tokenStore(graphTokenPath(env)).write(token)
+      rmSync(path, { force: true })
+      claimed = false
+      return { result: 'signedin' }
+    })
+  } catch (e) {
+    return failed(e)
+  } finally {
+    if (claimed) await withGraphSigninLock(env, () => {
+      if (sameAttempt()) rmSync(path, { force: true })
+    })
+  }
+}
+
+export async function graphSigninWait({ env = process.env, fetch: f = fetch, now = Date.now, sleep, capMs = 540_000, opener = openGraphBrowser, serverFactory } = {}) {
   const path = graphDevicePath(env)
   const p = readConfigFile(path)
-  if (typeof p.deviceCode !== 'string' || !p.deviceCode) return { result: 'failed', why: 'no sign-in waiting - start it again' }
+  const browser = typeof p.browserAttempt === 'string' && /^[a-f0-9]{36}$/.test(p.browserAttempt)
+  if (!browser && (typeof p.deviceCode !== 'string' || !p.deviceCode)) return { result: 'failed', why: 'no sign-in waiting - start it again' }
   const g = graphOf(env)
-  if (!sameSignin(p, g)) { rmSync(path, { force: true }); return { result: 'failed', why: 'the Graph settings changed - start the sign-in again' } }
-  const stillMine = () => readConfigFile(path).deviceCode === p.deviceCode
+  const sameAttempt = () => {
+    const pending = readConfigFile(path)
+    return browser ? pending.browserAttempt === p.browserAttempt : pending.deviceCode === p.deviceCode
+  }
+  if (!sameSignin(p, g) || browser !== !!g.browserSignin || g.browserSigninError) {
+    await withGraphSigninLock(env, () => { if (sameAttempt()) rmSync(path, { force: true }) })
+    return { result: 'failed', why: 'the Graph settings changed - start the sign-in again' }
+  }
+  if (browser) return waitForBrowser(path, p, g, { env, fetch: f, now, opener, capMs, serverFactory })
   try {
-    const r = await devicePoll(g, tokenStore(graphTokenPath(env)), p, { fetch: f, now, ...(sleep ? { sleep } : {}), until: now() + capMs, keepGoing: stillMine })
+    const store = tokenStore(graphTokenPath(env))
+    const guarded = { write: token => withGraphSigninLock(env, () => {
+      if (!sameAttempt()) return false
+      store.write(token)
+      return true
+    }) }
+    const r = await devicePoll(g, guarded, p, { fetch: f, now, ...(sleep ? { sleep } : {}), until: now() + capMs, keepGoing: sameAttempt })
     if (r === 'waiting') return { result: 'waiting' }
     if (r === 'cancelled') return { result: 'cancelled' }
-    if (stillMine()) rmSync(path, { force: true })
+    await withGraphSigninLock(env, () => { if (sameAttempt()) rmSync(path, { force: true }) })
     return { result: 'signedin' }
   } catch (e) {
-    if (stillMine()) rmSync(path, { force: true })
+    await withGraphSigninLock(env, () => { if (sameAttempt()) rmSync(path, { force: true }) })
     return { result: 'failed', code: e?.code ?? 'error', why: String(e?.message ?? e) }
   }
 }
@@ -720,8 +821,8 @@ function takeTiebreaker(tb, open) {
 }
 
 // The token when taken, else null (held, or busy for a moment - try again).
-export function tryInboxLock(box, { open = openSync, platform = process.platform } = {}) {
-  const p = join(box, LOCK)
+export function tryInboxLock(box, { open = openSync, platform = process.platform, filename = LOCK } = {}) {
+  const p = join(box, filename)
   mkdirSync(box, { recursive: true })
   const token = `${process.pid}:${randomBytes(8).toString('hex')}`
   for (let i = 0; i < 2; i++) {
@@ -747,8 +848,8 @@ export function tryInboxLock(box, { open = openSync, platform = process.platform
   }
   return null
 }
-export function releaseInboxLock(box, token) {
-  const p = join(box, LOCK)
+export function releaseInboxLock(box, token, filename = LOCK) {
+  const p = join(box, filename)
   if (token && readToken(p) === token) rmSync(p, { force: true })
 }
 
@@ -1461,10 +1562,12 @@ function saveGraph(input) {
   const path = configPath()
   const m = mainRoot(process.cwd())
   if (m && inside(path, m.root)) throw new Error(`refused: ${path} is inside the repo - the config lives outside every repo`)
-  const saved = readConfigFile(path)
-  const graph = mergeGraph(saved.graph, input)
-  writePrivate(path, JSON.stringify({ ...saved, graph }, null, 2) + '\n')
-  return graph
+  return withGraphSigninLock(process.env, () => {
+    const saved = readConfigFile(path)
+    const graph = mergeGraph(saved.graph, input)
+    writePrivate(path, JSON.stringify({ ...saved, graph }, null, 2) + '\n')
+    return graph
+  })
 }
 
 const signedIn = g => {
@@ -1504,26 +1607,38 @@ async function cmdGraph(argv) {
     let c
     try { c = JSON.parse(await stdinText()) } catch { err('graph save reads the settings as JSON on stdin'); return 2 }
     const was = graphSettings(readConfigFile(configPath()).graph, {}).outbound
-    const g = saveGraph(c)
+    const g = await saveGraph(c)
     const moved = was === 'graph' && g.outbound === 'workflow' && c?.outbound === undefined
     out(`saved: ${configPath()} (graph ${g.mode}, this user only${moved ? '; replies now go through the Workflows webhook - app mode cannot post' : ''})`)
     return 0
   }
-  if (sub === 'signout') { tokenStore(graphTokenPath()).clear(); out('signed out: the Graph token cache is removed'); return 0 }
+  if (sub === 'signout') {
+    await cancelGraphSignin({ signout: true })
+    out('signed out: the Graph token cache is removed')
+    return 0
+  }
   if (sub === 'signin' && flag) {
     // F240: key=value lines for the ops board; never the device code, never a token
     const kv = o => { for (const [k, v] of Object.entries(o)) out(`${k}=${String(v).replace(/[\r\n]+/g, ' ')}`) }
-    if (flag === '--cancel') { rmSync(graphDevicePath(), { force: true }); kv({ result: 'cancelled' }); return 0 }
+    if (flag === '--cancel') { await cancelGraphSignin(); kv({ result: 'cancelled' }); return 0 }
     const r = flag === '--start' ? await graphSigninStart({ admin: rest.includes('--admin'), open: rest.includes('--open') }) : await graphSigninWait()
     kv(r)
     return r.result === 'failed' ? 1 : 0
   }
   if (sub === 'signin') {
     const g = graphOf()
-    const bad = validateGraph(g)
-    if (bad) { err(`set up first (${bad}): node team.mjs graph setup`); return 1 }
     if (g.mode !== 'delegated') { out('app mode: no sign-in - it uses the app registration\'s secret or certificate'); return 0 }
-    await deviceSignIn(g, tokenStore(graphTokenPath()), { say: out })
+    if (g.browserSignin || g.browserSigninError) {
+      const result = await graphSigninStart()
+      if (result.result !== 'browser') { err(result.why); return 1 }
+      out('Complete Microsoft sign-in in your system browser.')
+      const w = await graphSigninWait()
+      if (w.result !== 'signedin') { err(w.why ?? 'browser sign-in cancelled'); return 1 }
+    } else {
+      const bad = validateGraph(g)
+      if (bad) { err(`set up first (${bad}): node team.mjs graph setup`); return 1 }
+      await deviceSignIn(g, tokenStore(graphTokenPath()), { say: out })
+    }
     out('signed in - the token is cached in ' + graphTokenPath() + ' (this user only)')
     return 0
   }
@@ -1553,12 +1668,12 @@ async function cmdGraph(argv) {
           if (secret) input.clientSecret = secret
         }
       }
-      g = saveGraph(input)
+      g = await saveGraph(input)
       out(`saved: ${configPath()} (graph ${g.mode}, this user only)`)
       if (g.mode === 'delegated' && /^y?$/i.test(await ask(rl, 'sign in now? (Y/n)'))) {
         rl.close()
-        await deviceSignIn(graphSettings(g), tokenStore(graphTokenPath()), { say: out })
-        out('signed in')
+        const result = await cmdGraph(['signin'])
+        if (result !== 0) return result
       }
     } finally { rl.close() }
     out('pull with: node team.mjs pull   (or p on the ops board\'s Messages tab)')
@@ -1575,9 +1690,12 @@ async function cmdConfig(argv) {
   const path = configPath()
   if (sub === 'show') { out(JSON.stringify(configView())); return 0 }
   if (sub === 'clear') {
-    tokenStore(graphTokenPath()).clear()   // F230: the Graph sign-in goes with the settings
-    rmSync(graphDevicePath(), { force: true })
-    out(clearConfig(path) ? `cleared: ${path}` : `nothing saved at ${path}`); return 0
+    const cleared = await withGraphSigninLock(process.env, () => {
+      tokenStore(graphTokenPath()).clear()   // F230: the Graph sign-in goes with the settings
+      rmSync(graphDevicePath(), { force: true })
+      return clearConfig(path)
+    })
+    out(cleared ? `cleared: ${path}` : `nothing saved at ${path}`); return 0
   }
   if (sub === 'save') {
     let c

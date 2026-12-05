@@ -30,9 +30,10 @@ and the Workflows URL never pass through the script.
 
 Messages tab, `s`, **Connect Teams** (or `c` while nothing is set up). In order:
 
-1. **Sign in.** The board asks Microsoft for a device code, opens
-   `https://microsoft.com/devicelogin` in your browser and copies the code; you paste it and
-   approve. It asks only what you can approve yourself: `Team.ReadBasic.All`,
+1. **Sign in.** With a [browser app registration](#browser-sign-in-with-pkce),
+   the board opens the Microsoft sign-in page and waits for the browser to return.
+   Otherwise, it opens `https://microsoft.com/devicelogin` and copies the device
+   code for you to paste. Connect requests `Team.ReadBasic.All`,
    `Channel.ReadBasic.All`, `ChannelMessage.Send`, `offline_access`.
 2. **Pick the team, then the channel** from the list Graph gives (`GET /me/joinedTeams`,
    `GET /teams/{id}/channels`).
@@ -48,10 +49,10 @@ Messages tab, `s`, **Connect Teams** (or `c` while nothing is set up). In order:
 
 A piece that is refused falls back alone, with the reason: the list -> paste the channel link
 (section 7); the members -> `team.mjs link` (section 5); the pull -> **Grant as admin** (one
-more device code asking `ChannelMessage.Read.All` and `TeamMember.Read.All`; a tenant admin
+more sign-in asking `ChannelMessage.Read.All` and `TeamMember.Read.All`; a tenant admin
 signs in and ticks "Consent on behalf of your organization") or the outgoing webhook; the post
--> the Workflows webhook. The sign-in kept is whoever completes that code: if a tenant admin
-who is not you completes it, this machine then reads and posts as that admin. If the admin is
+-> the Workflows webhook. The board keeps the account that completes sign-in. If a tenant admin
+who is not you completes sign-in, this machine then reads and posts as that admin. If the admin is
 not you: graph signout, then Connect again (the board says so on that step). "Need admin
 approval" on the Microsoft page means your organisation does not let users approve apps: Esc, and use the channel link or the webhook path. A blocked
 sign-in app is named with its fix (your own public client id, section 7).
@@ -236,8 +237,8 @@ in the terminal board the **[ Graph backfill ]** row (Enter opens its page; Esc 
 back). Pick the mode, paste the channel link, change the tenant / client id if needed
 (app mode: a client secret - drawn as bullets, only ever "saved" afterwards - or a
 certificate PEM path), then **Save** (`graph save`, the JSON on stdin) and, delegated,
-**Sign in to Microsoft Graph**: the board shows "open <url> and enter the code <code>"
-(**Copy** puts the code on the clipboard), waits (`graph signin --start`, then
+**Sign in to Microsoft Graph**. The board opens your browser for PKCE or shows the
+Microsoft device-code prompt with a **Copy** action. It waits (`graph signin --start`, then
 `--wait`), then says signed in or why not. Closing the form cancels a sign-in still
 waiting. The form's status line is `graph show`: configured or what is missing, the
 mode, signed in. Then `p` pulls.
@@ -247,7 +248,7 @@ Or in your own terminal (it asks; a secret is typed with no echo):
 ```sh
 node <SKILL>/scripts/team.mjs graph setup      # mode, the channel link, tenant, client id; delegated: sign in now
 node <SKILL>/scripts/team.mjs graph show       # what is saved: ids, mode, secret set / not set, signed in
-node <SKILL>/scripts/team.mjs graph signin     # delegated: the device-code sign-in again
+node <SKILL>/scripts/team.mjs graph signin     # delegated: browser or device-code sign-in
 node <SKILL>/scripts/team.mjs graph signin --start [--open] [--admin]|--wait|--cancel   # the board's: url= code= / result= lines
 node <SKILL>/scripts/team.mjs graph signout    # forget the cached tokens
 node <SKILL>/scripts/team.mjs graph teams | channels <team-id> | link-members   # F245: one JSON line each
@@ -261,7 +262,8 @@ question to switch to a secret). The channel
 link is Teams' **... on the channel > Get link to channel**: it carries the channel
 id, the team id (`groupId`) and the tenant. Two modes:
 
-- **delegated (default)** - a device-code sign-in as you: open
+- **delegated (default)** - browser sign-in as you when the environment names
+  a browser app registration. The standard device-code path opens
   `https://microsoft.com/devicelogin`, enter the code. The scopes are asked per call
   (F245; the table below); the public client id defaults to
   Microsoft Graph Command Line Tools (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) and is
@@ -288,6 +290,37 @@ id, the team id (`groupId`) and the tenant. Two modes:
   permission `ChannelMessage.Read.All` with admin consent; the client-credentials
   flow. It reads every channel in the tenant - keep the secret as close as the
   webhook token.
+
+### Browser sign-in with PKCE
+
+Use browser sign-in when Microsoft Entra Security Defaults blocks device code
+with `AADSTS530035`. In **Entra ID → App registrations**, register a single-tenant
+application. Under **Authentication**, add **Mobile and desktop applications**
+with redirect URI `http://localhost`. Skillator listens on an ephemeral loopback
+port on the machine running the board. Open the system browser on that machine.
+[Microsoft desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration)
+
+Under **API permissions → Microsoft Graph → Delegated permissions**, add
+`Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Send`,
+`ChannelMessage.Read.All`, and `TeamMember.Read.All`. Grant admin consent where
+required, then Connect as the Teams user. The desktop app uses PKCE and requires
+no client secret.
+
+Set these public identifiers in the environment before launching Skillator or
+running `graph signin`. For example, in PowerShell:
+
+```powershell
+$env:TEAMS_GRAPH_BROWSER_CLIENT_ID = '<Application (client) ID>'
+$env:TEAMS_GRAPH_BROWSER_TENANT = '<Directory (tenant) ID>'
+```
+
+Both values must be GUIDs from the same registration. These settings select
+the browser flow for delegated sign-in and apply to subsequent delegated Graph
+calls in that environment. Launch the board in the same shell so it inherits
+both values. Use **Messages → Setup → Connect Teams**, then
+complete sign-in in the opened browser and return to choose the team and channel.
+If the browser fails to open, cancel and retry from a session that can launch the
+system browser. App-mode settings continue to use their own credentials.
 
 Where it goes: the settings under `graph` in `~/.skillator/teams.json` (the same
 user-only file; saving the webhook form keeps them; `config clear` removes both and

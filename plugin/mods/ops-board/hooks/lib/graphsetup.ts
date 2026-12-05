@@ -10,8 +10,8 @@ export type { GraphView }
 export type GraphMode = 'delegated' | 'app'
 // The form as typed ('' = keep the saved value).
 export type GraphValues = { mode: GraphMode; link: string; tenant: string; clientId: string; secret: string; certPath: string }
-// The board's sign-in: a code shown while `--wait` runs, then signed in or why not.
-export type GraphSignin = { busy: boolean; url: string | null; code: string | null; message: string | null }
+// The board's sign-in: a device code or browser prompt while `--wait` runs.
+export type GraphSignin = { busy: boolean; url: string | null; code: string | null; message: string | null; browser?: boolean }
 
 // graph.mjs DEFAULT_CLIENT_ID (Microsoft Graph Command Line Tools); a test keeps them equal.
 export const DEFAULT_CLIENT_ID = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
@@ -19,6 +19,8 @@ export const DEFAULT_CLIENT_ID = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 export const freshGraph = (v: GraphView | null): GraphValues =>
   ({ mode: v?.mode ?? 'delegated', link: '', tenant: '', clientId: '', secret: '', certPath: '' })
 export const NO_SIGNIN: GraphSignin = { busy: false, url: null, code: null, message: null }
+export const BROWSER_SIGNIN_PROMPT = 'Complete Microsoft sign-in in your browser.'
+export const BROWSER_SIGNIN: GraphSignin = { ...NO_SIGNIN, busy: true, browser: true, message: BROWSER_SIGNIN_PROMPT }
 
 const str = (x: unknown) => (typeof x === 'string' ? x : null)
 export function parseGraphView(out: string): GraphView | null {

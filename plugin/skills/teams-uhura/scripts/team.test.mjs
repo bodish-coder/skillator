@@ -732,7 +732,7 @@ test('userOnly reads SIDs, not names: whoami /user and the SDDL icacls /save wri
 
 test('config show/save/clear through the CLI: the token over stdin, never printed', () => {
   const d = mkdtempSync(join(tmpdir(), 'uhura-cli-'))
-  const env = { ...process.env, SKILLATOR_TEAMS_CONFIG: join(d, 'teams.json'), TEAMS_HMAC_TOKEN: '', TEAMS_WORKFLOW_URL: '', TEAMS_PORT: '', TEAMS_STATUS_POSTS: '' }
+  const env = { ...process.env, SKILLATOR_TEAMS_CONFIG: join(d, 'teams.json'), SKILLATOR_TEAMS_STATE: join(d, 'state'), TEAMS_HMAC_TOKEN: '', TEAMS_WORKFLOW_URL: '', TEAMS_PORT: '', TEAMS_STATUS_POSTS: '' }
   const run = (args, input) => spawnSync(process.execPath, [join(HERE, 'team.mjs'), 'config', ...args], { input, encoding: 'utf8', env, cwd: repo() })
   const empty = JSON.parse(run(['show']).stdout)
   assert.deepEqual(empty, { path: env.SKILLATOR_TEAMS_CONFIG, token: false, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false })

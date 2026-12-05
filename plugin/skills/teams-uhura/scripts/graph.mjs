@@ -4,8 +4,8 @@
 //
 // Two ways in, chosen at setup (`team.mjs graph setup` / `graph save`), saved under the
 // "graph" key of ~/.skillator/teams.json (this user only):
-//   delegated (default) - a device-code sign-in as the owner: scope ChannelMessage.Read.All
-//     + offline_access, a public client id (default: Microsoft Graph Command Line Tools).
+//   delegated (default) - sign in as the owner through an Entra public client.
+//     The default client uses device code; a tenant desktop client can use browser PKCE.
 //     The access and refresh tokens are cached in ~/.skillator/teams/graph-token.json.
 //   app - an app registration: tenant, client id, a client secret or a certificate (PEM
 //     with the private key and the certificate); application permission
@@ -42,6 +42,17 @@ const CHANNEL = /^19:[A-Za-z0-9_.=-]{1,200}@thread\.[a-z0-9]{1,20}$/i
 const CTRL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
 const one = s => String(s ?? '').replace(CTRL, '').trim()
 
+function browserSettings(mode, env) {
+  if (mode !== 'delegated') return {}
+  const clientId = String(env.TEAMS_GRAPH_BROWSER_CLIENT_ID ?? '').trim().toLowerCase()
+  const tenant = String(env.TEAMS_GRAPH_BROWSER_TENANT ?? '').trim().toLowerCase()
+  if (!clientId && !tenant) return {}
+  if (!GUID.test(clientId) || clientId === DEFAULT_CLIENT_ID || !GUID.test(tenant)) {
+    return { browserSigninError: 'browser sign-in needs TEAMS_GRAPH_BROWSER_CLIENT_ID and TEAMS_GRAPH_BROWSER_TENANT as GUIDs for your own public client' }
+  }
+  return { browserSignin: true, clientId, tenant }
+}
+
 // --- the channel link a Teams user copies ("Get link to channel"):
 // https://teams.microsoft.com/l/channel/19%3a...%40thread.tacv2/General?groupId=<team>&tenantId=<tenant>
 export function parseChannelLink(link) {
@@ -72,12 +83,14 @@ export function graphSettings(j, env = process.env) {
     clientSecret: env.TEAMS_GRAPH_CLIENT_SECRET || str('clientSecret'),
     certPath: str('certPath'),
     inbound: INBOUND.includes(g.inbound) ? g.inbound : 'webhook', outbound: OUTBOUND.includes(g.outbound) ? g.outbound : 'workflow',
+    ...browserSettings(mode, env),
   }
 }
 
 // null when the settings can pull, else what is missing (one line, no value echoed).
 export function validateGraph(g) {
   if (!g || !MODES.includes(g.mode)) return 'mode: delegated or app'
+  if (g.browserSigninError) return g.browserSigninError
   if (!GUID.test(g.teamId ?? '')) return 'team id: a GUID (paste the channel link: it carries it)'
   if (!CHANNEL.test(g.channelId ?? '')) return 'channel id: 19:...@thread.tacv2 (paste the channel link: it carries it)'
   if (!TENANT.test(g.tenant ?? '')) return 'tenant: a tenant id or domain'
@@ -90,9 +103,10 @@ export function validateGraph(g) {
   return null
 }
 
-// null when a device-code sign-in may start: no team or channel needed yet (F245 Connect).
+// No team or channel is needed to sign in (Connect chooses them afterwards).
 export function validateSignin(g) {
   if (!g || g.mode !== 'delegated') return 'mode: delegated (app mode has no sign-in)'
+  if (g.browserSigninError) return g.browserSigninError
   if (!TENANT.test(g.tenant ?? '')) return 'tenant: a tenant id or domain'
   if (!GUID.test(g.clientId ?? '')) return 'client id: a GUID'
   return null
@@ -132,10 +146,10 @@ export function mergeGraph(saved, input, env = process.env) {
 
 // What may be shown: never the secret, only set / not set.
 export function graphView(j, signedIn = false) {
-  const g = graphSettings(j, {})
-  const missing = validateGraph(graphSettings(j))
+  const g = graphSettings(j)
+  const missing = validateGraph(g)
   return { configured: !missing, missing, mode: g.mode, tenant: g.tenant, clientId: g.clientId,
-    teamId: g.teamId || null, channelId: g.channelId || null, clientSecret: !!graphSettings(j).clientSecret,
+    teamId: g.teamId || null, channelId: g.channelId || null, clientSecret: !!g.clientSecret,
     certPath: g.certPath || null, signedIn: !!signedIn, inbound: g.inbound, outbound: g.outbound }
 }
 
@@ -174,11 +188,12 @@ const budget = (cap, deadline, now) => {
 
 // redirect: 'error' on every call that carries a token, a secret or a code: a redirect
 // would replay the request (and its Authorization header) to another host.
-async function tokenPost(g, form, { fetch: f = fetch, timeoutMs = 10_000 } = {}) {
+async function tokenPost(g, form, { fetch: f = fetch, timeoutMs = 10_000, signal } = {}) {
   let res
+  const timer = AbortSignal.timeout(timeoutMs)
   try {
     res = await f(tokenUrl(g), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'error',
-      body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(timeoutMs) })
+      body: new URLSearchParams(form).toString(), signal: signal ? AbortSignal.any([timer, signal]) : timer })
   } catch (e) { throw authErr('network', `sign-in service unreachable (${one(e?.cause?.code ?? e?.name ?? 'error')})`) }
   let j = {}
   try { j = await res.json() } catch { j = {} }
@@ -191,6 +206,8 @@ export function whyAuth(j, status) {
   const codes = Array.isArray(j?.error_codes) ? j.error_codes.map(Number) : []
   const e = one(j?.error || 'HTTP ' + status).slice(0, 60)
   const any = list => codes.some(n => list.includes(n))
+  if (any([530035])) return { code: 'policy', message: 'Microsoft Entra Security Defaults blocked sign-in - for device code, configure browser sign-in with your tenant public client (Teams setup)' }
+  if (any([50011])) return { code: 'blocked-client', message: 'Microsoft Entra refused the redirect URI - register http://localhost on the Mobile and desktop applications platform' }
   if (j?.suberror === 'consent_required' || e === 'consent_required' || any([65001, 65004, 90094])) return { code: 'consent', message: 'your organisation has not approved this permission (admin consent needed)' }
   if (e === 'unauthorized_client' || any([700016, 7000218, 50105, 500011])) return { code: 'blocked-client', message: 'your organisation does not allow this sign-in app - register your own public client app and put its id in Client id (setup.md section 7)' }
   if (any([53000, 53003, 50076, 50079])) return { code: 'policy', message: "blocked by your organisation's sign-in rules (Conditional Access / MFA) - sign in again, or ask your admin" }
@@ -211,6 +228,18 @@ const cached = (g, j, now, keepRefresh, asked) => ({
   ...(j.refresh_token || keepRefresh ? { refresh_token: j.refresh_token || keepRefresh } : {}),
   ...(typeof j.scope === 'string' && j.scope ? { scope: j.scope } : asked ? { scope: asked } : {}),
 })
+
+// Redeem the loopback authorization response with the same redirect URI and its PKCE verifier.
+export async function redeemBrowserCode(g, { code, verifier, redirectUri, scope }, { fetch: f = fetch, now = Date.now, signal } = {}) {
+  const { status, j } = await tokenPost(g, {
+    grant_type: 'authorization_code', client_id: g.clientId, code, code_verifier: verifier, redirect_uri: redirectUri,
+  }, { fetch: f, signal })
+  if (status !== 200 || typeof j.access_token !== 'string' || !j.access_token || typeof j.refresh_token !== 'string' || !j.refresh_token) {
+    const w = whyAuth(j, status)
+    throw authErr(w.code, w.code === 'auth' ? 'Microsoft did not return usable browser sign-in credentials' : w.message)
+  }
+  return cached(g, j, now, undefined, scope)
+}
 
 // An access token for Graph: the cached one while it has a minute left and was granted
 // `need` (unless `force`), else a refresh for `need` (delegated) or a new client-credentials
@@ -275,7 +304,10 @@ export async function devicePoll(g, store, d, { fetch: f = fetch, now = Date.now
     await sleep(wait)
     if (!keepGoing()) return 'cancelled'
     const { status, j } = await tokenPost(g, { client_id: g.clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.deviceCode }, { fetch: f })
-    if (status === 200 && typeof j.access_token === 'string') { store.write(cached(g, j, now, undefined, short(SIGNIN_SCOPE))); return 'signed-in' }
+    if (status === 200 && typeof j.access_token === 'string') {
+      if (!keepGoing() || await store.write(cached(g, j, now, undefined, short(SIGNIN_SCOPE))) === false) return 'cancelled'
+      return 'signed-in'
+    }
     if (j.error === 'authorization_pending') continue
     if (j.error === 'slow_down') { wait += 5000; continue }
     const w = whyAuth(j, status)

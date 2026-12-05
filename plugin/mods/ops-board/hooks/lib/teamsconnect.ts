@@ -3,6 +3,7 @@
 // name: untrusted text - ids are checked, names are stripped of controls and cut. Nothing here
 // ever holds a token: team.mjs never prints one.
 import type { GraphView } from '../../types'
+import { BROWSER_SIGNIN_PROMPT } from './graphsetup'
 
 export type Pick = { id: string; name: string; kind?: string }
 export type Inbound = 'view' | 'poll' | 'webhook'
@@ -13,6 +14,7 @@ export type Connect = { step: Step; busy: string | null; admin: boolean; url: st
   teams: Pick[]; team: Pick | null; channels: Pick[]; channel: Pick | null; index: number
   inbound: Inbound; outbound: Outbound; linked: string[]; others: Person[]; pulled: number | null; notes: string[]; error: string | null; askAdmin: boolean; askLink: boolean
   scroll?: { step: Step; top: number }   // the terminal page's PgUp / PgDn: the first body line shown, for the step it was set on
+  browser?: boolean
   appMode?: boolean }   // r4: the backfill is in app mode - Switch and sign in, or Cancel (nothing changed)
 
 export const INBOUND: Inbound[] = ['view', 'poll', 'webhook']
@@ -108,6 +110,7 @@ export function connectRows(c: Connect): Row[] {
     rows.push({ key: 'connect:app-note', kind: 'text', text: APP_MODE_ASK })
     rows.push({ key: 'connect:switch', kind: 'action', text: 'Switch and sign in' }, { key: 'connect:keep', kind: 'action', text: 'Cancel' })
   }
+  if (c.step === 'signin' && c.browser) rows.push({ key: 'connect:browser', kind: 'text', text: BROWSER_SIGNIN_PROMPT })
   if (c.step === 'signin' && c.code) {
     rows.push({ key: 'connect:code', kind: 'text', text: `${c.opened ? 'Browser opened' : 'Open'} ${c.url ?? 'https://microsoft.com/devicelogin'} - enter the code ${c.code}${c.copied ? ' (copied)' : ''}` })
     rows.push({ key: 'connect:copy', kind: 'action', text: 'Copy the code' }, { key: 'connect:open', kind: 'action', text: 'Open the page again' })
