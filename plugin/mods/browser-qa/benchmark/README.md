@@ -15,7 +15,7 @@ Download the standard, render-enabled archive for your host from [Obscura v0.2.8
 
 ```powershell
 # Windows example, with the absolute Obscura executable path
-npm run benchmark -- --obscura 'C:/path/to/obscura.exe' --sessions 20 --concurrency 4
+node benchmark.mjs --obscura 'C:/path/to/obscura.exe' --sessions 20 --concurrency 4
 ```
 
 The defaults are 20 sessions in batches of four per engine. Use `--engine chromium` to run Chromium alone. Use `--engine obscura --obscura <path>` to run Obscura alone. Run as a regular user with Chromium's sandbox available.
