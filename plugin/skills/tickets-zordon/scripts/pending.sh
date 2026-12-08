@@ -23,8 +23,8 @@
 #                                     the session tag (@cc-...) -> @cc-..., space-joined.
 #                                     title: tags and (testing: ...) dropped, cut at the
 #                                     first " (" or ". ", plain ASCII
-#   TEST=<ID>|<note or ->             per [%] line: its (testing: ...) note
-#   OWED=<ID>                         per open ticket line with the word "owed" in it
+#   TEST=<ID>|<note or ->             per coding [%] line: its (testing: ...) note
+#   OWED=<ID>                         per open coding ticket line with the word "owed" in it
 #   RUN=<id>|<done>/<total>|<owner or ->|<first open stage or ->|<age min or ->
 #                                     per run file (<main>/.skillator/run-*.md, RELAY_DIR
 #                                     overrides) not all done, in run-number order, read
@@ -171,7 +171,7 @@ board() {
       r = substr($0, i + 5); sub(/^[ \t]+/, "", r); match(r, /^[A-Z]+[0-9]+[a-z]?/); id = substr(r, 1, RLENGTH)
       c[m]++
       if (m != " " && m != "~" && m != "c" && m != "!" && m != "?" && m != "%" && m != "^" && m != ">") next
-      if (m != ">" && tolower($0) ~ /(^|[^a-z0-9_])owed([^a-z0-9_]|$)/) ow = ow "OWED=" id "\n"
+      if (id !~ /^D[0-9]/ && m != ">" && tolower($0) ~ /(^|[^a-z0-9_])owed([^a-z0-9_]|$)/) ow = ow "OWED=" id "\n"
       r = substr(r, RLENGTH + 1)
       al = ""
       if (match(r, /^[ \t]+\(was[ \t]+[A-Z]+[0-9]+[a-z]?\)/)) {
@@ -195,7 +195,7 @@ board() {
       gsub(/  +/, " ", r); r = trim(r)
       if (al != "") r = al " " r
       tk = tk "TICKET=" m "|" id "|" tag "|" r "\n"
-      if (m == "%") te = te "TEST=" id "|" (note == "" ? "-" : note) "\n"
+      if (id !~ /^D[0-9]/ && m == "%") te = te "TEST=" id "|" (note == "" ? "-" : note) "\n"
     }
     END {
       p = c[" "] + 0; g = c["~"] + 0; cd = c["c"] + 0; b = c["!"] + 0; q = c["?"] + 0; t = c["%"] + 0; lv = c["^"] + 0; d = c[">"] + 0

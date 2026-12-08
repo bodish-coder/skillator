@@ -48,6 +48,22 @@ test('Queue Jarvis orders open work by priority and filters ticket metadata', t 
   assert.match(closed.stdout, /B3.*Closed bug/);
 });
 
+test('documentation is searchable and stays out of automatic implementation picks', t => {
+  const { cwd, board } = fixture(t);
+  writeFileSync(board, `${boardText}\r\n## Documentation\r\n\r\n- [ ] D1 — Record the import design\r\n`);
+
+  const listed = run(cwd, 'list', 'type=documentation');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /D1.*Record the import design/);
+
+  const pick = run(cwd, 'auto', 'pick');
+  assert.equal(pick.status, 0, pick.stderr);
+  assert.doesNotMatch(pick.stdout, /\bD1\b/);
+  assert.match(pick.stdout, /\bF8\b/);
+  assert.doesNotMatch(run(cwd, 'auto', 'pick', 'D1').stdout, /\bD1\b/);
+  assert.match(readFileSync(board, 'utf8'), /D1 — Record the import design\r\n$/);
+});
+
 test('preview is read-only and approved bulk apply edits just priority tags', t => {
   const { cwd, board } = fixture(t);
   const first = preview(cwd, 'P1', 'app=installer', 'src=tester');

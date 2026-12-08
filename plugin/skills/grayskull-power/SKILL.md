@@ -55,7 +55,8 @@ One skill at a time; chaining "to be safe" is the failure.
 |---|---|
 | A feature/F ticket, UI included | `build-jarvis`: core design, then `ui arwen\|tron`; never `superpowers:brainstorming` |
 | A bug, cause unknown | PRACTICE §7 **first** — root cause before any fix |
-| A decision, no code behind it | PRACTICE §1 in-session, then stop |
+| Project research, documentation, or a design to record | `tickets-zordon` D-ticket workflow, with `holo-r2d2` for critical design review |
+| A decision, no code behind it | PRACTICE §1 in-session, record project decisions as D tickets |
 | Log, list or close a ticket · a stated rule | `tickets-zordon` · `rules-orko` |
 | Whole-app audit · a staged diff | `audit-sherlock` · `code-review:code-review` |
 | Over-engineering · repo bloat · the shortcut ledger | `code-yoda` (review · audit · debt) |

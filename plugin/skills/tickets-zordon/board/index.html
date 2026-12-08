@@ -529,6 +529,7 @@ const SERIES = [
   { p: "B", title: "Bugs" },
   { p: "F", title: "Features" },
   { p: "A", title: "Agent-found" },
+  { p: "D", title: "Documentation" },
 ];
 const REASON = /^(blocked|deferred|cancelled|testing)\s*:\s*/i;
 
@@ -629,7 +630,7 @@ const app = {
   view: "type",
   q: "",
   states: new Set([" ", "~", "c", "%", "^", "!", "?", ">"]),   /* open + deferred by default */
-  types: new Set(["B", "F", "A"]),
+  types: new Set(SERIES.map(s => s.p)),
   fatal: null,
 };
 
@@ -753,7 +754,7 @@ function render() {
     out.innerHTML = banner + noteHTML("", "&nbsp;", "This board has no tickets yet.",
       "Add a line to <code>TICKETS.md</code> in the shape " +
       "<code>- [ ] B1 &#8212; one line title</code> under <code>## Bugs</code>, " +
-      "<code>## Features</code>, or <code>## Agent-found</code>, then re-bake the " +
+      "<code>## Features</code>, <code>## Agent-found</code>, or <code>## Documentation</code>, then re-bake the " +
       "snapshot or drop the file here.");
     live.textContent = "No tickets in this file.";
     return;
@@ -924,7 +925,7 @@ function toHash() {
   const st = STATES.filter(s => app.states.has(s.k)).map(s => s.key).join(",");
   if (st !== "pending,inprogress,coded,testing,live,blocked,decision,deferred") { p.set("f", "2"); p.set("s", st); }
   const ty = SERIES.filter(s => app.types.has(s.p)).map(s => s.p).join(",");
-  if (ty !== "B,F,A") p.set("t", ty);
+  if (SERIES.some(s => !app.types.has(s.p))) p.set("t", ty);
   const h = p.toString();
   history.replaceState(null, "", h ? "#" + h : location.pathname);
 }

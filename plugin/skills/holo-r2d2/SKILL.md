@@ -44,6 +44,7 @@ invents stages. Run the script.
 | "Help me, Obi-Wan F39" | the run that holds F39, plus F39's plan or design (`--design`) |
 | a marathon's end batch (relay-morpheus `chain next` prints `ASK`) | the run, before the questions are asked; the link goes into the question text |
 | a plan or design is put up for approval | the plan/design file's sections as components, plus the run if there is one |
+| a D ticket records a critical design or architecture decision | standalone HTML generated from its linked Markdown design |
 | the away flow sends its push | the run; the link goes into the notification |
 | "check wizard answers" | nothing drawn: `answers.mjs` finds and checks the wizard's answers (Answers back, below) |
 | "r2d2 answers" | the same as "check wizard answers" |
@@ -63,6 +64,7 @@ node <SKILL>/scripts/holo.mjs RUN-12 md        # first-class mode: Markdown + Me
 node <SKILL>/scripts/holo.mjs RUN-12 understand          # first-class mode: interactive architecture & causal graph explorer (--understand) -> .skillator/holo/RUN-12.understand.html
 node <SKILL>/scripts/holo.mjs RUN-12 --design docs/plans/PLAN-x.md   # + the design's sections
 node <SKILL>/scripts/holo.mjs --design docs/plans/PLAN-x.md          # design only
+node <SKILL>/scripts/holo.mjs --design docs/research/D2-design.md --html --out docs/research/D2-design.html
 node <SKILL>/scripts/holo.mjs RUN-12 --html    # standalone page -> .skillator/holo/RUN-12.html
 node <SKILL>/scripts/holo.mjs RUN-12 --html --format=timeline|executive|runbook|mindmap [--theme=dark|light|contrast|print]   # format page -> .skillator/holo/RUN-12.<format>.html
 node <SKILL>/scripts/holo.mjs RUN-12 --html --theme=dark|light|contrast|print   # themed default page -> .skillator/holo/RUN-12.html

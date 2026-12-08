@@ -73,6 +73,12 @@ test('Pi completions show flags and live eligible IDs and omit supplied IDs', t 
   assert.deepEqual(provider.triggerCharacters, ['@']);
 });
 
+test('documentation tickets never enter verification queues', () => {
+  const rows = '- [c] D1 - Research findings\n- [%] D2 - Published design\n- [c] F1 - Implementation\n';
+  assert.deepEqual(selectTickets(rows, 'verify').eligible, ['F1']);
+  assert.deepEqual(selectTickets(rows, 'analyse', ['D1', 'D2']).unavailable, ['D1', 'D2']);
+});
+
 test('testing app choices persist, can change, and report unavailable host adapters', t => {
   const repo = project(t);
   const host = [{ id: 'local-browser', label: 'Local browser' }, { id: 'test-device', label: 'Test device' }];

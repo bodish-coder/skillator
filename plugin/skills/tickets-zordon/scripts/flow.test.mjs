@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,6 +70,83 @@ test('F216: every move ticket-meta allows is drawn, and every drawn move is allo
 test('F216: ticket-meta.ps1 flow prints the same table', { skip: process.platform !== 'win32' }, () => {
   assert.deepEqual(ps(), sh());
 });
+
+const ports = [['sh', 'sh', []]];
+if (process.platform === 'win32') ports.push(['ps1', 'powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']]);
+
+for (const [port, command, args] of ports) {
+  test(`documentation tickets use their own completion path (${port})`, t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'ticket-documentation-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const init = spawnSync('git', ['init', '-q'], { cwd, encoding: 'utf8' });
+    assert.equal(init.status, 0, init.stderr);
+    const board = join(cwd, 'TICKETS.md');
+    writeFileSync(board, '- [ ] F1 - Implement the design [src: D1]\n- [ ] D1 - Research links [Notes](docs/research.md)\n- [~] D2 - Determine what is owed\n');
+    writeFileSync(join(cwd, 'TICKETS-archive.md'), '- [x] D8 - Old findings\n');
+    const run = (script, ...cli) => spawnSync(command, [...args, script, ...cli], {
+      cwd, encoding: 'utf8', env: {
+        ...process.env, TEAMS_STATUS_POSTS: 'off', PENDING_SESSIONS_DIR: join(cwd, 'no-sessions'),
+        PENDING_DF_CMD: 'echo disabled', PENDING_MEM_CMD: 'echo 0',
+      },
+    });
+    const allocator = join(repo, 'plugin', 'practice', 'scripts', `next-id.${port}`);
+    const reservation = run(allocator, 'D');
+    assert.equal(reservation.status, 0, reservation.stderr);
+    assert.equal(reservation.stdout.trim(), '9');
+
+    const pending = run(join(here, `pending.${port}`), '--kv');
+    assert.equal(pending.status, 0, pending.stderr);
+    assert.match(pending.stdout, /TICKET= \|D1\|/);
+    assert.match(pending.stdout, /TICKET=~\|D2\|/);
+    assert.doesNotMatch(pending.stdout, /OWED=D2/);
+
+    const meta = (...cli) => run(join(here, `ticket-meta.${port}`), ...cli);
+    const stage = spawnSync('git', ['add', 'TICKETS.md', 'TICKETS-archive.md'], { cwd, encoding: 'utf8' });
+    assert.equal(stage.status, 0, stage.stderr);
+    const commit = spawnSync('git', ['-c', 'user.name=Documentation Test', '-c', 'user.email=docs@example.test', 'commit', '-qm', 'Record D2 findings'], { cwd, encoding: 'utf8' });
+    assert.equal(commit.status, 0, commit.stderr);
+    const reconcile = meta('reconcile', 'D2');
+    assert.equal(reconcile.status, 0, reconcile.stderr);
+    assert.doesNotMatch(reconcile.stdout, /D2/);
+
+    const picks = meta('pick');
+    assert.equal(picks.status, 0, picks.stderr);
+    assert.match(picks.stdout, /pick F1/);
+    assert.doesNotMatch(picks.stdout, /(?:pick|skip) D\d/);
+    assert.match(meta('pick', 'D2').stdout, /skip D2 documentation/);
+    for (const cli of [['coded', 'D2'], ['verify', 'D2', 'pass', 'fixtures'], ['testing', 'D2', 'browser'], ['tested', 'D2', 'pass']]) {
+      const refused = meta(...cli);
+      assert.notEqual(refused.status, 0, refused.stdout);
+      assert.match(`${refused.stdout}${refused.stderr}`, /D2 is a documentation ticket/);
+    }
+    assert.notEqual(meta('done', 'D2', '--no-live', 'not-possible').status, 0);
+    const empty = meta('done', 'D2');
+    assert.notEqual(empty.status, 0);
+    assert.match(`${empty.stdout}${empty.stderr}`, /record findings or a linked document/i);
+    const missing = meta('done', 'D1', 'Documented in docs/research.md');
+    assert.notEqual(missing.status, 0);
+    assert.match(`${missing.stdout}${missing.stderr}`, /linked document could not be found/i);
+    mkdirSync(join(cwd, 'docs'));
+    const outside = mkdtempSync(join(tmpdir(), 'skillator-doc-outside-'));
+    t.after(() => rmSync(outside, { recursive: true, force: true }));
+    writeFileSync(join(outside, 'research.md'), '# Other workspace\n');
+    const linked = join(cwd, 'docs/research.md');
+    symlinkSync(join(outside, 'research.md'), linked);
+    const escaped = meta('done', 'D1', 'Documented in docs/research.md');
+    assert.notEqual(escaped.status, 0);
+    assert.match(`${escaped.stdout}${escaped.stderr}`, /outside this workspace/);
+    rmSync(linked);
+    writeFileSync(join(cwd, 'docs/research.md'), '# Findings\n');
+    for (const [id, evidence] of [['D1', 'Documented in docs/research.md'], ['D2', 'Findings recorded']]) {
+      const closed = meta('done', id, evidence);
+      assert.equal(closed.status, 0, `${closed.stdout}${closed.stderr}`);
+    }
+    const saved = readFileSync(board, 'utf8');
+    assert.match(saved, /- \[x\] D1 - Research links \[Notes\]\(docs\/research\.md\).*Documented in docs\/research\.md/);
+    assert.match(saved, /- \[x\] D2 - Determine what is owed.*Findings recorded/);
+    assert.match(saved, /- \[ \] F1 - Implement the design \[src: D1\]/);
+  });
+}
 
 // O5: the flow editor the owner looks at draws exactly the flow file's arrows and nodes (its built-in DEFAULT).
 test('F216: docs/status-flow-editor.html draws the same flow as status-flow.json', () => {

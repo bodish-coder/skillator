@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'testing', '>': 'deferred', x: 'done', '-': 'cancelled' };
 // F218: no verified status - a legacy [v] row reads as testing; a verdict is the [verified: ..] tag
 const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'testing', 'live']);
-const types = { B: 'bug', F: 'feature', A: 'agent-found' };
+const types = { B: 'bug', F: 'feature', A: 'agent-found', D: 'documentation' };
 const fields = ['id', 'app', 'src', 'owner', 'type', 'status', 'severity', 'release', 'depends-on'];
 const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history|progress|verified):[ \t]*([^\]\r\n]*)\]/gi;
 // B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes, **Done ..** stamps,
@@ -488,7 +488,10 @@ function autoCommand(root, [trigger, ...ids]) {
     const tickets = ticketRows(lines);
     const wanted = new Set(ids.map(id => id.replace(/^([a-z]{1,3})(\d+)([a-z]?)$/i, (_, prefix, n, suffix) => prefix.toUpperCase() + n + suffix.toLowerCase())));
     for (const id of wanted) if (!tickets.some(ticket => ticket.id === id)) throw new Error(`No ticket ${clean(id)} on the board.`);
-    const scope = tickets.filter(ticket => wanted.size ? wanted.has(ticket.id) : pickable.has(ticket.attributes.get('status')));
+    const scope = tickets.filter(ticket => {
+      if (trigger === 'pick' && ticket.attributes.get('type') === 'documentation') return false;
+      return wanted.size ? wanted.has(ticket.id) : pickable.has(ticket.attributes.get('status'));
+    });
     validateMatches(tickets, scope);
     const live = scope.filter(({ attributes }) => open.has(attributes.get('status')));
     const was = new Map(tickets.map(ticket => [ticket, [ticket.priority, ticket.attributes.get('priority-rule')]]));

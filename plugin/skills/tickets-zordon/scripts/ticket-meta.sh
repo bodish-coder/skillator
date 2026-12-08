@@ -609,6 +609,16 @@ edit_line() {
   if [ -n "${NEED_MARK:-}" ] && [ "$mk" != "$NEED_MARK" ]; then
     die "$ID is [$mk], not [$NEED_MARK] - nothing to change"
   fi
+  case $ID in D[0-9]*)
+    case $SUB in
+      coded|verify|testing|tested|live) die "$ID is a documentation ticket - record the findings and use done $ID" ;;
+      done)
+        [ -z "${NOLIVE_NOTE:-}" ] || die "$ID is a documentation ticket - use done $ID without --no-live"
+        case $mk in ' '|'~'|x) FLOW_KEY=''; NOLIVE_NEEDED='' ;;
+          *) die "$ID is [$mk] $(box_name "$mk") - documentation can be completed from pending or in progress" ;;
+        esac ;;
+    esac ;;
+  esac
   # NOLIVE_NEEDED is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
   if [ -n "${NOLIVE_NEEDED:-}" ] && [ "$mk" = '%' ]; then
     die "$ID is [$mk] - a close without a live test says why: $NOLIVE_NEEDED --no-live system-test|not-possible (or send it to live testing: live $ID @handle)"
@@ -1102,6 +1112,7 @@ cmd_pick() {
     k = split(tolower(ENVIRON["PERMIT"]), w, " "); for (i = 1; i <= k; i++) permit[w[i]] = 1
     if (m == 0) for (i = 1; i <= no; i++) if (mk[ord[i]] ~ /^[ ~!]$/) L[++m] = ord[i]
     for (i = 1; i <= m; i++) { b = L[i]; sub(/[a-z]$/, "", b)
+      if (L[i] ~ /^D[0-9]/) { if (given) print "skip " L[i] " documentation"; continue }
       if (!(L[i] in mk) && b != L[i]) { o = ow[b]; p = pr[b] } else { o = ow[L[i]]; p = pr[L[i]] }   # a sub-part with no row takes its parent owner and priority (tested before mk[L[i]] is read: reading creates it)
       if (mk[L[i]] == "c") { print "skip " L[i] " coded"; continue }
       if (mk[L[i]] == "v" || vf[L[i]] == "v") { print "skip " L[i] " verified"; continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
@@ -1213,6 +1224,17 @@ cmd_done() {
   fi
   note_text evidence 1 "$@"
   case $NOTE in *'*'*) die "the evidence cannot hold * - it sits in **Done ..**" ;; esac
+  case $ID in D[0-9]*) [ -n "$NOTE" ] || die "$ID: record findings or a linked document as evidence before completion" ;; esac
+  case $ID:$NOTE in D[0-9]*:'Documented in '*)
+    rel=${NOTE#Documented in }
+    case $rel in ''|/*|*\\*|*:*|..|../*|*/../*|*/..) die "$ID: linked document must be inside this workspace" ;; esac
+    find_ticket_node
+    [ -n "$_n" ] || die "$ID: Node.js is needed to check the linked document"
+    doc_check=$(cd "$(dirname -- "$0")" && pwd)/open-document.mjs
+    ( cd "$TOP" && "$_n" "$doc_check" --check "$rel" ) > /dev/null 2>&1 ||
+      die "$ID: linked document could not be found or is outside this workspace: $rel"
+    ;;
+  esac
   dn=''
   [ -z "$NOTE" ] || dn="$(date -u +%Y-%m-%d): $NOTE"
   info=$(commits_info "$ID")
@@ -1458,6 +1480,7 @@ cmd_reconcile() {
     END {
       for (i = 1; i <= nb; i++) {
         id = ord[i]; k = mk[id]; line = text[id]
+        if (id ~ /^D[0-9]/) continue
         if (m > 0 && !(id in want)) continue
         if (k != " " && k != "~" && k != "!") continue
         if (k == "~" && line ~ /\(@[A-Za-z0-9_.]+-[A-Za-z0-9_.:-]+\)[ \t]*$/) continue

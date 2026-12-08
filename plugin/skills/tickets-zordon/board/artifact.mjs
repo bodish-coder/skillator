@@ -26,11 +26,12 @@ const STATES = {
   "x": ["done", "[x]"],
   "-": ["cancelled", "[-]"],
 };
-const GROUPS = [["B", "Bugs"], ["F", "Features"], ["A", "Agent-found"]];
-// ponytail: anything outside B/F/A still has to appear somewhere — a ticket
+const GROUPS = [["B", "Bugs"], ["F", "Features"], ["A", "Agent-found"], ["D", "Documentation"]];
+// Anything outside the known series still has to appear somewhere — a ticket
 // counted in the chips but listed in no section is a lying header.
-const inGroups = (id) => GROUPS.some(([p]) => id.startsWith(p));
-// ponytail: ID + em-dash + title is the whole line format the skill enforces.
+const series = (id) => id.replace(/\d.*$/, "");
+const inGroups = (id) => GROUPS.some(([p]) => series(id) === p);
+// ID + em-dash + title is the whole line format the skill enforces.
 // A hyphen separator is tolerated because hand-typed tickets use one.
 const LINE = /^(\s*)- \[([ x~!?%v^c>-])\]\s+([A-Za-z]+\d+[a-z]?)\s*[—-]\s*(.*)$/;
 // F43/F45: trailing `[app: ..] [decide: @x] [owner: @x] [by: @y, a@b]` tags. Lifted out of the
@@ -120,7 +121,7 @@ export function render(md, title, archiveMd = "", archiveName = "TICKETS-archive
   const live = ts.filter(isLive);
   const closed = ts.filter((t) => !isLive(t));
   const sections = GROUPS.map(([p, name]) =>
-    section(name, live.filter((t) => t.id.startsWith(p)))).join("") +
+    section(name, live.filter((t) => series(t.id) === p))).join("") +
     section("Other", live.filter((t) => !inGroups(t.id)));
   const body = sections || `<p class="empty">Nothing open. The whole board is closed.</p>`;
   const narch = archived.length;
@@ -237,6 +238,8 @@ not a ticket line
   ok(shown === 9, "every ticket rendered", shown);
   ok(html.indexOf(">B3a<") < html.indexOf("<details"), "done sub-part stays with its live parent");
   ok(html.includes(">Other<"), "unrecognised prefix gets a section");
+  const doc = render("- [ ] D1 - Research\n- [ ] DD1 - Custom series", "demo");
+  ok(/<h2>Documentation[\s\S]+>D1<[\s\S]+<h2>Other[\s\S]+>DD1</.test(doc), "documentation has its own exact series");
   // F27: archived tickets count, sit in the closed list, and say so.
   const arch = `## Bugs
 - [x] B0 — archived long ago

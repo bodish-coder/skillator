@@ -29,9 +29,9 @@ route hook (`build-jarvis/references/route-hook.md`) puts the same line in front
 of a feature-shaped prompt. A UI to add or change is a feature: build-jarvis
 grades it `ui arwen|tron` and runs the craft skill after the core design; only
 UI-only work, the skill named or not, goes to design-arwen / tui-tron directly.
-When the answer is a decision and
-no code will be written, run PRACTICE §1 here in the session instead — classify,
-ask one question at a time, present, stop.
+For project research and design questions whose deliverable is information, use
+PRACTICE §1 for decisions and record the result with the `tickets-zordon`
+D-ticket workflow. Use its linked HTML review for critical design or architecture.
 
 The order still holds for the process that isn't inside a build: **"fix this
 bug" → PRACTICE §7 first, then the code.** Root cause before any fix. Getting

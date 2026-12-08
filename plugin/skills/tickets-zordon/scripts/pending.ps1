@@ -157,7 +157,7 @@ function Get-Board {
       if ($m.Groups[3].Success) { $alias = $m.Groups[3].Value }
       if ($c.ContainsKey($k)) { $c[$k] = $c[$k] + 1 } else { $c[$k] = 1 }
       if (@(' ', '~', 'c', '!', '?', '%', '^', '>') -cnotcontains $k) { continue }
-      if ($k -cne '>' -and $l.ToLowerInvariant() -cmatch '(^|[^a-z0-9_])owed([^a-z0-9_]|$)') { [void]$owed.Add('OWED=' + $id) }
+      if ($id -cnotmatch '^D[0-9]' -and $k -cne '>' -and $l.ToLowerInvariant() -cmatch '(^|[^a-z0-9_])owed([^a-z0-9_]|$)') { [void]$owed.Add('OWED=' + $id) }
       $dash = $m.Groups[4]
       $r = ConvertTo-Ascii $l.Substring($dash.Index + $dash.Length)
       $r = [regex]::Replace($r, '^ *- *', '')
@@ -189,7 +189,7 @@ function Get-Board {
       $r = [regex]::Replace($r, '  +', ' ').Trim(' ')
       if ($alias -ne '') { $r = "$alias $r" }
       [void]$tk.Add("TICKET=$k|$id|$tag|$r")
-      if ($k -ceq '%') {
+      if ($id -cnotmatch '^D[0-9]' -and $k -ceq '%') {
         if ($note -eq '') { $note = '-' }
         [void]$te.Add("TEST=$id|$note")
       }

@@ -4,7 +4,8 @@ description: >-
   Use when the user reports a bug or asks for a feature, says "log this",
   "what's pending", "ticket", "B3", "F12", "A4", "next ticket number", "mark
   it done", "block it", "defer it", "cancel it", "list tickets", "list tickets
-  status", "sync tickets", "assign F12 to @asha", "ultracode", "use a workflow",
+  status", "sync tickets", "assign F12 to @asha", "D ticket", a project-related
+  research or documentation question, "ultracode", "use a workflow",
   mentions TICKETS.md, or when starting work needing the open set. Also
   at session end, to sync statuses. NOT an issue tracker or Jira/GitHub sync;
   NOT for harvesting `ponytail:` markers (`code-yoda`).
@@ -13,7 +14,8 @@ description: >-
 # tickets-zordon — serialised tickets, worked as a workflow
 
 One file, `TICKETS.md`, at the repo root. It is the source of truth. Bugs are
-`B<n>`, features are `F<n>`, agent-found issues are `A<n>`, sub-parts are the
+`B<n>`, features are `F<n>`, agent-found issues are `A<n>`, documentation and
+research are `D<n>`, and sub-parts are the
 parent ID plus a letter (`B7a`).
 Numbers are **never reused** and **never renumbered** — an ID means one thing
 forever, in commits, branch names, and chat.
@@ -41,6 +43,10 @@ their section.
 
 - [ ] F1 — Dark mode
 - [ ] F2 — Bulk delete in the table view
+
+## Documentation
+
+- [x] D1 — Capture the import format decision. Use CSV with headers. [Details](docs/research/D1-import-format.md)
 
 ## Agent-found
 
@@ -341,6 +347,9 @@ clean board is a precondition for allocating, not a nicety.
 
 ## When to log
 
+- User asks a project-related question and the deliverable is information → log
+  a `D` ticket and complete the documentation workflow below. A request to
+  implement the answer follows the normal feature or bug workflow.
 - User reports a bug → log a `B` ticket before fixing.
 - User asks for a feature/change of any size → log an `F` ticket before building,
   then **invoke `skillator:build-jarvis`** with that ticket. The board logs;
@@ -391,6 +400,31 @@ Two failure modes, both worse than a missing ticket: the same defect logged
 three times because three agents saw it, and a row so vague nobody can tell
 what "done" would mean. **If you can't write the closing condition, you can't
 write the ticket.**
+
+## Documentation workflow
+
+1. Reserve a `D` ID using `next-id.sh D` (Windows `next-id.ps1 D`). Add the row
+   to `## Documentation` and keep the ID when the result moves to the archive.
+2. Record short answers in the row. For a longer answer, keep a short summary
+   there and link the primary Markdown file using a repository-relative path.
+   Use `docs/research/` if the project has no established directory for this work.
+   The Ops Board Docs tab lists D tickets and their linked documents. D tickets
+   also remain visible in Tickets.
+3. For a large design, architecture, or implementation plan, link supporting
+   documents from one primary Markdown file. Record decisions, relevant evidence,
+   and open questions. For a critical design or architecture decision that needs
+   review, use `holo-r2d2` to generate standalone HTML from that Markdown, then
+   link both files directly from the D ticket, for example
+   `[Design](docs/research/D2-import.md) [HTML](docs/research/D2-import.html)`.
+4. Close the ticket with `ticket-meta done D<n> <findings or linked document>`
+   after recording its answer. Ops Board can complete a D ticket with a linked
+   document; a short answer without a link uses the command with its findings.
+   D tickets do not enter coding, verification, or testing
+   queues. Open questions can be recorded as findings when their resolution is
+   outside the documentation request.
+5. If the result leads to implementation, log a separate `F`, `B`, or other
+   actionable ticket with its own scope and acceptance criteria. Use `[src: D<n>]`
+   to link it to the original research or decision.
 
 ## Working a ticket
 
@@ -970,6 +1004,9 @@ like every other board write.
 
 ### By type (default)
 
+Group `D` rows under **Documentation**. Use the same status and title format as
+other rows. Include closed documentation when the user asks for completed work.
+
 ```
 Bugs
   [~] B2 — CSV export drops the last row
@@ -1038,6 +1075,8 @@ parentheses — `(B2)` — since the indentation that explained it is gone. Incl
 - **Blocked and deferred show their reason**; that is the whole point of
   `[!]` and `[>]`. Decide shows who decides — its `[decide: ..]` tag;
   testing shows what test — its `(testing: ..)` note.
+- **Documentation follows its own completion path.** Include D tickets in the
+  board counts and leave them out of implementation picks and tester lists.
 - **The counts must add up, and the line must show its work.** Ten mutually
   exclusive states, two buckets and a loner:
   `open = pending + in-progress + coded + testing + live + blocked + decide`

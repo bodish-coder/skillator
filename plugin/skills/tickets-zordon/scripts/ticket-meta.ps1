@@ -557,6 +557,18 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.noliveneeded -and $mk -ceq '%') { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
     # F216: a status command moves a ticket only along a row of FlowTable; a key with one row
     # from this box puts the box at that row's to.
+    if ($id -cmatch '^D[0-9]') {
+      if ($o.flow -cmatch '^(coded|verify|testing|tested|live)( |$)') {
+        Fail "$id is a documentation ticket - record the findings and use done $id"
+      }
+      if ($o.cmd -ceq 'done') {
+        if ($o.nolive) { Fail "$id is a documentation ticket - use done $id without --no-live" }
+        if (@(' ', '~', 'x') -cnotcontains $mk) {
+          Fail "$id is [$mk] $(Get-BoxName $mk) - documentation can be completed from pending or in progress"
+        }
+        $o.flow = $null; $o.noliveneeded = $null
+      }
+    }
     if ($o.flow) {
       $from = ''; $to = ''
       foreach ($r in $script:FlowTable) { $p = $r.Split('|'); if ($p[0] -ceq $o.flow) { $from += $p[1]; if ($p[1] -ceq $mk) { $to += $p[2] } } }
@@ -1065,6 +1077,7 @@ function Do-Pick([string[]]$a) {
   $res = New-Object System.Collections.ArrayList
   [void]$res.Add("you: $you")
   foreach ($id in $ids) {
+    if ($id -cmatch '^D[0-9]') { if ($given) { [void]$res.Add("skip $id documentation") }; continue }
     if ($mk[$id] -ceq 'c') { [void]$res.Add("skip $id coded"); continue }
     if ($mk[$id] -ceq 'v' -or $vf[$id]) { [void]$res.Add("skip $id verified"); continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
     if ($mk[$id] -ceq '^') { [void]$res.Add("skip $id live"); continue }
@@ -1140,6 +1153,26 @@ function Do-Done([string[]]$a) {
   }
   $t = Get-NoteText 'done' 'evidence' $true $a
   if ($t.Contains('*')) { Fail 'the evidence cannot hold * - it sits in **Done ..**' }
+  if ($id -cmatch '^D[0-9]' -and $t -eq '') { Fail "${id}: record findings or a linked document as evidence before completion" }
+  if ($id -cmatch '^D[0-9]' -and $t.StartsWith('Documented in ')) {
+    $relative = $t.Substring('Documented in '.Length)
+    if (-not $relative -or [IO.Path]::IsPathRooted($relative) -or $relative.Contains('\') -or
+        $relative.Contains(':') -or @($relative.Split('/')) -ccontains '..') {
+      Fail "${id}: linked document must be inside this workspace"
+    }
+    $node = Find-TicketNode
+    if (-not $node) { Fail "${id}: Node.js is needed to check the linked document" }
+    Push-Location (Get-Top)
+    try {
+      $ErrorActionPreference = 'Continue'
+      $null = & $node (Join-Path $PSScriptRoot 'open-document.mjs') --check $relative 2>$null
+      $checked = $LASTEXITCODE -eq 0
+    } finally {
+      $ErrorActionPreference = 'Stop'
+      Pop-Location
+    }
+    if (-not $checked) { Fail "${id}: linked document could not be found or is outside this workspace: $relative" }
+  }
   $dn = ''
   if ($t -ne '') { $dn = [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ': ' + $t }
   $info = Get-Info $id
@@ -1455,6 +1488,7 @@ function Do-Reconcile([string[]]$a) {
   $say = { param($id, $from, $to, $why) [void]$out.Add("$id [$from] -> [$to]  " + ($why -replace '[()]', '')) }
   foreach ($id in $ord) {
     $k = $mk[$id]; $line = $text[$id]
+    if ($id -cmatch '^D[0-9]') { continue }
     if ($want.Count -gt 0 -and -not $want.ContainsKey($id)) { continue }
     if (@(' ', '~', '!') -cnotcontains $k) { continue }
     if ($k -ceq '~' -and $line -cmatch '\(@[A-Za-z0-9_.]+-[A-Za-z0-9_.:-]+\)[ \t]*$') { continue }

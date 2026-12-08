@@ -83,6 +83,18 @@ test("source metadata is separate from the title", () => {
   assert.equal(ticket.tags.map(([name, value]) => `${name}=${value}`).join(","), "app=web,src=test runner,priority=P1,severity=critical,release=next,depends-on=F198,priority-rule=2");
 });
 
+test("documentation tickets have their own group and filter", () => {
+  const { load, grouped, visible, app, toHash, sandbox } = loadBoardRuntime();
+  assert.equal(load("- [ ] B1 - Fix error\n- [ ] D1 - Research result. [Notes](docs/research.md)", "fixture"), true);
+  assert.deepEqual(Array.from(grouped(visible()), g => g.title), ["Bugs", "Documentation"]);
+  toHash();
+  assert.doesNotMatch(sandbox.lastUrl, /[#&]t=/);
+  app.types.delete("D");
+  assert.deepEqual(Array.from(visible(), t => t.id), ["B1"]);
+  toHash();
+  assert.match(sandbox.lastUrl, /t=B%2CF%2CA(?:&|$)/);
+});
+
 test("A204: parse preserves lowercase sub-ticket suffix and normalizes only prefix", () => {
   const { parse } = loadBoardRuntime();
   const input = [

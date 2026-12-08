@@ -49,7 +49,8 @@ export function selectTickets(board, mode, ids = []) {
   const requested = [...new Set(ids.map(normalizeId))];
   if (requested.some(id => !ticketId.test(id))) throw new Error('Ticket IDs must look like F191 or F191a');
   // analyse: Coded and Testing; verify: Coded by default, and a Testing row already verified when named (F218 re-verify)
-  const eligible = boardRows(board).filter(row => row.state === 'Coded' || (row.state === 'Testing' && (mode === 'analyse' || row.line.includes('[verified:'))));
+  const eligible = boardRows(board).filter(({ id, state, line }) => !/^D\d/.test(id) &&
+    (state === 'Coded' || (state === 'Testing' && (mode === 'analyse' || line.includes('[verified:')))));
   const tickets = requested.length ? eligible.filter(row => requested.includes(row.id)) : eligible.filter(row => mode === 'analyse' || row.state === 'Coded');
   return {
     eligible: eligible.map(row => row.id),
