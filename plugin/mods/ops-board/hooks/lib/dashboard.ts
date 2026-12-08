@@ -1,5 +1,5 @@
 import type { Color } from 'claude-code'
-import type { AgentRow, ArmView, RunView, WorkflowRow } from '../../types'
+import type { AgentRow, ArmView, Explorer, GitActivity, RunView, WorkflowRow } from '../../types'
 import { HEADING } from './board'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
 import { FIVE_HOLD_PCT, usageColor, WEEKLY_STOP_PCT } from './healthlines'
@@ -57,6 +57,21 @@ const LEVEL: Record<string, Color> = { green: 'success', amber: 'warning', red: 
 // owner 2026-12-03: Health on its own row, then Workflows | Messages side by side from this width (as Status | Priority);
 // a half (34+) holds the listener line ('● listener up :3978 · tunnel down', 33)
 export const DASHBOARD_WIDE = 72
+export function gitSummary(a: GitActivity, x: Explorer) {
+  const fetchAge = a.lastFetchAt === null ? 'Last fetch unknown' : `Last fetch ${new Date(a.lastFetchAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+  const up = x.upstream
+  return {
+    identity: a.root ? `${a.root.replace(/\\/g, '/').split('/').pop()} · ${a.branch === 'HEAD' ? 'Detached HEAD' : a.branch ?? 'Checking checkout…'}${a.head === '' ? ' (unborn)' : ''}` : 'Checking checkout…',
+    local: `↑ ${up && up !== 'none' ? up.ahead : 'Not checked'} local`,
+    incoming: `↓ ${up === 'none' ? 'No upstream' : up ? up.behind : 'Not checked'} incoming`,
+    fetchAge,
+    dirty: x.worktree ? `${x.worktree.length} dirty files` : 'Dirty files not checked',
+    notice: a.headNotice === 'new-local' ? 'New local commits' : a.headNotice === 'branch-changed' ? 'Branch changed' : a.headNotice === 'head-changed' ? 'HEAD changed' : null,
+    error: a.fetchError ? /^(Fetch succeeded;|Auto-fetch setting)/.test(a.fetchError) ? a.fetchError : `Fetch failed: ${a.fetchError}`
+      : a.readError ? `Git not checked: ${a.readError}` : null,
+    stale: !!a.fetchError && !/^(Fetch succeeded;|Auto-fetch setting)/.test(a.fetchError) && !!up && up !== 'none',
+  }
+}
 // F206: the words the owner types most, with their Dashboard hotkeys (free on that tab in pane and TUI)
 export const QUICK_WORDS = [['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['go', 'g'], ['status', 's']] as const
 // F206: `push` joins them when a release is ready - HEAD is ahead of its upstream and is a release

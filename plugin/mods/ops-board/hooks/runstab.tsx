@@ -30,7 +30,7 @@ const engageA = atom({ plugin: 'ops-board', key: 'engage' } as const, null)
 const diagnoseA = atom({ plugin: 'ops-board', key: 'diagnose' } as const, null)   // F99
 export const startRunA = atom({ plugin: 'ops-board', key: 'startRun' } as const, null as StartRunDraft | null) // A196
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'] as ('runs' | 'workflows' | 'agents')[])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'] as ('runs' | 'workflows' | 'agents' | 'commits')[])
 
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
@@ -414,8 +414,9 @@ export async function startRunGo($: EngineInterface): Promise<void> {
 // A197: Push Pending creates a distinct follow-up run via relay-push-pending and derives toast from FOLLOWUP result
 export async function pushPendingRunNative($: EngineInterface, id?: string): Promise<void> {
   const runs = (await read($, runsA)) ?? []
-  const open = openRuns(runs)
-  const r0 = (id ? runs.find(r => r.id === id) : open[0]) ?? runs[0]
+  const focus = await read($, actionFocusA)
+  const target = id ?? /^(?:run:|engage:|diagnose:|push-pending:)(RUN-\d+)/.exec(focus ?? '')?.[1]
+  const r0 = target ? runs.find(r => r.id === target) : null
   if (!r0) { say($, 'no run available to push pending stages'); return }
   const pending = r0.stages.filter(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
   if (pending.length === 0) { say($, `${r0.id}: no eligible pending stages (all completed or in-flight)`); return }
@@ -549,23 +550,27 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
   const draw = (l: RunLine) =>
     <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>
   const focus = await read($, actionFocusA)
-  const current = v.runs.find(r => focus === 'engage:' + r.id || focus === 'diagnose:' + r.id || focus === 'push-pending:' + r.id)?.id ?? openRuns(v.runs)[0]?.id ?? v.runs[0]?.id
+  const current = v.runs.find(r => focus === 'run:' + r.id || focus === 'engage:' + r.id || focus === 'diagnose:' + r.id || focus === 'push-pending:' + r.id)?.id
   const open = openRuns(v.runs)
+  const now = await $.clock.now()
   out.push(
     <Box key="runs:bar" flexDirection="row" flexWrap="wrap" gap={3}>
       <Button key="runs:start" plain hotkey={'s'} onPress={() => { void openStartRun($) }}>Start Run</Button>
     </Box>,
   )
-  if (!open.length) out.push(<Box key="none"><Text dimColor>{'no relay run open - /skillator:plan-runs <tickets> plans one'}</Text></Box>)
+  if (!open.length) out.push(<Box key="none"><Text dimColor>{'No runs · /skillator:plan-runs <tickets> plans one'}</Text></Box>)
   open.forEach((run, i) => {
     if (i) out.push(<Text> </Text>)
     out.push(...runLines(run, v.board).map(draw))
     out.push(...treeLines(run, open, a.agents, a.workflows, v.board).map(draw))
     const ids = [...new Set(run.stages.flatMap(ticketsOf))]
-    const hasPending = run.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>')
+    const hasPending = run.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
+    const eligible = engageOf(run, now)
     out.push(
-      <Box flexDirection="row" flexWrap="wrap" gap={3}>
-        <Button key={'engage:' + run.id} plain hotkey={run.id === current ? 'e' : undefined} variant="primary" onPress={() => { void openEngage($, run.id) }}>Engage</Button>
+      <Box key={'run:actions:' + run.id} flexDirection="column">
+        <Text dimColor>{run.id}</Text>
+        {'refused' in eligible ? <Text color="warning" wrap="truncate-end">{eligible.refused}</Text>
+          : <Button key={'engage:' + run.id} plain hotkey={run.id === current ? 'e' : undefined} variant="primary" onPress={() => { void openEngage($, run.id) }}>Engage</Button>}
         <Button key={'diagnose:' + run.id} plain hotkey={run.id === current ? 'd' : undefined} onPress={() => { void openDiagnose($, run.id) }}>Diagnose</Button>
         {hasPending && <Button key={'push-pending:' + run.id} plain hotkey={run.id === current ? 'p' : undefined} onPress={() => { void pushPendingRunNative($, run.id) }}>Push Pending</Button>}
         {run.planned && <Box key={'edit:' + run.id}><Text dimColor>{`Edit in chat: /skillator:plan-runs ${ids.join(' ')}`}</Text></Box>}

@@ -24,7 +24,7 @@ import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, no
 import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
-import { arrowExplorer, cancelAction, dropAction, enterExplorer, focusExplorer, isActionUp, isExplorerItem } from './explorertab'
+import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
 import { arrowHelp, enterHelp, focusHelp, isHelpItem } from './helptab'
 import { readLog, say } from './logtab'
 import { closeRulePicker, loadRules, runRulesPreview } from './rules'
@@ -56,7 +56,7 @@ const notesA = atom({ plugin: 'ops-board', key: 'notes' } as const, [])
 const relayA = atom({ plugin: 'ops-board', key: 'relay' } as const, null)
 const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
 const runsA = atom({ plugin: 'ops-board', key: 'runs' } as const, [])
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
@@ -522,6 +522,15 @@ async function arm($: EngineInterface) {
   $.clock.every(AGENTS_POLL_MS, () => {
     void (async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard') await pollAgents($) })().catch(() => {})
   })
+  $.clock.every(5000, () => {
+    void (async () => {
+      const tab = await read($, tabA)
+      if (tab === 'dashboard' || tab === 'runs') {
+        await pollGitActivity($)
+        await backgroundFetch($)
+      }
+    })().catch(() => {})
+  })
 }
 
 // closeOnEscape is set anew by every ui.open: while a form is up it stays, so Esc is
@@ -530,6 +539,7 @@ async function openPane($: EngineInterface, asked: boolean) {
   const esc = (await isFormUp($)) || (await isRunFormUp($)) || (await isEngageUp($)) || (await isActionUp($)) || (await isRecentUp($)) ? { closeOnEscape: true as const } : {}
   const r = await $.ui.open(asked ? { id: PANE_ID, title: PANE_TITLE, focus: true, ...esc } : { id: PANE_ID, title: PANE_TITLE, ...esc })
   await update($, narrowA, () => !r.isPlaced)
+  if (r.isPlaced && ['dashboard', 'runs'].includes(await read($, tabA))) void pollGitActivity($).catch(() => {})
   return r
 }
 
@@ -609,6 +619,7 @@ export const register: Register = on => {
       return { text: r.out.trim() }
     }
     if (word === 'reset' || word === '--reset') {
+      if (await isActionBusy($)) return { text: 'git action is still running; wait for its result' }
       await clearForm($)
       await closeSetup($)
       await dropRunForm($)
@@ -625,6 +636,7 @@ export const register: Register = on => {
       return { text }
     }
     if (word && !WORDS.includes(word)) return { text: USAGE }
+    if (await isActionBusy($)) return { text: 'git action is still running; wait for its result' }
     const tab: Tab | null = word ? (SECTION_OF[word] ? 'runs' : word === 'build' ? 'run' : word === 'guide' ? 'help' : word as Tab) : null
     const sec = SECTION_OF[word]
     // A form draws only on Tickets: leaving it drops the form, or a later Esc / close
@@ -632,13 +644,14 @@ export const register: Register = on => {
     if (tab && (tab !== 'tickets' || (await read($, tabA)) === 'priorities')) await clearForm($)
     if (tab && tab !== 'run') await dropRunForm($)
     if (tab && tab !== 'runs') await dropEngage($)        // F85: the engage confirm likewise
-    if (tab && tab !== 'explorer') await dropAction($)    // F103: the git action confirm likewise
+    if (tab && tab !== 'runs') await dropAction($)
     if (tab === 'tickets' && (await read($, tabA)) !== 'tickets') await collapseTickets($)   // F202
     if (tab) await update($, tabA, () => tab)
     if (tab === 'priorities') void loadRules($).catch(() => {})   // F203: the rules list loads on /ops priorities
     if (sec) await update($, runsOpenA, x => (x.includes(sec) ? x : [...x, sec]))
     if (tab === 'runs' || tab === 'dashboard') void pollRuns($).catch(() => {})
     if (tab === 'runs' || tab === 'dashboard') void pollAgents($).catch(() => {})
+    if (tab === 'runs' || tab === 'dashboard') void pollGitActivity($).catch(() => {})
     if (word === 'messages') void enterMessages($).catch(() => {})
     if (word === 'explorer') void enterExplorer($).catch(() => {})
     if (tab === 'run') void enterRun($).catch(() => {})     // F79: the Build tab, first open scans
@@ -743,6 +756,7 @@ export const register: Register = on => {
     // F103: the git action confirm up - Esc is its Cancel, nothing run
     if (e.id === PANE_ID && e.origin.kind === 'unload') await dropAction($)
     if (e.id === PANE_ID && (await isActionUp($))) {
+      if (await isActionBusy($)) return { value: undefined }
       await cancelAction($)
       return { value: undefined }
     }

@@ -214,6 +214,7 @@ export type ActionKind = 'fetch' | 'pull' | 'push' | 'revert' | 'merge' | 'commi
 // branch, head: what the plan stood on when the confirm opened - Run refuses if either moved
 export type Action = {
   kind: ActionKind
+  root?: string
   args: string[]
   warn: string[]
   pick: string[] | null
@@ -237,6 +238,11 @@ declare module 'claude-code' {
   interface PluginState {
     'ops-board': {
       actionFocus: string | null // F115: element key only, never input content
+      gitActivity: GitActivity
+      gitSeen: { root: string; branch: string; head: string } | null
+      autoFetch: boolean
+      commitView: 'local' | 'incoming'
+      gitAutoPreview: boolean
       board: Board | null; archive: Ticket[]; team: Member[]; me: string | null
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
@@ -250,7 +256,7 @@ declare module 'claude-code' {
       recentSel: number             // B56: that list's selected row
       testerView: 'p12' | 'total' | '30d'   // F243: the Dashboard Testers grid's view; t cycles it
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
-      runsOpen: ('runs' | 'workflows' | 'agents')[]   // F76: the Workflows tab's open sections this session
+       runsOpen: ('runs' | 'workflows' | 'agents' | 'commits')[]   // F76: the Workflows tab's open sections this session
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null
       updateScope: 'profile' | 'all'

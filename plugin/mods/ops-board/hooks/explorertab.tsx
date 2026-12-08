@@ -4,14 +4,15 @@ import { clean } from './lib/bandlines'
 import { gitBin } from './lib/host'
 import {
   abortConflictArgs, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
-  COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
+  COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
   IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
-  OUTGOING_LOG_ARGS, outputTail, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
+  OUTGOING_LOG_ARGS, outputTail, parseCount, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, stageArgs, stagedSignature, staleAction,
   STATUS_ARGS, syncDiffArgs, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
   withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
+  observeGitActivity,
 } from './lib/explorer'
-import type { Action, ActionKind, AiReviewResult, Commit, Explorer, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
+import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
 import type { Member } from '../types'
 import { say } from './logtab'
 
@@ -26,11 +27,204 @@ const actionFocusA = atom({ plugin: 'ops-board', key: 'actionFocus' } as const, 
 const explorerA = atom({ plugin: 'ops-board', key: 'explorer' } as const, EMPTY)
 const actionA = atom({ plugin: 'ops-board', key: 'explorer-action' } as const, null)
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
+const activityA = atom({ plugin: 'ops-board', key: 'gitActivity' } as const, { root: null, branch: null, head: null, lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false } as GitActivity)
+const seenA = atom({ plugin: 'ops-board', key: 'gitSeen' } as const, null as { root: string; branch: string; head: string } | null)
+const autoFetchA = atom({ plugin: 'ops-board', key: 'autoFetch' } as const, false)
+const commitViewA = atom({ plugin: 'ops-board', key: 'commitView' } as const, 'local' as 'local' | 'incoming')
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
 
 let files: string[] | null = null          // the last git ls-files, this load
 let conflictPlan: Action | null = null     // F153: last conflicted action for /skillator:merge-smith handoff or abort
+let reading: Promise<void> | null = null
+let requested = false
+let generation = 0
+let autoRunning = false
+let autoAttemptAt = -Infinity
+const cacheKey = (root: string) => 'git-activity:' + root
+
+// The stamp belongs to the checkout that was fetched. A newer checkout on screen
+// keeps its own row; turning auto-fetch off during the fetch is the flag we save.
+async function saveFetchStamp($: EngineInterface, root: string, at: number): Promise<void> {
+  const activity = await read($, activityA)
+  const same = activity.root === root
+  let seen: { branch: string; head: string } | null = null
+  let auto = false
+  if (same) {
+    const current = await read($, seenA)
+    seen = current?.root === root ? { branch: current.branch, head: current.head } : null
+    auto = activity.autoFetch
+  } else {
+    const stored = await $.store.get(cacheKey(root)).catch(() => undefined) as
+      { seen?: { branch: string; head: string } | null; autoFetch?: boolean } | null | undefined
+    if (stored === undefined) return
+    seen = stored?.seen ?? null
+    auto = stored?.autoFetch === true
+  }
+  await $.store.set(cacheKey(root), { seen, lastFetchAt: at, autoFetch: auto }).catch(() => {
+    if (same) void update($, activityA, x => x.root === root ? { ...x, fetchError: 'Fetch succeeded; last fetch time not saved' } : x)
+  })
+}
+
+export async function readGitActivity($: EngineInterface): Promise<GitActivity> { return read($, activityA) }
+export async function readCommitView($: EngineInterface): Promise<'local' | 'incoming'> { return read($, commitViewA) }
+
+async function snapshot($: EngineInterface, retry = false): Promise<void> {
+  const gen = ++generation
+  const repo = await $.session.repo()
+  const root = repo?.root ?? ''
+  if (!root) { await update($, activityA, a => ({ ...a, readError: 'Not checked: not a git repo' })); return }
+  const previous = await read($, activityA)
+  let seen = await read($, seenA)
+  if (previous.root !== root) {
+    const stored = await $.store.get(cacheKey(root)).catch(() => null) as { seen?: { branch: string; head: string }; lastFetchAt?: number; autoFetch?: boolean } | null
+    seen = stored?.seen ? { root, ...stored.seen } : null
+    await update($, seenA, () => seen)
+    await update($, autoFetchA, () => stored?.autoFetch === true)
+    await update($, activityA, a => ({ ...a, root, branch: null, head: null, headNotice: null,
+      lastFetchAt: stored?.lastFetchAt ?? null, autoFetch: stored?.autoFetch === true, fetchError: null }))
+    await update($, explorerA, x => ({ ...x, selected: null, commits: null, incoming: null, upstream: null, worktree: null, changes: {},
+      open: x.open.filter(k => !k.startsWith('xc:') && !k.startsWith('xi:')) }))
+  }
+  const branch = await git($, 'branch', BRANCH_ARGS)
+  const head = await git($, 'rev-parse', HEAD_ARGS)
+  const b = branch.ok ? branch.out.trim() || 'HEAD' : null
+  const h = head.ok ? head.out.trim() : head.code === 128 ? '' : null
+  if (!branch.ok || h === null) {
+    if (gen === generation) {
+      await update($, activityA, a => ({ ...a, readError: !branch.ok ? branch.err : (head as { err: string }).err }))
+      await update($, explorerA, x => ({ ...x, upstream: null, incoming: null, commits: null, worktree: null }))
+    }
+    return
+  }
+  const log = await git($, 'log', LOG_ARGS)
+  const st = await git($, 'status', STATUS_ARGS)
+  const up = await git($, 'rev-parse', UPSTREAM_ARGS)
+  const count = up.ok ? await git($, 'rev-list', COUNT_ARGS) : null
+  const inc = up.ok ? await git($, 'log', INCOMING_ARGS) : null
+  const branchAgain = await git($, 'branch', BRANCH_ARGS)
+  const headAgain = await git($, 'rev-parse', HEAD_ARGS)
+  if (gen !== generation) return
+  if ((await $.session.repo())?.root !== root) { requested = true; return }
+  const againHead = headAgain.ok ? headAgain.out.trim() : headAgain.code === 128 ? '' : null
+  if (!branchAgain.ok || againHead === null || (branchAgain.out.trim() || 'HEAD') !== b || againHead !== h) {
+    if (!retry) return snapshot($, true)
+    await update($, activityA, a => ({ ...a, readError: 'Not checked (checkout moved during read)' }))
+    await update($, explorerA, x => ({ ...x, upstream: null, incoming: null, commits: null, worktree: null }))
+    return
+  }
+  // Mark seen can land during the reads above. The seen value from the start of
+  // this snapshot would put the notice back; use whatever is stored now.
+  const ancestryOf = async (basis: { branch: string; head: string } | null): Promise<boolean | null> => {
+    if (!basis || basis.branch !== b || basis.head === h) return null
+    const ancestry = await git($, 'merge-base', ['merge-base', '--is-ancestor', basis.head, 'HEAD'])
+    return ancestry.ok ? true : ancestry.code === 1 ? false : null
+  }
+  let live = await read($, seenA)
+  if (live?.root !== root) live = null
+  let descendsFromSeen = await ancestryOf(live)
+  if (gen !== generation || (await $.session.repo())?.root !== root) { requested = true; return }
+  const latest = await read($, seenA)
+  if (!latest || latest.root !== root) { live = null; descendsFromSeen = null }
+  else if (!live || latest.branch !== live.branch || latest.head !== live.head) {
+    live = latest
+    descendsFromSeen = await ancestryOf(live)
+  } else live = latest
+  if (gen !== generation || (await $.session.repo())?.root !== root) { requested = true; return }
+  seen = live
+  const a = await read($, activityA)
+  const observed = observeGitActivity(a, { root, branch: b, head: h, descendsFromSeen, error: null }, seen)
+  const emptyLog = !log.ok && h === '' && log.code === 128
+  await update($, activityA, () => ({ ...observed, readError: [!log.ok && !emptyLog && log.err, log.ok && log.cut && 'git log output truncated', !st.ok && st.err, st.ok && st.cut && 'git status output truncated', !up.ok && up.code !== 128 && up.err,
+    count && (!count.ok ? count.err : count.cut || !parseCount(count.out) ? 'git counts not checked' : null),
+    inc && (!inc.ok ? inc.err : inc.cut && 'incoming log truncated')].filter(Boolean).join('; ') || null }))
+  await update($, explorerA, x => {
+    let y = log.ok && !log.cut || emptyLog ? withLog(x, log.ok ? log.out : '') : { ...x, commits: null, changes: {} }
+    y = st.ok && !st.cut ? withWorktree(y, parseStatus(st.out)) : { ...y, worktree: null }
+    y = up.ok ? withUpstream(y, up.out.trim(), count?.ok && !count.cut ? count.out : null)
+      : up.code === 128 ? withUpstream(y, null, null) : { ...y, upstream: null, incoming: null }
+    y = inc?.ok && !inc.cut ? withIncoming(y, inc.out) : { ...y, incoming: null }
+    return y
+  })
+  if (!seen && b && h) {
+    const baseline = { root, branch: b, head: h }
+    try {
+      await $.store.set(cacheKey(root), { seen: { branch: b, head: h }, lastFetchAt: observed.lastFetchAt, autoFetch: observed.autoFetch })
+      await update($, seenA, () => baseline)
+    } catch { await update($, activityA, a => ({ ...a, readError: 'Seen state not saved' })) }
+  }
+}
+
+export async function pollGitActivity($: EngineInterface): Promise<void> {
+  if (reading) { requested = true; return reading }
+  reading = (async () => { do { requested = false; await snapshot($) } while (requested) })()
+  try { await reading } finally { reading = null }
+}
+
+export async function markGitSeen($: EngineInterface): Promise<void> {
+  const a = await read($, activityA)
+  if (!a.root || !a.branch || !a.head) return
+  const began = Date.now()
+  try {
+    await $.store.set(cacheKey(a.root), { seen: { branch: a.branch, head: a.head }, lastFetchAt: a.lastFetchAt, autoFetch: a.autoFetch })
+    await update($, seenA, () => ({ root: a.root!, branch: a.branch!, head: a.head! }))
+    await update($, activityA, x => ({ ...x, headNotice: null, readError: x.readError === 'Seen state not saved' ? null : x.readError }))
+    $.ui.log(`git.seen mark outcome=ok ms=${Date.now() - began}`)
+  } catch {
+    await update($, activityA, x => ({ ...x, readError: 'Seen state not saved' }))
+    $.ui.log(`git.seen mark outcome=error ms=${Date.now() - began}`)
+  }
+}
+
+export async function openCommitView($: EngineInterface, side: 'local' | 'incoming'): Promise<void> {
+  await update($, tabA, () => 'runs')
+  await update($, runsOpenA, xs => xs.includes('commits') ? xs : [...xs, 'commits' as const])
+  await update($, commitViewA, () => side)
+  await pollGitActivity($)
+  if (side === 'local') await markGitSeen($)
+  await update($, explorerA, x => ({ ...x, selected: side === 'local' ? 'xs:commits' : 'xs:incoming',
+    open: x.open.includes(side === 'local' ? 'xs:commits' : 'xs:incoming') ? x.open : [...x.open, side === 'local' ? 'xs:commits' : 'xs:incoming'] }))
+  void $.ui.focus({ requestId: PANE, key: side === 'local' ? 'xs:commits' : 'xs:incoming' }).catch(() => {})
+}
+
+export async function setAutoFetch($: EngineInterface, enabled: boolean): Promise<void> {
+  const a = await read($, activityA)
+  if (!a.root) return
+  const seen = await read($, seenA)
+  const began = Date.now()
+  try {
+    await $.store.set(cacheKey(a.root), { seen: seen?.root === a.root ? { branch: seen.branch, head: seen.head } : null,
+      lastFetchAt: a.lastFetchAt, autoFetch: enabled })
+    await update($, autoFetchA, () => enabled)
+    await update($, activityA, x => ({ ...x, autoFetch: enabled, fetchError: null }))
+    $.ui.log(`git.auto-fetch set outcome=ok ms=${Date.now() - began} enabled=${enabled}`)
+  } catch {
+    await update($, activityA, x => ({ ...x, fetchError: 'Auto-fetch setting not saved' }))
+    $.ui.log(`git.auto-fetch set outcome=error ms=${Date.now() - began} enabled=${enabled}`)
+  }
+}
+
+export async function backgroundFetch($: EngineInterface): Promise<void> {
+  const a = await read($, activityA)
+  const now = await $.clock.now()
+  if (!a.autoFetch || !a.root || autoRunning || running || await read($, actionA)
+    || now - Math.max(a.lastFetchAt ?? -Infinity, autoAttemptAt) < 300_000) return
+  if ((await $.session.repo())?.root !== a.root) return
+  autoRunning = true
+  autoAttemptAt = now
+  const began = Date.now()
+  try {
+    const r = await gitStream($, 'fetch --prune', ['fetch', '--prune'], ACTION_TIMEOUT_MS, ACTION_ENV, async () => {}, a.root)
+    const at = await $.clock.now()
+    if (r.ok) {
+      await update($, activityA, x => x.root === a.root ? { ...x, lastFetchAt: at, fetchError: null } : x)
+      await saveFetchStamp($, a.root, at)
+    } else await update($, activityA, x => x.root === a.root ? { ...x, fetchError: r.err } : x)
+    $.ui.log(`git.action fetch outcome=${r.ok ? 'ok' : 'error'} ms=${Date.now() - began} mode=auto`)
+    await pollGitActivity($)
+  } finally { autoRunning = false }
+}
 
 type Git = { ok: true; out: string; said: string; cut: boolean } | { ok: false; err: string; code: number | null; out?: string; said?: string; timedOut?: boolean }
 
@@ -62,9 +256,10 @@ const OUT_KEEP = 65536                        // F156: an action's output held f
 // included), then how it ended - the same Git result `git` gives. The time limit is the clock's:
 // past it the child is killed (leaving the loop kills it) and the outcome is a timeout.
 async function gitStream($: EngineInterface, name: string, args: string[], timeoutMs: number, env: Record<string, string>,
-  onOut: (stream: 'stdout' | 'stderr', text: string) => Promise<unknown>): Promise<Git> {
+  onOut: (stream: 'stdout' | 'stderr', text: string) => Promise<unknown>, expectedRoot?: string): Promise<Git> {
   const repo = await $.session.repo()
   if (!repo) return { ok: false, err: 'not a git repo - nothing to explore', code: null }
+  if (expectedRoot !== undefined && repo.root !== expectedRoot) return { ok: false, err: 'checkout changed since the confirm opened', code: null }
   const bin = await gitBin($)
   if (!bin) return { ok: false, err: NO_GIT, code: null }
   const stop = new AbortController()
@@ -110,23 +305,9 @@ async function readFiles($: EngineInterface): Promise<{ list: string[] | null; e
 // open folders and commits stay, an open commit's files are read again.
 export async function enterExplorer($: EngineInterface): Promise<void> {
   const f = await readFiles($)
-  const log = await git($, 'log', LOG_ARGS)
-  const st = await git($, 'status', STATUS_ARGS)
-  // F103: the upstream, read-only (no fetch): exit 128 is no upstream, any other failure leaves it unread
-  const up = await git($, 'rev-parse', UPSTREAM_ARGS)
-  const count = up.ok ? await git($, 'rev-list', COUNT_ARGS) : null
-  const inc = up.ok ? await git($, 'log', INCOMING_ARGS) : null
-  const errs = [f.err, log.ok ? null : log.err, st.ok ? null : st.err].filter((e): e is string => !!e)
-  await update($, explorerA, x => {
-    let y = f.list ? withFiles(x, f.list) : x
-    if (log.ok) y = withLog(y, log.out)
-    if (st.ok) y = withWorktree(y, parseStatus(st.out))
-    if (up.ok) y = withUpstream(y, up.out.trim(), count?.ok ? count.out : null)
-    else if (up.code === 128) y = withUpstream(y, null, null)
-    else y = { ...y, upstream: null, incoming: null }             // unread: no stale arrows drawn
-    if (inc?.ok) y = withIncoming(y, inc.out)
-    return withError(y, [...new Set(errs)].join('; ') || null)   // git missing: said once
-  })
+  if (f.list) await update($, explorerA, x => withFiles(x, f.list!))
+  await pollGitActivity($)
+  if (f.err) await update($, explorerA, x => withError(x, f.err))
   const x = await read($, explorerA)
   for (const sha of Object.keys(x.changes)) await readChanges($, sha)
 }
@@ -146,7 +327,9 @@ export async function toggleExplorer($: EngineInterface, item: string): Promise<
     const isStaged = f && f.staged !== null
     const target = f ?? need.stagePath
     const args = isStaged ? unstageArgs(target) : stageArgs(target)
+    const began = Date.now()
     const res = await git($, isStaged ? 'reset' : 'add', args)
+    $.ui.log(`git.action ${isStaged ? 'unstage' : 'stage'} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
     if (!res.ok) {
       say($, '■ ' + res.err)
       await update($, explorerA, cur => withActionNotice(withError(cur, res.err), res.err))
@@ -177,11 +360,11 @@ export async function focusExplorer($: EngineInterface, el: string): Promise<voi
 // item would leave it. undefined: no item that way (the engine scrolls); null: in view.
 export async function arrowExplorer($: EngineInterface, by: number, top: number, bodyRows: number, cols: number): Promise<number | null | undefined> {
   const x = await read($, explorerA)
-  const to = moveSel(x, by)
+  const to = moveSel(x, by, 'files')
   if (!to) return undefined
   await update($, explorerA, y => ({ ...y, selected: to }))
   void $.ui.focus({ requestId: 'ops-board', key: to }).catch(() => {})   // the ring follows, as on Tickets
-  return explorerOffset(explorerLines({ ...x, selected: to }, cols), to, top, bodyRows, ['tabs', 'gap'])
+  return explorerOffset(explorerLines({ ...x, selected: to }, cols, [], 'files'), to, top, bodyRows, ['tabs', 'gap'])
 }
 
 export async function readExplorer($: EngineInterface): Promise<Explorer> {
@@ -196,10 +379,10 @@ const lines = (r: Git | null) => (r?.ok ? r.out.split(/\r?\n/).filter(Boolean) :
 async function readHere($: EngineInterface): Promise<{ branch: string; head: string; dirty: number } | { err: string }> {
   const branch = await git($, 'branch', BRANCH_ARGS)
   const head = await git($, 'rev-parse', HEAD_ARGS)
-  const dirty = await git($, 'status', DIRTY_ARGS)
-  const failed = [branch, dirty].find(r => !r.ok)
+  const dirty = await git($, 'status', STATUS_ARGS)
+  const failed = [branch, dirty, ...(head.ok || head.code === 128 ? [] : [head])].find(r => !r.ok)
   if (failed && !failed.ok) return { err: failed.err }
-  return { branch: lines(branch)[0] ?? 'HEAD', head: lines(head)[0] ?? '', dirty: lines(dirty).length }
+  return { branch: lines(branch)[0] ?? 'HEAD', head: lines(head)[0] ?? '', dirty: dirty.ok ? parseStatus(dirty.out).length : 0 }
 }
 
 // A key: what the plan needs read now (branch, HEAD, tracked changes, branches, upstream,
@@ -232,12 +415,12 @@ export async function openAction($: EngineInterface, kind: ActionKind): Promise<
   }
   const upstream = up && !up.ok && up.code === 128 ? 'none' as const : up && up.ok ? (x.upstream && x.upstream !== 'none' ? x.upstream : { name: up.out.trim(), ahead: 0, behind: 0 }) : up ? null : x.upstream
   const activeTicket = here.branch.match(/run\/RUN-\d+-([a-z0-9]+)/i)?.[1]?.toUpperCase()
-  const p = planAction({ ...x, upstream, selected: selectedOf(x) }, kind, {
+  const p = planAction({ ...x, upstream, selected: selectedOf(x, 'commits') }, kind, {
     ...here, root: (await $.session.repo())?.root ?? '', branches: lines(branches), inProgress, pushTo: { remote, ref },
     activeTicket, outgoing: outgoing?.ok ? outgoing.out : undefined })
   if ('refused' in p) { say($, '■ ' + p.refused); return }
 
-  let action: Action = p.action
+  let action: Action = { ...p.action, root: (await $.session.repo())?.root ?? '' }
   let review: Review | null = null
   if (kind === 'commit') {
     const diffRes = await git($, 'diff', DIFF_CACHED_ARGS)
@@ -340,7 +523,9 @@ export async function abortConflict($: EngineInterface): Promise<void> {
   const args = abortConflictArgs(a.kind)
   conflictPlan = null
   await cancelAction($)
+  const began = Date.now()
   const r = await git($, args.join(' '), args)
+  $.ui.log(`git.action abort outcome=${r.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
   if (r.ok) say($, `✓ git ${args.join(' ')}: aborted`)
   else say($, `■ ${r.err}`)
   await enterExplorer($)
@@ -368,7 +553,8 @@ export async function actionGo($: EngineInterface): Promise<void> {
     const refuse = async (why: string) => { await cancelAction($); say($, `■ ${why} - nothing run`) }
     // the plan as shown still stands: nothing moved while the confirm was up
     const here = await readHere($)
-    const why = 'err' in here ? here.err : staleAction(a, here)
+    const root = (await $.session.repo())?.root ?? ''
+    const why = a.root !== undefined && root !== a.root ? 'checkout changed since the confirm opened' : 'err' in here ? here.err : staleAction(a, here)
     if (why || 'err' in here) { await refuse(why ?? ''); return }
     if (a.kind === 'commit' && a.stagedSig) {
       // F151: the stage as reviewed, read again; a read that fails is no proof it still stands
@@ -380,11 +566,19 @@ export async function actionGo($: EngineInterface): Promise<void> {
     }
     const cmd = a.args.join(' ')
     running = cmd
+    const began = Date.now()
     // fetch/pull/push talk to a remote; a credential prompt (terminal or GCM window) would wait unseen until the timeout.
     // Output lands only on this run's confirm (its start stamp): never on a later one, never after it was dropped.
     const r = await gitStream($, cmd, a.args, ACTION_TIMEOUT_MS, ACTION_ENV, (stream, text) =>
-      update($, actionA, cur => (cur && cur.runState?.startedAt === started.runState?.startedAt ? appendActionOutput(cur, stream, text) : cur)))
-    await cancelAction($)
+      update($, actionA, cur => (cur && cur.runState?.startedAt === started.runState?.startedAt ? appendActionOutput(cur, stream, text) : cur)), a.root)
+    $.ui.log(`git.action ${a.kind} outcome=${r.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
+    if (a.kind === 'fetch' && a.root) {
+      const at = await $.clock.now()
+      const fetched = a.root
+      await update($, activityA, x => x.root === fetched ? { ...x, lastFetchAt: r.ok ? at : x.lastFetchAt, fetchError: r.ok ? null : r.err } : x)
+      if (r.ok) await saveFetchStamp($, fetched, at)
+    }
+    await cancelAction($, true)
     if (r.ok) {
       conflictPlan = null
       say($, `✓ git ${cmd}: ${(r.out.trim() || r.said.trim()).split(/\r?\n/)[0] || 'done'}`)
@@ -400,13 +594,14 @@ export async function actionGo($: EngineInterface): Promise<void> {
   } finally {
     running = null
     // a throw part way (the repo read refused) never leaves the confirm wedged as running
-    if (isActionRunning(await read($, actionA))) await cancelAction($)
+    if (isActionRunning(await read($, actionA))) await cancelAction($, true)
   }
   await enterExplorer($)
 }
 
 // Cancel, Esc: nothing run, the tab back and Esc the pane's own again.
-export async function cancelAction($: EngineInterface): Promise<void> {
+export async function cancelAction($: EngineInterface, finished = false): Promise<void> {
+  if (!finished && running && running !== '…') { say($, `■ git ${running} is still running`); return }
   stopReview()                                   // F151: a review still asked is cut; nothing written
   if ((await read($, actionA)) === null) return
   await update($, actionA, () => null)
@@ -415,12 +610,17 @@ export async function cancelAction($: EngineInterface): Promise<void> {
 
 // /ops to another tab and an unload: the confirm just goes.
 export async function dropAction($: EngineInterface): Promise<void> {
+  if (running) return
   stopReview()
   if ((await read($, actionA)) !== null) await update($, actionA, () => null)
 }
 
 export async function isActionUp($: EngineInterface): Promise<boolean> {
-  return (await read($, tabA)) === 'explorer' && (await read($, actionA)) !== null
+  return (await read($, tabA)) === 'runs' && (await read($, actionA)) !== null
+}
+
+export async function isActionBusy($: EngineInterface): Promise<boolean> {
+  return !!running || isActionRunning(await read($, actionA))
 }
 
 export async function readExplorerAction($: EngineInterface): Promise<Action | null> {
@@ -475,7 +675,7 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
   ]
 }
 
-const ACTION_KEYS: [ActionKind, string, string][] = [
+export const ACTION_KEYS: [ActionKind, string, string][] = [
   ['commit', 'c', 'commit'],
   ['pull', 'p', 'pull/sync'],
   ['push', 'u', 'push'],
@@ -485,7 +685,7 @@ const ACTION_KEYS: [ActionKind, string, string][] = [
   ['revert', 'v', 'revert'],
 ]
 
-export function ExplorerTab($: EngineInterface, els: Els, x: Explorer, cols: number, team: readonly Member[] = []): RenderElement[] {
+export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
   const { Box, Text, Button } = els
   const out: RenderElement[] = []
   if (conflictPlan) {
@@ -497,20 +697,24 @@ export function ExplorerTab($: EngineInterface, els: Els, x: Explorer, cols: num
       </Box>,
     )
   }
-  for (const l of explorerLines(x, cols - 3, team)) {
+  return out
+}
+
+export function ExplorerTab($: EngineInterface, els: Els, x: Explorer, cols: number, team: readonly Member[] = []): RenderElement[] {
+  const { Box, Text, Button } = els
+  const out: RenderElement[] = []
+  for (const l of explorerLines(x, cols - 3, team, 'files')) {
     const body = <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{clean(s.text)}</Text>)}</Text>
     const item = l.item
     out.push(item
-      ? <Button key={item} hotkey={item === selectedOf(x) ? 'o' : undefined} plain onPress={() => { void toggleExplorer($, item).catch(() => {}) }}>{body}</Button>
+      ? <Button key={item} hotkey={item === selectedOf(x, 'files') ? 'o' : undefined} plain onPress={() => { void toggleExplorer($, item).catch(() => {}) }}>{body}</Button>
       : <Box key={l.key}>{body}</Box>)
   }
-  const sel = selectedOf(x)
+  const sel = selectedOf(x, 'files')
   out.push(<Text> </Text>)
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Text dimColor>{sel.startsWith('xf:') ? '↑↓ move' : sel.startsWith('xw:') ? '↑↓ move · enter/space stage/unstage' : '↑↓ move · enter open/close'}</Text>
-      {ACTION_KEYS.map(([kind, hotkey, label]) =>
-        <Button key={'key:' + kind} plain dimColor hotkey={hotkey} onPress={() => { void openAction($, kind).catch(e => { say($, '■ ' + errText(e)) }) }}>{label}</Button>)}
       <Button key="key:reload" plain dimColor hotkey="r" onPress={() => { void enterExplorer($).catch(() => {}) }}>reload</Button>
     </Box>,
   )

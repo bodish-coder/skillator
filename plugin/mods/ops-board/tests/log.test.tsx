@@ -38,7 +38,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     if (a === 'rev-parse HEAD') return w.head ? ran(w.head + '\n') : ran('HEAD\n', 128, 'fatal: ambiguous argument HEAD')
     if (a === 'rev-parse --absolute-git-dir') return ran('/r/.git\n')
     if (a.startsWith('for-each-ref')) return ran(w.pushTo + '\n')
-    if (a.startsWith('status --porcelain')) return ran(w.dirty)
+    if (a.includes('status --porcelain')) return ran(w.dirty)
     if (a.startsWith('branch --format')) return ran('main\nfeature/x\n')
     return w.git(args)
   }
@@ -68,6 +68,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.close', () => ({ value: undefined }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
+  on('ui.log', () => ({ value: undefined }))
   on('ui.copy', ($, e) => { w.copies.push(e.text); return { value: { isCopied: true as const } } })
   on('ui.status', () => ({ value: undefined }))
   on('ui.scroll', () => ({}))
@@ -106,7 +107,7 @@ async function mountPane($: Engine, clock: MockClock, bodyColumns = 40) {
 const LONG_TOAST = '■ git branch failed: fatal: the branch query failed badly\nfatal: second line here'
 async function seedLongPopup(ui: Awaited<ReturnType<typeof mountPane>>, w: World, clock: MockClock) {
   w.branchError = ran('', 128, 'fatal: the branch query failed badly\nfatal: second line here\n')
-  await ui.press({ key: 'tab:explorer' }); await clock.settle()
+  await ui.press({ key: 'tab:runs' }); await clock.settle()
   await ui.press({ key: 'key:pull' }); await clock.settle()
   expect(w.toasts.at(-1)).toBe(LONG_TOAST)
 }

@@ -234,13 +234,14 @@ for (const surface of SURFACES) {
     // a dispatched run: no Start, its stage open
     expect(await text('run:RUN-0012')).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
     expect(await text('stage:RUN-0012:3')).toContain('open')
-    expect(await ui.find({ key: 'engage:RUN-0012' })).toBeDefined()     // F85: every open run has Engage
+    expect(await ui.find({ key: 'engage:RUN-0012' })).toBeUndefined() // stage 3 has a live driver
+    expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('RUN-0012 not engaged')
     // F99: a finished run is drawn after the active ones, dim, with Diagnose and no Engage
     expect(await text('run:RUN-0011')).toContain('● RUN-0011  done before  3/3 done')
     expect(await ui.find({ key: 'engage:RUN-0011' })).toBeUndefined()
     expect(await ui.find({ key: 'diagnose:RUN-0011' })).toBeDefined()
     expect(await ui.find({ key: 'finished' })).toBeUndefined()
-    const order = (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k && k.startsWith('run:'))
+    const order = (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k && /^run:RUN-/.test(k))
     expect(order).toEqual(['run:RUN-0012', 'run:RUN-0014', 'run:RUN-0011'])
 
     await ui.press({ key: 'engage:RUN-0014' })
@@ -371,7 +372,14 @@ test('no relay runs: the tab says how to plan one', async ($, on) => {
   w.list = 'no runs in /r/.skillator\n'
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  expect((await ui.find({ key: 'none' }))?.text).toBe('no relay run open - /skillator:plan-runs <tickets> plans one')
+  expect((await ui.find({ key: 'sect:runs' }))?.text).toBe('▾ Runs (0)')
+  expect((await ui.find({ key: 'none' }))?.text).toBe('No runs · /skillator:plan-runs <tickets> plans one')
+  expect(await ui.find({ key: 'runs:start' })).toBeDefined()
+  expect(await ui.find({ key: 'sect:commits' })).toBeDefined()
+  await ui.press({ key: 'sect:runs' })
+  expect((await ui.find({ key: 'sect:runs' }))?.text).toBe('▸ Runs (0)')
+  expect(await ui.find({ key: 'none' })).toBeUndefined()
+  expect(await ui.find({ key: 'sect:commits' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -506,19 +514,19 @@ test('F85 an agents run: engage confirms, then queue-run add and its continue pr
   await ui.unmount()
 })
 
-test('F85 never two drivers: a live driver stamp or a stage in flight refuses with a toast naming the driver, no confirm', async ($, on) => {
+test('F85 never two drivers: a live stamp or in-flight stage names its driver and offers no Engage button', async ($, on) => {
   const [w, clock] = f85World(on, WF_RUN('@cc-live ' + stampAgo(5), ' '))
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  await ui.press({ key: 'engage:RUN-0020' })
-  expect(w.toasts.at(-1)).toBe('■ RUN-0020 not engaged: driven by @cc-live (heartbeat 5m ago, stale at 20m) - never two drivers')
+  expect(await ui.find({ key: 'engage:RUN-0020' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join(' ')).toContain('driven by @cc-live')
   expect(await ui.find({ key: 'engage:title' })).toBeUndefined()
   expect(w.submits).toEqual([])
   // a stage in flight, its dispatcher named by the In-flight block
   w.resume['RUN-0020'] = WF_RUN('-', '~', ['### stage 137 - AAA9 B10 muse  (dispatched 2026-10-18T09:00Z, @cc-f9797c)', 'run: wf_r9', 'prompt: |', '  x'])
   await clock.advance(30_000)
-  await ui.press({ key: 'engage:RUN-0020' })
-  expect(w.toasts.at(-1)).toBe('■ RUN-0020 not engaged: stage 137 is in flight, driven by @cc-f9797c - never two drivers')
+  expect(await ui.find({ key: 'engage:RUN-0020' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join(' ')).toContain('driven by @cc-f9797c')
   expect(w.submits).toEqual([])
   await ui.unmount()
 })

@@ -26,10 +26,11 @@ import { workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
 import { enterMessages, MessagesTab, readArm, refreshArm, renderSetup, unreadOf } from './messagestab'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
-import { ActionConfirm, enterExplorer, ExplorerTab, readExplorer, readExplorerAction } from './explorertab'
+import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab, isActionBusy, markGitSeen, openAction, openCommitView, pollGitActivity, readCommitView, readExplorer, readExplorerAction, readGitActivity, setAutoFetch, toggleExplorer } from './explorertab'
+import { commitLines, selectedOf } from './lib/explorer'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, pluginVersions, quickWords } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
 import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
 import type { InsightGrid, InsightRow, TesterView } from './lib/insights'
@@ -148,7 +149,8 @@ export async function collapseTickets($: EngineInterface, keepSections = false) 
 }
 const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)   // F109: register.tsx sets it
 // F76: the Workflows tab's open sections (Runs, Workflows, F93 Agents), this session; all start open.
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents'])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
+const autoPreviewA = atom({ plugin: 'ops-board', key: 'gitAutoPreview' } as const, false)
 
 export async function toggleUserGroup($: EngineInterface, sec: UserSection) {
   await update($, ticketOffsetA, () => null)
@@ -436,28 +438,72 @@ export async function readView($: EngineInterface, cols: number, rows: number | 
 // each a header Button with its count that Enter or a click opens and closes, as F61's
 // status groups; an open section draws its body as the old tab did.
 async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number): Promise<RenderElement[]> {
-  const { Text, Button } = els
+  const { Box, Text, Button } = els
   const open = await read($, runsOpenA)
   const runs = await readRuns($, cols)
   const agents = await readAgents($, cols)
   const active = openRuns(runs.runs)   // F99: finished runs count and draw (RunsTab); the agents tree matches active ones only
   const out: RenderElement[] = []
-  for (const sec of [...RUNS_SECTIONS, 'agents'] as RunsSection[]) {   // F93: the pane's agents last
+  for (const sec of [...RUNS_SECTIONS, 'agents', 'commits'] as RunsSection[]) {
     const on = open.includes(sec)
-    const n = sec === 'runs' ? runs.runs.length : sec === 'workflows' ? agents.workflows.length : agents.agents.length
+    const n = sec === 'runs' ? runs.runs.length : sec === 'workflows' ? agents.workflows.length : sec === 'agents' ? agents.agents.length : null
     // F76: the header in the colour of the most pressing status under it, as a ticket group's
     // (F93: Agents uncoloured - each agent row carries its own status colour)
-    const st = sec === 'agents' ? null
+    const st = sec === 'agents' || sec === 'commits' ? null
       : sectionStatus(sec === 'runs' ? runs.runs.map(runStatus) : agents.workflows.map(r => workflowStatus(agents.agents, r)))
     if (sec !== RUNS_SECTIONS[0]) out.push(<Text> </Text>)
     out.push(
-      <Button key={'sect:' + sec} hotkey={sec === 'runs' ? 'r' : sec === 'workflows' ? 'w' : 'g'} plain onPress={() => { void update($, runsOpenA, x => toggleGroup(x, sec)) }}>
+      <Button key={'sect:' + sec} hotkey={sec === 'runs' ? 'r' : sec === 'workflows' ? 'w' : sec === 'agents' ? 'g' : undefined} plain onPress={() => { void update($, runsOpenA, x => toggleGroup(x, sec)) }}>
         <Text bold color={st ? statusColor(st) : undefined}>{cut(sectionHead(sec, on, n), cols - 4)}</Text>
       </Button>,
     )
     if (on) out.push(...(sec === 'runs' ? await RunsTab($, els, runs, agents) : sec === 'workflows' ? WorkflowsTab(els, agents)
-      : AgentsTab(els, { ...agents, runs: active, board: runs.board })))
+      : sec === 'agents' ? AgentsTab(els, { ...agents, runs: active, board: runs.board }) : await CommitsTab($, els, cols)))
   }
+  return out
+}
+
+async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<RenderElement[]> {
+  const { Box, Text, Button } = els
+  const [a, x, side, preview] = await Promise.all([readGitActivity($), readExplorer($), readCommitView($), read($, autoPreviewA)])
+  const g = gitSummary(a, x)
+  const lines = commitLines(x, cols - 3, await read($, teamA))
+  const selected = selectedOf(x, 'commits')
+  const shown = lines.filter(l => l.key === 'xerr' || l.key === 'xnotice' || l.key === 'xs:commits' || l.key === 'xs:incoming'
+    || l.key === (side === 'local' ? 'xlog:none' : 'xin:none') || l.key.startsWith(side === 'local' ? 'xc:' : 'xi:')
+    || l.key.startsWith('xch:') && x.open.includes((side === 'local' ? 'xc:' : 'xi:') + l.key.split(':')[1]))
+  const out: RenderElement[] = [
+    ...ConflictBanner($, els),
+    <Text key="git:context" wrap="truncate-end">{g.identity}</Text>,
+    <Text key="git:provenance" wrap="truncate-end" dimColor>{`Local HEAD ${a.head?.slice(0, 10) ?? 'Not checked'} · Seen ${g.notice ?? 'current'}`}</Text>,
+    <Text key="git:upstream" wrap="truncate-end" dimColor>{`Upstream ${x.upstream === 'none' ? 'No upstream' : x.upstream?.name ?? 'Not checked'} · ${g.fetchAge}`}</Text>,
+    ...(g.error ? [<Text key="git:error" color="warning" wrap="truncate-end">{g.error}</Text>] : []),
+    ...(g.stale ? [<Text key="git:stale" color="warning">Stale tracking data</Text>] : []),
+    <Box key="git:views" flexDirection="row" flexWrap="wrap" gap={2}>
+      <Button key="git:view:local" plain variant={side === 'local' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'local') }}>Local</Button>
+      <Button key="git:view:incoming" plain variant={side === 'incoming' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'incoming') }}>Incoming</Button>
+    </Box>,
+    ...shown.map(l => {
+      const body = <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{s.text}</Text>)}</Text>
+      return l.item ? <Button key={l.item} hotkey={l.item === selected ? 'o' : undefined} plain onPress={() => {
+        if (l.item === 'xs:commits' && side !== 'local') return openCommitView($, 'local')
+        if (l.item === 'xs:incoming' && side !== 'incoming') return openCommitView($, 'incoming')
+        return toggleExplorer($, l.item!)
+      }}>{body}</Button>
+        : <Box key={l.key}>{body}</Box>
+    }),
+    <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>Refresh checkout</Button>,
+    ...(['fetch', 'commit', 'pull', 'push', 'merge', 'revert', 'switch'] as const)
+      .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind =>
+        <Button key={'key:' + kind} plain onPress={() => { void openAction($, kind).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{ACTION_KEYS.find(([name]) => name === kind)![2]}</Button>),
+    ...(x.worktree?.some(f => f.staged !== null) ? [] : [<Text key="git:stage" dimColor>Stage files in Explorer before Commit</Text>]),
+    <Button key="git:auto" plain onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{`Auto-fetch ${a.autoFetch ? 'on' : 'off'}`}</Button>,
+    ...(preview ? [
+      <Text key="git:auto:preview" wrap="wrap">{`Fetch only · git fetch --prune · ${x.upstream && x.upstream !== 'none' ? x.upstream.name : 'remote not checked'} · every 5 min. No pull.`}</Text>,
+      <Button key="git:auto:confirm" plain onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>Enable auto-fetch</Button>,
+      <Button key="git:auto:cancel" plain onPress={() => { void update($, autoPreviewA, () => false) }}>Cancel</Button>,
+    ] : []),
+  ]
   return out
 }
 
@@ -475,6 +521,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   // One tab switch for the tab bar and the F195 Dashboard panel titles. The pressed tab's id is the
   // only drawing value it takes; the current tab is read at press time.
   const switchTab = async (id: Tab) => {
+    if (await isActionBusy($)) { say($, '■ git action is still running; wait for its result'); return }
     // B44: the tab at press time, never the one this drawing captured (the host keeps a
     // drawing's handlers; a stale `tab` skipped F202's collapse). Collapse lands before the switch.
     const was = await read($, tabA).catch(() => tab)   // a failed read falls back, never blocks the switch
@@ -485,6 +532,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     if (id === 'runs' || (id === 'dashboard' && was !== 'dashboard')) {
       void pollRuns($).catch(() => {})
       void pollAgents($).catch(() => {})
+      void pollGitActivity($).catch(() => {})
     }
     if (id === 'messages' && was !== 'messages') void enterMessages($).catch(() => {})
     if (id === 'priorities') void loadRules($).catch(() => {})            // F203: the rules list
@@ -514,6 +562,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F235: the archive's closed rows join the board for the Dashboard's counts and Recently closed
     const wide = cols >= DASHBOARD_WIDE
     const half = wide ? Math.floor((cols - 4) / 2) : cols
+    const git = gitSummary(await readGitActivity($), await readExplorer($))
     const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) }).map((panel, i) => {
       const room = i ? half : cols
       return (
@@ -527,8 +576,19 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {panel.lines
           // F226: an ordered body (Health's two-column pairs)
           ? panel.lines.map((l, j) => <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>)
-          : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
-            ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
+           : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
+             ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
+        {i === 0 && <Box key="git:health" flexDirection="column">
+          <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text bold color={HEADING}>{'GIT  '}</Text><Text wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
+          {git.notice && <Text key="git:notice" color="warning">{`Local HEAD: ${git.notice}`}</Text>}
+          {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>Mark seen</Button>}
+          <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{git.local}</Button>
+          <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{git.incoming}</Button>
+          <Text key="git:age" dimColor>{git.fetchAge}</Text>
+          <Text key="git:dirty" dimColor>{git.dirty}</Text>
+          {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}
+          {git.stale && <Text key="git:stale:health" color="warning">Stale tracking data</Text>}
+        </Box>}
       </Box>
       )
     })
@@ -775,8 +835,6 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     )
   }
   if (tab === 'explorer') {
-    const a = await readExplorerAction($)      // F103: the git action confirm, without the tab bar
-    if (a) return <Box flexDirection="column">{await ActionConfirm($, els, a)}</Box>
     return (
       <Box flexDirection="column">
         {bar}
@@ -786,6 +844,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     )
   }
   if (tab === 'runs') {
+    const a = await readExplorerAction($)
+    if (a) return <Box flexDirection="column">{await ActionConfirm($, els, a)}</Box>
     // F85: the engage confirm draws without the tab bar, as the Run tab's form does
     const g = (await readRuns($, cols)).engage
     if (g) return <Box flexDirection="column">{EngageConfirm($, els, g)}</Box>

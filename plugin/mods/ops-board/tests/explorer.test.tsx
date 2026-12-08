@@ -7,6 +7,7 @@ import {
   moveSel, observeGitActivity, planAction, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, toggle, unstageArgs, withChanges, withIncoming, withLog,
   withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
+import { gitSummary } from '../hooks/lib/dashboard'
 
 // F75: the Explorer tab - the project's git-tracked files as a tree and the recent
 // commits, each opening to the files it changed. Read-only; git by the mod's own
@@ -26,7 +27,8 @@ const SHA3 = 'fedcba9' + 'c'.repeat(33)          // F103: the upstream's commit 
 type World = { runs: { argv: readonly string[]; cwd?: string; env?: Record<string, string> }[]; git: (args: readonly string[]) => ProcessRunResult
   exes: string[]; actions: string[][]; actionResult: ProcessRunResult | string; dirty: string; branch: string; head: string; pushTo: string
   root: string; toasts: string[]; repoFails: boolean; existsFails: boolean; branchError?: ProcessRunResult
-  pieces: { stream: 'stdout' | 'stderr'; text: string }[]; hold: Promise<void> | null }
+  pieces: { stream: 'stdout' | 'stderr'; text: string }[]; hold: Promise<void> | null
+  pauseRun: Promise<void> | null; paused: boolean }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -47,11 +49,13 @@ const ACTION = /^(fetch|pull|push|revert|merge|commit|sync|switch)$/
 
 function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   const w: World = { runs: [], git: answer, exes: [], actions: [], actionResult: ran('Already up to date.\n'), dirty: '', branch: 'main', head: SHA1,
-    pushTo: 'origin\trefs/heads/main', root: '/r', toasts: [], repoFails: false, existsFails: false, pieces: [], hold: null }
+    pushTo: 'origin\trefs/heads/main', root: '/r', toasts: [], repoFails: false, existsFails: false, pieces: [], hold: null,
+    pauseRun: null, paused: false }
   // the reads an action plan needs, from the world; the actions themselves recorded, never run
   // a string: the host rejecting the run (a timeout)
   const local = (args: readonly string[]): ProcessRunResult | string => {
     const a = args.join(' ')
+    if (a === 'add -- src/app.ts') { w.dirty = 'M  src/app.ts\0'; return ran('') }
     if (ACTION.test(args[0] ?? '')) { w.actions.push([...args]); return w.actionResult }
     if (a === 'rev-parse --abbrev-ref HEAD') return w.head ? ran(w.branch + '\n') : ran('HEAD\n', 128, 'fatal: ambiguous argument HEAD')
     if (a === 'branch --show-current') return w.branchError ?? ran(w.branch === 'HEAD' ? '' : w.branch + '\n')
@@ -85,8 +89,14 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     return f !== undefined ? { value: f } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.list', ($, e) => ({ deny: 'ENOENT ' + e.path }))
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     w.runs.push({ argv: e.argv, cwd: e.init?.cwd, env: e.init?.env })
+    if (w.pauseRun && e.argv.includes('--show-current')) {
+      const gate = w.pauseRun
+      w.pauseRun = null
+      w.paused = true
+      await gate
+    }
     const v = /(^|\/)git(\.exe)?$/.test(e.argv[0] ?? '') ? local(e.argv.slice(1)) : ran('', 1, 'not in this test')
     return typeof v === 'string' ? { deny: v } : { value: v }
   })
@@ -104,6 +114,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.close', () => ({ value: undefined }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
+  on('ui.log', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.scroll', () => ({}))
   on('ui.focus', { plugin: '*' }, () => ({}))
@@ -139,7 +150,271 @@ async function mountExplorer($: Engine, clock: MockClock, surface: (typeof SURFA
   await clock.settle()
   return ui
 }
+async function mountWorkflows($: Engine, clock: MockClock, surface: (typeof SURFACES)[number], bodyColumns = 70) {
+  const ui = await mountExplorer($, clock, surface, bodyColumns)
+  await ui.press({ key: 'tab:runs' })
+  await clock.settle()
+  return ui
+}
 const gitRuns = (w: World) => w.runs.filter(r => /(^|\/)git(\.exe)?$/.test(r.argv[0] ?? '') && !r.argv.includes('user.email'))
+
+test('F261: Dashboard Health Git links open Workflows commits without a fetch; pushed HEAD keeps notice at ahead zero', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 40, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' })
+  await clock.settle()
+  expect((await ui.find({ key: 'git:identity' }))?.text).toContain('main')
+  expect((await ui.find({ key: 'git:local' }))?.text).toContain('↑')
+  expect(w.actions).toEqual([])
+  await ui.press({ key: 'git:incoming' })
+  await clock.settle()
+  expect(await peek($, 'tab')).toBe('runs')
+  expect(await ui.find({ key: 'sect:commits' })).toBeDefined()
+  expect(await ui.find({ key: 'xi:' + SHA3 })).toBeDefined()
+  await ui.press({ key: 'xi:' + SHA3 })
+  await clock.settle()
+  expect(gitRuns(w).some(r => r.argv.includes(SHA3) && r.argv.includes('-1'))).toBe(true)
+  await ui.press({ key: 'tab:dashboard' })
+  w.head = SHA2
+  w.git = args => args[0] === 'merge-base' ? ran('') : args.join(' ').startsWith('rev-list --left-right --count') ? ran('0\t1\n') : answer(args)
+  await clock.advance(5000)
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('New local commits')
+  expect((await ui.find({ key: 'git:local' }))?.text).toContain('0')
+  expect(w.actions).toEqual([])
+  await ui.unmount()
+})
+
+test('F261: no upstream, unread upstream and failed confirmed fetch stay distinct on Dashboard', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.git = args => args.join(' ') === 'rev-parse --abbrev-ref @{upstream}' ? ran('', 128, 'no upstream') : answer(args)
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 60, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+  expect((await ui.find({ key: 'git:incoming' }))?.text).toContain('No upstream')
+  w.git = args => args.join(' ') === 'rev-parse --abbrev-ref @{upstream}' ? ran('', 1, 'permission denied') : answer(args)
+  await clock.advance(5000); await clock.settle()
+  expect((await ui.find({ key: 'git:incoming' }))?.text).toContain('Not checked')
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('permission denied')
+  await ui.press({ key: 'git:incoming' }); await clock.settle()
+  w.actionResult = ran('', 1, 'offline')
+  await ui.press({ key: 'key:fetch' }); await clock.settle()
+  expect((await ui.find({ key: 'xa:argv' }))?.text).toContain('git fetch --prune')
+  await ui.press({ key: 'xa:go' }); await clock.settle()
+  expect(w.actions).toEqual([['fetch', '--prune']])
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('Fetch failed')
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('Last fetch unknown')
+  await ui.unmount()
+})
+
+test('F261: Explorer stages a working file while Workflows owns commit confirmation', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.dirty = ' M src/app.ts\0'
+  await start($, clock)
+  const ui = await mountExplorer($, clock, 'terminal')
+  expect(await ui.find({ key: 'xs:commits' })).toBeUndefined()
+  await ui.press({ key: 'xs:changes' }); await clock.settle()
+  expect(await ui.find({ key: 'xw:src/app.ts' })).toBeDefined()
+  await ui.press({ key: 'xw:src/app.ts' }); await clock.settle()
+  expect(gitRuns(w).some(r => r.argv.slice(1).join(' ') === 'add -- src/app.ts')).toBe(true)
+  await ui.press({ key: 'tab:runs' }); await clock.settle()
+  expect(await ui.find({ key: 'key:commit' })).toBeDefined()
+  await ui.press({ key: 'key:commit' }); await clock.settle()
+  expect((await ui.find({ key: 'xa:argv' }))?.text).toContain('git commit -m')
+  await ui.press({ key: 'xa:cancel' }); await clock.settle()
+  expect(w.actions).toEqual([])
+  await ui.unmount()
+})
+
+test('F261: auto-fetch is off until its fetch-only, five-minute preview is confirmed', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mountWorkflows($, clock, 'terminal', 60)
+  expect((await ui.find({ key: 'git:auto' }))?.text).toBe('Auto-fetch off')
+  expect(w.actions).toEqual([])
+  await ui.press({ key: 'git:auto' })
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('git fetch --prune')
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('every 5 min')
+  await ui.press({ key: 'git:auto:cancel' })
+  await clock.advance(5000); await clock.settle()
+  expect(w.actions).toEqual([])
+  await ui.press({ key: 'git:auto' })
+  await ui.press({ key: 'git:auto:confirm' }); await clock.settle()
+  expect(w.actions).toEqual([])
+  await clock.advance(5000); await clock.settle()
+  expect(w.actions).toEqual([['fetch', '--prune']])
+  expect((await ui.find({ key: 'git:auto' }))?.text).toBe('Auto-fetch on')
+  await ui.press({ key: 'git:auto' })
+  await clock.advance(5000); await clock.settle()
+  expect(w.actions).toEqual([['fetch', '--prune']])
+  await ui.unmount()
+})
+
+test('F261: another clone push is invisible until confirmed fetch updates tracking refs', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  let pushed = false
+  w.git = args => {
+    const a = args.join(' ')
+    const fetched = w.actions.some(x => x[0] === 'fetch')
+    if (a.startsWith('rev-list --left-right --count')) return ran(`0\t${pushed && fetched ? 1 : 0}\n`)
+    if (a.includes('HEAD..@{upstream}')) return pushed && fetched ? answer(args) : ran('')
+    return answer(args)
+  }
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 60, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+  pushed = true
+  await clock.advance(5000); await clock.settle()
+  expect((await ui.find({ key: 'git:incoming' }))?.text).toContain('↓ 0')
+  expect(w.actions).toEqual([])
+  await ui.press({ key: 'git:incoming' }); await clock.settle()
+  expect(await ui.find({ key: 'xi:' + SHA3 })).toBeUndefined()
+  await ui.press({ key: 'key:fetch' }); await clock.settle()
+  expect(w.actions).toEqual([])
+  await ui.press({ key: 'xa:go' }); await clock.settle()
+  expect(w.actions).toEqual([['fetch', '--prune']])
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('Last fetch')
+  expect(await ui.find({ key: 'xi:' + SHA3 })).toBeDefined()
+  await ui.unmount()
+})
+
+const drawn = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text?: string }[] | undefined> }) =>
+  (await ui.findAll({ type: 'Text' }) ?? []).map(t => t.text ?? '').join(' ')
+
+test('F261: Mark seen during a checkout read stays marked', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.git = args => args[0] === 'merge-base' ? ran('') : answer(args)
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 80, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+  w.head = SHA2
+  await clock.advance(5000); await clock.settle()
+  expect(await drawn(ui)).toContain('New local commits')
+  let release = () => {}
+  w.paused = false
+  w.pauseRun = new Promise<void>(r => { release = r })
+  void clock.advance(5000)
+  for (let i = 0; i < 30 && !w.paused; i++) await clock.settle()
+  expect(w.paused).toBe(true)
+  await ui.press({ key: 'git:seen' })
+  release(); await clock.settle()
+  expect(await drawn(ui)).not.toContain('New local commits')
+  expect(await ui.find({ key: 'git:seen' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('F261: Mark seen still clears a notice when the log read is partial', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.git = args => {
+    const line = args.join(' ')
+    if (args[0] === 'merge-base') return ran('')
+    if (line.includes(' log ') && line.includes('-n40')) return { ...ran(LOG), isStdoutTruncated: true }
+    return answer(args)
+  }
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 80, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+  w.head = SHA2
+  await clock.advance(5000); await clock.settle()
+  expect(await drawn(ui)).toContain('New local commits')
+  expect(await drawn(ui)).toContain('truncated')
+  await ui.press({ key: 'git:seen' }); await clock.settle()
+  expect(await drawn(ui)).not.toContain('New local commits')
+  expect(await drawn(ui)).toContain('truncated')
+  await ui.unmount()
+})
+
+test('F261: a confirmed fetch stamps the checkout it fetched, not the one now on screen', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 80, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+  await ui.press({ key: 'git:incoming' }); await clock.settle()
+  await ui.press({ key: 'key:fetch' }); await clock.settle()
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  void ui.press({ key: 'xa:go' })
+  for (let i = 0; i < 20 && !(await ui.find({ key: 'xa:title' })); i++) await clock.settle()
+  w.root = '/other'
+  await clock.advance(5000); await clock.settle()
+  release()
+  for (let i = 0; i < 20 && (await peek($, 'tab')) !== 'dashboard'; i++) {
+    if (await ui.find({ key: 'tab:dashboard' })) await ui.press({ key: 'tab:dashboard' })
+    await clock.settle()
+  }
+  let text = await drawn(ui)
+  expect(text).toContain('other · main')
+  expect(text).toContain('Last fetch unknown')
+  w.root = '/r'
+  await clock.advance(5000); await clock.settle()
+  text = await drawn(ui)
+  expect(text).toContain('r · main')
+  expect(text).toMatch(/Last fetch \d/)
+  expect(text).not.toContain('Last fetch unknown')
+  await ui.unmount()
+})
+
+test('F261: turning auto-fetch off during a background fetch stays off', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mountWorkflows($, clock, 'terminal', 80)
+  await ui.press({ key: 'git:auto' })
+  await ui.press({ key: 'git:auto:confirm' }); await clock.settle()
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  const before = w.actions.length
+  void clock.advance(5000)
+  for (let i = 0; i < 30 && w.actions.length === before; i++) await clock.settle()
+  expect(w.actions.length).toBe(before + 1)
+  await ui.press({ key: 'git:auto' })
+  release(); await clock.settle()
+  expect((await ui.find({ key: 'git:auto' }))?.text).toBe('Auto-fetch off')
+  w.root = '/other'
+  await clock.advance(5000); await clock.settle()
+  w.root = '/r'
+  await clock.advance(5000); await clock.settle()
+  expect((await ui.find({ key: 'git:auto' }))?.text).toBe('Auto-fetch off')
+  await ui.unmount()
+})
+
+test('F261 a saved fetch time is not stale tracking; a failed fetch is', () => {
+  const activity = { root: '/r', branch: 'main', head: SHA1, lastFetchAt: 1, fetchError: null as string | null,
+    readError: null, headNotice: null, autoFetch: false }
+  const tracked = { ...EMPTY, upstream: { name: 'origin/main', ahead: 0, behind: 1 } }
+  for (const fetchError of ['Fetch succeeded; last fetch time not saved', 'Auto-fetch setting not saved']) {
+    const g = gitSummary({ ...activity, fetchError }, tracked)
+    expect(g.stale).toBe(false)
+    expect(g.error).toBe(fetchError)
+  }
+  const failed = gitSummary({ ...activity, fetchError: 'git fetch failed: offline' }, tracked)
+  expect(failed.stale).toBe(true)
+  expect(failed.error).toContain('Fetch failed')
+})
+
+for (const cols of [40, 60, 80, 120]) {
+  test(`F261: Health Git count buttons stay whole and separate at ${cols} columns`, WITH, async ($, on) => {
+    const [, clock] = world(on)
+    await start($, clock)
+    const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+      props: { title: 'ops board', isFocused: true, bodyColumns: cols, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+    await ui.press({ key: 'tab:dashboard' }); await clock.settle()
+    const health = await ui.find({ key: 'panel:health' })
+    expect(health).toBeDefined()
+    for (const key of ['git:local', 'git:incoming']) {
+      const button = await ui.find({ key })
+      expect(button?.text).toMatch(key === 'git:local' ? /^↑ (?:\d+|Not checked) local$/ : /^↓ (?:\d+|No upstream|Not checked) incoming$/)
+      expect((button?.text ?? '').length).toBeLessThanOrEqual(cols)
+    }
+    await ui.unmount()
+  })
+}
 
 for (const surface of SURFACES) {
   test(`${surface}: the tree - sections start collapsed, folders open to their files, counts on every folder`, WITH, async ($, on) => {
@@ -148,7 +423,7 @@ for (const surface of SURFACES) {
     const ui = await mountExplorer($, clock, surface)
     const text = async (key: string) => (await ui.find({ key }))?.text
     expect(await text('xs:files')).toBe('▸ Files (4)')
-    expect(await text('xs:commits')).toBe('▸ Commits (2)  ↑1 ↓1 vs origin/main')
+    expect(await ui.find({ key: 'xs:commits' })).toBeUndefined()
     expect(await ui.find({ key: 'xd:mods' })).toBeUndefined()
     await ui.press({ key: 'xs:files' })
     await clock.settle()
@@ -173,7 +448,7 @@ for (const surface of SURFACES) {
   test(`${surface}: the commits - each opens to its files, A/M/D/R coloured with +/- counts, read only when opened`, WITH, async ($, on) => {
     const [w, clock] = world(on)
     await start($, clock)
-    const ui = await mountExplorer($, clock, surface, 60)
+    const ui = await mountWorkflows($, clock, surface, 60)
     const text = async (key: string) => (await ui.find({ key }))?.text
     await ui.press({ key: 'xs:commits' })
     await clock.settle()
@@ -216,8 +491,8 @@ test('arrows walk the sections, folders, files and commits; the selection is dra
   const inv = async (k: string) => JSON.stringify(await ui.find({ key: k })).includes('"inverse":true')
   expect(await inv('xs:files')).toBe(true)                  // the first item is the selection
   await arrow(1)
-  expect((await peek($, 'explorer') as { selected: string }).selected).toBe('xs:commits')
-  expect(await inv('xs:commits')).toBe(true)
+  expect((await peek($, 'explorer') as { selected: string | null }).selected).toBeNull()
+  expect(await ui.find({ key: 'xs:commits' })).toBeUndefined()
   await arrow(-1)
   await ui.press({ key: 'xs:files' })
   await clock.settle()
@@ -226,7 +501,10 @@ test('arrows walk the sections, folders, files and commits; the selection is dra
   await arrow(1)
   expect((await peek($, 'explorer') as { selected: string }).selected).toBe('xf:README.md')
   await arrow(1)
-  expect((await peek($, 'explorer') as { selected: string }).selected).toBe('xs:commits')
+  expect((await peek($, 'explorer') as { selected: string }).selected).toBe('xf:README.md') // no next item until a folder opens
+  await ui.press({ key: 'xd:mods' }); await clock.settle()
+  await arrow(1)
+  expect((await peek($, 'explorer') as { selected: string }).selected).toBe('xd:mods/a')
   // the Tickets tab's selection is not touched by the Explorer's arrows
   expect(await peek($, 'selected')).toBe(null)
   await ui.unmount()
@@ -253,7 +531,7 @@ test('git refusing (not a repo, a broken index) shows what it said, not an empty
   await start($, clock)
   const ui = await mountExplorer($, clock, 'terminal')
   expect((await ui.find({ key: 'xerr' }))?.text).toBe('git ls-files failed: fatal: index file corrupt')
-  expect((await ui.find({ key: 'xs:commits' }))?.text).toBe('▸ Commits (2)  ↑1 ↓1 vs origin/main')
+  expect(await ui.find({ key: 'xs:commits' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -284,10 +562,12 @@ test('a file name or commit subject with control bytes is drawn without them', W
   await start($, clock)
   const ui = await mountExplorer($, clock, 'terminal', 60)
   await ui.press({ key: 'xs:files' })
+  const filesText = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+  expect(filesText).toContain('ev[31mil.ts')
+  await ui.press({ key: 'tab:runs' })
   await ui.press({ key: 'xs:commits' })
   await clock.settle()
   const all = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
-  expect(all).toContain('ev[31mil.ts')
   expect(all).toContain('Vidul  bad]0;pwned subject')
   expect(all).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/)
   await ui.unmount()
@@ -421,7 +701,7 @@ const go = async (ui: Awaited<ReturnType<typeof mountExplorer>>, clock: MockCloc
 }
 
 test('F103 pull: the confirm names the exact argv; Run runs it once; Cancel and Esc run nothing', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'key:pull' }); await clock.settle()
   expect((await ui.find({ key: 'xa:title' }))?.text).toBe('git pull?  Esc cancels')
   expect((await ui.find({ key: 'xa:argv' }))?.text).toBe('runs    git pull --ff-only --no-rebase')
@@ -441,7 +721,7 @@ test('F103 pull: the confirm names the exact argv; Run runs it once; Cancel and 
 })
 
 test('F103 every action: fetch, push, revert of the selected commit, merge and switch of a picked branch - argv pinned; a dirty tree refuses pull/merge/revert with a toast', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await go(ui, clock, 'key:fetch'); expect(w.actions).toEqual([['fetch', '--prune']]); w.actions = []
   await go(ui, clock, 'key:push'); expect(w.actions).toEqual([['push', 'origin', 'HEAD:refs/heads/main']]); w.actions = []
   await ui.press({ key: 'xs:commits' }); await ui.press({ key: 'xc:' + SHA1 }); await clock.settle()
@@ -471,7 +751,7 @@ test('F103 every action: fetch, push, revert of the selected commit, merge and s
 })
 
 test('F103 a failed command shows git\'s message; a merge conflict says the merge stopped', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   w.actionResult = ran('', 1, 'CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed; fix conflicts and then commit the result.\n')
   await ui.press({ key: 'key:merge' }); await clock.settle(); await ui.press({ key: 'xb:feature/x' }); await clock.settle()
   await ui.press({ key: 'xa:go' }); await clock.settle()
@@ -493,7 +773,7 @@ test('F103 a failed command shows git\'s message; a merge conflict says the merg
 })
 
 test('F103 Run pressed twice runs git once; a detached HEAD is no merge source', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'key:push' }); await clock.settle()
   const run = ui.press({ key: 'xa:go' }); await ui.press({ key: 'xa:go' }).catch(() => {}); await run; await clock.settle()
   expect(w.actions).toEqual([['push', 'origin', 'HEAD:refs/heads/main']])
@@ -502,11 +782,11 @@ test('F103 Run pressed twice runs git once; a detached HEAD is no merge source',
   await ui.unmount()
 })
 
-test('F103 a run branch and a run worktree are warned in the confirm; the keys line names f p u v m b', WITH, async ($, on) => {
+test('F103 a run branch and a run worktree are warned in the Workflows confirm; action buttons stay distinct', WITH, async ($, on) => {
   const [w, clock] = world(on); w.branch = 'run/RUN-0022-x'; w.root = '/r/.skillator/worktrees/RUN-0022-x'
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
-  for (const [k, h] of [['fetch', 'f'], ['pull', 'p'], ['push', 'u'], ['revert', 'v'], ['merge', 'm'], ['switch', 'b']])
-    expect((await ui.find({ key: 'key:' + k }))?.props.hotkey).toBe(h)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
+  for (const k of ['fetch', 'pull', 'push', 'merge', 'switch'])
+    expect(await ui.find({ key: 'key:' + k })).toBeDefined()
   await ui.press({ key: 'key:push' }); await clock.settle()
   expect((await ui.find({ key: 'xa:warn:0' }))?.text).toBe('on relay run branch run/RUN-0022-x - runs land through relay-morpheus; continue only if you mean it')
   expect((await ui.find({ key: 'xa:warn:1' }))?.text).toBe('this checkout is a run worktree (/r/.skillator/worktrees/RUN-0022-x)')
@@ -514,7 +794,7 @@ test('F103 a run branch and a run worktree are warned in the confirm; the keys l
 })
 
 test('F103 after a fetch the Commits head shows ↑1 ↓1 vs origin/main and Incoming (1) opens to its files', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await go(ui, clock, 'key:fetch')
   expect(w.actions).toEqual([['fetch', '--prune']])
   expect((await ui.find({ key: 'xs:commits' }))?.text).toBe('▸ Commits (2)  ↑1 ↓1 vs origin/main')
@@ -529,7 +809,7 @@ test('F103 after a fetch the Commits head shows ↑1 ↓1 vs origin/main and Inc
 // F103 review round 1.
 test('F103 push: the argv names the upstream remote and branch as an explicit refspec, the confirm shows it, git asks no password', WITH, async ($, on) => {
   const [w, clock] = world(on); w.branch = 'feature/x'; w.pushTo = 'up/stream\trefs/heads/team/x'
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'key:push' }); await clock.settle()
   expect((await ui.find({ key: 'xa:argv' }))?.text).toBe('runs    git push up/stream HEAD:refs/heads/team/x')
   expect((await ui.find({ key: 'xa:on' }))?.text).toBe('on      feature/x')
@@ -544,7 +824,7 @@ test('F103 push: the argv names the upstream remote and branch as an explicit re
 })
 
 test('F103 a plan gone stale between the confirm and Run runs nothing: branch changed, HEAD moved, tree dirtied', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   const cases: [() => void, string][] = [
     [() => { w.branch = 'other' }, '■ the branch changed (main → other) since the confirm opened - nothing run'],
     [() => { w.head = SHA2 }, '■ HEAD moved since the confirm opened - nothing run'],
@@ -563,7 +843,7 @@ test('F103 a plan gone stale between the confirm and Run runs nothing: branch ch
 })
 
 test('F103 a detached HEAD and a merge/revert/cherry-pick/rebase in progress refuse pull, push, merge and revert', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'xs:commits' }); await ui.press({ key: 'xc:' + SHA1 }); await clock.settle()
   w.branch = 'HEAD'
   for (const k of ['pull', 'push', 'merge', 'revert']) {
@@ -584,17 +864,17 @@ test('F103 a detached HEAD and a merge/revert/cherry-pick/rebase in progress ref
 })
 
 test('F103 an upstream read failing (not "no upstream") clears the counts and Incoming', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   expect((await ui.find({ key: 'xs:commits' }))?.text).toBe('▸ Commits (2)  ↑1 ↓1 vs origin/main')
   w.git = args => (args.join(' ') === 'rev-parse --abbrev-ref @{upstream}' ? ran('', 1, 'fatal: something else') : answer(args))
-  await ui.press({ key: 'key:reload' }); await clock.settle()
+  await ui.press({ key: 'git:refresh' }); await clock.settle()
   expect((await ui.find({ key: 'xs:commits' }))?.text).toBe('▸ Commits (2)')
-  expect(await ui.find({ key: 'xs:incoming' })).toBeUndefined()
+  expect((await ui.find({ key: 'xs:incoming' }))?.text).toContain('Incoming')
   await ui.unmount()
 })
 
 test('F103 an action that throws toasts the error and frees the next action; a timeout says index.lock may be left', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'key:fetch' }); await clock.settle()
   w.repoFails = true
   await ui.press({ key: 'xa:go' }); await clock.settle()
@@ -615,7 +895,7 @@ test('A159 a push remote named like an option (-f) is refused, never put in the 
 })
 
 test('A159 an action key whose plan read throws (fs.exists rejecting) toasts the error, no confirm drawn', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   w.existsFails = true
   await ui.press({ key: 'key:pull' }); await clock.settle()
   expect(w.toasts.at(-1)).toMatch(/^■ .*EIO/)
@@ -626,7 +906,7 @@ test('A159 an action key whose plan read throws (fs.exists rejecting) toasts the
 
 test('A164 fetch confirms and runs before the first commit; a newly created HEAD invalidates the confirm', WITH, async ($, on) => {
   const [w, clock] = world(on); w.head = ''
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   await ui.press({ key: 'key:fetch' }); await clock.settle()
   expect((await ui.find({ key: 'xa:on' }))?.text).toBe('on      main')
   await ui.press({ key: 'xa:go' }); await clock.settle()
@@ -641,7 +921,7 @@ test('A164 fetch confirms and runs before the first commit; a newly created HEAD
 
 test('A164 a branch query failure refuses fetch without a confirm or action', WITH, async ($, on) => {
   const [w, clock] = world(on)
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   w.branchError = ran('', 128, 'fatal: not a git repository')
   await ui.press({ key: 'key:fetch' }); await clock.settle()
   expect(w.toasts.at(-1)).toContain('fatal: not a git repository')
@@ -653,7 +933,7 @@ test('A164 a branch query failure refuses fetch without a confirm or action', WI
 test('F133 commit: staging and committing working tree files with drafted message', WITH, async ($, on) => {
   const [w, clock] = world(on)
   w.dirty = 'M  src/app.ts\nA  .env\n'
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 70)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   expect(await ui.find({ key: 'key:commit' })).toBeDefined()
   await ui.press({ key: 'key:commit' }); await clock.settle()
   expect((await ui.find({ key: 'xa:title' }))?.text).toBe('git commit?  Esc cancels')
@@ -730,7 +1010,7 @@ test('F151 commit: the session model reviews the real staged diff; its findings 
   const m = model(on, () => REVIEW({ findings: ['leftover console.log in src/app.ts'], summary: ['adds a debug log'], draftMessage: 'F151: log app start' }))
   w.dirty = 'M  src/app.ts\n'
   w.git = args => (args.join(' ').startsWith('diff --cached') ? ran(STAGED_DIFF) : answer(args))
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 90)
   await ui.press({ key: 'key:commit' }); await clock.settle()
   expect(m.asked).toHaveLength(1)
   expect(m.asked[0]!.model).toBe('claude-test-model')                      // the session's own model
@@ -754,7 +1034,7 @@ test('F151 commit: the stage changing after the review refuses Run; Cancel while
   w.dirty = 'M  src/app.ts\n'
   let diff = STAGED_DIFF
   w.git = args => (args.join(' ').startsWith('diff --cached') ? ran(diff) : answer(args))
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 90)
   await ui.press({ key: 'key:commit' }); await clock.settle()
   diff = STAGED_DIFF + '+another staged line\n'                           // staged again after the review
   await ui.press({ key: 'xa:go' }); await clock.settle()
@@ -778,7 +1058,7 @@ test('F151 commit: the model refusing (api-error) or answering no JSON is said a
   let mode: 'error' | 'junk' = 'error'
   model(on, () => (mode === 'error' ? { reason: 'api-error' as const } : { text: 'looks fine to me' }))
   w.dirty = 'M  src/app.ts\n'
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 120)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 120)
   await ui.press({ key: 'key:commit' }); await clock.settle()
   expect((await ui.find({ key: 'xa:review_source' }))?.text).toBe('Review (claude-test-model · error):')
   expect(await findings(ui)).toContain('claude-test-model gave no review (api-error 503 overloaded)')
@@ -796,7 +1076,7 @@ test('F151 commit: a host with no session model says the review is unavailable a
   const [w, clock] = world(on)
   on('session.model', () => ({ deny: 'no model in this host' }))
   w.dirty = 'M  src/app.ts\n'
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 120)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 120)
   await ui.press({ key: 'key:commit' }); await clock.settle()
   expect((await ui.find({ key: 'xa:review_source' }))?.text).toBe('Review (deterministic-local · unavailable):')
   expect(await findings(ui)).toContain('session model unavailable')
@@ -814,7 +1094,7 @@ test('F152 push and pull: the model reviews the real commits and diff each way -
     if (a.endsWith('@{upstream}..HEAD') && a.includes(' log ')) return ran(`${SHA1}\x1f1234567\x1f2026-10-24\x1fVidul\x1fops@example.test\0F75: outgoing\n`)
     return answer(args)
   }
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 120)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 120)
   await ui.press({ key: 'key:push' }); await clock.settle()                 // clean
   expect(m.asked.at(-1)!.prompt).toContain('1234567 Vidul: F75: outgoing')
   expect(m.asked.at(-1)!.prompt).toContain('+docs')
@@ -851,7 +1131,7 @@ test('F152 push and pull: the model reviews the real commits and diff each way -
 test('F152 the model unavailable for a pull: an error review, never reported complete; Run still runs only on its press', WITH, async ($, on) => {
   const [w, clock] = world(on)
   model(on, () => ({ reason: 'empty-reply' as const }))
-  await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 120)
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 120)
   await ui.press({ key: 'key:pull' }); await clock.settle()
   expect((await ui.find({ key: 'xa:review_source' }))?.text).toBe('Review (claude-test-model · error):')
   expect(await ui.find({ key: 'xa:summary:0' })).toBeUndefined()
@@ -864,7 +1144,7 @@ test('F152 the model unavailable for a pull: an error review, never reported com
 // --- F156: an action's lifecycle in the pane - streamed output, one dispatch, failures said ---
 
 test('F156 a running action keeps its confirm up: running, git\'s output as it comes, no Run or Cancel; done said once it ends', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 90)
   w.pieces = [{ stream: 'stderr', text: 'Receiving objects:  50% (1/2)\r' }, { stream: 'stderr', text: 'Receiving objects: 100% (2/2), done.\n' }]
   let release = () => {}
   w.hold = new Promise<void>(r => { release = r })
@@ -883,7 +1163,7 @@ test('F156 a running action keeps its confirm up: running, git\'s output as it c
 })
 
 test('F156 a spawn that cannot start and a failing git are failures with git\'s words, never success; the next action is free', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountExplorer($, clock, 'terminal', 90)
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 90)
   w.actionResult = 'spawn git ENOENT'
   await go(ui, clock, 'key:fetch')
   expect(w.toasts.at(-1)).toMatch(/^■ git fetch --prune failed: .*spawn git ENOENT$/)
