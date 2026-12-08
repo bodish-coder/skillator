@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F261 · Ops Board Git activity layout choice</title>
+<style>
+  :root { color-scheme: dark; --bg:#10141b; --pane:#181e27; --line:#343c49; --ink:#edf1f6; --muted:#aab4c0; --blue:#87afd7; --green:#5faf5f; --amber:#d7af00; --cyan:#00afd7; }
+  * { box-sizing:border-box }
+  body { margin:0; padding:32px; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,sans-serif }
+  h1 { font-size:1.6rem; margin:0 0 5px }
+  p { max-width:76ch; margin:0 0 16px; color:var(--muted) }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr)); gap:24px; margin-top:24px }
+  .choice { border:1px solid var(--line); border-radius:8px; padding:18px; min-width:0; background:#151b23 }
+  .choice h2 { font-size:1.15rem; margin:0 0 4px }
+  .tag { color:var(--green); font-size:.85rem; font-weight:700 }
+  .caption { min-height:3em; margin:6px 0 18px }
+  .board { border:1px solid #515c6a; background:var(--pane); border-radius:5px; padding:13px; min-width:0; font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace }
+  .tabs { color:var(--muted); border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:8px; overflow-wrap:anywhere }
+  .tabs strong { color:var(--ink) }
+  .quick { color:var(--muted); margin-bottom:8px }
+  .head { color:var(--blue); font-weight:700; margin:10px 0 3px }
+  .row { display:flex; flex-wrap:wrap; gap:7px 16px; align-items:baseline; min-width:0 }
+  .row span { min-width:0 }
+  .link { color:var(--cyan); text-decoration:underline; text-underline-offset:3px }
+  .notice { color:var(--amber) }
+  .dim { color:var(--muted) }
+  .rule { border-top:1px solid var(--line); margin:10px 0 }
+  .small { font-size:12px }
+  .note { margin:18px 0 0; color:var(--muted); font-size:.9rem }
+  .common { margin-top:24px; max-width:840px }
+  .common .board { max-width:840px }
+  .key { border:1px solid #596575; padding:1px 5px; border-radius:3px; white-space:nowrap }
+  @media (max-width:600px) { body{padding:18px}.choice{padding:12px} }
+</style>
+<h1>Git activity in Ops Board</h1>
+<p>Layout choice only. Both options use the same Git model and safety rules: local HEAD changes are noticed without Explorer; incoming commits are only as fresh as the last fetch; no automatic pull or merge.</p>
+<div class="grid">
+  <section class="choice" aria-labelledby="a">
+    <h2 id="a">A · Separate Git strip <span class="tag">(Recommended)</span></h2>
+    <p class="caption">Git activity is visible before Health, with its own provenance. Best when multiple people work in one checkout.</p>
+    <div class="board" aria-label="Option A Dashboard mock">
+      <div class="tabs"><strong>1 Dashboard</strong> · 2 Tickets · 3 Health · 4 Messages · 5 Explorer · 8 Flows</div>
+      <div class="quick">copy · plan · build · verify</div>
+      <div class="head"><span class="link">GIT ↗ Workflows / Commits</span></div>
+      <div class="row"><span>skillator2 / main</span><span class="notice">New local commits</span><span class="link">Mark seen</span></div>
+      <div class="row"><span class="link">↑ 2 local</span><span class="link">↓ 3 incoming</span></div>
+      <div class="row dim"><span>Last fetch 10:42</span><span>1 dirty file</span></div>
+      <div class="rule"></div>
+      <div class="head">HEALTH</div><div>RAM 4.2 GB free · Disk 96 GB free</div>
+      <div class="head">WORKFLOWS</div><div>RUN-0055 · 2/4 stages</div>
+      <div class="head">MESSAGES</div><div>0 unread</div>
+    </div>
+  </section>
+  <section class="choice" aria-labelledby="b">
+    <h2 id="b">B · Git inside Health</h2>
+    <p class="caption">Saves one heading and gap on short panes, but Git history becomes less discoverable among machine and usage details.</p>
+    <div class="board" aria-label="Option B Dashboard mock">
+      <div class="tabs"><strong>1 Dashboard</strong> · 2 Tickets · 3 Health · 4 Messages · 5 Explorer · 8 Flows</div>
+      <div class="quick">copy · plan · build · verify</div>
+      <div class="head">HEALTH</div><div>RAM 4.2 GB free · Disk 96 GB free</div>
+      <div class="rule"></div>
+      <div class="head"><span class="link">Git ↗ Workflows / Commits</span></div>
+      <div class="row"><span>skillator2 / main</span><span class="notice">New local commits</span><span class="link">Mark seen</span></div>
+      <div class="row"><span class="link">↑ 2 local</span><span class="link">↓ 3 incoming</span></div>
+      <div class="row dim"><span>Last fetch 10:42</span><span>1 dirty file</span></div>
+      <div class="head">WORKFLOWS</div><div>RUN-0055 · 2/4 stages</div>
+      <div class="head">MESSAGES</div><div>0 unread</div>
+    </div>
+  </section>
+</div>
+<section class="common" aria-labelledby="flows">
+  <h2 id="flows">Workflows · shared by both choices</h2>
+  <div class="board">
+    <div class="tabs">1 Dashboard · 2 Tickets · <strong>8 Workflows</strong> · 5 Explorer</div>
+    <div>▾ Runs (1) <span class="key">Start Run</span></div>
+    <div class="row"><span>RUN-0055 · 2/4</span><span class="key">Engage</span><span class="key">Diagnose</span><span class="key">Push Pending</span></div>
+    <div>▸ Workflows (0)</div><div>▸ Agents (0)</div>
+    <div>▾ Commits · main</div>
+    <div class="row"><span class="link">Local</span><span class="link">Incoming</span><span class="dim">Last fetch 10:42</span></div>
+    <div>xc: a3c89f2  ·  Add Git activity summary</div>
+    <div>xi: b17d8c3  ·  Fix shared UI focus</div>
+    <div class="rule"></div>
+    <div class="row small"><span class="key">Refresh</span><span class="key">Fetch (confirm)</span><span class="key">Commit</span><span class="key">Pull (confirm)</span><span class="key">Push (confirm)</span></div>
+  </div>
+  <p class="note">Mock data only. Real action availability follows the selected run/commit and existing confirmation gates. At 40 columns the count links and action buttons occupy separate rows; no half-button wraps.</p>
+</section>
+</html>
