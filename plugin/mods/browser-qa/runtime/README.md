@@ -41,11 +41,16 @@ closing. Calls beyond `maxSessions` and concurrent actions on the same session
 are rejected. Both close methods are idempotent.
 
 The defaults are two sessions, a 30-second session TTL, a 5-second action
-timeout, and a 10-second browser launch timeout. The runtime discards downloads
-and returns screenshots in memory. Provide `browserEnv` only with environment
-variables the browser process needs.
+timeout, and a 10-second browser launch timeout. Chromium's sandbox stays
+enabled. The browser process receives an allowlist (`PATH`, home, locale,
+and `PLAYWRIGHT_BROWSERS_PATH`), so tokens and cloud credentials in the parent
+environment are not inherited. A passed `browserEnv` is filtered through that
+same allowlist. Screenshots stay in memory. Downloads are refused and any
+download directory is removed when the session closes.
 
 The optional `allowedOrigin` accepts one canonical `http://127.0.0.1[:port]`
-origin. In that mode, browser routing restricts requests to the origin and
-blocks redirects, WebSockets, and service workers. Use OS-level network and
-process isolation for separate trust boundaries.
+origin. In that mode, routing restricts requests to the origin, redirects,
+WebSockets, and service workers are blocked, and Chromium resolves no host
+except `127.0.0.1`. Run each trust boundary in its own worker. Do not point
+this runtime at untrusted pages or publish it for remote clients until that
+worker boundary is the one in front of the browser.

@@ -1,4 +1,5 @@
 import { chromium } from 'playwright'
+import { createArtifactDir, discardArtifactDir, sandboxArgs, sandboxEnv } from './sandbox.mjs'
 
 function boundedInteger(value, name, maximum) {
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
@@ -57,10 +58,11 @@ async function restrictContext(context, origin, timeout) {
 }
 
 function createSession(options, callerSignal, release) {
-  const { allowedOrigin, actionTimeoutMs, launchTimeoutMs, sessionTtlMs, browserEnv } = options
+  const { allowedOrigin, actionTimeoutMs, launchTimeoutMs, sessionTtlMs, browserEnv, artifactRoot } = options
   const lifecycle = new AbortController()
   const signal = lifecycle.signal
   let browser
+  let artifactDir
   let shutdown
   let busy = false
 
@@ -72,7 +74,9 @@ function createSession(options, callerSignal, release) {
     }).finally(() => {
       clearTimeout(expiry)
       callerSignal?.removeEventListener('abort', cancel)
-      release()
+      const dir = artifactDir
+      artifactDir = undefined
+      return discardArtifactDir(dir).catch(() => {}).finally(release)
     })
     lifecycle.abort(reason)
     return shutdown
@@ -89,12 +93,21 @@ function createSession(options, callerSignal, release) {
 
   const startup = Promise.resolve().then(async () => {
     signal.throwIfAborted()
-    browser = await chromium.launch({
-      headless: true,
-      chromiumSandbox: true,
-      timeout: Math.min(launchTimeoutMs, sessionTtlMs),
-      ...(browserEnv === undefined ? {} : { env: browserEnv }),
-    })
+    artifactDir = await createArtifactDir(artifactRoot)
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: true,
+        timeout: Math.min(launchTimeoutMs, sessionTtlMs),
+        env: sandboxEnv(browserEnv),
+        args: sandboxArgs(allowedOrigin),
+        downloadsPath: artifactDir,
+      })
+    } catch (error) {
+      await discardArtifactDir(artifactDir)
+      artifactDir = undefined
+      throw error
+    }
     signal.throwIfAborted()
     browser.once('disconnected', () => closeInBackground(new Error('Browser QA browser disconnected')))
     const context = await browser.newContext({
@@ -141,9 +154,11 @@ function createSession(options, callerSignal, release) {
 }
 
 /**
- * Browser processes and their fresh contexts are disposable. This in-process
- * API is for trusted QA fixtures. An approved origin is a browser-level check
- * and should be paired with OS isolation for a separate trust boundary.
+ * Browser processes and their fresh contexts are disposable. Chromium's sandbox
+ * stays on. The browser receives an allowlisted environment, never inherited
+ * secrets. An approved origin is enforced in routing and by keeping name
+ * resolution on 127.0.0.1. Download files are removed when the session closes.
+ * A separate trust boundary still needs its own worker process.
  */
 export function createBrowserRuntime({
   maxSessions = 2,
@@ -152,6 +167,7 @@ export function createBrowserRuntime({
   launchTimeoutMs = 10000,
   browserEnv,
   allowedOrigin,
+  artifactRoot,
 } = {}) {
   boundedInteger(maxSessions, 'maxSessions', 32)
   boundedInteger(sessionTtlMs, 'sessionTtlMs', 3600000)
@@ -163,7 +179,7 @@ export function createBrowserRuntime({
       throw new TypeError('allowedOrigin must be a canonical http://127.0.0.1 origin')
     }
   }
-  const options = { sessionTtlMs, actionTimeoutMs, launchTimeoutMs, browserEnv, allowedOrigin }
+  const options = { sessionTtlMs, actionTimeoutMs, launchTimeoutMs, browserEnv, allowedOrigin, artifactRoot }
   const sessions = new Set()
   let shutdown
   return Object.freeze({

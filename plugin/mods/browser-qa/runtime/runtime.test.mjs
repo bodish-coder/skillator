@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { mkdtemp, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createBrowserRuntime } from './index.mjs'
+import { sandboxArgs, sandboxEnv, stripInheritedSecrets } from './sandbox.mjs'
 
 const page = `<!doctype html>
 <title>Local Browser QA fixture</title>
@@ -101,6 +105,33 @@ test('an action deadline closes a session and TTL expires an idle session', asyn
   await assert.rejects(short.text('#status'), /session expired/)
   await short.close()
   assert.equal(expiring.activeCount, 0)
+})
+
+test('sandbox env drops inherited secrets and an approved origin stays on loopback', () => {
+  const env = sandboxEnv({
+    PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright',
+    AWS_SECRET_ACCESS_KEY: 'hidden', GITHUB_TOKEN: 'hidden', NPM_TOKEN: 'hidden', MY_PASSWORD: 'hidden',
+  })
+  assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright' })
+  const parent = { PATH: '/usr/bin', GITHUB_TOKEN: 'hidden', AWS_SECRET_ACCESS_KEY: 'hidden' }
+  stripInheritedSecrets(parent)
+  assert.deepEqual(parent, { PATH: '/usr/bin' })
+  assert.deepEqual(sandboxArgs('http://127.0.0.1:9'), ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+  assert.deepEqual(sandboxArgs(undefined), [])
+})
+
+test('approved origin blocks a forbidden host, and closing removes the download directory', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'skillator-bqa-test-'))
+  t.after(() => import('node:fs/promises').then(fs => fs.rm(root, { recursive: true, force: true })))
+  const origin = await fixture(t)
+  const runtime = createBrowserRuntime({ allowedOrigin: origin, artifactRoot: root })
+  t.after(() => runtime.close())
+  const session = await runtime.open()
+  await session.goto(origin)
+  await assert.rejects(session.goto('https://example.invalid/'), /outside the approved origin/)
+  await session.close()
+  assert.equal(runtime.activeCount, 0)
+  assert.deepEqual(await readdir(root), [])
 })
 
 test('constrained browser blocks cross-origin requests and redirects before the destination is contacted', async t => {
