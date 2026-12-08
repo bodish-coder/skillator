@@ -30,7 +30,11 @@ you spend creativity on; none of this is where you get inventive.
 - **Tracking and leading track size.** Line-height per scale step, tight on display and
   loose on body — never one global value. Display letter-spacing floor ≥ -0.04em (tighter
   and letters touch); small text and all-caps get slightly *positive* tracking.
-- `text-wrap: balance` on h1–h3, `pretty` on long prose. Respect Dynamic Type on native.
+- `text-wrap: balance` on h1–h3, `pretty` on long prose. A hard break in a heading
+  falls only between phrases, and it is checked at every width that heading renders at.
+  `text-box: trim-both cap alphabetic` goes on the label, not on the flex or inline-flex
+  control around it; a trimmed mixed-case label can still sit low, because the x-height
+  center is below the cap center. Respect Dynamic Type on native.
 - Don't pair two near-identical faces (two geometric sans, two humanist sans). Pair on a
   contrast axis, or one family across weights. **Two families is the ceiling**; a mono
   face earns a place only for literal code, IDs or machine strings, and is recorded under
@@ -103,7 +107,8 @@ you spend creativity on; none of this is where you get inventive.
 - **Feedback is continuous during a gesture** — a drag, slider or sheet tracks the finger
   1:1 and never animates only on completion. Interrupted gestures clear their state on
   `pointercancel`, `lostpointercapture`, release outside the control and window `blur`; a
-  second pointer never hijacks the drag; the drag surface sets `touch-action`. How it
+  second pointer never hijacks the drag; the drag surface sets `touch-action`. At release,
+  a reversible drag snaps to the point nearest the projected endpoint. How it
   *feels* is `apple-design`'s; that it cannot get stuck is yours.
 - **Every screen answers:** where am I, where can I go, what is here, how do I get out.
   Put a control near what it affects — if it needs a label to explain the mapping, the
@@ -121,14 +126,18 @@ you spend creativity on; none of this is where you get inventive.
 - Ease-out exponential (quart / quint / expo). **No bounce, no elastic — one exception:**
   a spring released from a momentum gesture (flick, throw, drag release) may overshoot,
   damping ≥0.8, and never under reduced motion. Gesture-driven motion runs on springs,
-  not CSS transitions or `@keyframes`; the spring itself is `apple-design`'s.
+  not CSS transitions or `@keyframes`; the spring itself is `apple-design`'s. On the web,
+  Motion's `damping` is not Apple's damping ratio: default those springs to `bounce: 0`,
+  and reserve bounce for a momentum release.
 - **Interruptible, always.** Never lock out input during a transition; a reversed or
   re-triggered animation starts from the current (presentation) value, not the target;
   never make state correct only when `transitionend` / `animationend` fires.
 - **Enter and exit along the same path**; a popover or dialog grows from its trigger
   (`transform-origin` at the trigger).
 - Hover motion only on things that are actually clickable — a hover lift on every card is
-  the kit, not a design.
+  the kit, not a design. The hovered element stays still; a child carries the motion, so
+  the target does not slide out from under the pointer. A preview that waits on hover
+  waits until the pointer settles, and leaving is not delayed.
 - Don't animate layout properties unless truly needed. Premium motion is not only
   transform/opacity: blur, `backdrop-filter`, `clip-path`, mask, and shadow/glow are part
   of the palette when they materially improve the effect and stay smooth.
@@ -193,8 +202,8 @@ you spend creativity on; none of this is where you get inventive.
   for injected content.
 - **INP < 200ms.** Ship right-sized modern formats (WebP/AVIF), not oversized PNGs.
   `async` / `defer` on head scripts.
-- Animate on the compositor (`transform`, `opacity`); `will-change` only on elements
-  actually about to animate, removed after.
+- Animate on the compositor (`transform`, `opacity`); `will-change` only after a measured
+  shift or dropped frames, and remove it when the motion ends.
 - Keep DOM cost sane — a 5000-node landing page is a bug regardless of how it looks.
 
 ## UX copy — words are design material

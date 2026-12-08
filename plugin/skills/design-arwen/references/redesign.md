@@ -39,7 +39,9 @@ Write the inventory down. Every subagent downstream reads it.
 Say which one you picked and why, in one line. Defaulting to full redesign because it's
 more fun to build is the most expensive mistake in this file. **Refinement preserves;
 redesign replaces.** Never split the difference — a full redesign that keeps polishing
-the look it is discarding ships neither.
+the look it is discarding ships neither. Ask before replacing factual copy or adding a
+claim. A missing `DESIGN.md` does not make the project greenfield; the screens already
+shipping are still the identity until a full redesign is the verdict.
 
 ---
 

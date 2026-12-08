@@ -75,3 +75,7 @@ The whole skill dir is **3.7 MB** (`data/` 3.1 MB, `scripts/` 507 KB with tests)
 | `scripts/search.py`, `core.py`, `design_system.py`, `reasoning_contract.py`, `validate_data.py` | ~4,000 lines Python | **Skip.** They contradict "no scripts", and their output is the dataset defaults above |
 
 **Also found:** `plugin.json` sets `"skills": "./.claude/skills/"`, so installing the plugin also installs six sibling skills: `banner-design`, `brand`, `design`, `design-system`, `slides`, `ui-styling` (verified). F23c should watch only `.claude/skills/ui-ux-pro-max/`.
+
+## 2026-12-08 absorb (A265)
+
+Watched files only. Landed in `product-ui.md`: IME Enter is not submit, clear a showing error when the value becomes valid, do not flag an untouched empty field on blur, ask before leaving a dirty form, forgiving number and name formats, focus returns to the dialog opener, and a Maps section (attribution, text alternative, keyboard, not colour alone, rate choropleth, text popups, clustering, reduced-motion camera). Already held: blur validation, keep input on error, submit disabled only in flight, undo over confirm, actionable errors, RTL logical properties. Rejected: never-block-paste (A94), and the search-tool flags (`--rtl`, `--tokens`, `--preview`, `--density`). Unwatched datasets and scripts were not absorbed. Absorbed commit `a3cceff753ff78e86908584bf1c36e4fbfb4365b`.

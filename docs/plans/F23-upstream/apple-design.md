@@ -62,3 +62,7 @@ Upstream line numbers below refer to the 290-line upstream file. Arwen reference
 - **Short runnable snippets (projection :129-137, rubberband :158-161).** Do not copy these. They are execution that SKILL.md:364-370 correctly delegates, and copying them creates a second copy that F23c would have to keep in sync. Keep the pointer.
 - **"Initial Response" block (upstream :8-15).** Do not copy it. A canned greeting fights arwen's Routing (SKILL.md:41-45), which picks a mode and proceeds. It is also the only change the local install lacks, so reinstalling is optional.
 - **Datasets and scripts.** Upstream has none in this skill: one file, no scripts. The repo root has `performance-cheatsheet.md` (not read for this ticket; possible input for craft.md § Performance, for another pass). Nothing to automate here beyond F23c's diff on `skills/apple-design/SKILL.md`.
+
+## 2026-12-08 absorb (A263)
+
+Range `85e8e23..0f2e23b`. Landed in `craft.md`: web springs default to `bounce: 0` (Motion damping is not Apple's ratio); `will-change` only after measured jank; a reversible drag snaps to the nearest projected endpoint. Upstream removed inverse-cubic easing mirror and the per-frame strobe line; arwen never had them.

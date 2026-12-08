@@ -1,7 +1,7 @@
 # Product UI — the surfaces where real apps actually live
 
 Read this whenever the register is **product** (SKILL.md Phase 0) and the work touches a
-form, a table, settings, a multi-step flow, permissions, search, or bulk actions.
+form, a table, a map, settings, a multi-step flow, permissions, search, or bulk actions.
 [craft.md](craft.md) is the floor for every surface; this file is the grammar for the
 specific ones — the patterns that carry an app after the landing page has done its job.
 
@@ -61,7 +61,11 @@ generated code.
 
 **Validation**
 - **Validate on blur, never per-keystroke.** Telling someone their email is invalid while
-  they type the third character is hostile.
+  they type the third character is hostile. An untouched empty field is not an error when
+  it merely loses focus; empty required fields are reported on submit.
+- Once a field is showing an error, re-check it as the user edits and clear the message,
+  the error styling, and `aria-invalid` the moment the value is valid. A corrected field
+  does not stay red until the next submit.
 - Re-validate on submit, and **move focus to the first error** with the count announced
   (`aria-live`): "3 fields need attention". Past ~5 fields, or with more than one error,
   put a focusable **error summary** at the top instead, each item a link to its field,
@@ -80,6 +84,8 @@ generated code.
   so the layout doesn't jump.
 - **Double-submit protection** is design, not just engineering: the second click must be
   inert.
+- A dirty form asks before route leave, tab close, or Cancel, with a real choice (discard
+  or keep editing). Nothing dirty, or a save that succeeded, asks nothing.
 - Long forms: save draft state. A tab close that loses twenty minutes of typing is the
   bug people remember.
 
@@ -87,6 +93,11 @@ generated code.
 - Correct `type`, `inputmode`, `autocomplete` — this is free mobile UX and free autofill.
   `autocomplete="one-time-code"` for OTP, `inputmode="decimal"` for money. Inputs,
   selects and textareas render at ≥16px, or iOS Safari zooms the page on focus.
+- **IME composition is not submit.** On a custom Enter shortcut (chat, search), cancel the
+  handled Enter's default before the composition guard, ignore the key that confirms a
+  Korean, Japanese, or Chinese composition, and keep a visible submit control.
+- **Forgiving formats.** Trim whitespace before validating. Ignore spaces, hyphens, and
+  brackets in numbers and codes. Accept accents, hyphens, and apostrophes in names.
 - Native `<select>` beats a custom dropdown until it genuinely can't do the job (search,
   multi-select, rich rows). A custom one owes you: keyboard nav, typeahead, `aria-expanded`,
   Escape, click-outside, and a portal so it isn't clipped.
@@ -238,7 +249,7 @@ card layout reads better and survives mobile.
   than ~7 fields or its own sub-navigation.
 - **Never nest modals.** A modal that opens a modal means the flow needed a page.
 - Native `<dialog>` or the Popover API — focus trap, Escape, light-dismiss, and correct
-  stacking for free (craft.md).
+  stacking for free (craft.md). On close, focus returns to the control that opened it.
 - A modal with unsaved changes confirms before closing — including on Escape and on the
   backdrop click. Otherwise Escape is a data-loss key.
 
@@ -261,6 +272,20 @@ card layout reads better and survives mobile.
   slow query must not block the page.
 
 ---
+
+## Maps
+
+- Attribution stays visible on load. Hiding a tile or data credit, or the Mapbox logo on
+  Mapbox tiles, breaks the license. It may collapse to a findable control after interaction.
+- The map region has a name, a one-line text summary, and a list or table of the features
+  that follows the active filters.
+- Pan, zoom, and feature selection work without a drag: arrow keys, zoom buttons, focusable
+  markers, and a search or coordinate field.
+- Category and status are not hue alone. Choropleth fills show rates or densities, never
+  raw counts. Sequential ramps stay perceptually ordered; no rainbow.
+- Popup and tooltip text is text, not HTML interpolated from feature properties.
+- Dense points cluster at low zoom. A large dataset is vector tiles, not one huge GeoJSON.
+- Camera flights and spinning globes are non-essential and stop under reduced motion.
 
 ## Internationalisation, RTL, and long strings
 

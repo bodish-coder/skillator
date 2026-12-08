@@ -40,7 +40,12 @@ line which exemption you took.
 
 - **Glassmorphism as a default†** — a material you chose, not the one that arrived.
 - **Gradient text** (`background-clip:text`).
-- **Side-stripe accent borders** — `border-left`/`border-right` >1px on cards and alerts.
+- **Side-stripe accent borders** — a bar down one side of a card, list item, callout, or
+  alert (a one-sided border, an inset shadow, or a pseudo-element), any colour or state.
+  Use a full border, a tint, or a leading icon.
+- **Loaded symbols as ornament** — emblems tied to militarism, supremacy, or hate
+  movements (Rising Sun rays, the Confederate battle flag, Nazi-era insignia and their
+  stylised variants). Reach for a neutral form. Factual documentation of the symbol stays.
 - **The tiny uppercase tracked eyebrow†** above every section or heading.
 - **Purple-gradient-on-white†**, and its radial mesh-gradient cousins.
 - **The hero-metric template** — big number + small label + supporting stats + gradient

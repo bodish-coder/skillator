@@ -75,3 +75,7 @@ Boundary applied: arwen's description hands "craft without aesthetic direction" 
 | **Direction contract with a FINISH line** ("unreviewed and undocumented is unfinished") | new-work.md:73 | **Cheap, optional.** Arwen's Design Read + DESIGN.md cover most of it. The FINISH line could go in the Design Read |
 | **Version endpoint** | `https://impeccable.style/api/version` (context.mjs:53, 800-805 in 3.9.1) and git tags `skill-vX.Y.Z` | **Use it for F23c.** `upstream-check` can compare `git ls-remote --tags` `skill-v*` against the absorbed tag without cloning 3k files (inferred to work, not run) |
 | **Comp-led build state machine** (`build-phase`, `comp-spec`, `comp-diff` passing at 72%) | new-work.md:97-113 | **No.** It is heavyweight, needs image generation, and upstream itself calls it frontier-only (new-work.md:106). It is impeccable's territory |
+
+## 2026-12-08 absorb (A264)
+
+Range `71a3341..fe62323` (2778 commits). `skill/reference/craft.md`, `layout.md`, `colorize.md`, `delight.md`, and `ios.md` were byte-identical. Landed: wider side-stripe ban and the loaded-symbols ban in `references/anti-slop.md`; hover motion on a child, not the hovered element, plus heading hard-breaks and `text-box` trim, in `craft.md`; missing DESIGN.md is not greenfield, in `redesign.md`. Rejected the command-router trim, critique sub-agents, and `motion-capture` / `font-fetch` / `measure align` as their harness. Absorbed commit `fe6232355932c8303a4b4f50fba3680215bad172`.

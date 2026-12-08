@@ -53,3 +53,7 @@ Line numbers `fd:N` point into the upstream SKILL.md at `dbdd79c`. Arwen paths a
 - **Hex and rgba anchors in the tell list** (fd:39-43: `#F4F1EA`, `#D97757`, `#0B0B0B`, `#111`, `rgba(0,0,0,.1)`). This is the only "dataset" upstream has, and it is what makes its tells checkable. Cost: low. Convert them to OKLCH bands in anti-slop §2 (done for four of them above), and optionally add them to arwen's `verify.md` contrast script as a token scan.
 - **No scripts, references or datasets exist upstream.** It is one 71-line file. There is nothing else to lift.
 - **For F23c:** `plugin.json` stayed at `1.1.0` across the `dbdd79c` content change (verified), so an upstream check **cannot key on the version number**. It has to compare the last-commit sha for the path, or the SKILL.md sha256 recorded above. The `anthropics/skills` mirror is identical today, so watch one and treat the other as a cross-check. Cost: one `gh api repos/anthropics/claude-code/commits?path=…&per_page=1` call per check.
+
+## 2026-12-08 absorb (A262)
+
+`anthropics/claude-code` deleted `plugins/frontend-design` at `10a5141` and installs it from `anthropics/claude-plugins-official`. The SKILL.md sha256 is still `d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3`, the same bytes this report read. No new rule. The watch now points at the official repo, commit `44490cccaf6d9f82fdeec9416fbf7c9bd72575dc`.
