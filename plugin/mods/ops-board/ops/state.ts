@@ -1430,6 +1430,9 @@ function runsKey(s: State, k: Key): Step {
     case 'up': case 'k': return move(-1)
     case 'down': case 'j': return move(1)
     case 'return': case 'enter': {
+      // Commit rows are not section headers. Checked first so a header predicate cannot
+      // narrow this string away before the prefix test.
+      if (cur.startsWith('xs:') || cur.startsWith('xc:') || cur.startsWith('xi:')) return commitItemStep(s, cur)
       // on a header: open or close its section, the header stays selected - unless it
       // stands for a run hidden in it (the stored selection), which opening lands back on
       if (isHead(cur)) {
@@ -1437,7 +1440,6 @@ function runsKey(s: State, k: Key): Step {
         const keep = sec === 'runs' && s.runs.some(r => r.id === s.runsSelected)
         return { state: { ...s, runsSelected: keep ? s.runsSelected : cur, runsOpen: toggleGroup(s.runsOpen, sec) }, effects: [] }
       }
-      if (cur.startsWith('xs:') || cur.startsWith('xc:') || cur.startsWith('xi:')) return commitItemStep(s, cur)
       return { state: { ...s, runsExpanded: s.runsExpanded !== cur ? cur : null }, effects: [] }
     }
     case 'e': return openEngage(s)

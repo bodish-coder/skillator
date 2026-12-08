@@ -27,7 +27,7 @@ secrets. An API key remains visible to that Codex process. Ops Board communicate
 declines approval and structured-input requests. Use the interactive Codex CLI
 for tasks that need them.
 
-Explorer shows a team handle beside each matching commit author. It matches
+Workflows Commits shows a team handle beside each matching commit author. It matches
 Git's mailmap-aware author email against `.skillator/team.md` and shows the
 Git author name when there's no match.
 

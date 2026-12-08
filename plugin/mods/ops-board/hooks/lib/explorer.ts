@@ -1160,7 +1160,7 @@ const STATUS_COLOR: Record<string, Color> = { A: 'success', M: 'warning', D: 'er
 const hasIncoming = (x: Explorer) => typeof x.upstream === 'object' && !!x.upstream && x.upstream.behind > 0
 export const hasChanges = (x: Explorer) => !!(x.worktree && x.worktree.length > 0)
 
-export type ExplorerMode = 'files' | 'commits' | 'legacy'
+export type ExplorerMode = 'files' | 'commits'
 
 function itemsOf(x: Explorer, mode: ExplorerMode): string[] {
   const out: string[] = []
@@ -1186,12 +1186,12 @@ function itemsOf(x: Explorer, mode: ExplorerMode): string[] {
 }
 
 // The selection in force: the stored one while drawn, else the first item.
-export const selectedOf = (x: Explorer, mode: ExplorerMode = 'legacy'): string => {
+export const selectedOf = (x: Explorer, mode: ExplorerMode = 'files'): string => {
   const items = itemsOf(x, mode)
   return x.selected && items.includes(x.selected) ? x.selected : items[0]!
 }
 
-export function explorerLines(x: Explorer, cols: number, team: readonly Member[] = [], mode: ExplorerMode = 'legacy'): ExLine[] {
+export function explorerLines(x: Explorer, cols: number, team: readonly Member[] = [], mode: ExplorerMode = 'files'): ExLine[] {
   const sel = selectedOf(x, mode)
   const out: ExLine[] = []
   const line = (item: string, lead: string, segs: Seg[]) => {
@@ -1304,7 +1304,7 @@ export const commitLines = (x: Explorer, cols: number, team: readonly Member[] =
   explorerLines(x, cols, team, 'commits')
 
 // up/down: the next item in drawn order, or none at an end.
-export function moveSel(x: Explorer, by: number, mode: ExplorerMode = 'legacy'): string | null {
+export function moveSel(x: Explorer, by: number, mode: ExplorerMode = 'files'): string | null {
   const items = itemsOf(x, mode)
   return items[items.indexOf(selectedOf(x, mode)) + by] ?? null
 }

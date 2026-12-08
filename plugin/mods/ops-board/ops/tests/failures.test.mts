@@ -61,7 +61,7 @@ test('F137: rejected git is a failed explorer result and late rejected runs stay
   h.git = async () => { throw new Error('fixture git denied') }
   try {
     await e.key({ name: '5' })
-    assert.match(e.state.notes.join('\n'), /git failed.*fixture git denied/)
+    assert.match(e.state.explorer.x.error ?? '', /git \S+ failed:.*fixture git denied/)
   } finally { e.stop() }
   const h2 = host(), e2 = engine(h2)
   let reject!: (err: Error) => void
