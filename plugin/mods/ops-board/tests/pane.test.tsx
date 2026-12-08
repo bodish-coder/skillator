@@ -404,6 +404,22 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
+  test(`${surface}: Docs filters tickets to documentation`, WITH, async ($, on) => {
+    const [, clock] = world(on, { '/r/TICKETS.md': BOARD + '\n## Documentation\n- [ ] D2 — Analysis recorded [Findings](docs/findings.md)\n' })
+    await start($, clock)
+    const ui = await mountPane($, surface, { ...PANE, bodyColumns: 100 })
+    expect((await ui.find({ key: 'filter:documentation' }))?.text).toBe('Docs')
+    await ui.press({ key: 'filter:documentation' })
+    expect((await ui.find({ key: 'key:only' }))?.text).toBe('only Documentation')
+    expect((await ui.find({ key: 'head: ' }))?.text).toContain('PENDING  1')
+    expect(await ui.find({ key: 'head:~' })).toBeUndefined()
+    await ui.press({ key: 'head: ' })
+    expect((await ui.find({ key: 'row:D2' }))?.text).toContain('D2')
+    await ui.press({ key: 'key:only' })
+    expect(await ui.find({ key: 'head:~' })).toBeDefined()
+    await ui.unmount()
+  })
+
   // B57: the closed filter row's parts are buttons - app and who open the filter, mine and done toggle
   test(`${surface}: B57 the closed filter row's app, who, mine and done are pressable`, WITH, async ($, on) => {
     const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
@@ -681,8 +697,30 @@ test('/ops runs switches the tab; an unknown word says how to use it', WITH, asy
   const run = (args: string) => $.command.run({ command: 'ops', args, ...RUN })
   expect((await run('runs')).text).toBe('ops board opened on Workflows, Runs open.')   // F76: runs is an alias
   expect(await state($, 'tab')).toBe('runs')
-  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|explorer|build|log|help|dashboard|priorities|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
+  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
     + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)')
+})
+
+test('Docs is a dedicated tab with an action for each artifact and archived documentation', WITH, async ($, on) => {
+  const [, clock] = world(on, {
+    '/r/TICKETS.md': BOARD + '\n- [ ] D1 — Research [Notes](docs/notes.md) [Report](docs/report.html)\n',
+    '/r/TICKETS-archive.md': '- [x] D2 — Archived decision [Brief](docs/brief.md)\n',
+  })
+  await start($, clock)
+  const ui = await mountPane($, 'desktop', { ...PANE, bodyColumns: 100 })
+  expect(await ui.find({ key: 'tab:docs' })).toBeDefined()
+  expect((await $.command.run({ command: 'ops', args: 'docs', ...RUN })).text).toBe('ops board opened on Docs.')
+  expect((await ui.find({ key: 'tab:docs' }))?.props.variant).toBe('primary')
+  expect((await ui.find({ key: 'doc:open:D1:docs/notes.md' }))?.text).toContain('Open Notes')
+  expect((await ui.find({ key: 'doc:open:D1:docs/report.html' }))?.text).toContain('Open Report')
+  expect((await ui.find({ key: 'doc:open:D2:docs/brief.md' }))?.text).toContain('Open Brief')
+  expect(await ui.find({ key: 'doc:complete:D1' })).toBeDefined()
+  expect(await ui.find({ key: 'doc:complete:D2' })).toBeUndefined()
+  expect(await ui.find({ key: 'head:~' })).toBeUndefined()
+  await ui.press({ key: 'tab:tickets' })
+  await ui.press({ key: 'head: ' })
+  expect(await ui.find({ key: 'row:D1' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('/ops dashboard shows health, missing relay facts and unread summaries; F224: ticket counts are Status rows, no Tickets panel', WITH, async ($, on) => {

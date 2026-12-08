@@ -5,14 +5,14 @@
 
 export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' | 'meta-assign-tester' | 'meta-assign-session' | 'meta-decide' | 'meta-decided'
   | 'meta-team-add' | 'meta-team-remove' | 'meta-team-lead'
-  | 'meta-intake' | 'intake-files' | 'queue-priority'
-  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-coded' | 'meta-live' | 'meta-tested' | 'meta-block'
+  | 'meta-intake' | 'intake-files' | 'queue-priority' | 'documentation-open'
+  | 'meta-status' | 'holo-ticket' | 'meta-reconcile' | 'meta-unblock' | 'meta-start' | 'meta-coded' | 'meta-live' | 'meta-tested' | 'meta-block' | 'meta-done'
   | 'relay-list' | 'relay-resume' | 'relay-queue-add' | 'relay-push-pending' | 'relay-hold' | 'relay-release' | 'relay-hold-status' | 'relay-watchdog-mode' | 'relay-decide'
   | 'relay-stage-landed'
   | 'usage-level' | 'ops-status'
   | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull'
   | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel'
-  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-pull-auto'
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto'
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
 
@@ -41,8 +41,8 @@ export const up = (p: string, n: number) => {
 // [@handle, name, emails comma-joined]; meta-team-remove / meta-team-lead [@handle]; relay-resume and
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
-type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'
-  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-pull-auto'>
+type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'documentation-open' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -62,6 +62,7 @@ const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[];
   'meta-coded':         { script: META, sh: a => ['coded', ...a], ps: a => ['coded', ...a] },     // F216 [id]
   'meta-live':          { script: META, sh: a => ['live', ...a], ps: a => ['live', ...a] },       // F207 [id, @handle]
   'meta-tested':        { script: META, sh: a => ['tested', ...a], ps: a => ['tested', ...a] },   // F207 [id, pass|fail, --no-live?, reason?]
+  'meta-done':          { script: META, sh: a => ['done', ...a], ps: a => ['done', ...a] },       // [documentation id]
   'meta-status':       { script: META, sh: a => ['status', ...a], ps: a => ['status', ...a] },
   'meta-block':         { script: META, sh: a => ['block', ...a], ps: a => ['block', ...a] },
   'relay-list':         { script: RELAY, sh: () => ['list'], ps: () => ['-Mode', 'list'] },
@@ -122,8 +123,10 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'team-graph-link': { script: TEAM_JS, args: () => ['graph', 'link-members'] },
   'team-graph-signin-open': { script: TEAM_JS, args: () => ['graph', 'signin', '--start', '--open'] },
   'team-graph-signin-admin': { script: TEAM_JS, args: () => ['graph', 'signin', '--start', '--open', '--admin'] },
+  'team-graph-open-setup': { script: TEAM_JS, args: a => ['graph', 'open-setup', a[0] ?? ''] },
   'team-pull-auto': { script: TEAM_JS, args: () => ['pull', '--auto'] },
   'holo-ticket': { script: 'holo-r2d2/scripts/holo.mjs', args: a => ['--ticket', a[0] ?? '', '--html'] },
+  'documentation-open': { script: 'tickets-zordon/scripts/open-document.mjs', args: a => a },
 }
 
 export const holoTicketCmd = (id: string) =>

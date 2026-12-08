@@ -235,12 +235,11 @@ setup() {
   ask "Arm it now: host $TUNNEL in the background and run the listener on 127.0.0.1:$PORT?" ||
     { say 'not armed - run this again when you are ready'; table; return 1; }
   if tunnel_hosted "$TUNNEL" "$PORT"; then say 'tunnel: already hosted'; else open_tunnel; fi
-  URL=$(tunnel_url)
-  if [ -n "$URL" ]; then say "tunnel URL: $URL"; else URL='<the https URL in ~/.skillator/teams/devtunnel.log>'; say "tunnel URL: read it in ~/.skillator/teams/devtunnel.log"; fi
+  say 'View the tunnel URL and hosting status in Ops Board Messages.'
   if [ -z "$SAVED" ]; then
     say ''
     say 'In Teams - these two cannot be scripted:'
-    say "  1. The team > ... > Manage team > Apps > Create an outgoing webhook. Name: skillator. Callback URL: $URL"
+    say '  1. The team > ... > Manage team > Apps > Create an outgoing webhook. Name: skillator. Copy the callback URL from Ops Board Messages.'
     say '     Create, then copy the security token it shows once.'
     say '  2. The channel > ... > Workflows > "Post to a channel when a webhook request is received" > team, channel > Add workflow;'
     say '     copy the HTTP POST URL.'
@@ -332,13 +331,15 @@ EOF
   scen '' y "$ALL" 'login tunnel port saved up'
   [ "$CODE" = 0 ] || fail "listener up: exit $CODE"
   called 'start --port' && fail 'listener up: started again'
-  out 'https://ab12cd34-3978.euw.devtunnels.ms' || fail 'listener up: no URL'
+  out 'View the tunnel URL and hosting status in Ops Board Messages' || fail 'listener up: missing board instructions'
+  if out 'https://ab12cd34-3978.euw.devtunnels.ms'; then fail 'listener up: tunnel URL should appear only in Ops Board'; fi
   # whole walk: the Teams steps carry the URL, the form is named, the listener starts after it
   scen '' y "$ALL"
   [ "$CODE" = 0 ] || fail "walk: exit $CODE"
   called '^host' || fail 'walk: tunnel not hosted'
   called 'start --port 3978' || fail 'walk: listener not started'
-  out 'Callback URL: https://ab12cd34-3978.euw.devtunnels.ms' || fail 'walk: Teams steps without the URL'
+  out 'Copy the callback URL from Ops Board Messages' || fail 'walk: Teams steps do not point to Ops Board'
+  if out 'https://ab12cd34-3978.euw.devtunnels.ms'; then fail 'walk: tunnel URL should appear only in Ops Board'; fi
   out 'Messages tab, s' || fail 'walk: form not named'
   out '^  listener *up' || fail 'walk: table listener'
   out '^  form saved *set' || fail 'walk: table form'

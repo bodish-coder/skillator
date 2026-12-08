@@ -137,6 +137,7 @@ export function connectRows(c: Connect): Row[] {
   }
   if (c.step === 'failed') {
     rows.push({ key: 'connect:error', kind: 'error', text: c.error ?? 'not connected' })
+    if (/security defaults|530035/i.test(c.error ?? '')) rows.push({ key: 'connect:browser-setup', kind: 'action', text: 'Set up browser sign-in' })
     if (c.askLink) rows.push({ key: 'connect:link', kind: 'action', text: 'Paste the channel link' })
   }
   return rows

@@ -2,13 +2,16 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker, Ticket } from '../types'
-import { HEADING, holderChips, PRIORITIES, STATE_COLOR } from './lib/board'
+import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR } from './lib/board'
 import { buildModel, chipsOf, groupKey, headKey, isDecidable, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
 import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
 export type { View, Model } from './lib/ticketsmodel'
 import { clearForm, openAssign, openAutoPriority, openPriority, renderAutoPriority, renderForm, runDecided } from './assign'
 import { decideQuestionsPrompt } from './lib/calls'
+import { documentationEntries } from './lib/ticketsmodel'
+import { documentationText } from './lib/documents'
+import { runCall } from './lib/host'
 import { openDecide, openStatus, renderStatus } from './status'
 import { openReconcile, renderReconcile } from './reconcile'
 import { openIntake, renderIntake } from './intake'
@@ -217,12 +220,16 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     ? <Select key={'sel:' + key} label={key} value={f[key] ?? 'all'} options={choices[key].map(c => ({ value: c, label: c }))}
         onSelect={val => pick(key, val)} />
     : <Button key={'sel:' + key} plain onPress={() => setPicker({ key, page: 0 })}>{key + ' ' + (f[key] ?? 'all')}</Button>
+  const hasDocumentation = v.board?.tickets.some(t => isDocumentationId(t.id))
+  const documentationOn = f.only === DOCUMENTATION_FILTER
+  const toggleDocumentation = () => setFilter(x => ({ ...x, only: documentationOn ? null : DOCUMENTATION_FILTER }))
   // filter row (closed: the g button's label, its 'g: ' hotkey prefix and the gap come off the text width)
   if (v.filterOpen && Select) {
     out.push(
       <Box key="filters" flexDirection="row" gap={2}>
         {filterSelect('app')}
         {hasTeam && filterSelect('who')}
+        {hasDocumentation && <Button key="filter:documentation" plain onPress={toggleDocumentation}>{documentationOn ? '[x] Docs' : '[ ] Docs'}</Button>}
         {hasTeam && v.me && <Button key="key:mine" hotkey="m" plain onPress={() => setFilter(x => ({ ...x, mine: !x.mine, who: null }))}>
           {(f.mine ? '[x]' : '[ ]') + ' mine'}</Button>}
       </Box>,
@@ -245,6 +252,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     }
     const parts: { key: string; text: string; press: () => void }[] = [
       { key: 'filter:app', text: `app ${f.app ?? 'all'} ${glyphs.open}`, press: () => openFilter('app') },
+      ...(hasDocumentation && !documentationOn ? [{ key: 'filter:documentation', text: 'Docs', press: toggleDocumentation }] : []),
       ...(hasTeam ? [{ key: 'filter:who', text: `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}`, press: () => openFilter('who') }] : []),
       ...(hasTeam && v.me ? [{ key: 'filter:mine', text: `${f.mine ? '[x]' : '[ ]'} mine`, press: () => setFilter(x => ({ ...x, mine: !x.mine, who: null })) }] : []),
       { key: 'filter:done', text: `${f.showDone ? '[x]' : '[ ]'} done`, press: () => setFilter(x => ({ ...x, showDone: !x.showDone,
@@ -795,6 +803,31 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   // from (Tickets or Team); Esc or Cancel brings that view back.
   const form = (await renderStatus($, e)) ?? (await renderForm($, e)) ?? (await renderReconcile($, e)) ?? (await renderIntake($, e))
   if (form) return form
+  if (tab === 'docs') {
+    const board = await dashboardBoard($)
+    const entries = documentationEntries(board)
+    return (
+      <Box flexDirection="column">
+        {bar}
+        <Text> </Text>
+        {(!board || board.error) && <Text dimColor>{board?.error ? 'Board unavailable: ' + board.error : 'Reading TICKETS.md'}</Text>}
+        {!!board && !board.error && !entries.length && <Text dimColor>No documentation tickets.</Text>}
+        {entries.map(({ ticket, artifacts }) => (
+          <Box key={'doc:' + ticket.id} flexDirection="column">
+            <Text bold wrap="wrap">{`[${ticket.box}] ${ticket.id} — ${documentationText(ticket.title)}`}</Text>
+            {artifacts.map(artifact => (
+              <Button key={'doc:open:' + ticket.id + ':' + artifact.path} plain onPress={async () => {
+                const result = await runCall($, 'documentation-open', [artifact.path])
+                if (result.code !== 0) await say($, result.err.trim() || 'Could not open the document.')
+              }}><Text wrap="wrap">{'  Open ' + artifact.label}</Text></Button>
+            ))}
+            {!ticket.archived && canCompleteDocumentation(ticket) &&
+              <Button key={'doc:complete:' + ticket.id} plain onPress={() => openStatus($, ticket.id, els.canType)}>Mark documentation complete</Button>}
+          </Box>
+        ))}
+      </Box>
+    )
+  }
   const v = await readView($, cols, e.props.scroll?.bodyRows ?? null, unread, log.length)
   const tv = await read($, teamViewA)
   if (tv) {

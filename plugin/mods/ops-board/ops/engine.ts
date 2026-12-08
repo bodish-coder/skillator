@@ -18,6 +18,8 @@ import type { Bins } from '../hooks/lib/runentries'
 import { enterRunEffect, onJobEnd, onJobOut, onRunFile, rescan } from './runtab'
 import { NO_GIT } from '../hooks/lib/explorer'
 import { enterExplorer } from './explorer'
+import type { CodexSessions } from './codex-sessions'
+import { onCodexSessions } from './codex-session-ui'
 
 export type Engine = {
   readonly state: State
@@ -26,7 +28,7 @@ export type Engine = {
   point(action: PointerAction): Promise<void>
   readAll(): Promise<void>        // one read of each poll: the --once frame's facts
   start(): Promise<void>          // the first board read, then every poll on its timer
-  stop(): void                    // the timers off; nothing runs after
+  stop(): void | Promise<void>    // stop drawing and polling immediately, then finish owned Codex shutdown
 }
 
 export type EngineOpts = {
@@ -50,8 +52,10 @@ const isRelayNote = (n: string) => n.startsWith('▲ relay-morpheus list failed'
 
 export function makeEngine(o: EngineOpts): Engine {
   const { host, email, once } = o
-  let state = o.state
+  let state: State = !once && host.codexSessions ? { ...o.state, codex: { sessions: [], target: null } } : o.state
   let stopped = false
+  let codex: CodexSessions | undefined
+  let codexStop: Promise<void> | undefined
   const timers: ReturnType<typeof setInterval>[] = []
   const draw = () => { if (!stopped) o.onChange() }
   const setNote = (drop: (n: string) => boolean, add: string | null) => {
@@ -94,6 +98,22 @@ export function makeEngine(o: EngineOpts): Engine {
     if (e.kind === 'runfile') return readRunFile(e.scanIfMissing && !once)
     if (e.kind === 'job') return startJob(e.argv, e.cwd)
     if (e.kind === 'stop') { job?.stop(); return }
+    if (e.kind === 'codex-session') {
+      let r: RunResult = { code: 0, out: '', err: '', argv: [] }
+      try {
+        if (once || !host.codexSessions) throw new Error('Managed Codex sessions require a live standalone board.')
+        codex ??= host.codexSessions(sessions => {
+          if (stopped) return
+          state = onCodexSessions(state, sessions)
+          draw()
+        })
+        if (e.action.kind === 'launch') r.out = (await codex.launch()).id
+        else if (e.action.kind === 'send') await codex.send(e.action.id, e.action.text)
+        else await codex.close(e.action.id)
+      } catch (error) { r = { ...r, code: 1, err: errorText(error) } }
+      if (!stopped) await apply(afterRun(e, r, state, Date.now()))
+      return
+    }
     if (e.kind === 'git') {                     // F75: read-only, so --once runs it too
       const g = await command('git', async () => host.git ? host.git(e.args, { env: e.env, timeoutMs: e.timeoutMs, ...(e.stream ? { onOut: streamed(e.stream) } : {}) }) : { code: 127, out: '', err: NO_GIT, argv: [] })
       if (stopped) return
@@ -408,7 +428,7 @@ export function makeEngine(o: EngineOpts): Engine {
       timers.push(setInterval(() => { const a = autoPull(state, true); if (a) void apply(a) }, 60_000))
     },
     stop() {
-      if (stopped) return
+      if (stopped) return codexStop
       stopped = true
       if (jobTick !== null) clearInterval(jobTick)
       jobTick = null
@@ -416,6 +436,8 @@ export function makeEngine(o: EngineOpts): Engine {
       const ownedJob = job
       job = null
       ownedJob?.stop()
+      codexStop = codex?.dispose()
+      return codexStop
     },
   }
 }

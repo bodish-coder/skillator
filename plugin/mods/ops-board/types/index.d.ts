@@ -64,7 +64,7 @@ export type Diagnose = { id: string; verdict: 'finished' | 'still running' | 'st
                          byHand: string[]; close: { n: number; sha: string; why: string; runs: string }[]; confirm: number | null }
 // F77: id = the form's Ticket field as typed ('' when opened with no ticket selected),
 // resolved against the board case-insensitively (ticketById); ticket-meta gets the board's ID.
-export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail'   // F207: the status dialog's Close; F216: for [%] / [^] only (a [c] row does not close)
+export type CloseChoice = 'close' | 'close-system-test' | 'close-not-possible' | 'fail' | 'documented'
 export type StatusDraft = { generation: number; id: string; target: 'pending' | 'blocked' | 'deferred' | CloseChoice | null; reason: string; expectedRow: string | null; result: string | null; busy: boolean; helpPath: string | null; mode: 'status' | 'help' | 'decide' }
 // F178: kind 'session' picks one of `sessions` (the live ones, `@owner code`) into `session`, handle kept
 export type AssignDraft = { id: string; kind: 'owner' | 'decide' | 'tester' | 'live' | 'session'; handle: string | null; result: string | null
@@ -133,6 +133,7 @@ export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string |
 export type GraphView = {
   configured: boolean; missing: string | null; mode: 'delegated' | 'app'; tenant: string; clientId: string
   teamId: string | null; channelId: string | null; clientSecret: boolean; certPath: string | null; signedIn: boolean
+  browserSignin?: boolean
   inbound: 'view' | 'poll' | 'webhook'; outbound: 'graph' | 'workflow'   // F245: absent = webhook / workflow
 }
 // F177: what `setup --status | --arm | --disarm | --ack` says (hooks/lib/teamsarm.ts parseArm).
@@ -230,7 +231,7 @@ declare module 'claude-code' {
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
       model: string | null          // F222: $.session.model(), the band's model segment after yoda
-      tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities'; selected: string | null; expanded: string | null
+      tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities' | 'docs'; selected: string | null; expanded: string | null
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean
       ticketOffset: number | null    // pinned Tickets list; null follows selection

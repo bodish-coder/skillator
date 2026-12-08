@@ -320,7 +320,8 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   assert.equal(parseArgs(['--tab', 'workflows']).tab, 'runs')
   assert.equal(parseArgs(['--tab', 'runs']).tab, 'runs')
   assert.equal(parseArgs(['--tab', 'dashboard']).tab, 'dashboard')
-  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, got bogus')
+  assert.equal(parseArgs(['--tab', 'docs']).tab, 'docs')
+  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, docs, got bogus')
   assert.equal(parseArgs(['--tab', 'agents']).tab, 'runs')          // F93: the agents word opens Workflows
   assert.equal(parseArgs(['--tab', 'build']).tab, 'run')            // F93: Build is tab run; run stays an alias
   assert.equal(parseArgs(['--tab', 'explorer']).tab, 'explorer')
@@ -328,7 +329,7 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   assert.equal(parseArgs(['--tab', 'help']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'guide']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'skills']).tab, 'help')
-  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\|priorities\]$/)
+  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\|priorities\|docs\]$/)
   assert.match(parseArgs(['stray']).error ?? '', /unknown flag stray/)
 })
 

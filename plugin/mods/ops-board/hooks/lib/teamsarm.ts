@@ -84,7 +84,7 @@ export function armLines(v: ArmView | null, now: number, cols: number): Line[] {
     else out.push({ key: 'arm:note', segs: [{ text: '  ' + v.note, dim: true }] })
   }
   if (v.url) out.push({ key: 'arm:url', segs: [{ text: '  ' }, { text: v.url, color: 'suggestion' }, { text: '  y copies', dim: true }] })
-  else if (v.hosted) out.push({ key: 'arm:url', segs: [{ text: '  URL: read it in the tunnel window', dim: true }] })
+  else if (v.hosted) out.push({ key: 'arm:url', segs: [{ text: '  Tunnel URL unavailable · refresh status', dim: true }] })
   if (v.url && v.urlChanged) {
     wrapWords(`▲ tunnel URL changed - update the Teams outgoing webhook callback to ${v.url}`, Math.max(10, cols))
       .forEach((text, n) => out.push({ key: `arm:warn:${n}`, segs: [{ text, color: 'warning', bold: n === 0 }] }))

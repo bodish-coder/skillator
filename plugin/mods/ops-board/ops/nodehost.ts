@@ -11,6 +11,9 @@ import type { Bins } from '../hooks/lib/runentries'
 import type { Call } from '../hooks/lib/calls'
 import { inboxDirOfCommonGitDir } from '../hooks/lib/inbox'
 import { NO_GIT } from '../hooks/lib/explorer'
+import { createCodexSessions } from './codex-sessions'
+import type { CodexSessions, CodexSessionView } from './codex-sessions'
+import { findCodexCommand } from './codex-command'
 
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 // Diagnostics are display text, not terminal instructions or unbounded process output.
@@ -36,6 +39,7 @@ export type Host = {
   git?(args: string[], opts?: { env?: Record<string, string>; timeoutMs?: number; onOut?: (stream: 'stdout' | 'stderr', text: string) => void }): Promise<RunResult>
   copy?(text: string): Promise<RunResult>          // A198 / F160: write text to clipboard via system utility
   status?(refresh: boolean): Promise<RunResult>    // F176: the ops --status table (app.ts sets it)
+  codexSessions?(onChange: (sessions: CodexSessionView[]) => void): CodexSessions
 }
 
 export const SKILL_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -273,7 +277,7 @@ export async function gitFor(env: Env, win: boolean, exists: (p: string) => Prom
 }
 
 // opts.skills (the app's --skills): that dir, or its skills/ child, when it holds the marker.
-export async function makeHost(opts: { appDir: string; cwd: string; skills?: string }): Promise<Host> {
+export async function makeHost(opts: { appDir: string; cwd: string; skills?: string; managedCodex?: boolean }): Promise<Host> {
   const win = windowsScripts(process.env)
   const has = (d: string) => existsSync(d + '/' + MARKER)
   const skillsDir = opts.skills !== undefined
@@ -328,5 +332,16 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
       return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined, opts?.onOut)
     },
     copy: text => copyToClipboard(text, repoRoot),
+    ...(opts.managedCodex ? { codexSessions: (onChange: (sessions: CodexSessionView[]) => void) => createCodexSessions({
+      cwd: repoRoot, onChange,
+      binary: async () => {
+        const env = process.env
+        const win = platformWin()
+        const nodeExe = await nodeFor(process.execPath, env, win, fileExists)
+        const command = await findCodexCommand({ win, nodeExe, path: env.PATH ?? env.Path, override: env.SKILLATOR_CODEX_BIN, exists: fileExists })
+        if (!command) throw new Error('Install Codex on PATH or set SKILLATOR_CODEX_BIN to its absolute executable or launcher path.')
+        return command
+      },
+    }) } : {}),
   }
 }

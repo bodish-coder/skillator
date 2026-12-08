@@ -17,8 +17,8 @@ full path, else this window's PATH refreshed, else the three fixes in order, and
 `Repair-WinGetPackageManager` only on your yes; it never edits PATH for you);
 Dev Tunnels (winget; setup.sh uses brew, else Microsoft's install script on your
 yes); `devtunnel user login`; the persistent `skillator-teams` tunnel on the
-port; then, on your yes, it hosts the tunnel (its own window on Windows, the
-background with a log in `~/.skillator/teams/` elsewhere), prints the https URL,
+port; then, on your yes, it hosts the tunnel in the background, with logs in the
+Teams state directory, prints the https URL when available,
 prints the two Teams steps with that URL filled in, waits for you to save the
 token and the Workflows URL in the ops board form (section 4), and starts the
 listener. It ends with a status table: node, winget (brew), devtunnel, login,
@@ -306,8 +306,16 @@ Under **API permissions → Microsoft Graph → Delegated permissions**, add
 required, then Connect as the Teams user. The desktop app uses PKCE and requires
 no client secret.
 
-Set these public identifiers in the environment before launching Skillator or
-running `graph signin`. For example, in PowerShell:
+In Ops Board, open **Messages → Setup → Microsoft Graph sign-in**. Choose
+**Browser (tenant app)** under **Sign-in method**. Use **Open Entra App registrations**
+to find the app, then enter **Directory (tenant) ID** and **Application (client) ID**
+from the app's Overview. Save the Graph settings and choose **Connect Teams** to
+sign in and select the team and channel. The channel link is optional when using
+**Connect Teams**. If your tenant allows device-code sign-in, choose **Device code**,
+then use **Open device sign-in** and **Copy the code** when prompted.
+
+For an environment override, set these public identifiers before launching
+Skillator or running `graph signin`. For example, in PowerShell:
 
 ```powershell
 $env:TEAMS_GRAPH_BROWSER_CLIENT_ID = '<Application (client) ID>'

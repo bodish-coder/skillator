@@ -1579,11 +1579,24 @@ const signedIn = g => {
 // graph show | save (JSON on stdin) | setup (asks, in the owner's terminal) | signin | signout
 // F245: teams | channels <teamId> | link-members - one JSON line each, exit 0 ok / 1 failed
 const TEAM_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const BROWSER_SETUP_LINKS = new Map([
+  ['device', 'https://microsoft.com/devicelogin'],
+  ['entra', 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'],
+  ['guide', 'https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration'],
+])
+
 async function cmdGraph(argv) {
   const sub = argv[0] ?? 'show'
   const rest = argv.slice(1)
-  const usage = () => { err('usage: graph show|save|setup|signin [--start [--open] [--admin]|--wait|--cancel]|signout|teams|channels <teamId>|link-members'); return 2 }
+  const usage = () => { err('usage: graph show|save|setup|signin [--start [--open] [--admin]|--wait|--cancel]|signout|teams|channels <teamId>|link-members|open-setup <device|entra|guide>'); return 2 }
   const json = r => { out(JSON.stringify(r)); return r.result === 'ok' ? 0 : 1 }
+  if (sub === 'open-setup') {
+    const url = BROWSER_SETUP_LINKS.get(rest[0])
+    if (rest.length !== 1 || !url) return usage()
+    if (!launchBrowser(url)) { err('Could not open the system browser'); return 1 }
+    out('Opened the setup link in your browser')
+    return 0
+  }
   if (sub === 'channels') return rest.length === 1 && TEAM_GUID.test(rest[0]) ? json(await graphChannels(rest[0])) : usage()
   let flag = null
   if (sub === 'signin' && rest.length) {

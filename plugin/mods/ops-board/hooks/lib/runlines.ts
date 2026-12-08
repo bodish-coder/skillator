@@ -2,7 +2,7 @@ import type { Color } from 'claude-code'
 import type { Board, Box, RunView, SeatUsage, Stage, Ticket } from '../../types'
 import type { Seg } from './bandlines'
 import type { Line } from './healthlines'
-import { paint } from './board'
+import { isDocumentationId, paint } from './board'
 
 // F50, design §8: the Runs tab's lines (mock m-plan) and the continue prompt.
 // Ticket state is a coloured dot from the board, never a bracket code. Pure;
@@ -247,7 +247,7 @@ export function startRunCmd(
 
 export function eligibleRunTickets(board: Board | readonly Ticket[] | null | undefined): Ticket[] {
   const tickets = Array.isArray(board) ? board : (board as Board | null | undefined)?.tickets ?? []
-  return tickets.filter(t => t.box === ' ' || t.box === '~' || t.box === '?' || t.box === '!')
+  return tickets.filter(t => !isDocumentationId(t.id) && (t.box === ' ' || t.box === '~' || t.box === '?' || t.box === '!'))
 }
 
 // A197: structured backend output from `relay-morpheus queue-run push-pending <id> [--mode <mode>]`.

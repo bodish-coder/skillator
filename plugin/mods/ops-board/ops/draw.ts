@@ -14,12 +14,13 @@ import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from 
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
 import { connectFields, connectWindow, graphFields, insightCursor, testerViewOf, pointerModal, decideLines, dialogLines, engageLines, filteredSkills, formLines, helpCommand, noLiveTester, peopleOf, reconcileLines, runsCursor, setupLines, SKILLS, COMMANDS, HELP_ITEMS, startRunLines, teamRow, viewIsDefault, viewOf } from './state'
 import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
+import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
-import { buildModel, chipsOf, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
+import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
-import { HEADING, holderChips, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
+import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
@@ -31,6 +32,7 @@ import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
+import { codexTarget } from './codex-session-ui'
 
 export type Seg = BaseSeg & { action?: PointerAction }
 const hot = (text: string, name: string, shift = false, isDim = false): Seg => ({
@@ -144,7 +146,7 @@ type Keyed = { key: string; segs: Seg[] }
 
 // The window of `h` lines that keeps item `id` (line 'row:'+id and its chips, or a header) in view;
 // when lines are left below it, the last line says so.
-function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets' | 'runs' | 'messages' | 'run'): Seg[][] {
+function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets' | 'runs' | 'messages' | 'run' | 'docs'): Seg[][] {
   if (area) lines = lines.map(l => ({ ...l, segs: /^(row:|head:)/.test(l.key) ? actionLine(l.segs, { kind: 'row', area, id: l.key.startsWith('row:') ? l.key.slice(4) : l.key }) : l.segs }))
   if (lines.length <= h) return lines.map(l => l.segs)
   if (h <= 1) return h ? [lines[0]!.segs] : []
@@ -156,7 +158,7 @@ function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets'
 
 // --- the fixed lines ---
 
-const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Priorities']]
+const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Priorities'], ['docs', '0 Docs']]
 
 function tabsLines(s: State): Seg[][] {
   // F66: the unread count rides on the Messages label
@@ -167,7 +169,8 @@ function tabsLines(s: State): Seg[][] {
       return unread ? `${word} (${unread})` : word
     }
     if (s.cols <= 40) {
-      if (id === 'explorer') return '5 Explore'
+      if (id === 'dashboard') return '1 Dash'
+      if (id === 'explorer') return '5 Exp'
       if (id === 'runs') return '8 Flows'
       if (id === 'priorities') return '9 Prio'
     }
@@ -181,7 +184,11 @@ function tabsLines(s: State): Seg[][] {
   })
   const right: Seg[] = s.repo ? [{ text: 'ops', color: 'permission', bold: true }, dim(' · '), { text: s.repo, color: 'suggestion' }] : [{ text: 'ops', color: 'permission', bold: true }]
   const rows: Seg[][] = []
-  const gap = s.cols < 48 ? ' ' : s.cols < 60 ? '  ' : '   '
+  const requestedGap = s.cols < 48 ? 1 : s.cols < 60 ? 2 : 3
+  const tabsAndBadge = tabs.reduce((n, tab) => n + width(tab), width(right) + 3)
+  const compact = requestedGap === 3 && tabsAndBadge + 3 * (tabs.length - 1) > s.cols
+    && tabsAndBadge + 2 * (tabs.length - 1) <= s.cols
+  const gap = ' '.repeat(compact ? 2 : requestedGap)
   let row: Seg[] = [{ text: ' ' }]
   for (const tab of tabs) {
     const separator = row.length > 1 ? gap : ''
@@ -309,8 +316,17 @@ function keysOf(s: State, m: Model): Seg[][] {
       ...(has && !s.rules!.invalid.length ? [h('p apply rules', 'p')] : []),
       ...(usable ? [h('n new rule', 'n')] : []), h('a Auto-assign', 'a'), h('tab switch', 'tab'), quit]
   }
+  if (s.codex?.panel) {
+    const selected = codexTarget(s)
+    if (s.codex.busy) return [h('esc back', 'escape')]
+    if (s.codex.panel.draft !== undefined) return [h('enter send', 'return'), h('esc back', 'escape')]
+    return [h('n launch', 'n'), move, h('enter target', 'return'),
+      ...(selected?.status === 'ready' || selected?.status === 'running' ? [h('m prompt', 'm')] : []),
+      ...(s.codex.panel.cursor ? [h('x stop', 'x')] : []), h('esc back', 'escape')]
+  }
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
-  if (s.tab === 'dashboard') return [[dim('copy')], ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
+  if (s.tab === 'dashboard') return [...(s.codex ? [h('j sessions', 'j')] : []), [dim(s.codex?.target ? `send to ${codexTarget(s)?.title ?? 'Codex'}` : 'copy')],
+    ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') {
     const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
@@ -323,6 +339,7 @@ function keysOf(s: State, m: Model): Seg[][] {
       : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
   }
   if (s.tab === 'explorer') return [move, h('enter open/close', 'return'), h('r reload', 'r'), quit]
+  if (s.tab === 'docs') return [move, h('enter open document', 'return'), h('X complete', 'X'), quit]
   if (s.showTeam) return [h('n add', 'n'), h('del remove (asks first)', 'delete'), h('l make lead', 'l'), h('esc back', 'escape'), quit]
   const sel = m.rows.find(t => t.id === m.ticket)
   const isUsrHead = isUserHead(s.selected)
@@ -331,7 +348,8 @@ function keysOf(s: State, m: Model): Seg[][] {
   const enter = isUsrHead ? (userOpen ? 'enter close' : 'enter open') : head ? (head.open ? 'enter close' : 'enter open') : 'enter line'
   const intake = s.rows <= 12 && s.cols <= 40 ? [] : [h('i intake', 'i')]
   const priority = sel && (s.rows > 12 || s.cols > 40) ? [h('p priority', 'p')] : []
-  return [move, h(enter, 'return'), h('a assign', 'a'), h('d decide', 'd'), ...(sel && isDecidable(sel) ? [h('D decided', 'D')] : []), h('t team', 't'), h('c reconcile', 'c'), ...intake, h('u ask', 'u'), h('r reload', 'r'), ...priority, ...(s.filter.only ? [h('e clear only', 'e')] : []), ...(viewIsDefault(s) ? [] : [h('v reset view', 'v')]), quit]
+  const complete = sel && canCompleteDocumentation(sel) ? [h('X mark documented', 'X')] : []
+  return [move, h(enter, 'return'), ...complete, h('a assign', 'a'), h('d decide', 'd'), ...(sel && isDecidable(sel) ? [h('D decided', 'D')] : []), h('t team', 't'), h('c reconcile', 'c'), ...intake, h('u ask', 'u'), h('r reload', 'r'), ...priority, ...(s.filter.only ? [h('e clear only', 'e')] : []), ...(viewIsDefault(s) ? [] : [h('v reset view', 'v')]), quit]
 }
 
 export function keysLines(s: State, m: Model): Seg[][] {
@@ -472,13 +490,17 @@ function filterLine(s: State): Seg[] {
     action: { kind: 'filter-field', field },
   })
   const left: Seg[] = [dim('filter  '), { text: 'app: ', color: 'permission' }, val('app', f.app ?? 'all', !!f.app)]
+  if (s.board?.tickets.some(t => isDocumentationId(t.id))) {
+    const docs = f.only === DOCUMENTATION_FILTER
+    left.push(dim(' · '), { text: 'docs: ', color: 'permission' }, val('documentation', docs ? 'on' : 'off', docs))
+  }
   if (s.team.length) {
     left.push(dim(' · '), { text: 'who: ', color: 'permission' }, val('who', f.mine ? 'me' : f.who ?? 'all', !!(f.mine || f.who)), dim(' · '), { text: 'mine: ', color: 'permission' }, val('mine', f.mine ? 'on' : 'off', !!f.mine))
   }
   if (f.showDone) left.push(dim(' · '), { text: 'done: ', color: 'permission' }, { text: 'shown', color: 'success' })
   // F215: the insight row the list is cut to; the value and [e all] both clear it
   const right = [...(f.only ? [hot('e all', 'e'), dim(' · ')] : []), hot('f filter', 'f'), dim(' · '), hot(`x ${f.showDone ? 'hide' : 'show'} done`, 'x')]
-  if (f.only) {
+  if (f.only && f.only !== DOCUMENTATION_FILTER) {
     left.push(dim(' · '), { text: 'only: ', color: 'permission' })
     // the label takes what the hints leave (cut with '..', which --ascii keeps two cells); with no
     // room for the hints at all, what the row has left
@@ -1035,7 +1057,7 @@ function messagesBody(s: State, h: number): Seg[][] {
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
 // refusal) in red. The token is never in these lines (setupLines masks it).
 function setupBody(s: State, room: number): Seg[][] {
-  if (s.setup?.page === 'graph') return graphBody(s)
+  if (s.setup?.page === 'graph') return graphBody(s, room)
   if (s.setup?.page === 'connect' && s.setup.connect) return connectBody(s, room)   // F245
   const ls = setupLines(s)
   const res = s.setup?.result ? '  ' + s.setup.result : null
@@ -1043,10 +1065,14 @@ function setupBody(s: State, room: number): Seg[][] {
   const inner = innerOf(s)
   const confirming = !!(s.setup?.confirmLogin || s.setup?.confirmClear || s.setup?.confirmCheck || s.setup?.confirmWalk)
   for (const [i, l] of ls.slice(1, -1).entries()) {
-    const action: PointerAction | undefined = !confirming && i < 7
-      ? { kind: 'setup-field', field: (['token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus'] as const)[i]! } : undefined
-    if (i < 7) { rows.push({ text: l, action }); continue }
-    if (i === 7) {
+    const action: PointerAction | undefined = !confirming && i < 9
+      ? { kind: 'setup-field', field: (['connect', 'graph', 'token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus'] as const)[i]! } : undefined
+    if (i === 2) {
+      if (res) rows.push({ text: res, color: 'error' })
+      rows.push({ text: '' }, { text: '  Webhooks and Dev Tunnels' })
+    }
+    if (i < 9) { rows.push({ text: l, action }); continue }
+    if (i === 9) {
       const splitAt = l.indexOf('  ', 17)
       const left = splitAt > 0 ? l.slice(0, splitAt + 2) : l
       const right = splitAt > 0 ? l.slice(splitAt + 2) : ''
@@ -1059,8 +1085,7 @@ function setupBody(s: State, room: number): Seg[][] {
       })
       continue
     }
-    if (i === 8) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'graph' } : undefined }); continue }   // F240
-    if (i === 9) { rows.push({ text: l, action: !confirming ? { kind: 'setup-field', field: 'connect' } : undefined }); continue }   // F245
+    if (l === res) continue
     // Prose wraps; fields and action labels keep a single stable hit row.
     let line = ' '
     for (const word of clean(l).trim().split(/\s+/)) {
@@ -1085,21 +1110,44 @@ function setupBody(s: State, room: number): Seg[][] {
 
 // F240: the setup form's Graph backfill page - one hit row a field (graphFields' order),
 // then the status, the sign-in line (the URL and code) and a refusal in red, wrapped.
-function graphBody(s: State): Seg[][] {
+function graphBody(s: State, room: number): Seg[][] {
   const ls = setupLines(s)
   const fields = graphFields(s.setup!)
   const res = s.setup?.result ? '  ' + s.setup.result : null
   const rows: Boxed['rows'] = []
   const inner = innerOf(s)
-  for (const [i, l] of ls.slice(1, -1).entries()) {
-    const field = fields[i]
-    if (field) { rows.push({ text: l, action: { kind: 'setup-field', field } }); continue }
+  const resultRows: Boxed['rows'] = []
+  const addNote = (l: string, target = rows) => {
     let line = ' '
     for (const word of clean(l).trim().split(/\s+/)) {
-      if (cells(line + ' ' + word) > inner && line.trim()) { rows.push({ text: line, color: l === res ? 'error' : undefined }); line = ' ' }
+      if (cells(line + ' ' + word) > inner && line.trim()) { target.push({ text: line, color: l === res ? 'error' : undefined }); line = ' ' }
       line += ' ' + word
     }
-    if (line.trim()) rows.push({ text: line, color: l === res ? 'error' : undefined })
+    if (line.trim()) target.push({ text: line, color: l === res ? 'error' : undefined })
+  }
+  let active = 0
+  const devicePrompt = s.setup?.signin.code && s.setup.signin.message
+  if (s.setup?.signin.code && room < 18) resultRows.push({ text: '  Microsoft device code  ' + s.setup.signin.code })
+  for (const [i, l] of ls.slice(1, -1).entries()) {
+    const field = fields[i]
+    if (!field) {
+      if (l === res) addNote(l, resultRows)
+      else if (!devicePrompt || l.trim() !== devicePrompt) addNote(l)
+      continue
+    }
+    if (field === 'gEntra') {
+      rows.push({ text: '' })
+      addNote('1. Open or register a single-tenant desktop app in Entra. Redirect URI: http://localhost.')
+    }
+    if (field === 'gTenant' && s.setup?.graph.browserSignin && s.setup.graph.mode === 'delegated') {
+      rows.push({ text: '' })
+      addNote('2. Copy both IDs from Overview and save them below.')
+    }
+    if (field === 'gSave' || field === 'gCopy') rows.push({ text: '' })
+    if (field === 'gCopy' && devicePrompt) addNote(devicePrompt)
+    if (field === 'gSignin' && s.setup?.graph.browserSignin) addNote('3. Sign in or connect directly to choose a channel.')
+    if (field === s.setupField) active = rows.length
+    rows.push({ text: l, action: { kind: 'setup-field', field } })
   }
   const actions = [hot('tab next field', 'tab'), hot('space mode', 'space'), hot('enter save/activate', 'return'), hot('esc back', 'escape')]
   let segs: Seg[] = [dim('  ')]
@@ -1108,8 +1156,9 @@ function graphBody(s: State): Seg[][] {
     if (segs.length > 1) segs.push(dim(' · '))
     segs.push(action)
   }
-  rows.push({ text: '', segs })
-  return boxBody(s, { title: ls[0] ?? '', rows })
+  const visible = Math.max(1, room - 3 - resultRows.length)
+  const offset = Math.max(0, active - visible + 1)
+  return boxBody(s, { title: ls[0] ?? '', rows: [...rows.slice(offset, offset + visible), ...resultRows, { text: '', segs }] })
 }
 
 // F245: the Connect page - connectRows in order. A focusable row is one hit row, cut to the box (… / ... in ASCII);
@@ -1580,7 +1629,35 @@ function insightBody(s: State, room: number, sel: string | null): Seg[][] {
   return top + room < lines.length ? [...shown.slice(0, room - 1), [dim('  …')]] : shown
 }
 
+function codexBody(s: State, room: number): Seg[][] {
+  const { sessions, target, busy, panel } = s.codex!
+  if (!panel || room <= 0) return []
+  const session = sessions.find(entry => entry.id === panel.cursor)
+  const heading: Seg[] = [{ text: panel.draft === undefined ? 'Codex sessions' : `Prompt to ${session?.title ?? 'Codex'}`, color: HEADING, bold: true }]
+  if (panel.draft !== undefined) {
+    const tail = [...panel.draft].slice(-Math.max(1, s.cols - 5)).join('')
+    return [heading, [{ text: `› ${tail.length < panel.draft.length ? '…' : ''}${tail || 'Type a prompt'}` }], ...(busy ? [[dim(busy)]] : [])].slice(0, room)
+  }
+  const entries = [{ id: null, title: 'Clipboard', status: '' }, ...sessions]
+  const detail = busy || session?.detail
+  const output = session?.output?.trim()
+  const remaining = room - 1
+  const listRoom = Math.max(1, Math.min(entries.length, remaining - (detail ? 1 : 0) - (output ? 1 : 0)))
+  const index = Math.max(0, entries.findIndex(entry => entry.id === panel.cursor))
+  const first = Math.max(0, Math.min(entries.length - listRoom, index - listRoom + 1))
+  const rows = entries.slice(first, first + listRoom).map(({ id, title, status }) => [{
+    text: `${id === panel.cursor ? '› ' : '  '}${title}${status ? ' · ' + status : ''}${id === target ? ' · target' : ''}`,
+    color: id === panel.cursor ? 'suggestion' as Color : undefined,
+    action: { kind: 'codex-target' as const, id },
+  }])
+  const remainingOutput = Math.max(0, remaining - rows.length - (detail ? 1 : 0))
+  const outputRows = output && remainingOutput > 0
+    ? output.split(/\r?\n/).flatMap(line => wrapWords(clean(line), s.cols)).slice(-remainingOutput).map(text => [{ text }]) : []
+  return [heading, ...rows, ...(detail ? [[dim(detail)]] : []), ...outputRows].slice(0, room)
+}
+
 function dashboardBody(s: State, room: number): Seg[][] {
+  if (s.codex?.panel) return codexBody(s, room)
   if (s.recent && s.board && !s.board.error) return recentBody(s, room)   // F234: a broken board keeps its message
   if (s.dashInsights) return insightBody(s, room, insightCursor(s))
   const base = overviewBody(s, room)
@@ -1608,6 +1685,23 @@ function ticketLine(s: State): Seg[] {
 function tailBlock(s: State, h: number): Seg[][] {
   const tail = tailLines(s).slice(0, Math.floor(h / 2))
   return tail.length && h - tail.length >= 2 ? [[], ...tail] : tail
+}
+
+function docsBody(s: State, room: number): Seg[][] {
+  if (!s.board || s.board.error) return [[dim(s.board?.error ? 'Board unavailable: ' + s.board.error : 'Reading TICKETS.md')]]
+  const rows = documentationRows(s.board)
+  if (!rows.length) return [[dim('No documentation tickets.')]]
+  const selected = rows.find(row => row.id === s.docsSelected)?.id ?? rows[0]!.id
+  const lines = rows.map(({ id, ticket, artifact }) => ({
+    key: 'row:' + id,
+    segs: [
+      { text: id === selected ? '› ' : '  ', color: 'suggestion' as const },
+      artifact
+        ? { text: '  Open ' + clean(artifact.label), color: 'suggestion' as const }
+        : { text: `[${ticket.box}] ${ticket.id} — ${clean(documentationText(ticket.title))}`, bold: true },
+    ],
+  }))
+  return windowOf(lines, selected, room, 'docs')
 }
 
 function bodyOf(s: State, m: Model, h: number): Seg[][] {
@@ -1659,6 +1753,7 @@ function bodyOf(s: State, m: Model, h: number): Seg[][] {
     : s.tab === 'health' ? healthBody(s, room)
     : s.tab === 'dashboard' ? dashboardBody(s, room)
     : s.tab === 'priorities' ? prioritiesBody(s, room)
+    : s.tab === 'docs' ? docsBody(s, room)
     : s.tab === 'messages' ? messagesBody(s, room)
     : s.tab === 'explorer' ? explorerBody(s, room)
     : s.tab === 'run' ? windowOf(runTabLines(s), s.runForm ? null : s.runSel, room, 'run')

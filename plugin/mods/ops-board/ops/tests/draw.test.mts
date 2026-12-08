@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ansi, frame, frameSegs, fit, cells, glyph, plain, paintScreen, screen } from '../draw'
-import { COMMANDS, filteredSkills, HELP_ITEMS, initial, onBoard, onInbox, onMachine, onRuns, onUsage, openHelp, openStartRun, reduce, SKILLS } from '../state'
+import { COMMANDS, filteredSkills, HELP_ITEMS, initial, onBoard, onInbox, onMachine, onRuns, onUsage, openHelp, openStartRun, point, reduce, SKILLS } from '../state'
 import type { State } from '../state'
 import type { Box } from '../../types'
-import { HEX, listView, parseBoard } from '../../hooks/lib/board'
+import { HEX, insightMatch, listView, parseArchive, parseBoard } from '../../hooks/lib/board'
 import { parseInbox, pendingHandoffOf } from '../../hooks/lib/inbox'
 import { headKey } from '../../hooks/lib/ticketsmodel'
 import { BOARD } from '../../tests/fixtures'
@@ -37,7 +37,7 @@ test('a frame is rows × ≤cols, tab bar first, band last, no escapes without c
   // At 80 columns Workflows and Priorities ride the second row.
   assert.match(sized({ ...s, repo: 'skillator2' })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help$/)
   assert.match(f[1]!, /^ 8 Workflows   9 Priorities/)
-  assert.match(sized({ ...s, repo: 'skillator2', cols: 130 })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help   8 Workflows   9 Priorities +ops · skillator2$/)
+  assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help   8 Workflows   9 Priorities   0 Docs +ops · skillator2$/)
   assert.match(f[23]!, /^● ops · mem \? · disk \? · 5h \? · 7d \?$/)       // one band line at 80 columns
   assert.match(sized({ ...s, me: '@sher' })[23]!, /^● ops @sher · mem \? · disk \? · 5h \? · 7d \?$/) // F162: session owner in bottom band
   assert.match(text(s), /  ▾ In progress \(1\)\n› ● B2  CSV export drops the last row/)
@@ -276,6 +276,50 @@ test('F218 a legacy [v] counts as testing, no verified status anywhere, the veri
   assert.equal(statusText(countsOf(b), null, 0, null), 'ops 1 pending | 0 in progress | 3 total')
   assert.equal(statusText(countsOf(parseBoard('- [c] F1 — a', 'T', 1, 1)), null, 0, null), 'ops 0 pending | 0 in progress | 1 total')   // coded is not pending
   assert.deepEqual(eligibleRunTickets(b).map(t => t.id), ['F1'])
+})
+
+test('documentation remains visible and filterable without entering implementation or tester queues', () => {
+  const board = parseBoard('- [ ] F1 — Feature\n## Documentation\n- [ ] D1 — Findings [Research](docs/research.md)\n- [x] D2 — Decision **Done 2026-12-06** [tester: @asha]\n', 'T', 1, 1)
+  assert.match(listView(board, 'D'), /Documentation\n  \[ \] D1 — Findings \[Research\]\(docs\/research\.md\)/)
+  assert.deepEqual(eligibleRunTickets(board).map(t => t.id), ['F1'])
+  assert.equal(insightMatch(board.tickets[1]!, 'ts:/assigned'), false)
+  assert.equal(insightMatch(board.tickets[2]!, 'tcl:@asha/'), false)
+  let state = opened(onBoard(initial(100, 24, 0), board, [], null))
+  assert.match(text(state), /F1 +Feature/)
+  assert.match(text(state), /D1 +Findings/)
+  for (const name of ['f', 'right', 'down', 'enter']) state = reduce(state, { name }).state
+  assert.match(text(state), /docs: on/)
+  assert.doesNotMatch(text(state), /F1 +Feature/)
+  assert.match(text(state), /D1 +Findings/)
+  for (const cols of [40, 60]) {
+    const lines = sized({ ...state, cols }).join('\n')
+    assert.match(lines, /docs: on/)
+    assert.match(lines, /D1 +Findings/)
+  }
+  state = { ...state, selected: 'D1' }
+  assert.match(text(state), /X mark documented/)
+  const close = reduce(state, { name: 'X' })
+  assert.deepEqual(close.effects.map(e => e.kind === 'run' ? [e.call, e.args] : e.kind), [['meta-done', ['D1', 'Documented in docs/research.md']]])
+  const draft = openStartRun(state).state
+  const run = reduce({ ...draft, startRun: { ...draft.startRun!, tickets: 'F1 D1' } }, { name: 'enter' })
+  assert.match(run.state.toast ?? '', /Documentation tickets cannot be added/)
+  assert.deepEqual(run.effects, [])
+})
+
+test('Docs displays active and archived documentation and opens each linked artifact', () => {
+  const board = parseBoard('- [ ] F1 — An implementation\n- [ ] D1 — Research [Markdown](docs/notes.md) [HTML](docs/report.html)\n', 'T', 1, 1)
+  const archive = parseArchive('- [x] D2 — Archived decision [Brief](docs/brief.md)\n')
+  const start = opened(onBoard(initial(70, 24, 0), { ...board, archive }, [], null))
+  assert.match(text(start), /D1 +Research/)
+  const docs = reduce(start, { name: '0' }).state
+  assert.equal(docs.tab, 'docs')
+  assert.match(text(docs), /D1 — Research[\s\S]*Open Markdown[\s\S]*Open HTML[\s\S]*D2 — Archived decision[\s\S]*Open Brief/)
+  assert.doesNotMatch(text(docs), /An implementation/)
+  const markdown = reduce(reduce(docs, { name: 'down' }).state, { name: 'return' })
+  assert.deepEqual(markdown.effects.map(effect => effect.kind === 'run' && [effect.call, effect.args]), [['documentation-open', ['docs/notes.md']]])
+  const html = point(docs, { kind: 'row', area: 'docs', id: 'D1:1' })
+  assert.deepEqual(html.effects.map(effect => effect.kind === 'run' && [effect.call, effect.args]), [['documentation-open', ['docs/report.html']]])
+  assert.equal(reduce(docs, { name: '2' }).state.tab, 'tickets')
 })
 
 // F62: [%] testing - its own group between In progress and Blocked, cyan, named in the count line.

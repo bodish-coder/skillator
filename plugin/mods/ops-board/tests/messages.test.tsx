@@ -109,6 +109,7 @@ function world(on: On, cfg = CFG_SET, repoRoot = '/r', commonGitDir: string | nu
       // F240: the Graph part of the form
       if (a[2] === 'graph' && a[3] === 'show') return { value: w.graph ? ran(w.graph) : ran('', 1, 'not in this test') }
       if (a[2] === 'graph' && a[3] === 'save') return { value: w.graphSave ?? ran('saved: /h/.skillator/teams.json (graph app, this user only)\n') }
+      if (a[2] === 'graph' && a[3] === 'open-setup') return { value: ran('opened\n') }
       if (a[2] === 'graph' && a[4] === '--start') return { value: w.signin ?? ran('result=code\nurl=https://microsoft.com/devicelogin\ncode=ABCD-1234\n') }
       if (a[2] === 'graph' && a[4] === '--wait') return { value: await (w.waits?.shift() ?? ran('result=signedin\n')) }
       if (a[2] === 'graph' && a[4] === '--cancel') return { value: ran('result=cancelled\n') }
@@ -855,6 +856,9 @@ test('F240: sign in from the form - the URL and code shown and copyable while it
   await ui.press({ key: 'setup:g-signin' })
   await clock.settle()
   expect((await ui.find({ key: 'setup:g-signin-message' }))?.text).toContain('Open https://microsoft.com/devicelogin and enter the code ABCD-1234')
+  await ui.press({ key: 'setup:g-device' })
+  await clock.settle()
+  expect(w.runs.some(r => r.argv.slice(2).join(' ') === 'graph open-setup device')).toBe(true)
   expect(w.runs.filter(r => r.argv[4] === '--wait').length).toBe(2)   // waiting: run again
   await ui.press({ key: 'setup:g-signin' })                          // one at a time
   await clock.settle()
@@ -873,6 +877,36 @@ test('F240: sign in from the form - the URL and code shown and copyable while it
   await ui.press({ key: 'setup:g-signin' })
   await clock.settle()
   expect((await ui.find({ key: 'setup:g-signin-message' }))?.text).toContain('✗ sign-in not finished (access_denied)')
+  await ui.unmount()
+})
+
+test('Graph browser setup opens Entra and saves the two IDs before a channel is selected', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.graph = G_NONE
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  await ui.press({ key: 'key:setup' })
+  await clock.settle()
+  await ui.press({ key: 'setup:g-browser' })
+  await clock.settle()
+  await ui.press({ key: 'setup:g-entra' })
+  await ui.press({ key: 'setup:g-guide' })
+  await clock.settle()
+  expect(w.runs.filter(r => r.argv[3] === 'open-setup').map(r => r.argv[4])).toEqual(['entra', 'guide'])
+  await ui.press({ key: 'setup:g-save' })
+  await clock.settle()
+  expect((await ui.find({ key: 'setup:result' }))?.text).toContain('Directory (tenant) ID')
+  const tenant = '72f988bf-86f1-41af-91ab-2d7cd011db47'
+  const clientId = 'abc00000-0000-4000-8000-000000000001'
+  await ui.input({ key: 'setup:g-tenant', text: tenant, kind: 'change' })
+  await ui.input({ key: 'setup:g-client', text: clientId, kind: 'change' })
+  await clock.settle()
+  await ui.press({ key: 'setup:g-save' })
+  await clock.settle()
+  const save = w.runs.find(r => r.argv.slice(2).join(' ') === 'graph save')!
+  expect(JSON.parse(save.stdin!)).toEqual({ mode: 'delegated', browserSignin: true, tenant, clientId })
   await ui.unmount()
 })
 

@@ -400,6 +400,21 @@ test('F207 Close: a [%] ticket offers the two no-live reasons or fail; "planned 
   expect(w.writes).toEqual([])
   await pane.unmount()
 })
+test('close a documentation ticket directly from the Ops Board status pane', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] D2 — Analysis recorded [Findings](docs/findings.md)\n' })
+  w.answer = argv => argv[2] === 'done' ? ran('- [x] D2 — Analysis recorded [Findings](docs/findings.md)') : null
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:status' })
+  await typeId(pane, 'd2')
+  expect(await pane.find({ key: 'status:close-system-test' })).toBeUndefined()
+  expect((await pane.find({ key: 'status:documented' }))?.text).toContain('Mark documentation complete')
+  await pane.press({ key: 'status:documented' })
+  await pane.press({ key: 'status:apply' })
+  expect(w.runs).toEqual([sh('done', 'D2', 'Documented in docs/findings.md')])
+  expect(await form($)).toBeNull()
+  await pane.unmount()
+})
+
 test('F207 Close: a [^] ticket offers pass or fail only; fail runs tested fail; an in-progress ticket offers none', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': LIVE_BOARD })
   w.answer = argv => (argv[2] === 'tested' ? ran('- [~] F92 - In live test [live-tester: @vidul]') : null)

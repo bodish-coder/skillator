@@ -67,7 +67,7 @@ test('armLines: not read, not armed, armed with the URL and expiry', () => {
     ['arm', 'Teams  ● tunnel hosted · ● listener up :3978 · form saved · expires in 30d'],
     ['arm:url', `  ${U1}  y copies`],
   ])
-  assert.deepEqual(lines(parseArm(KV({ ...ARMED, url: '' }))).at(-1), ['arm:url', '  URL: read it in the tunnel window'])
+  assert.deepEqual(lines(parseArm(KV({ ...ARMED, url: '' }))).at(-1), ['arm:url', '  Tunnel URL unavailable · refresh status'])
 })
 
 test('URL guard: an unchanged URL draws no warning; a changed one says to update the webhook, the URL whole on a line', () => {

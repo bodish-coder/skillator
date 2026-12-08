@@ -7,7 +7,7 @@ import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, 
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
-import { BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
+import { browserProfile, BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { say } from './logtab'
 import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
@@ -195,6 +195,11 @@ async function saveGraph($: EngineInterface) {
   await refreshGraph($)
 }
 
+async function openGraphSetup($: EngineInterface, page: 'entra' | 'guide' | 'device') {
+  const r = await runCall($, 'team-graph-open-setup', [page])
+  if (r.code !== 0) say($, why(r), { timeoutMs: 8000 })
+}
+
 async function signIn($: EngineInterface) {
   if (!draft || login.confirm) return
   if (signin.busy) { say($, 'Graph: a sign-in is already waiting'); return }
@@ -243,6 +248,7 @@ function failC($: EngineInterface, error: string, askLink = false) { return setC
 // switch: the owner pressed Switch and sign in on the app-mode question (r4) - only then is delegated saved
 export async function startConnect($: EngineInterface, admin = false, switching = false) {
   if (!draft || login.confirm || signin.busy || (connect && connect.busy && connect.step !== 'done')) return
+  if (graphTouched && browserProfile(graph)) { await bump($, { result: 'Save Graph settings before connecting Teams.' }); return }
   if (switching && !connect?.appMode) return
   const form = generation
   const live = () => form === generation && !!draft && !!connect
@@ -369,8 +375,7 @@ async function onConnectRow($: EngineInterface, key: string) {
     say($, r.code !== 0 ? `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read the code in the form` : '✓ sign-in code copied - paste it on the Microsoft page')
     return
   }
-  // Ruling: a second --start would void the code on screen - the page is the fixed one, said again
-  if (key === 'connect:open') { say($, `open ${c.url ?? 'https://microsoft.com/devicelogin'} and enter the code`); return }
+  if (key === 'connect:open') return openGraphSetup($, 'device')
   if (key.startsWith('connect:pick:')) return pickC($, key.slice('connect:pick:'.length))
   if (c.busy) return
   if (key === 'connect:inbound') return setC($, { inbound: nextInbound(c.inbound) })
@@ -389,6 +394,12 @@ async function onConnectRow($: EngineInterface, key: string) {
     connect = null
     await bump($)
     void $.ui.focus({ requestId: 'ops-board', key: 'setup:g-link' }).catch(() => {})
+    return
+  }
+  if (key === 'connect:browser-setup') {
+    connect = null
+    editGraph($, { browserSignin: true })
+    void $.ui.focus({ requestId: 'ops-board', key: 'setup:g-browser' }).catch(() => {})
     return
   }
   if (key === 'connect:done') { await closeSetup($); await $.ui.open({ id: 'ops-board', title: 'ops board' }) }
@@ -691,6 +702,7 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
     ...(connect ? connectRows(connect).filter(r => r.kind === 'action' || r.kind === 'pick').map(r => r.key) : [])]).includes(focus)
   const d = draft
   const g = graph
+  const browser = browserProfile(g)
   const gview: GraphView | null = await read($, graphCfgA)
   const edit = (k: 'token' | 'url' | 'port') => (v: string) => {
     if (!draft || login.confirm) return
@@ -719,10 +731,51 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       <Text dimColor>Tab to actions; letters there</Text>
       <Box key="connect-row" flexDirection="row" flexWrap="wrap"><Button key="setup:connect" plain variant="primary" onPress={() => { void startConnect($) }}>Connect Teams</Button>
         <Text dimColor>{'  sign in, pick the channel, first pull'}</Text></Box>
+      {sv.result && <Box key="setup:result"><Text color="error" wrap="wrap">{sv.result}</Text></Box>}
+      <Text> </Text>
+      <Box key="graph:title"><Text bold>Microsoft Graph sign-in</Text></Box>
+      <Box key="setup:g-status"><Text dimColor wrap="wrap">{graphRead ? `Graph backfill: status not read - ${graphRead}` : graphStatus(gview)}</Text></Box>
+      {!login.confirm && <Box key="g-mode" flexDirection="row" flexWrap="wrap">{label('Mode          ')}
+        <Button key="setup:g-mode" plain onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
+          {g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}</Button>
+      </Box>}
+      {!login.confirm && g.mode === 'delegated' && <Box key="g-browser" flexDirection="row" flexWrap="wrap">
+        {label('Sign-in method  ')}
+        <Button key="setup:g-browser" plain onPress={() => editGraph($, { browserSignin: !g.browserSignin })}>
+          {browser ? '( ) Device code  (•) Browser (tenant app)' : '(•) Device code  ( ) Browser (tenant app)'}
+        </Button>
+      </Box>}
+      {!login.confirm && browser && <Box key="g-browser-links" flexDirection="column">
+        <Text dimColor wrap="wrap">1. Open or register a single-tenant desktop app in Entra. Set its redirect URI to http://localhost and copy both IDs from Overview.</Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={3}>
+          <Button key="setup:g-entra" plain onPress={() => { void openGraphSetup($, 'entra') }}>Open Entra App registrations</Button>
+          <Button key="setup:g-guide" plain onPress={() => { void openGraphSetup($, 'guide') }}>Open browser setup guide</Button>
+        </Box>
+        <Text dimColor wrap="wrap">2. Enter both IDs below and save. 3. Use Connect Teams to sign in and pick a channel.</Text>
+      </Box>}
+      {Input && [
+        <Input key="setup:g-link" label="Channel link  " placeholder={g.link ? '' : linkShown(g, gview)} value={g.link} onInput={v => editGraph($, { link: v })} onSubmit={v => editGraph($, { link: v })} />,
+        <Input key="setup:g-tenant" label={browser ? 'Directory (tenant) ID  ' : 'Tenant        '} placeholder={g.tenant ? '' : tenantShown(g, gview)} value={g.tenant} onInput={v => editGraph($, { tenant: v })} onSubmit={v => editGraph($, { tenant: v })} />,
+        <Input key="setup:g-client" label={browser ? 'Application (client) ID  ' : 'Client id     '} placeholder={g.clientId ? '' : clientShown(g, gview)} value={g.clientId} onInput={v => editGraph($, { clientId: v })} onSubmit={v => editGraph($, { clientId: v })} />,
+        ...(g.mode === 'app' ? [
+          <Input key="setup:g-secret" label="Client secret " placeholder={g.secret ? '' : secretShown(g, gview)}
+            value={'•'.repeat([...g.secret].length)} onInput={v => editGraph($, { secret: unmask(graph.secret, v) })} onSubmit={v => editGraph($, { secret: unmask(graph.secret, v) })} />,
+          <Input key="setup:g-cert" label="Certificate   " placeholder={g.certPath ? '' : certShown(g, gview)} value={g.certPath} onInput={v => editGraph($, { certPath: v })} onSubmit={v => editGraph($, { certPath: v })} />,
+        ] : []),
+      ]}
+      {signin.message && <Box key="setup:g-signin-message"><Text wrap="wrap">{signin.message}</Text></Box>}
+      {!login.confirm && <Box key="g-actions" flexDirection="row" flexWrap="wrap" gap={4}>
+        <Button key="setup:g-save" plain onPress={() => { void saveGraph($) }}>Save Graph</Button>
+        {g.mode === 'delegated' && <Button key="setup:g-signin" plain onPress={() => { void signIn($) }}>Sign in to Microsoft Graph</Button>}
+        {signin.code && <Button key="setup:g-device" plain onPress={() => { void openGraphSetup($, 'device') }}>Open device sign-in</Button>}
+        {signin.code && <Button key="setup:g-copy" plain onPress={() => { void copyCode($) }}>Copy the code</Button>}
+      </Box>}
+      <Text> </Text>
+      <Text bold>Webhooks and Dev Tunnels</Text>
       {Input
         ? [
             <Input key="setup:token" label="Token         " placeholder={d.token ? '' : cfg?.token ? '(set - type to replace)' : '(not set)'}
-              value={'•'.repeat([...d.token].length)} autoFocus onInput={edit('token')} onSubmit={edit('token')} />,
+              value={'•'.repeat([...d.token].length)} onInput={edit('token')} onSubmit={edit('token')} />,
             <Input key="setup:url" label="Workflow URL  " placeholder={d.url ? '' : urlShown(d, cfg)} value={d.url} onInput={edit('url')} onSubmit={edit('url')} />,
             <Input key="setup:port" label="Port          " placeholder="3978" value={d.port} onInput={edit('port')} onSubmit={edit('port')} />,
           ]
@@ -733,7 +786,6 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       </Box>}
       <Text> </Text>
       <Box key="saves"><Text dimColor wrap="wrap">{`Saves ${cfg?.path || '~/.skillator/teams.json'} - this user only, outside every repo (teams-uhura config save)`}</Text></Box>
-      {sv.result && <Box key="setup:result"><Text color="error" wrap="wrap">{sv.result}</Text></Box>}
       {sv.confirmClear && (
         <Box key="setup:confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning">clear the saved Teams settings?</Text>
@@ -762,29 +814,6 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
         <Text color="warning" wrap="wrap">Sign in to Dev Tunnels? A terminal and browser may open. This signs in your local Dev Tunnels account.</Text>
         <Button key="setup:login-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runLogin($, false) }}>Sign in</Button>
         <Button key="setup:login-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void cancelLogin($) }}>Cancel</Button>
-      </Box>}
-      <Text> </Text>
-      <Box key="graph:title"><Text bold>Graph backfill</Text><Text dimColor>{'  what the channel said while the listener was down (p pulls)'}</Text></Box>
-      <Box key="setup:g-status"><Text dimColor wrap="wrap">{graphRead ? `Graph backfill: status not read - ${graphRead}` : graphStatus(gview)}</Text></Box>
-      {!login.confirm && <Box key="g-mode" flexDirection="row" flexWrap="wrap">{label('Mode          ')}
-        <Button key="setup:g-mode" plain onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
-          {g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}</Button>
-      </Box>}
-      {Input && [
-        <Input key="setup:g-link" label="Channel link  " placeholder={g.link ? '' : linkShown(g, gview)} value={g.link} onInput={v => editGraph($, { link: v })} onSubmit={v => editGraph($, { link: v })} />,
-        <Input key="setup:g-tenant" label="Tenant        " placeholder={g.tenant ? '' : tenantShown(g, gview)} value={g.tenant} onInput={v => editGraph($, { tenant: v })} onSubmit={v => editGraph($, { tenant: v })} />,
-        <Input key="setup:g-client" label="Client id     " placeholder={g.clientId ? '' : clientShown(g, gview)} value={g.clientId} onInput={v => editGraph($, { clientId: v })} onSubmit={v => editGraph($, { clientId: v })} />,
-        ...(g.mode === 'app' ? [
-          <Input key="setup:g-secret" label="Client secret " placeholder={g.secret ? '' : secretShown(g, gview)}
-            value={'•'.repeat([...g.secret].length)} onInput={v => editGraph($, { secret: unmask(graph.secret, v) })} onSubmit={v => editGraph($, { secret: unmask(graph.secret, v) })} />,
-          <Input key="setup:g-cert" label="Certificate   " placeholder={g.certPath ? '' : certShown(g, gview)} value={g.certPath} onInput={v => editGraph($, { certPath: v })} onSubmit={v => editGraph($, { certPath: v })} />,
-        ] : []),
-      ]}
-      {signin.message && <Box key="setup:g-signin-message"><Text wrap="wrap">{signin.message}</Text></Box>}
-      {!login.confirm && <Box key="g-actions" flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="setup:g-save" plain onPress={() => { void saveGraph($) }}>Save Graph</Button>
-        {g.mode === 'delegated' && <Button key="setup:g-signin" plain onPress={() => { void signIn($) }}>Sign in to Microsoft Graph</Button>}
-        {signin.code && <Button key="setup:g-copy" plain onPress={() => { void copyCode($) }}>Copy the code</Button>}
       </Box>}
       <Text> </Text>
       {!login.confirm && <Box flexDirection="row" flexWrap="wrap" gap={4}>

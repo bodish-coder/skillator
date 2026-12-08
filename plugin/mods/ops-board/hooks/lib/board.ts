@@ -1,5 +1,6 @@
 import type { Color } from 'claude-code'
 import type { Board, Box, Filter, Priority, Ticket } from '../../types'
+import { documentationArtifacts } from './documents'
 
 // F232: raw colours, not theme keys - a theme may draw permission, suggestion and ide in one hue
 // (owner 2026-12-03: coded, testing and live testing all read lavender). Mid tones; the terminal
@@ -34,6 +35,10 @@ export const paint = (b: Box): Color => PAINT[STATE_COLOR[b]]
 // F62: [%] is testing - built, waiting on a test result. F207: [^] is live testing - with a live tester. F216: [c] is coded - landed, not yet verified.
 export const OPEN: Box[] = [' ', '~', 'c', '%', '^', '!', '?']
 export const isOpen = (t: Ticket) => OPEN.includes(t.box)
+export const isDocumentationId = (id: string) => /^D\d+[a-z]?$/i.test(id)
+export const DOCUMENTATION_FILTER = 'type:D'
+export const canCompleteDocumentation = (ticket: Ticket | null): boolean =>
+  !!ticket && isDocumentationId(ticket.id) && (ticket.box === ' ' || ticket.box === '~') && documentationArtifacts(ticket.line).length > 0
 
 export const PRIORITY_FILTERS = [
   { key: 'app', label: 'App' },
@@ -92,6 +97,7 @@ export const DECIDE_FROM = ' ~?'
 // a done [x] ticket; F216: a decision only from a box the flow draws it from.
 export const assignRefusal = (t: Ticket | null, kind: string): string | null =>
   !t ? null
+    : isDocumentationId(t.id) && (kind === 'tester' || kind === 'live') ? `${t.id} is a documentation ticket and does not enter testing.`
     : t.box === 'x' && (kind === 'owner' || kind === 'decide') ? `${t.id} is done - a failure after done is a new ticket with [src: ${t.id}]; ${kind === 'decide' ? 'decide does not reopen it' : 'assign reopens only a cancelled ticket'}`
     : kind === 'decide' && !DECIDE_FROM.includes(t.box) ? `${t.id} is [${t.box}] ${STATE_NAME[t.box]} - decide is allowed from: ${[...DECIDE_FROM].map(b => `[${b}] ${STATE_NAME[b as Box]}`).join(', ')}`
     : null
@@ -194,11 +200,11 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
 
 // F235: TICKETS-archive.md beside the board - /archive-zordon moves closed rows older than 14 days there.
 // Its closed rows by the board's own parser, marked archived; only what the counts and the Recently closed
-// list read is kept (no line, the title's head), so a long archive stays small in the pane's state (B4).
+// list read is kept so long archives stay small (B4). Documentation retains its row for artifact links.
 export const ARCHIVE_FILE = 'TICKETS-archive.md'
 export const parseArchive = (text: string): Ticket[] =>
   parseBoard(text, '', 0, 0).tickets.filter(t => t.box === 'x' || t.box === '-')
-    .map(t => ({ ...t, line: '', title: [...t.title].length > 200 ? [...t.title].slice(0, 199).join('') + '…' : t.title, archived: true as const }))
+    .map(t => ({ ...t, line: isDocumentationId(t.id) ? t.line : '', title: [...t.title].length > 200 ? [...t.title].slice(0, 199).join('') + '…' : t.title, archived: true as const }))
 
 // The short code is a file name, not proof of identity. Only a heartbeat
 // matching the full identity in the owner's record is evidence of liveness.
@@ -259,7 +265,7 @@ export function insightPriority(t: Ticket): Priority | null {
 // F237: the tester a ticket is counted under on the Testers grid - its [live-tester: @x] while in live testing
 // [^] (closed: the last tester to hold it, live first), else its [tester: @x]; null is Unassigned
 export const testerOf = (t: Ticket): string | null =>
-  (t.box === '^' || t.box === 'x' || t.box === '-' ? t.liveTester || t.tester : t.tester) || null
+  isDocumentationId(t.id) ? null : (t.box === '^' || t.box === 'x' || t.box === '-' ? t.liveTester || t.tester : t.tester) || null
 // F237: a Testing row's verdict - the LATEST [verified: PASS|OWNER|FAIL] tag on the line (Ticket.verified is the
 // first one); none is 'owner' - nothing has passed it, so a person has to look
 export type TesterCol = 'coded' | 'pass' | 'owner' | 'fail' | 'live'
@@ -267,7 +273,7 @@ export const verdictOf = (t: Ticket): 'pass' | 'owner' | 'fail' =>
   (lineTags(t.line).filter(x => x.key === 'verified').map(x => /^(PASS|OWNER|FAIL)\b/i.exec(x.value)?.[1]).filter(Boolean).at(-1)?.toLowerCase() as 'pass' | 'owner' | 'fail' | undefined) ?? 'owner'
 // F237: the Testers column a ticket sits in - [c] coded, [%] by its verdict, [^] live; null outside testing
 export const testerCol = (t: Ticket): TesterCol | null =>
-  t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === '^' ? 'live' : null
+  isDocumentationId(t.id) ? null : t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === '^' ? 'live' : null
 
 // F243: the Testers view a key carries - '' every ticket; 'p12' the P1 and P2 ones; '<from>..<to>' the tickets
 // touched in those days: any YYYY-MM-DD on the line (its log date, a verify, a Done or Cancelled stamp), both ends kept.
@@ -309,8 +315,9 @@ export function insightMatch(t: Ticket, key: string): boolean {
         && (!from || t.done >= from) && (!to || t.done <= to)
     }
     case 'id': return t.id === value
+    case 'type': return prefixOf(t.id) === value
     case 'ts': {   // F237/F243: ts:<tester>/<column>[/<view>] - a Testers cell; column '' is the line's Total (in testing)
-      if (!value.includes('/')) return false
+      if (isDocumentationId(t.id) || !value.includes('/')) return false
       const [who = '', col = '', view = ''] = value.split('/'), in_ = testerCol(t)
       const mine = who ? testerOf(t) === who : !testerOf(t)
       const hit = col === 'assigned' ? mine && isOpen(t)   // F241: every open ticket the tester holds, whatever its box
@@ -322,7 +329,7 @@ export function insightMatch(t: Ticket, key: string): boolean {
       return hit && testerInView(t, view)
     }
     case 'tcl': {   // F237/F243: tcl:<tester>/<from>..<to>[/<view>] - that tester's dated closes, as cl: is an owner's
-      if (!value.includes('/')) return false
+      if (isDocumentationId(t.id) || !value.includes('/')) return false
       const [who = '', range = '', view = ''] = value.split('/'), [from = '', to = ''] = range.split('..')
       return (t.box === 'x' || t.box === '-') && !!t.done && (who ? testerOf(t) === who : !testerOf(t))
         && (!from || t.done >= from) && (!to || t.done <= to) && testerInView(t, view)
@@ -352,8 +359,8 @@ export function countLine(ts: Ticket[]): string {
     ` · ${n('>')} deferred · ${closed} closed (${n('x')} done · ${n('-')} cancelled) · ${ts.length} total`
 }
 
-const TYPE_NAME: Record<string, string> = { B: 'Bugs', F: 'Features', A: 'Agent-found' }
-const TYPE_ORDER = ['B', 'F', 'A']
+const TYPE_NAME: Record<string, string> = { B: 'Bugs', F: 'Features', A: 'Agent-found', D: 'Documentation' }
+const TYPE_ORDER = ['B', 'F', 'A', 'D']
 const STATUS_RANK: Box[] = ['~', 'c', '%', '^', '!', '?', '>', ' ']
 const STATUS_VIEW: { box: Box; title: string }[] = [
   { box: '~', title: 'In progress' }, { box: 'c', title: 'Coded' }, { box: '%', title: 'Testing' }, { box: '^', title: 'Live testing' }, { box: '!', title: 'Blocked' }, { box: '?', title: 'Decide' },

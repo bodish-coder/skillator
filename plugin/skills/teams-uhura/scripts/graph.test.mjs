@@ -48,6 +48,30 @@ const memStore = (t = {}) => { let v = t; return { read: () => v, write: x => { 
 const signedIn = (over = {}) => memStore({ mode: 'delegated', clientId: DEFAULT_CLIENT_ID, tenant: TENANT, access_token: 'AT1', expires_at: Date.now() + 3600_000, refresh_token: 'RT1', ...over })
 
 const BROWSER_CLIENT = 'abc00000-0000-4000-8000-000000000001'
+test('saved browser sign-in can connect before channel selection and keeps its registration on channel save', async () => {
+  assert.throws(() => mergeGraph({}, { browserSignin: true, tenant: TENANT }, {}), /Application \(client\) ID/)
+  const saved = mergeGraph({}, { browserSignin: true, clientId: BROWSER_CLIENT.toUpperCase(), tenant: TENANT }, {})
+  assert.equal(graphView(saved).browserSignin, true)
+  assert.equal(graphView(saved).configured, false)
+  const e = env(saved)
+  assert.equal(graphOf(e).clientId, BROWSER_CLIENT)
+  assert.equal((await graphSigninStart({ env: e, fetch: () => assert.fail('PKCE must not request a device code') })).result, 'browser')
+  await cancelGraphSignin({ env: e })
+
+  const withChannel = mergeGraph(saved, { mode: 'delegated', teamId: TEAM_ID, channelId: CHAN }, {})
+  assert.equal(graphSettings(withChannel, {}).clientId, BROWSER_CLIENT)
+  assert.equal(graphSettings(withChannel, {}).tenant, TENANT)
+  const back = mergeGraph(withChannel, { browserSignin: false }, {})
+  assert.equal(graphSettings(back, {}).clientId, DEFAULT_CLIENT_ID)
+  assert.equal(graphSettings(back, {}).browserSignin, undefined)
+
+  const legacy = mergeGraph({}, { link: LINK, clientId: BROWSER_CLIENT }, {})
+  assert.equal(graphSettings(legacy, {}).clientId, BROWSER_CLIENT)
+  assert.equal(graphSettings(legacy, {}).browserSignin, undefined)
+  const override = graphSettings(saved, { TEAMS_GRAPH_BROWSER_TENANT: TENANT, TEAMS_GRAPH_BROWSER_CLIENT_ID: TEAM_ID })
+  assert.equal(override.clientId, TEAM_ID)
+})
+
 const browserEnv = () => ({ ...env(), TEAMS_GRAPH_BROWSER_CLIENT_ID: BROWSER_CLIENT, TEAMS_GRAPH_BROWSER_TENANT: TENANT })
 const localCallback = (location, path, host = location.host) => new Promise((resolve, reject) => {
   get({ hostname: '127.0.0.1', port: location.port, path, headers: { host } }, res => {

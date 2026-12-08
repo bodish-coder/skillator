@@ -44,7 +44,13 @@ function Repair-Winget {
     Repair-WinGetPackageManager
   } catch { Say "winget: the repair failed - $_" }
 }
-function Open-TunnelWindow { Start-Process -FilePath (Get-Command devtunnel -CommandType Application | Select-Object -First 1).Source -ArgumentList 'host', $Tunnel -WindowStyle Normal }
+function Start-Tunnel {
+  $dir = StateDir
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  $exe = (Get-Command devtunnel -CommandType Application | Select-Object -First 1).Source
+  Start-Process -FilePath $exe -ArgumentList 'host', $Tunnel -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $dir 'devtunnel.log') -RedirectStandardError (Join-Path $dir 'devtunnel.err.log')
+}
 # A226 h: a command line it cannot read (elevated, another user's) is hosted-unknown - taken as
 # hosted, never listed to stop; one that exited before CIM is ignored. A235 5: $script:Blind says
 # the answer rests on one it could not read. A readable match answers at once; CIM runs only
@@ -216,17 +222,18 @@ function Invoke-Arm {
     return $a
   }
   if ($a['hosted'] -ne '1') {
-    Open-TunnelWindow
+    try { Start-Tunnel }
+    catch { $a['result'] = 'failed'; $a['why'] = 'could not launch the tunnel host - the listener is up'; return $a }
     # A226 g: by the clock for 8 s, as setup.sh - each probe can take seconds of CIM; Late() holds the 25 s
     $end = (Clock) + 8
     while (-not ($seen = TunnelHosted $Tunnel $port) -and (Clock) -lt $end) { if (Late $a) { return $a }; Start-Sleep -Milliseconds 250 }
     # A235: a host seen as the deadline passes is still confirmed below (hosted=1), as setup.sh
-    if (-not $seen) { if (Late $a) { return $a }; $a['result'] = 'failed'; $a['why'] = 'the tunnel window did not start - the listener is up, the tunnel is not'; return $a }
+    if (-not $seen) { if (Late $a) { return $a }; $a['result'] = 'failed'; $a['why'] = 'the tunnel host did not start - the listener is up, the tunnel is not'; return $a }
     # a host that exits at once (signed out, port taken) is not armed
     Start-Sleep -Seconds 2
     if (TunnelHosted $Tunnel $port) { $a['hosted'] = '1' }
     if (Late $a) { return $a }
-    if ($a['hosted'] -ne '1') { $a['result'] = 'failed'; $a['why'] = "the tunnel stopped right after it started - run devtunnel host $Tunnel in a terminal to see why; the listener is up"; return $a }
+    if ($a['hosted'] -ne '1') { $a['result'] = 'failed'; $a['why'] = 'the tunnel stopped right after it started - see the Dev Tunnels logs in the Teams state directory; the listener is up'; return $a }
   }
   if (-not $a['url']) { $u = TunnelUrl $port; if ($u) { $a['url'] = $u } }
   if (Late $a) { return $a }
@@ -282,14 +289,13 @@ function Invoke-Setup {
   }
   if ($script:Check) { Show-Table $r; return 0 }
   if (-not $tn) { Show-Table $r; return 1 }
-  if (-not (Ask "Arm it now: host $Tunnel in its own window and run the listener on 127.0.0.1:$port?")) { Say 'not armed - run this again when you are ready'; Show-Table $r; return 1 }
-  if (TunnelHosted $Tunnel $port) { Say 'tunnel: already hosted' } else { Open-TunnelWindow; Say "tunnel: hosting $Tunnel in its own window - close that window to stop it" }
-  $url = TunnelUrl $port
-  if ($url) { Say "tunnel URL: $url" } else { $url = '<the https URL in the tunnel window>'; Say 'tunnel URL: read it in the tunnel window' }
+  if (-not (Ask "Arm it now: host $Tunnel in the background and run the listener on 127.0.0.1:$port?")) { Say 'not armed - run this again when you are ready'; Show-Table $r; return 1 }
+  if (TunnelHosted $Tunnel $port) { Say 'tunnel: already hosted' } else { Start-Tunnel; Say "tunnel: hosting $Tunnel in the background - use d in Ops Board Messages to stop it" }
+  Say 'View the tunnel URL and hosting status in Ops Board Messages.'
   if (-not $saved) {
     Say ''
     Say 'In Teams - these two cannot be scripted:'
-    Say "  1. The team > ... > Manage team > Apps > Create an outgoing webhook. Name: skillator. Callback URL: $url"
+    Say '  1. The team > ... > Manage team > Apps > Create an outgoing webhook. Name: skillator. Copy the callback URL from Ops Board Messages.'
     Say '     Create, then copy the security token it shows once.'
     Say '  2. The channel > ... > Workflows > "Post to a channel when a webhook request is received" > team, channel > Add workflow;'
     Say '     copy the HTTP POST URL.'
@@ -315,6 +321,21 @@ if ($args -contains '--selftest' -or $args -contains '-selftest') {
   $savedPath = $env:Path; $savedLocal = $env:LOCALAPPDATA; $env:LOCALAPPDATA = $T
   $env:SKILLATOR_TEAMS_STATE = Join-Path $T 'state'
   function Fail([string]$m) { $env:Path = $savedPath; $env:LOCALAPPDATA = $savedLocal; Remove-Item -Recurse -Force $T; [Console]::Error.WriteLine("FAIL: $m"); exit 1 }
+  $launch = @{}
+  $output = & {
+    function Get-Command($Name, $CommandType) { [pscustomobject]@{ Source = 'devtunnel.exe' } }
+    function Start-Process($FilePath, $ArgumentList, $WindowStyle, $RedirectStandardOutput, $RedirectStandardError) {
+      $launch.Style = $WindowStyle
+      $launch.Command = (@($FilePath) + $ArgumentList) -join ' '
+      $launch.Output = $RedirectStandardOutput
+      $launch.Error = $RedirectStandardError
+    }
+    Start-Tunnel
+  }
+  if ($output -or $launch.Style -ne 'Hidden' -or $launch.Command -ne "devtunnel.exe host $Tunnel" -or
+      $launch.Output -ne (Join-Path (StateDir) 'devtunnel.log') -or $launch.Error -ne (Join-Path (StateDir) 'devtunnel.err.log')) {
+    Fail 'host: expected a hidden process with both output streams logged under the Teams state directory'
+  }
   function Has([string]$n) { ($S.has -contains $n) -or ($env:Path -eq 'stored' -and $S.stored -contains $n) }
   function StoredPath { 'stored' }
   function Run {
@@ -342,7 +363,7 @@ if ($args -contains '--selftest' -or $args -contains '-selftest') {
   }
   function Answer([string]$q) { [void]$S.calls.Add('ask'); if ($q -like 'Press Enter*') { $S.saved = $true }; $S.yes }
   function Repair-Winget { [void]$S.calls.Add('repair') }
-  function Open-TunnelWindow { [void]$S.calls.Add('host'); if (-not $S.noopen) { $S.hosted = $true } }
+  function Start-Tunnel { [void]$S.calls.Add('host'); if (-not $S.noopen) { $S.hosted = $true } }
   # A226 h: a devtunnel whose command line cannot be read (elevated, another user's) counts as
   # hosted, so disarm never says disarmed and c never opens a second one; it is never stopped;
   # one that exited between Get-Process and CIM is ignored
@@ -408,11 +429,11 @@ if ($args -contains '--selftest' -or $args -contains '-selftest') {
   if ($r.calls -match 'create') { Fail "tunnel existing: created again`n$($r.calls)" }
   # listener already up: not started again, URL printed, exit 0
   $r = Scenario @{ has = $tools; login = $true; tunnel = $true; port = $true; saved = $true; up = $true; yes = 'y' } $false
-  if ($r.code -ne 0 -or $r.calls -match 'start --port' -or $r.out -notmatch 'https://ab12cd34-3978\.euw\.devtunnels\.ms') { Fail "listener up`n$($r.out)" }
+  if ($r.code -ne 0 -or $r.calls -match 'start --port' -or $r.out -notmatch 'View the tunnel URL and hosting status in Ops Board Messages' -or $r.out -match 'https://[^\s]+\.devtunnels\.ms') { Fail "listener up`n$($r.out)" }
   # whole walk: the Teams steps carry the URL, the form is named, the listener starts after it
   $r = Scenario @{ has = $tools; yes = 'y' } $false
   if ($r.code -ne 0 -or $r.calls -notmatch '(?m)^host' -or $r.calls -notmatch 'start --port 3978') { Fail "walk`n$($r.calls)" }
-  if ($r.out -notmatch 'Callback URL: https://ab12cd34-3978\.euw\.devtunnels\.ms' -or $r.out -notmatch 'Messages tab, s') { Fail "walk: Teams steps`n$($r.out)" }
+  if ($r.out -notmatch 'Copy the callback URL from Ops Board Messages' -or $r.out -match 'https://[^\s]+\.devtunnels\.ms' -or $r.out -notmatch 'Messages tab, s') { Fail "walk: Teams steps`n$($r.out)" }
   if ($r.out -notmatch '(?m)^  listener\s+up' -or $r.out -notmatch '(?m)^  form saved\s+set') { Fail "walk: status table`n$($r.out)" }
   # --- F177: the board's modes ---
   function Kv([hashtable]$given, [scriptblock]$mode) {
@@ -450,9 +471,9 @@ if ($args -contains '--selftest' -or $args -contains '-selftest') {
   # the listener does not come up: failed, the tunnel is not hosted
   $r = Kv @{ nostart = $true } { Invoke-Arm }
   if ($r.a['result'] -ne 'failed' -or $r.a['why'] -notlike 'the listener did not come up*' -or $r.calls -match '(?m)^host$') { Fail "arm without a listener`n$($r.calls)" }
-  # the tunnel window does not start: failed
+  # the tunnel host does not start: failed
   $r = Kv @{ noopen = $true } { Invoke-Arm }
-  if ($r.a['result'] -ne 'failed' -or $r.a['why'] -notlike 'the tunnel window did not start*') { Fail "arm without a window: $($r.a['why'])" }
+  if ($r.a['result'] -ne 'failed' -or $r.a['why'] -notlike 'the tunnel host did not start*') { Fail "arm without a host: $($r.a['why'])" }
   # URL guard: unchanged = no warning; changed = warning, kept through --arm, cleared only by --ack
   $r = Kv @{} { Get-Arm };                   if ($r.a['url_changed'] -ne '0') { Fail 'guard: an unchanged URL was flagged' }
   $r = Kv @{ id = 'zz99yy88' } { Get-Arm };   if ($r.a['url'] -ne $U2 -or $r.a['url_changed'] -ne '1') { Fail 'guard: a changed URL was not flagged' }
@@ -520,7 +541,7 @@ if ($args -contains '--selftest' -or $args -contains '-selftest') {
   if ($r.a['why'] -ne 'took too long - try again' -or $r.a['hosted'] -ne '1') { Fail "2: a host seen across the deadline: hosted=$($r.a['hosted']) / $($r.a['why'])" }
   # A235 4: the same poll rule as setup.sh - probes of 5 s give up within 20 s, before the 25 s deadline
   $r = Kv @{ noopen = $true; probe = 5 } { Invoke-Arm }
-  if ($r.a['why'] -notlike 'the tunnel window did not start*' -or $S.clock -gt 20) { Fail "4: a failed arm with 5 s probes took $($S.clock) s: $($r.a['why'])" }
+  if ($r.a['why'] -notlike 'the tunnel host did not start*' -or $S.clock -gt 20) { Fail "4: a failed arm with 5 s probes took $($S.clock) s: $($r.a['why'])" }
   if (@([IO.File]::ReadAllBytes($PSCommandPath) | Where-Object { $_ -gt 127 -or $_ -eq 13 }).Count) { Fail 'not pure ASCII + LF' }
   $env:Path = $savedPath; $env:LOCALAPPDATA = $savedLocal; Remove-Item -Recurse -Force $T
   'ok'; exit 0

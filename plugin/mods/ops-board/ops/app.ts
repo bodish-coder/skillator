@@ -2,7 +2,7 @@
 // ops/ that touches the terminal: state.ts decides, draw.ts draws, engine.ts runs the
 // polls and effects (through nodehost's run), this wires them to the terminal.
 //   node --import ./loader.mjs app.ts [--once] [--cols N] [--rows N] [--no-color] [--ascii]
-//                                     [--skills <dir>] [--tab tickets|workflows|health|messages|explorer|build|help|dashboard|priorities]
+//                                     [--skills <dir>] [--tab tickets|workflows|health|messages|explorer|build|help|dashboard|priorities|docs]
 // F76: --tab workflows is the Workflows tab (state id 'runs'); --tab runs stays an alias.
 // F93: --tab build is the Build tab (state id 'run'); --tab run stays an alias, --tab agents opens Workflows.
 // --once draws one frame to stdout and exits 0, without raw mode - the smoke test and the
@@ -32,7 +32,7 @@ export type Opts = {
   skills: string | null; tab: Tab; error: string | null
 }
 
-export const USAGE = 'usage: ops [repo-dir] [--once] [--cols N] [--rows N] [--no-color] [--ascii] [--skills <dir>] [--tab tickets|workflows|health|messages|explorer|build|help|dashboard|priorities]'
+export const USAGE = 'usage: ops [repo-dir] [--once] [--cols N] [--rows N] [--no-color] [--ascii] [--skills <dir>] [--tab tickets|workflows|health|messages|explorer|build|help|dashboard|priorities|docs]'
 // F89: --help prints this and exits 0. --open is the launchers' (ops.sh / ops.ps1), never the app's.
 export const HELP = USAGE + '\n'
   + '  launcher: ops [repo-dir] --open   (ops.ps1: -Open) the board in a new tab of the current\n'
@@ -44,7 +44,7 @@ export const HELP = USAGE + '\n'
   + "  zoom: Ctrl+minus / Ctrl+plus / Ctrl+scroll resizes any Windows Terminal or herdr tab live; the in-session pane draws in the host terminal's font\n"
   + '  NO_COLOR or --no-color drops the colours only; bold, inverse and the › marker stay\n'
   + '  Tickets: every section and group opens collapsed (▸ header, its count); Enter or a click on a header opens or closes it'
-const TAB_WORDS: Record<string, Tab> = { tickets: 'tickets', workflows: 'runs', runs: 'runs', agents: 'runs', health: 'health', messages: 'messages', explorer: 'explorer', build: 'run', run: 'run', help: 'help', guide: 'help', skills: 'help', dashboard: 'dashboard', priorities: 'priorities' }
+const TAB_WORDS: Record<string, Tab> = { tickets: 'tickets', workflows: 'runs', runs: 'runs', agents: 'runs', health: 'health', messages: 'messages', explorer: 'explorer', build: 'run', run: 'run', help: 'help', guide: 'help', skills: 'help', dashboard: 'dashboard', priorities: 'priorities', docs: 'docs' }
 
 // The flags; the first wrong one is `error` (the launcher has taken the repo dir already).
 // NO_COLOR (any non-empty value) turns colour off as --no-color does.
@@ -80,7 +80,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
         const v = value()
         const tab = v && Object.hasOwn(TAB_WORDS, v) ? TAB_WORDS[v] : undefined
         if (tab) o.tab = tab
-        else o.error = `ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, got ${v ?? 'nothing'}`
+        else o.error = `ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, docs, got ${v ?? 'nothing'}`
         break
       }
       default: o.error = `ops: unknown flag ${a}`
@@ -133,7 +133,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2
   }
 
-  const host: Host = await makeHost({ appDir: import.meta.dirname, cwd: process.cwd(), ...(opts.skills ? { skills: opts.skills } : {}) })
+  const host: Host = await makeHost({ appDir: import.meta.dirname, cwd: process.cwd(), managedCodex: !once, ...(opts.skills ? { skills: opts.skills } : {}) })
   host.status = async refresh => ({ code: 0, out: await status(process.env, import.meta.dirname, refresh), err: '', argv: ['ops', '--status', ...(refresh ? ['--refresh'] : [])] })
   // --once without colour is read as text (pipes, tests, screenshots): no SGR at all
   const paint: Paint = { color: opts.color, ascii: opts.ascii, plain: once && !opts.color }
@@ -162,6 +162,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // --- the terminal: alt screen, hidden cursor, raw keys; restored on every way out ---
   let restored = false
+  let shutdown: void | Promise<void>
   const keyboard = new PassThrough()
   emitKeypressEvents(keyboard)
   const input = mouseInput(text => keyboard.write(text), event => {
@@ -171,17 +172,23 @@ export async function main(argv: string[]): Promise<number> {
   const restore = () => {
     if (restored) return
     restored = true
+    live = false
     input.close()
     keyboard.destroy()
-    engine.stop()
+    shutdown = engine.stop()
+    stdin.pause()
     try { stdin.setRawMode(false) } catch { /* already gone */ }
     // Sync: a TTY write is asynchronous on Windows and would be lost at exit.
     try { writeSync(out.fd, MOUSE_OFF + '\x1b[0m\x1b[?25h\x1b[?1049l') } catch { /* no terminal left */ }
   }
-  const quit = (code: number): never => { restore(); process.exit(code) }
+  const quit = (code: number): void => {
+    restore()
+    if (shutdown) { void shutdown.finally(() => process.exit(code)); return }
+    process.exit(code)
+  }
   process.on('exit', restore)
-  process.on('uncaughtException', e => { restore(); process.stderr.write(`ops: ${(e as Error)?.stack ?? e}\n`); process.exit(1) })
-  process.on('unhandledRejection', e => { restore(); process.stderr.write(`ops: ${(e as Error)?.stack ?? e}\n`); process.exit(1) })
+  process.on('uncaughtException', e => { restore(); process.stderr.write(`ops: ${(e as Error)?.stack ?? e}\n`); quit(1) })
+  process.on('unhandledRejection', e => { restore(); process.stderr.write(`ops: ${(e as Error)?.stack ?? e}\n`); quit(1) })
   process.on('SIGINT', () => quit(130))
   process.on('SIGTERM', () => quit(143))
   process.on('SIGHUP', () => quit(129))
@@ -197,6 +204,7 @@ export async function main(argv: string[]): Promise<number> {
     if (k) void engine.key(k)
   })
   out.on('resize', () => {
+    if (!live) return
     const z = size()
     engine.resize(z.cols, z.rows)
     writeSync(out.fd, '\x1b[2J')

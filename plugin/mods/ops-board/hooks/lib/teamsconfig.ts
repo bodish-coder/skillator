@@ -7,9 +7,9 @@ import type { TeamsCfgView } from '../../types'
 // "set" or "not set".
 
 // F240: 'graph' opens the Graph backfill page; the g* fields are on that page (ops/state.ts graphFields).
-export type GraphField = 'gMode' | 'gLink' | 'gTenant' | 'gClient' | 'gSecret' | 'gCert' | 'gSave' | 'gSignin' | 'gCopy'
+export type GraphField = 'gMode' | 'gLink' | 'gTenant' | 'gClient' | 'gSecret' | 'gCert' | 'gSave' | 'gSignin' | 'gCopy' | 'gBrowser' | 'gEntra' | 'gGuide' | 'gDevice' | 'gConnect'
 export type SetupField = 'token' | 'url' | 'port' | 'posts' | 'clear' | 'login' | 'loginStatus' | 'setupCheck' | 'setupWalk' | 'graph' | 'connect' | GraphField
-export const SETUP_FIELDS: SetupField[] = ['token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'connect']
+export const SETUP_FIELDS: SetupField[] = ['connect', 'graph', 'token', 'url', 'port', 'posts', 'clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk']
 export const DEFAULT_PORT = 3978
 // What the form holds while it is up. The token and URL as typed ('' = keep the saved one).
 export type SetupValues = { token: string; url: string; port: string; posts: boolean }

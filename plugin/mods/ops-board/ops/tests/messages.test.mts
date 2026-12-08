@@ -472,7 +472,7 @@ const openGraph = (graph: string) => {
   const [show, gshow] = runs(st.effects)
   assert.deepEqual([show?.call, gshow?.call], ['team-config-show', 'team-graph-show'])
   let s = settle(gshow!.then(ok(graph))(settle(show!.then(ok(CFG_SET))(st.state)).state)).state
-  assert.match(text(s), /\[ Graph backfill \]/)
+  assert.match(text(s), /\[ Microsoft Graph sign-in \]/)
   const page = reduce({ ...s, setupField: 'graph' }, { name: 'return' })
   assert.deepEqual(runs(page.effects).map(e => e.call), ['team-graph-show'])
   s = settle(runs(page.effects)[0]!.then(ok(graph))(page.state)).state
@@ -523,7 +523,7 @@ test('F240: the Graph page shows what is missing; app mode saves over stdin, the
 test('F240: sign in - the URL and code shown and copyable, --wait run again while waiting, then signed in or the error', () => {
   let s = openGraph(G_DELEGATED)
   assert.match(text(s), /configured · delegated · not signed in/)
-  s = press(s, 'tab', 'tab', 'tab', 'tab', 'tab')
+  s = press(s, 'tab', 'tab', 'tab', 'tab', 'tab', 'tab')
   assert.equal(s.setupField, 'gSignin')
   const st = reduce(s, { name: 'return' })
   const [start] = runs(st.effects)
@@ -537,6 +537,9 @@ test('F240: sign in - the URL and code shown and copyable, --wait run again whil
   assert.equal(wait!.call, 'team-graph-wait')
   const copy = reduce({ ...coded.state, setupField: 'gCopy' }, { name: 'return' })
   assert.deepEqual(copy.effects.map(e => e.kind === 'copy' ? e.text : e.kind), ['ABCD-1234'])
+  const device = reduce({ ...coded.state, setupField: 'gDevice' }, { name: 'return' })
+  assert.deepEqual(runs(device.effects).map(e => [e.call, e.args]), [['team-graph-open-setup', ['device']]])
+  assert.match(text({ ...device.state, rows: 12, cols: 52 }), /ABCD-1234/)
   const again = settle(wait!.then(ok('result=waiting\n'))(coded.state))
   assert.deepEqual(runs(again.effects).map(e => e.call), ['team-graph-wait'])
   const signed = settle(wait!.then(ok('result=signedin\n'))(again.state))
@@ -553,6 +556,26 @@ test('F240: sign in - the URL and code shown and copyable, --wait run again whil
   // typed but not saved: save first
   const typed = type({ ...s, setupField: 'gTenant' }, 'contoso.com')
   assert.match(text(reduce({ ...typed, setupField: 'gSignin' }, { name: 'return' }).state), /save the Graph settings first/)
+})
+
+test('Graph setup saves both Entra browser sign-in IDs and opens the registration and guide pages', () => {
+  let s = press(openGraph(G_NONE), 'tab', 'space')
+  assert.equal(s.setupField, 'gBrowser')
+  assert.match(text(s), /Browser \(tenant app\)/)
+  assert.match(text(s), /Open Entra App registrations/)
+  assert.match(text(s), /Open browser setup guide/)
+  const tab = (state: State, field: typeof state.setupField) => ({ ...state, setupField: field })
+  for (const [field, page] of [['gEntra', 'entra'], ['gGuide', 'guide']] as const) {
+    const [effect] = runs(reduce(tab(s, field), { name: 'return' }).effects)
+    assert.deepEqual([effect?.call, effect?.args], ['team-graph-open-setup', [page]])
+  }
+  assert.match(text(reduce(tab(s, 'gSave'), { name: 'return' }).state), /Directory \(tenant\) ID/)
+  const tenant = '72f988bf-86f1-41af-91ab-2d7cd011db47'
+  const clientId = 'abc00000-0000-4000-8000-000000000001'
+  s = type(tab(s, 'gTenant'), tenant)
+  s = type(tab(s, 'gClient'), clientId)
+  const [save] = runs(reduce(tab(s, 'gSave'), { name: 'return' }).effects)
+  assert.deepEqual(JSON.parse(save!.stdin!), { mode: 'delegated', browserSignin: true, tenant, clientId })
 })
 
 test('F240: the board\'s delegated client id is graph.mjs DEFAULT_CLIENT_ID', async () => {

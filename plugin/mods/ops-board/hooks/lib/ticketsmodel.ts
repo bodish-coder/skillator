@@ -1,7 +1,8 @@
 import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, Ticket } from '../../types'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
-import { GROUPS, isOpen, PRIORITIES, STATE_NAME, visible } from './board'
+import { canCompleteDocumentation, GROUPS, isDocumentationId, isOpen, PRIORITIES, STATE_NAME, visible } from './board'
+import { documentationArtifacts } from './documents'
 import { sameHandle } from './team'
 import { insightNotOpen } from './insights'
 
@@ -20,7 +21,7 @@ export const decideTickets = (tickets: readonly Ticket[], user: string | null): 
 
 // F207: what waits on my test - a [%] ticket I am the tester of, a [^] ticket I am the live tester of
 export const testTickets = (tickets: readonly Ticket[], user: string | null): Ticket[] =>
-  user ? tickets.filter(t => (t.box === '%' && sameHandle(t.tester, user)) || (t.box === '^' && sameHandle(t.liveTester ?? null, user))) : []
+  user ? tickets.filter(t => !isDocumentationId(t.id) && ((t.box === '%' && sameHandle(t.tester, user)) || (t.box === '^' && sameHandle(t.liveTester ?? null, user)))) : []
 
 export const sessionTickets = (tickets: readonly Ticket[], code: string | null | undefined): Ticket[] =>
   code ? tickets.filter(t => isOpen(t) && sameHandle(t.workingSession ? (t.box === '~' ? t.workingSession : null) : t.assignedSession, code)) : []
@@ -107,10 +108,25 @@ export const PANE_TABS = [
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
   { id: 'explorer', label: 'Explorer' }, { id: 'run', label: 'Build' },
   { id: 'log', label: 'Log' }, { id: 'help', label: 'Help' }, { id: 'runs', label: 'Workflows' },
-  { id: 'priorities', label: 'Priorities' },
+  { id: 'priorities', label: 'Priorities' }, { id: 'docs', label: 'Docs' },
 ] as const
 export const paneTabs = (cols: number) => PANE_TABS.map(tab =>
-  cols <= 40 && tab.id === 'priorities' ? { ...tab, label: 'Prio' } : tab)
+  cols <= 40 && tab.id === 'priorities' ? { ...tab, label: 'Prio' }
+    : cols <= 40 && tab.id === 'runs' ? { ...tab, label: 'Flows' } : tab)
+
+export function documentationEntries(board: Board | null) {
+  const active = board?.tickets.filter(t => isDocumentationId(t.id)) ?? []
+  const ids = new Set(active.map(t => t.id))
+  const archived = board?.archive?.filter(t => isDocumentationId(t.id) && !ids.has(t.id)) ?? []
+  return [...active, ...archived].map(ticket => ({ ticket, artifacts: documentationArtifacts(ticket.line) }))
+}
+
+export function documentationRows(board: Board | null) {
+  return documentationEntries(board).flatMap(({ ticket, artifacts }) => [
+    { id: ticket.id, ticket, artifact: null },
+    ...artifacts.map((artifact, index) => ({ id: ticket.id + ':' + index, ticket, artifact })),
+  ])
+}
 export const KEY_LABELS = ['move', 'a assign', 'd decide', 'f filter', 'x done', 't team', 'c reconcile', 'i intake', 'u ask', 's status', 'h help', 'r refresh']
 
 export function packRows(widths: number[], cols: number, gap: number): number {
@@ -347,14 +363,21 @@ export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
 // no live test (owner P2) - or it fails; a [^] ticket closes or fails on the live tester's word.
 // Each is one `ticket-meta tested` argv; nothing is typed.
 export const closeChoices = (t: Ticket | null): CloseChoice[] =>
-  !t ? [] : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
+  !t ? [] : isDocumentationId(t.id) ? canCompleteDocumentation(t) ? ['documented'] : []
+    : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
 export const closeLabel = (t: Ticket, c: CloseChoice): string =>
-  c === 'close' ? (t.box === '^' ? 'Close: live test passed' : 'Close: tested')
+  c === 'documented' ? 'Mark documentation complete'
+    : c === 'close' ? (t.box === '^' ? 'Close: live test passed' : 'Close: tested')
     : c === 'close-system-test' ? 'Close: no live test - planned for system test'
     : c === 'close-not-possible' ? 'Close: no live test - not possible'
     : 'Failed: back to in progress'
-export const closeArgs = (id: string, c: CloseChoice): string[] =>
-  c === 'fail' ? [id, 'fail'] : c === 'close' ? [id, 'pass'] : [id, 'pass', '--no-live', c === 'close-system-test' ? 'system-test' : 'not-possible']
-export const CLOSE_KEYS: Record<CloseChoice, string> = { close: 'x', 'close-system-test': 'y', 'close-not-possible': 'n', fail: 'f' }
+export const closeArgs = (id: string, c: CloseChoice, line = ''): string[] => {
+  if (c === 'documented') {
+    const path = documentationArtifacts(line)[0]?.path
+    return path ? [id, `Documented in ${path}`] : [id]
+  }
+  return c === 'fail' ? [id, 'fail'] : c === 'close' ? [id, 'pass'] : [id, 'pass', '--no-live', c === 'close-system-test' ? 'system-test' : 'not-possible']
+}
+export const CLOSE_KEYS: Record<CloseChoice, string> = { close: 'x', 'close-system-test': 'y', 'close-not-possible': 'n', fail: 'f', documented: 'x' }
 // F207 (owner P4): who may be named a live tester - team.md members with `  role: live-tester`
 export const liveTesters = (team: readonly Member[]): Member[] => team.filter(m => (m.roles ?? []).includes('live-tester'))

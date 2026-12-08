@@ -42,13 +42,18 @@ const CHANNEL = /^19:[A-Za-z0-9_.=-]{1,200}@thread\.[a-z0-9]{1,20}$/i
 const CTRL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
 const one = s => String(s ?? '').replace(CTRL, '').trim()
 
-function browserSettings(mode, env) {
+function browserSettings(mode, saved, env) {
   if (mode !== 'delegated') return {}
-  const clientId = String(env.TEAMS_GRAPH_BROWSER_CLIENT_ID ?? '').trim().toLowerCase()
-  const tenant = String(env.TEAMS_GRAPH_BROWSER_TENANT ?? '').trim().toLowerCase()
-  if (!clientId && !tenant) return {}
+  const envClient = String(env.TEAMS_GRAPH_BROWSER_CLIENT_ID ?? '').trim()
+  const envTenant = String(env.TEAMS_GRAPH_BROWSER_TENANT ?? '').trim()
+  const override = !!(envClient || envTenant)
+  if (!override && saved.browserSignin !== true) return {}
+  const clientId = String(override ? envClient : saved.clientId ?? '').trim().toLowerCase()
+  const tenant = String(override ? envTenant : saved.tenant ?? '').trim().toLowerCase()
   if (!GUID.test(clientId) || clientId === DEFAULT_CLIENT_ID || !GUID.test(tenant)) {
-    return { browserSigninError: 'browser sign-in needs TEAMS_GRAPH_BROWSER_CLIENT_ID and TEAMS_GRAPH_BROWSER_TENANT as GUIDs for your own public client' }
+    return { browserSigninError: override
+      ? 'browser sign-in needs TEAMS_GRAPH_BROWSER_CLIENT_ID and TEAMS_GRAPH_BROWSER_TENANT as GUIDs for your own public client'
+      : 'browser sign-in needs the Application (client) ID and Directory (tenant) ID of your Entra desktop app' }
   }
   return { browserSignin: true, clientId, tenant }
 }
@@ -83,7 +88,7 @@ export function graphSettings(j, env = process.env) {
     clientSecret: env.TEAMS_GRAPH_CLIENT_SECRET || str('clientSecret'),
     certPath: str('certPath'),
     inbound: INBOUND.includes(g.inbound) ? g.inbound : 'webhook', outbound: OUTBOUND.includes(g.outbound) ? g.outbound : 'workflow',
-    ...browserSettings(mode, env),
+    ...browserSettings(mode, g, env),
   }
 }
 
@@ -122,11 +127,17 @@ export function mergeGraph(saved, input, env = process.env) {
   const pick = k => (typeof c[k] === 'string' && c[k].trim() ? c[k].trim() : typeof s[k] === 'string' ? s[k] : '')
   const next = { mode: MODES.includes(c.mode) ? c.mode : MODES.includes(s.mode) ? s.mode : 'delegated' }
   for (const k of ['tenant', 'clientId', 'teamId', 'channelId', 'clientSecret', 'certPath']) next[k] = pick(k)
+  if (c.browserSignin !== undefined && typeof c.browserSignin !== 'boolean') throw new Error('browser sign-in: use true or false')
+  if (next.mode === 'delegated' && (c.browserSignin ?? s.browserSignin) === true) next.browserSignin = true
+  if (next.mode === 'delegated' && s.browserSignin === true && c.browserSignin === false) {
+    next.tenant = typeof c.tenant === 'string' && c.tenant.trim() ? c.tenant.trim() : next.teamId ? next.tenant : 'organizations'
+    next.clientId = typeof c.clientId === 'string' && c.clientId.trim() ? c.clientId.trim() : DEFAULT_CLIENT_ID
+  }
   if (typeof c.link === 'string' && c.link.trim()) {
     const l = parseChannelLink(c.link)
     if (!l) throw new Error('link: not a Teams channel link (Get link to channel: https://teams.microsoft.com/l/channel/...)')
     next.teamId = l.teamId; next.channelId = l.channelId
-    if (l.tenantId && !(typeof c.tenant === 'string' && c.tenant.trim())) next.tenant = l.tenantId
+    if (l.tenantId && !next.browserSignin && !(typeof c.tenant === 'string' && c.tenant.trim())) next.tenant = l.tenantId
   }
   if (c.mode === 'delegated') { next.clientSecret = ''; next.certPath = '' }   // nothing secret kept that is not used
   if (c.clearSecret === true) next.clientSecret = ''
@@ -139,7 +150,13 @@ export function mergeGraph(saved, input, env = process.env) {
   // Workflows webhook when the backfill switches to app (asked for outright, it is still refused)
   if (next.mode === 'app' && next.outbound === 'graph' && !OUTBOUND.includes(c.outbound)) next.outbound = 'workflow'
   for (const k of Object.keys(next)) if (next[k] === '') delete next[k]
-  const bad = validateGraph(graphSettings(next, env ?? {}))
+  const savedBrowser = browserSettings(next.mode, next, {})
+  if (savedBrowser.browserSigninError) throw new Error(savedBrowser.browserSigninError)
+  const settings = graphSettings(next, env ?? {})
+  // Browser setup must be saved before Connect can discover the team and channel.
+  const signInOnly = next.mode === 'delegated' && !settings.teamId && !settings.channelId &&
+    (next.browserSignin || (s.browserSignin === true && c.browserSignin === false))
+  const bad = signInOnly ? validateSignin(settings) : validateGraph(settings)
   if (bad) throw new Error(bad)
   return next
 }
@@ -150,7 +167,8 @@ export function graphView(j, signedIn = false) {
   const missing = validateGraph(g)
   return { configured: !missing, missing, mode: g.mode, tenant: g.tenant, clientId: g.clientId,
     teamId: g.teamId || null, channelId: g.channelId || null, clientSecret: !!g.clientSecret,
-    certPath: g.certPath || null, signedIn: !!signedIn, inbound: g.inbound, outbound: g.outbound }
+    certPath: g.certPath || null, signedIn: !!signedIn, inbound: g.inbound, outbound: g.outbound,
+    ...(g.mode === 'delegated' && j?.browserSignin === true ? { browserSignin: true } : {}) }
 }
 
 // --- tokens ---

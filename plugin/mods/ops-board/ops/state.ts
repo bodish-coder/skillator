@@ -8,15 +8,16 @@ import type { Call } from '../hooks/lib/calls'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from '../hooks/lib/intake'
 import type { Draft, IntakePaths } from '../hooks/lib/intake'
 import type { View } from '../hooks/lib/ticketsmodel'
+import { documentationRows } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
-import { appliedHead, appliedLine, applyOf, buildModel, canApply, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
+import { appliedHead, appliedLine, applyOf, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { assignRefusal, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
+import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
@@ -29,18 +30,20 @@ import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } fr
 import { armCommandToast, armToast, parseArm } from '../hooks/lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, SETUP_FIELDS, tokenShown, urlShown } from '../hooks/lib/teamsconfig'
 import type { GraphField, SetupField, SetupValues } from '../hooks/lib/teamsconfig'
-import { BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
+import { browserProfile, BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from '../hooks/lib/graphsetup'
 import type { GraphSignin, GraphValues, GraphView } from '../hooks/lib/graphsetup'
 import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_ON, MINUTE_OFF, MINUTE_NEEDS } from '../hooks/lib/teamsconnect'
 import type { Connect } from '../hooks/lib/teamsconnect'
 import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
+import { codexKey, openCodexPanel, selectCodexTarget, sendCodexPrompt } from './codex-session-ui'
+import type { CodexAction, CodexControls } from './codex-session-ui'
 import { enterExplorer, EX0, explorerKey, pickExplorerBranch } from './explorer'
 import type { ExState } from './explorer'
 
 // F79: run = the Run tab (runtab.ts); F75: explorer = the Explorer tab (explorer.ts); F160: help = the Help tab
-export type Tab = 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'dashboard' | 'priorities'
-export type FilterField = 'app' | 'who' | 'mine'
+export type Tab = 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'dashboard' | 'priorities' | 'docs'
+export type FilterField = 'app' | 'who' | 'mine' | 'documentation'
 
 export type SkillGuide = {
   id: string
@@ -95,7 +98,8 @@ export type PointerAction =
   | { kind: 'tab'; tab: Tab }
   | { kind: 'insight'; key: string }         // F215: a Dashboard insight row (an insight key)
   | { kind: 'recent'; id: string }           // F234: a Recently closed row (a ticket ID)
-  | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team'; id: string }
+  | { kind: 'codex-target'; id: string | null }
+  | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team' | 'docs'; id: string }
   | { kind: 'person'; index: number }
   | { kind: 'reconcile'; index: number }
   | { kind: 'person-field'; field: PersonField }
@@ -113,12 +117,13 @@ export type PointerAction =
   | { kind: 'start-run-field'; field: StartRunField }
   | { kind: 'explorer-branch'; branch: string }       // B25: a branch in the Explorer confirm's picker
 
-export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview || s.rules?.confirm || s.decide || s.reconcile || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.runForm || s.help?.runPrompt != null || s.help?.filtering)
+export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview || s.rules?.confirm || s.decide || s.reconcile || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.runForm || s.help?.runPrompt != null || s.help?.filtering || s.codex?.panel)
 
 // Targets come only from the rendered frame, never from labels or terminal payloads.
 export function point(s: State, a: PointerAction): Step {
   const same = { state: s, effects: [] }
   if (a.kind === 'key') return reduce(s, a.key)
+  if (a.kind === 'codex-target') return selectCodexTarget(s, a.id)
   if (a.kind === 'priority-filter') return openAutoPriorityFilter(s, a.index)
   if (a.kind === 'priority-option') return selectAutoPriorityFilter(s, a.value)
   if (a.kind === 'rule-row') {
@@ -175,7 +180,7 @@ export function point(s: State, a: PointerAction): Step {
     // F245: a Connect page row - the cursor to it, then enter
     if (a.field === 'connect' && a.index !== undefined && s.setup.page === 'connect' && s.setup.connect) return reduce(withC(s, { index: a.index }), { name: 'return' })
     const next = { ...s, setupField: a.field }
-    return a.field === 'posts' || a.field === 'gMode' ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'connect', 'gSave', 'gSignin', 'gCopy'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
+    return ['posts', 'gMode', 'gBrowser'].includes(a.field) ? reduce(next, { name: 'space' }) : ['clear', 'login', 'loginStatus', 'setupCheck', 'setupWalk', 'graph', 'connect', 'gSave', 'gSignin', 'gCopy', 'gDevice', 'gEntra', 'gGuide', 'gConnect'].includes(a.field) ? reduce(next, { name: 'return' }) : { state: next, effects: [] }
   }
   if (s.person || s.setup) return same
   if (a.kind === 'decide-ticket-field') return s.decide ? { state: { ...s, decide: { ...s.decide, field: 'ticket' } }, effects: [] } : same
@@ -197,6 +202,8 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent && s.board?.tickets.some(t => t.id === a.id) ? openRecent(s, a.id) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
   if (a.kind !== 'row') return same
+  if (a.area === 'docs' && s.tab === 'docs' && documentationRows(s.board).some(row => row.id === a.id))
+    return docsKey({ ...s, docsSelected: a.id }, { name: 'return' })
   let next = s
   if (a.area === 'tickets' && s.tab === 'tickets' && !s.showTeam && buildModel(viewOf(s)).items.includes(a.id)) next = { ...s, selected: a.id }
   else if (a.area === 'team' && s.tab === 'tickets' && s.showTeam && s.team.some(m => m.handle === a.id)) return { state: reselect({ ...s, teamSelected: a.id, me: a.id }), effects: [] }
@@ -210,6 +217,7 @@ export function point(s: State, a: PointerAction): Step {
 
 export type State = {
   tab: Tab
+  docsSelected?: string
   board: Board | null; team: Member[]; me: string | null
   session: string | null                   // F178: this app's session code (SKILLATOR_SESSION / Claude Code's), none null
   filter: Filter; filterField: FilterField | null
@@ -261,6 +269,7 @@ export type State = {
   rulesPreview?: { busy?: boolean; message?: string; preview?: { token: string; counts: string; rows: string[]; offset: number; warning?: string } }
   explorer: ExState                        // F75: the Explorer tab (ops/explorer.ts)
   dashInsights?: boolean                   // F215: the Dashboard's insights view is up (i)
+  codex?: CodexControls                    // Standalone opt-in; the engine owns the app-server processes.
   release?: boolean                        // F206: a release commit not yet on the upstream - p push joins the quick words
   insightSel?: string | null               // F215: its cursor, an insight key; unset = the first link row
   recent?: { days: number; sel: number } | null   // F234: the Dashboard's Recently closed list (d) - its window and cursor row
@@ -292,6 +301,7 @@ export type Effect = { kind: 'run'; call: Call; args: string[]; then: Then; stdi
   | { kind: 'skill-doc'; skillId: string; then: Then } // A198: read-only bounded SKILL.md load
   | { kind: 'copy'; text: string; label?: string; then?: Then } // A198 / F160: clipboard write
   | { kind: 'status'; refresh: boolean; then: Then }  // F176: ops --status [--refresh] as a table
+  | { kind: 'codex-session'; action: CodexAction; then: Then }
 
 // A `then`'s answer as a step: a bare state asks for nothing more.
 export const settle = (x: State | Step): Step => ('effects' in x ? x : { state: x, effects: [] })
@@ -299,7 +309,7 @@ export const settle = (x: State | Step): Step => ('effects' in x ? x : { state: 
 // A run's result applied at `now`, the clock when it landed (a `then` stamps facts with s.now).
 export const afterRun = (e: { then: Then }, r: RunResult, s: State, now: number): Step => settle(e.then(r)({ ...s, now }))
 
-const TABS: Tab[] = ['dashboard', 'tickets', 'health', 'messages', 'explorer', 'run', 'help', 'runs', 'priorities']
+const TABS: Tab[] = ['dashboard', 'tickets', 'health', 'messages', 'explorer', 'run', 'help', 'runs', 'priorities', 'docs']
 
 export const initial = (cols: number, rows: number, now: number): State => ({
   tab: 'tickets', board: null, team: [], me: null, session: null,
@@ -958,7 +968,9 @@ function reconcileKey(s: State, k: Key): Step {
 // --- the filter row: ← → pick a field, ↑ ↓ its value ---
 
 function fieldsOf(s: State): FilterField[] {
-  return s.team.length ? ['app', 'who', 'mine'] : ['app']
+  const fields: FilterField[] = s.team.length ? ['app', 'who', 'mine'] : ['app']
+  if (s.board?.tickets.some(t => isDocumentationId(t.id))) fields.splice(1, 0, 'documentation')
+  return fields
 }
 
 function filterKey(s: State, k: Key): Step {
@@ -968,6 +980,7 @@ function filterKey(s: State, k: Key): Step {
   const fields = fieldsOf(s)
   const at = Math.max(0, fields.indexOf(field))
   const step = (by: number) => {
+    if (field === 'documentation') return set({ ...f, only: f.only === DOCUMENTATION_FILTER ? null : DOCUMENTATION_FILTER })
     if (field === 'mine') return set({ ...f, mine: !f.mine, who: null })
     const values: (string | null)[] = field === 'app'
       ? [null, ...[...new Set((s.board?.tickets ?? []).flatMap(t => t.apps))].sort()]
@@ -1306,6 +1319,9 @@ export function startRunKey(s: State, k: Key): Step {
   if (k.name === 'escape') return { state: s0, effects: [] }
 
   if (k.name === 'return' || k.name === 'enter') {
+    if (sr.tickets.trim().split(/[\s,]+/).some(isDocumentationId)) {
+      return { state: toast(s, 'Documentation tickets cannot be added to an implementation run.'), effects: [] }
+    }
     const cmd = startRunCommand(sr)
     return {
       state: toast(s0, `Paste into your CLI:\n${cmd}`),
@@ -1704,6 +1720,10 @@ function ticketsKey(s: State, k: Key): Step {
       const showDone = !s.filter.showDone
       return { state: { ...s, filter: { ...s.filter, showDone, ...(!showDone && insightClosedOnly(s.filter.only) ? { only: null } : {}) } }, effects: [] }
     }
+    case 'X': {
+      const ticket = m.ticket ? ticketOf(s, m.ticket) : null
+      return completeDocumentation(s, ticket)
+    }
     case 'e': return s.filter.only ? { state: { ...s, filter: { ...s.filter, only: null } }, effects: [] } : same   // F215: clear the insight filter
     case 't': return { state: { ...s, showTeam: true }, effects: [] }
     case 'v': return resetTicketView(s)
@@ -1713,6 +1733,27 @@ function ticketsKey(s: State, k: Key): Step {
     case 'escape': return { state: { ...s, toast: null }, effects: [] }
     default: return same
   }
+}
+
+function completeDocumentation(s: State, ticket: Ticket | null): Step {
+  if (!ticket || ticket.archived || !canCompleteDocumentation(ticket)) return { state: s, effects: [] }
+  const done: Then = r => x => r.code === 0 ? toast(x, `${ticket.id} documentation complete`) : toast(x, why(r, 'ticket-meta'))
+  return { state: s, effects: [run('meta-done', closeArgs(ticket.id, 'documented', ticket.line), done)] }
+}
+
+function docsKey(s: State, k: Key): Step {
+  const rows = documentationRows(s.board)
+  const selected = Math.max(0, rows.findIndex(row => row.id === s.docsSelected))
+  const row = rows[selected]
+  if (row && (k.name === 'up' || k.name === 'down')) {
+    const next = rows[Math.max(0, Math.min(rows.length - 1, selected + (k.name === 'up' ? -1 : 1)))]!
+    return { state: { ...s, docsSelected: next.id }, effects: [] }
+  }
+  if (row && k.name === 'X') return completeDocumentation(s, row.ticket)
+  if (row?.artifact && (k.name === 'return' || k.name === 'enter')) {
+    return { state: s, effects: [run('documentation-open', [row.artifact.path], r => x => r.code === 0 ? x : toast(x, why(r, 'open document')))] }
+  }
+  return { state: s, effects: [] }
 }
 
 // --- F66: the Messages tab and the Teams setup form ---
@@ -1774,11 +1815,16 @@ export const showGraph: Effect = run('team-graph-show', [], graphThen)
 
 // The page's fields in order: app mode has the secret and certificate, delegated the sign-in.
 export function graphFields(v: Setup): GraphField[] {
-  const f: GraphField[] = ['gMode', 'gLink', 'gTenant', 'gClient']
+  const f: GraphField[] = browserProfile(v.graph)
+    ? ['gMode', 'gBrowser', 'gEntra', 'gGuide', 'gTenant', 'gClient', 'gLink']
+    : v.graph.mode === 'delegated'
+      ? ['gMode', 'gBrowser', 'gLink', 'gTenant', 'gClient']
+      : ['gMode', 'gLink', 'gTenant', 'gClient']
   if (v.graph.mode === 'app') f.push('gSecret', 'gCert')
   f.push('gSave')
   if (v.graph.mode === 'delegated') f.push('gSignin')
-  if (v.signin.code) f.push('gCopy')
+  if (browserProfile(v.graph)) f.push('gConnect')
+  if (v.signin.code) f.push('gCopy', 'gDevice')
   return f
 }
 const GRAPH_TEXT: Partial<Record<GraphField, 'link' | 'tenant' | 'clientId' | 'secret' | 'certPath'>> = { gLink: 'link', gTenant: 'tenant', gClient: 'clientId', gSecret: 'secret', gCert: 'certPath' }
@@ -1843,6 +1889,7 @@ const failC = (x: State, error: string, askLink = false): State => withC(x, { st
 function startConnect(s: State, admin = false): Step {
   const v = s.setup!
   if (v.signin.busy) return { state: toast(s, 'Graph: a sign-in is already waiting'), effects: [] }
+  if (v.graphTouched && browserProfile(v.graph)) return { state: { ...s, setup: { ...v, result: 'Save Graph settings before connecting Teams.' } }, effects: [] }
   const keep = admin && v.connect ? { ...v.connect, step: 'signin' as const, busy: 'Starting Microsoft sign-in…', admin: true, code: null, browser: false, askAdmin: false, index: 0 } : freshConnect()
   const state: State = { ...s, setupField: 'connect', setup: { ...v, page: 'connect', result: null, connect: keep } }
   return { state, effects: [admin ? run('team-graph-signin-admin', [], codeThen(v.formId)) : run('team-graph-teams', [], teamsThen(v.formId, true))] }
@@ -1944,7 +1991,7 @@ function connectKey(s: State, k: Key): Step {
   if (key === 'connect:outbound' && (cycle || k.name === 'return' || k.name === 'enter')) return { state: withC(s, { outbound: OUTBOUND[(OUTBOUND.indexOf(c.outbound) + 1) % OUTBOUND.length]! }), effects: [] }
   if (!(k.name === 'return' || k.name === 'enter' || k.name === 'space') || !key || c.busy) return same
   if (key === 'connect:copy') return c.code ? { state: s, effects: [{ kind: 'copy', text: c.code, then: r => x => toast(x, r.code !== 0 ? `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read the code on the page` : '✓ sign-in code copied') }] } : same
-  if (key === 'connect:open') return { state: toast(s, `open ${c.url ?? 'https://microsoft.com/devicelogin'} in your browser`), effects: [] }
+  if (key === 'connect:open') return openGraphSetup(s, 'device')
   if (key.startsWith('connect:pick:')) {
     const id = key.slice('connect:pick:'.length)
     if (c.step === 'team') { const team = c.teams.find(t => t.id === id); return team ? { state: withC(s, { team, busy: 'Reading its channels…' }), effects: [run('team-graph-channels', [team.id], channelsThen(v.formId))] } : same }
@@ -1965,6 +2012,10 @@ function connectKey(s: State, k: Key): Step {
     return { state: withC(s, { busy: `Adding ${p.email}…` }), effects: [run('meta-team-add', [handleFor(p.email, s.team.map(m => m.handle)), p.name || p.email.split('@')[0]!, p.email], then)] }
   }
   if (key === 'connect:link') return { state: { ...s, setupField: 'gLink', setup: { ...v, page: 'graph', connect: null, result: null } }, effects: [showGraph] }
+  if (key === 'connect:browser-setup') return {
+    state: { ...s, setupField: 'gBrowser', setup: { ...v, page: 'graph', connect: null, result: null, graph: { ...v.graph, browserSignin: true }, graphTouched: true, touched: true } },
+    effects: [],
+  }
   if (key === 'connect:done') return closeSetup(s)
   return same
 }
@@ -1991,6 +2042,14 @@ export const autoPull = (s: State, timer: boolean): Step | null => {
   return e ? { state: { ...s, pullBusy: true }, effects: [e] } : null
 }
 
+function openGraphSetup(s: State, page: 'entra' | 'guide' | 'device'): Step {
+  return { state: s, effects: [run('team-graph-open-setup', [page], r => x => {
+    if (r.code === 0) return x
+    const message = teamWhy(r, 'teams-uhura')
+    return x.setup?.page === 'graph' ? { ...x, setup: { ...x.setup, result: message } } : toast(x, message)
+  })] }
+}
+
 function graphKey(s: State, k: Key): Step {
   const v = s.setup!
   const same = { state: s, effects: [] }
@@ -2001,9 +2060,14 @@ function graphKey(s: State, k: Key): Step {
   const tf = GRAPH_TEXT[f]
   const act = k.name === 'return' || k.name === 'enter' || (k.name === 'space' && !tf)
   if (f === 'gMode' && (act || k.name === 'left' || k.name === 'right')) return set({ mode: v.graph.mode === 'app' ? 'delegated' : 'app' })
+  if (f === 'gBrowser' && (act || k.name === 'left' || k.name === 'right')) return set({ browserSignin: !v.graph.browserSignin })
   if (act) {
     if (f === 'gSignin') return startSignin({ ...s, setupField: f })
     if (f === 'gCopy') return copyCode(s)
+    if (f === 'gDevice') return openGraphSetup(s, 'device')
+    if (f === 'gEntra') return openGraphSetup(s, 'entra')
+    if (f === 'gGuide') return openGraphSetup(s, 'guide')
+    if (f === 'gConnect') return startConnect(s)
     return saveGraph({ ...s, setupField: f })
   }
   switch (k.name) {
@@ -2027,18 +2091,24 @@ function graphKey(s: State, k: Key): Step {
 function graphPageLines(s: State): string[] {
   const v = s.setup!
   const g = v.graph, view = s.graphCfg
+  const browser = browserProfile(g)
   const cur = (f: SetupField) => (s.setupField === f ? '› ' : '  ')
   const caret = (f: SetupField) => (s.setupField === f ? '_' : '')
   const row: Record<GraphField, string> = {
     gMode: `${cur('gMode')}Mode           ${g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}`,
     gLink: `${cur('gLink')}Channel link   ${linkShown(g, view)}${caret('gLink')}`,
-    gTenant: `${cur('gTenant')}Tenant         ${tenantShown(g, view)}${caret('gTenant')}`,
-    gClient: `${cur('gClient')}Client id      ${clientShown(g, view)}${caret('gClient')}`,
+    gTenant: `${cur('gTenant')}${browser ? 'Directory (tenant) ID  ' : 'Tenant         '}${tenantShown(g, view)}${caret('gTenant')}`,
+    gClient: `${cur('gClient')}${browser ? 'Application (client) ID  ' : 'Client id      '}${clientShown(g, view)}${caret('gClient')}`,
     gSecret: `${cur('gSecret')}Client secret  ${secretShown(g, view)}${caret('gSecret')}`,
     gCert: `${cur('gCert')}Certificate    ${certShown(g, view)}${caret('gCert')}`,
     gSave: `${cur('gSave')}[ Save Graph settings ]`,
     gSignin: `${cur('gSignin')}[ Sign in to Microsoft Graph ]`,
     gCopy: `${cur('gCopy')}[ Copy the sign-in code ]`,
+    gBrowser: `${cur('gBrowser')}Sign-in method  ${browser ? '( ) Device code  (•) Browser (tenant app)' : '(•) Device code  ( ) Browser (tenant app)'}`,
+    gEntra: `${cur('gEntra')}[ Open Entra App registrations ]`,
+    gGuide: `${cur('gGuide')}[ Open browser setup guide ]`,
+    gDevice: `${cur('gDevice')}[ Open device sign-in ]`,
+    gConnect: `${cur('gConnect')}[ Connect Teams ]`,
   }
   const out = ['Teams setup · Graph backfill', ...graphFields(v).map(f => row[f]), `  ${graphStatus(view)}`]
   if (v.signin.message) out.push(`  ${v.signin.message}`)
@@ -2209,6 +2279,8 @@ export function setupLines(s: State): string[] {
   const cfg = s.teamsCfg
   const confirming = !!(v.confirmLogin || v.confirmClear || v.confirmCheck || v.confirmWalk)
   const out = ['Teams setup',
+    `${cur('connect')}[ Connect Teams ] sign in, pick the channel, first pull`,
+    `${cur('graph')}[ Microsoft Graph sign-in ] ${graphStatus(s.graphCfg).replace(/^Graph backfill: /, '')}`,
     `${cur('token')}Token          ${tokenShown(v, cfg)}${caret('token')}`,
     `${cur('url')}Workflow URL   ${urlShown(v, cfg)}${caret('url')}`,
     `${cur('port')}Port           ${v.port}${caret('port')}`,
@@ -2217,8 +2289,6 @@ export function setupLines(s: State): string[] {
     `${cur('login')}[ Sign in to Dev Tunnels ]`,
     `${cur('loginStatus')}[ Refresh status ]`,
     `${cur('setupCheck')}[ Setup check ]  ${cur('setupWalk')}[ First-time setup ]`,
-    `${cur('graph')}[ Graph backfill ] ${graphStatus(s.graphCfg).replace(/^Graph backfill: /, '')}`,
-    `${cur('connect')}[ Connect Teams ] sign in, pick the channel, first pull`,   // F245
     `  ${v.loginMessage ?? 'Sign-in status has not been checked.'}`]
   if (v.setupOut) {
     const summary = v.setupOut.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 2).join(' · ')
@@ -3669,6 +3739,7 @@ export function helpKey(s: State, k: Key): Step {
 }
 
 export function reduce(s: State, k: Key): Step {
+  if (s.codex?.panel) return codexKey(s, k)
   if (s.autoPriority) return autoPriorityKey(s, k)
   if (s.priorityEdit) return priorityKey(s, k)
   if (s.ruleEdit) return ruleEditKey(s, k)
@@ -3713,13 +3784,15 @@ export function reduce(s: State, k: Key): Step {
     if (k.name === 'f' || k.name === 'F') return forceResume(s)
     if (k.name === 'p') return readProfiles(s)
   }
-  if (s.tab === 'dashboard' && !k.ctrl && !k.meta) {   // F206: the TUI cannot reach a Claude session, so the quick row copies the word
+  if (s.tab === 'dashboard' && !k.ctrl && !k.meta) {
+    if (k.name === 'j' && s.codex) return openCodexPanel(s)
     if (s.recent) { const step = recentKey(s, k); if (step) return step }   // F234
     else if (k.name === 'd') return { state: { ...s, recent: { days: RECENT_WINDOWS[0], sel: 0 } }, effects: [] }
     else if (k.name === 't') return { state: { ...s, testerView: nextTesterView(testerViewOf(s)) }, effects: [] }   // F243: the Testers view
     if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
     const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]
+    if (word && s.codex?.target) return sendCodexPrompt(s, s.codex.target, word)
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }
   }
   switch (k.name) {
@@ -3733,6 +3806,7 @@ export function reduce(s: State, k: Key): Step {
     case '7': return openHelp(s)
     case '8': return toTab(s, 'runs')
     case '9': return toTab(s, 'priorities')
+    case '0': return toTab(s, 'docs')
     case '?': return openHelp(s)
     case 'tab': {
       const at = TABS.indexOf(s.tab)
@@ -3743,6 +3817,7 @@ export function reduce(s: State, k: Key): Step {
   }
   if (k.sequence === '?' || k.sequence === '7') return openHelp(s)
   if (s.tab === 'tickets') return ticketsKey(s, k)
+  if (s.tab === 'docs') return docsKey(s, k)
   if (s.tab === 'runs') return runsKey(s, k)
   if (s.tab === 'messages') return messagesKey(s, k)
   if (s.tab === 'explorer') return explorerKey(s, k)

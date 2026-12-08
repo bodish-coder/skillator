@@ -9,7 +9,24 @@ Open **Dashboard** for ticket counts, machine and quota health, workflow activit
 and unread messages. In the standalone board, press `1` or launch with
 `ops --tab dashboard`. In Claude Code, use `/ops dashboard`.
 In the Claude Code pane its quick row sends `next` (n), `continue` (c), `resume` (u),
-`go` (g) or `status` (s) to the session as if typed; the standalone board copies the word.
+`go` (g) or `status` (s) to the session as if typed.
+
+In standalone Ops Board, press `j` on Dashboard to open **Sessions**. Press `n`
+to launch Codex, select it with Enter, and press `m` to write a prompt. The
+session view shows delivery and Codex output. Dashboard quick actions go to the
+selected session. Choose **Clipboard** to restore copying. Press `x` on a
+session to stop it. Sessions close when the board exits.
+
+Use an installed and signed-in Codex CLI on `PATH`. On Windows, Ops Board also
+recognizes the official npm launcher. Set `SKILLATOR_CODEX_BIN` to an absolute
+local executable or JavaScript launcher path to select another installation. The
+child uses the signed-in Codex profile from `CODEX_HOME` (or the user's default
+profile). It inherits only OS essentials, `CODEX_HOME`, and explicit Codex
+API-key variables (`OPENAI_API_KEY` and `CODEX_API_KEY`), not the board's other
+secrets. An API key remains visible to that Codex process. Ops Board communicates with it over local standard input and output and
+declines approval and structured-input requests. Use the interactive Codex CLI
+for tasks that need them.
+
 Explorer shows a team handle beside each matching commit author. It matches
 Git's mailmap-aware author email against `.skillator/team.md` and shows the
 Git author name when there's no match.
