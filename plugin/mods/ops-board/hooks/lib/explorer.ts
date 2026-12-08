@@ -1,5 +1,5 @@
 import type { Color } from 'claude-code'
-import type { Action, ActionKind, ActionRunState, AiReviewResult, Change, Commit, Explorer, Member, StatusBadge, TreeRow, WorkTreeFile } from '../../types'
+import type { Action, ActionKind, ActionRunState, AiReviewResult, Change, Commit, Explorer, GitActivity, GitObservation, Member, StatusBadge, TreeRow, WorkTreeFile } from '../../types'
 import type { Seg } from './bandlines'
 import { clean } from './bandlines'
 import type { Model } from './ticketsmodel'
@@ -33,7 +33,7 @@ export const ACTION_TIMEOUT_MS = 120000 // F154/F156: a write or remote action
 export const ACTION_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
 export const NO_GIT = 'git not found on PATH (absolute entries only)'
 
-export type { Action, ActionKind, ActionRunState, AiReviewResult, Change, Commit, Explorer, StatusBadge, TreeRow, WorkTreeFile } from '../../types'
+export type { Action, ActionKind, ActionRunState, AiReviewResult, Change, Commit, Explorer, GitActivity, GitObservation, StatusBadge, TreeRow, WorkTreeFile } from '../../types'
 
 export type ExplorerAiDelegate = {
   hostName?: string
@@ -44,6 +44,20 @@ export type ExplorerAiDelegate = {
 
 export const EMPTY: Explorer = { open: [], selected: null, files: null, tree: [], treeMore: 0, commits: null, changes: {}, error: null,
   upstream: null, incoming: null, worktree: null }
+
+export function observeGitActivity(previous: GitActivity, observation: GitObservation, seen: { branch: string; head: string } | null): GitActivity {
+  const { root, branch, head, descendsFromSeen, error } = observation
+  if (error) return { ...previous, readError: error }
+  const changedCheckout = previous.root !== null && root !== previous.root
+  const notice = changedCheckout || !seen || head === seen.head && branch === seen.branch ? null
+    : branch !== seen.branch ? 'branch-changed'
+      : descendsFromSeen === true ? 'new-local'
+        : descendsFromSeen === false ? 'head-changed' : null
+  return { ...previous, root, branch, head, readError: null,
+    headNotice: !changedCheckout && head === previous.head && branch === previous.branch && seen && (head !== seen.head || branch !== seen.branch)
+      ? previous.headNotice ?? notice : notice,
+    ...(changedCheckout ? { lastFetchAt: null, fetchError: null, autoFetch: false } : {}) }
+}
 
 // --- git's words: argv after the git binary. No shell; paths never quoted (-z, quotePath off). ---
 
@@ -1146,33 +1160,39 @@ const STATUS_COLOR: Record<string, Color> = { A: 'success', M: 'warning', D: 'er
 const hasIncoming = (x: Explorer) => typeof x.upstream === 'object' && !!x.upstream && x.upstream.behind > 0
 export const hasChanges = (x: Explorer) => !!(x.worktree && x.worktree.length > 0)
 
-function itemsOf(x: Explorer): string[] {
+export type ExplorerMode = 'files' | 'commits' | 'legacy'
+
+function itemsOf(x: Explorer, mode: ExplorerMode): string[] {
   const out: string[] = []
-  if (hasChanges(x)) {
+  if (mode !== 'commits' && hasChanges(x)) {
     out.push(CHANGES)
     if (x.open.includes(CHANGES)) {
       out.push(...x.worktree!.map(w => xwItem(w.path)))
     }
   }
-  out.push(FILES)
-  if (x.open.includes(FILES)) out.push(...x.tree.map(r => (r.dir ? 'xd:' : 'xf:') + r.path))
-  out.push(COMMITS)
-  if (x.open.includes(COMMITS)) out.push(...(x.commits ?? []).map(c => 'xc:' + c.sha))
-  if (hasIncoming(x)) {
-    out.push(INCOMING)
-    if (x.open.includes(INCOMING)) out.push(...(x.incoming ?? []).map(c => 'xi:' + c.sha))
+  if (mode !== 'commits') {
+    out.push(FILES)
+    if (x.open.includes(FILES)) out.push(...x.tree.map(r => (r.dir ? 'xd:' : 'xf:') + r.path))
+  }
+  if (mode !== 'files') {
+    out.push(COMMITS)
+    if (x.open.includes(COMMITS)) out.push(...(x.commits ?? []).map(c => 'xc:' + c.sha))
+    if (mode === 'commits' || hasIncoming(x)) {
+      out.push(INCOMING)
+      if (x.open.includes(INCOMING)) out.push(...(x.incoming ?? []).map(c => 'xi:' + c.sha))
+    }
   }
   return out
 }
 
 // The selection in force: the stored one while drawn, else the first item.
-export const selectedOf = (x: Explorer): string => {
-  const items = itemsOf(x)
+export const selectedOf = (x: Explorer, mode: ExplorerMode = 'legacy'): string => {
+  const items = itemsOf(x, mode)
   return x.selected && items.includes(x.selected) ? x.selected : items[0]!
 }
 
-export function explorerLines(x: Explorer, cols: number, team: readonly Member[] = []): ExLine[] {
-  const sel = selectedOf(x)
+export function explorerLines(x: Explorer, cols: number, team: readonly Member[] = [], mode: ExplorerMode = 'legacy'): ExLine[] {
+  const sel = selectedOf(x, mode)
   const out: ExLine[] = []
   const line = (item: string, lead: string, segs: Seg[]) => {
     const on = item === sel
@@ -1214,7 +1234,7 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
   if (x.actionNotice && (!x.error || !stripLead(x.error).includes(stripLead(x.actionNotice)))) {
     out.push({ key: 'xnotice', item: null, segs: [{ text: cut(x.actionNotice, cols - 1), color: x.actionNotice.startsWith('✓') ? 'success' : x.actionNotice.startsWith('■') ? 'error' : 'warning' }] })
   }
-  if (hasChanges(x)) {
+  if (mode !== 'commits' && hasChanges(x)) {
     const stagedCount = x.worktree!.filter(f => f.staged !== null).length
     const unstagedCount = x.worktree!.filter(f => f.unstaged !== null).length
     const tail = `  staged ${stagedCount} · unstaged ${unstagedCount}`
@@ -1243,8 +1263,10 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
       }
     }
   }
-  head(FILES, 'Files', x.files, '', 'suggestion')
-  if (x.open.includes(FILES)) {
+  if (mode !== 'commits') {
+    head(FILES, 'Files', x.files, '', 'suggestion')
+  }
+  if (mode !== 'commits' && x.open.includes(FILES)) {
     if (x.files === null) out.push({ key: 'xtree:none', item: null, segs: [{ text: '  reading git ls-files…', dim: true }] })
     else if (!x.files) out.push({ key: 'xtree:none', item: null, segs: [{ text: '  no tracked files', dim: true }] })
     for (const r of x.tree) {
@@ -1254,25 +1276,37 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
     }
     if (x.treeMore) out.push({ key: 'xtree:more', item: null, segs: [{ text: `  … ${x.treeMore} more rows - close a folder`, dim: true }] })
   }
-  const up = x.upstream
-  head(COMMITS, 'Commits', x.commits ? x.commits.length : null,
-    up === 'none' ? '  no upstream' : up ? `  ↑${up.ahead} ↓${up.behind} vs ${up.name}` : '', 'permission')
-  if (x.open.includes(COMMITS)) {
-    if (!x.commits) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  reading git log…', dim: true }] })
-    else if (!x.commits.length) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  no commits yet', dim: true }] })
-    commitRows('xc:', x.commits ?? [])
-  }
-  if (hasIncoming(x)) {
-    head(INCOMING, 'Incoming', x.incoming ? x.incoming.length : null, '', 'warning')
-    if (x.open.includes(INCOMING)) commitRows('xi:', x.incoming ?? [])
+  if (mode !== 'files') {
+    const up = x.upstream
+    head(COMMITS, 'Commits', x.commits ? x.commits.length : null,
+      up === 'none' ? '  no upstream' : up ? `  ↑${up.ahead} ↓${up.behind} vs ${up.name}` : '', 'permission')
+    if (x.open.includes(COMMITS)) {
+      if (!x.commits) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  reading git log…', dim: true }] })
+      else if (!x.commits.length) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  no commits yet', dim: true }] })
+      commitRows('xc:', x.commits ?? [])
+    }
+    if (mode === 'commits' || hasIncoming(x)) {
+      head(INCOMING, 'Incoming', x.incoming ? x.incoming.length : null, '', 'warning')
+      if (x.open.includes(INCOMING)) {
+        if (mode === 'commits') {
+          if (up === 'none') out.push({ key: 'xin:none', item: null, segs: [{ text: '  no upstream', dim: true }] })
+          else if (!x.incoming) out.push({ key: 'xin:none', item: null, segs: [{ text: up && up.behind === 0 ? '  no incoming commits' : '  incoming not checked', dim: true }] })
+          else if (!x.incoming.length) out.push({ key: 'xin:none', item: null, segs: [{ text: '  no incoming commits', dim: true }] })
+        }
+        commitRows('xi:', x.incoming ?? [])
+      }
+    }
   }
   return out
 }
 
+export const commitLines = (x: Explorer, cols: number, team: readonly Member[] = []): ExLine[] =>
+  explorerLines(x, cols, team, 'commits')
+
 // up/down: the next item in drawn order, or none at an end.
-export function moveSel(x: Explorer, by: number): string | null {
-  const items = itemsOf(x)
-  return items[items.indexOf(selectedOf(x)) + by] ?? null
+export function moveSel(x: Explorer, by: number, mode: ExplorerMode = 'legacy'): string | null {
+  const items = itemsOf(x, mode)
+  return items[items.indexOf(selectedOf(x, mode)) + by] ?? null
 }
 
 // The first line of the window that keeps `item` in view, or null when it shows. `lead`:

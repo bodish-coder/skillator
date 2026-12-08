@@ -199,6 +199,16 @@ export type Explorer = {
   worktree: WorkTreeFile[] | null       // F133: working tree staged and unstaged files
   actionNotice?: string | null          // A195/F154/F156: visible notice or error from stage/unstage or standalone git action
 }
+export type GitActivity = {
+  root: string | null; branch: string | null; head: string | null
+  lastFetchAt: number | null; fetchError: string | null; readError: string | null
+  headNotice: 'new-local' | 'branch-changed' | 'head-changed' | null
+  autoFetch: boolean
+}
+export type GitObservation = {
+  root: string; branch: string | null; head: string | null
+  descendsFromSeen: boolean | null; error: string | null
+}
 // F103 & F133: a git action planned - its argv (empty: a merge with no branch picked yet), warnings, the branches to pick from
 export type ActionKind = 'fetch' | 'pull' | 'push' | 'revert' | 'merge' | 'commit' | 'sync' | 'switch'
 // branch, head: what the plan stood on when the confirm opened - Run refuses if either moved

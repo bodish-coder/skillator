@@ -8,11 +8,11 @@ import { parseArgs } from '../app'
 import type { Host, RunResult } from '../nodehost'
 import {
   abortConflictArgs, ACTION_ARGS, auditOutgoing, beginActionRun, boundOutput, buildConflictResolutionPlan,
-  canRunSwitch, canShutdownExplorer, changeArgs, COUNT_ARGS, detectUnwanted, draftCommitMessage, EMPTY,
+  canRunSwitch, canShutdownExplorer, changeArgs, commitLines, COUNT_ARGS, detectUnwanted, draftCommitMessage, EMPTY, explorerLines,
   findUntrackedSwitchBlockers, finishActionRun, formatGitFailure, INCOMING_ARGS, isActionRunning, LOG_ARGS,
-  LS_ARGS, MAX_DIFF_BYTES, NO_GIT, OUT_TAIL_MAX, parseStatus, pickBranch, planAction, reviewStagedCommit,
+  LS_ARGS, MAX_DIFF_BYTES, moveSel, NO_GIT, observeGitActivity, OUT_TAIL_MAX, parseStatus, pickBranch, planAction, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, stageArgs, stagedSignature, STATUS_ARGS, summarizeIncoming,
-  unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withUpstream, withWorktree,
+  selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLog, withUpstream, withWorktree,
 } from '../../hooks/lib/explorer'
 import {
   abortExplorerConflict, editExplorerCommitMessage, executeExplorerAction, pickExplorerBranch, planExplorerAction,
@@ -60,6 +60,63 @@ const press = (s: State, ...keys: string[]) => keys.reduce((x, k) => settle(redu
 const P = { color: false, ascii: false, plain: true }
 const text = (s: State) => frame(s, P).join('\n')
 const team = [{ handle: '@Ops', emails: ['ops@example.test'] }, { handle: '@ash', name: 'Asha', emails: ['ash@example.test'] }]
+
+test('F261 observation and split views: pushed descendant notice, branch/rewind, unknown counts and safe incoming', () => {
+  const previous = { root: '/r', branch: 'main', head: SHA1, lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false } as const
+  const seen = { branch: 'main', head: SHA1 }
+  for (const [branch, head, descendant, notice] of [
+    ['main', SHA2, true, 'new-local'],
+    ['feature', SHA3, false, 'branch-changed'],
+    ['main', SHA3, false, 'head-changed'],
+  ] as const) {
+    const next = observeGitActivity(previous, { root: '/r', branch, head, descendsFromSeen: descendant, error: null }, seen)
+    assert.equal(next.headNotice, notice)
+    assert.equal(next.lastFetchAt, null)
+    if (notice === 'new-local') assert.equal(observeGitActivity(next, { root: '/r', branch, head, descendsFromSeen: null, error: null }, seen).headNotice, notice)
+  }
+  const restored = { ...previous, root: null, branch: null, head: null, lastFetchAt: 123, autoFetch: true }
+  const reopened = observeGitActivity(restored, { root: '/r', branch: 'main', head: SHA2, descendsFromSeen: true, error: null }, seen)
+  assert.equal(reopened.headNotice, 'new-local')
+  assert.equal(reopened.lastFetchAt, 123)
+  assert.equal(reopened.autoFetch, true)
+  const changedRoot = observeGitActivity({ ...previous, lastFetchAt: 123, autoFetch: true },
+    { root: '/other', branch: 'main', head: SHA2, descendsFromSeen: true, error: null }, seen)
+  assert.equal(changedRoot.headNotice, null)
+  assert.equal(changedRoot.lastFetchAt, null)
+  assert.equal(changedRoot.autoFetch, false)
+  const x = withWorktree(withUpstream(EMPTY, 'origin/main', '0\t0'), parseStatus(' M a.ts\0?? b.ts\0'))
+  assert.deepEqual(x.upstream, { name: 'origin/main', ahead: 0, behind: 0 })
+  assert.equal(withWorktree(EMPTY, x.worktree!).upstream, null)
+  assert.equal(withUpstream(EMPTY, null, null).upstream, 'none')
+  const incomingText = (upstream: typeof EMPTY.upstream, incoming: typeof EMPTY.incoming) =>
+    commitLines({ ...EMPTY, open: ['xs:incoming'], upstream, incoming }, 60).find(l => l.key === 'xin:none')!.segs.map(g => g.text).join('')
+  assert.equal(x.incoming, null)
+  assert.equal(incomingText(x.upstream, x.incoming), '  no incoming commits')
+  assert.equal(incomingText(null, null), '  incoming not checked')
+  assert.equal(incomingText('none', null), '  no upstream')
+  let y = withIncoming(withLog(withUpstream(EMPTY, 'origin/main', '0\t1'), LOG), `${SHA3}\x1ffedcba9\x1f2026-10-26\x1fAsha\x1fash@example.test\0incoming\n`)
+  y = { ...y, open: ['xs:commits', 'xs:incoming', 'xc:' + SHA1, 'xi:' + SHA3], selected: 'xi:' + SHA3 }
+  y = withChanges(withChanges(y, SHA1, CH1), SHA3, CH1)
+  assert.equal(explorerLines(y, 60, [], 'files').some(l => l.key === 'xs:commits' || l.key.startsWith('xi:')), false)
+  assert.equal(explorerLines(y, 60).some(l => l.key === 'xs:files'), true)
+  assert.equal(explorerLines(y, 60).some(l => l.key === 'xs:commits'), true)
+  assert.equal(explorerLines(y, 60).some(l => l.key === 'xi:' + SHA3), true)
+  assert.equal(commitLines(y, 60).some(l => l.key === 'xi:' + SHA3), true)
+  assert.equal(commitLines(y, 60).some(l => l.key === 'xch:' + SHA1 + ':0'), true)
+  assert.equal(commitLines(y, 60).some(l => l.key === 'xch:' + SHA3 + ':0'), true)
+  assert.equal(selectedOf(y, 'files'), 'xs:files')
+  assert.equal(selectedOf(y, 'commits'), 'xi:' + SHA3)
+  assert.equal(moveSel(y, -1, 'commits'), 'xs:incoming')
+  assert.deepEqual(planAction(y, 'revert', { branch: 'main', head: SHA1, dirty: 0 }), { refused: 'select a commit first' })
+  assert.ok('action' in planAction({ ...y, selected: 'xc:' + SHA1 }, 'revert', { branch: 'main', head: SHA1, dirty: 0 }))
+})
+
+test('F261 known zero incoming differs from unread after pruning', () => {
+  const checked = withUpstream(EMPTY, 'origin/main', '0\t0')
+  assert.equal(checked.incoming, null)
+  const row = commitLines({ ...checked, open: ['xs:incoming'] }, 60).find(l => l.key === 'xin:none')!
+  assert.equal(row.segs.map(g => g.text).join(''), '  no incoming commits')
+})
 
 test('5 opens Explorer: git ls-files and git log asked as git effects, nothing run through the scripts table', () => {
   const st = reduce(initial(80, 24, 0), { name: '5' })

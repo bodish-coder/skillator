@@ -2,9 +2,9 @@ import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import {
-  abortConflictArgs, ACTION_ARGS, buildConflictResolutionPlan, canRunSwitch, COMMITS, EMPTY, explorerLines,
+  abortConflictArgs, ACTION_ARGS, buildConflictResolutionPlan, canRunSwitch, COMMITS, commitLines, EMPTY, explorerLines,
   findUntrackedSwitchBlockers, formatGitFailure, INCOMING, isRunRef, parseCount, parseStatus, pickBranch,
-  planAction, reviewStagedCommit, reviewSyncChanges, stageArgs, toggle, unstageArgs, withIncoming, withLog,
+  moveSel, observeGitActivity, planAction, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, toggle, unstageArgs, withChanges, withIncoming, withLog,
   withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
 
@@ -340,13 +340,79 @@ test('F103 planAction: dirty tree refuses pull/merge/revert, push needs an upstr
 test('F103 upstream and incoming: the count line, the Incoming section only when behind, its items open like commits', () => {
   expect(parseCount('2\t3\n')).toEqual({ ahead: 2, behind: 3 }); expect(parseCount('junk')).toBeNull()
   let x = withUpstream({ ...EMPTY, open: [COMMITS] }, 'origin/main', '0\t0'); x = withLog(x, LOG)
-  expect(explorerLines(x, 60).find(l => l.key === COMMITS)!.segs.map(s => s.text).join('')).toBe('▾ Commits (2)  ↑0 ↓0 vs origin/main')
-  expect(explorerLines(x, 60).some(l => l.key === INCOMING)).toBe(false)
+  expect(commitLines(x, 60).find(l => l.key === COMMITS)!.segs.map(s => s.text).join('')).toBe('▾ Commits (2)  ↑0 ↓0 vs origin/main')
+  expect(commitLines(x, 60).some(l => l.key === INCOMING)).toBe(true)
   x = withIncoming(withUpstream(x, 'origin/main', '0\t1'), `${SHA2}\x1f89abcde\x1f2026-10-25\x1fAsha\x1fF99: diagnose\n`)
-  expect(explorerLines({ ...x, open: [COMMITS, INCOMING] }, 60).find(l => l.key === 'xi:' + SHA2)!.segs.map(s => s.text).join('')).toBe('  ▸ 89abcde  2026-10-25  Asha  F99: diagnose')
+  expect(commitLines({ ...x, open: [COMMITS, INCOMING] }, 60).find(l => l.key === 'xi:' + SHA2)!.segs.map(s => s.text).join('')).toBe('  ▸ 89abcde  2026-10-25  Asha  F99: diagnose')
   expect(toggle(x, 'xi:' + SHA2).need).toEqual({ files: false, sha: SHA2 })
-  expect(explorerLines(withUpstream(x, null, null), 60).find(l => l.key === COMMITS)!.segs.map(s => s.text).join('')).toBe('▾ Commits (2)  no upstream')
+  expect(commitLines(withUpstream(x, null, null), 60).find(l => l.key === COMMITS)!.segs.map(s => s.text).join('')).toBe('▾ Commits (2)  no upstream')
   expect(isRunRef('run/RUN-0022-x')).toBe(true); expect(isRunRef('C:/r/.skillator/worktrees/RUN-1-a')).toBe(true); expect(isRunRef('main')).toBe(false)
+})
+
+test('F261 pure checkout observation keeps HEAD notice independent of upstream and dirty files', () => {
+  const baseline = { root: '/r', branch: 'main', head: SHA1, lastFetchAt: null, fetchError: null, readError: null,
+    headNotice: null, autoFetch: false } as const
+  const seen = { branch: 'main', head: SHA1 }
+  const cases = [
+    { branch: 'main', head: SHA2, descendsFromSeen: true, notice: 'new-local' },
+    { branch: 'feature', head: SHA3, descendsFromSeen: false, notice: 'branch-changed' },
+    { branch: 'main', head: SHA3, descendsFromSeen: false, notice: 'head-changed' },
+  ] as const
+  for (const c of cases) {
+    const next = observeGitActivity(baseline, { root: '/r', branch: c.branch, head: c.head, descendsFromSeen: c.descendsFromSeen, error: null }, seen)
+    expect(next.headNotice).toBe(c.notice)
+    expect(next.lastFetchAt).toBeNull()
+    if (c.notice === 'new-local') {
+      expect(observeGitActivity(next, { root: '/r', branch: c.branch, head: c.head, descendsFromSeen: null, error: null }, seen).headNotice).toBe('new-local')
+    }
+  }
+  const restored = { ...baseline, root: null, branch: null, head: null, lastFetchAt: 123, autoFetch: true }
+  const reopened = observeGitActivity(restored, { root: '/r', branch: 'main', head: SHA2, descendsFromSeen: true, error: null }, seen)
+  expect(reopened.headNotice).toBe('new-local')
+  expect(reopened.lastFetchAt).toBe(123)
+  expect(reopened.autoFetch).toBe(true)
+  expect(observeGitActivity({ ...baseline, lastFetchAt: 123, autoFetch: true }, { root: '/other', branch: 'main', head: SHA2, descendsFromSeen: true, error: null }, seen))
+    .toMatchObject({ headNotice: null, lastFetchAt: null, autoFetch: false })
+  expect(observeGitActivity(baseline, { root: '/r', branch: 'main', head: SHA1, descendsFromSeen: null, error: null }, null).headNotice).toBeNull()
+  const zero = withWorktree(withUpstream(EMPTY, 'origin/main', '0\t0'), parseStatus(' M a.ts\0?? b.ts\0'))
+  expect(zero.upstream).toEqual({ name: 'origin/main', ahead: 0, behind: 0 })
+  expect(withWorktree(EMPTY, zero.worktree!).upstream).toBeNull()
+  expect(withUpstream(EMPTY, null, null).upstream).toBe('none')
+  const incomingText = (upstream: typeof EMPTY.upstream, incoming: typeof EMPTY.incoming) =>
+    commitLines({ ...EMPTY, open: [INCOMING], upstream, incoming }, 60).find(l => l.key === 'xin:none')!.segs.map(s => s.text).join('')
+  const checkedZero = withUpstream(EMPTY, 'origin/main', '0\t0')
+  expect(checkedZero.incoming).toBeNull()
+  expect(incomingText(checkedZero.upstream, checkedZero.incoming)).toBe('  no incoming commits')
+  expect(incomingText(null, null)).toBe('  incoming not checked')
+  expect(incomingText('none', null)).toBe('  no upstream')
+})
+
+test('F261 known zero incoming differs from unread after pruning', () => {
+  const checked = withUpstream(EMPTY, 'origin/main', '0\t0')
+  expect(checked.incoming).toBeNull()
+  const row = commitLines({ ...checked, open: [INCOMING] }, 60).find(l => l.key === 'xin:none')!
+  expect(row.segs.map(s => s.text).join('')).toBe('  no incoming commits')
+})
+
+test('F261 file-only Explorer and commit view keep distinct local/incoming selection and shared details', () => {
+  let x = withIncoming(withLog(withUpstream(EMPTY, 'origin/main', '0\t1'), LOG), `${SHA3}\x1ffedcba9\x1f2026-10-26\x1fAsha\x1fash@example.test\0incoming\n`)
+  x = { ...x, open: [COMMITS, INCOMING, 'xc:' + SHA1, 'xi:' + SHA3], selected: 'xi:' + SHA3 }
+  x = withChanges(x, SHA1, CH1)
+  x = withChanges(x, SHA3, CH1)
+  expect(explorerLines(x, 60, [], 'files').some(l => l.key === COMMITS || l.key.startsWith('xc:') || l.key.startsWith('xi:'))).toBe(false)
+  expect(explorerLines(x, 60).some(l => l.key === 'xs:files')).toBe(true)
+  expect(explorerLines(x, 60).some(l => l.key === COMMITS)).toBe(true)
+  expect(explorerLines(x, 60).some(l => l.key === 'xi:' + SHA3)).toBe(true)
+  const lines = commitLines(x, 60)
+  expect(lines.some(l => l.key === 'xc:' + SHA1)).toBe(true)
+  expect(lines.some(l => l.key === 'xi:' + SHA3)).toBe(true)
+  expect(lines.some(l => l.key === `xch:${SHA1}:0`)).toBe(true)
+  expect(lines.some(l => l.key === `xch:${SHA3}:0`)).toBe(true)
+  expect(selectedOf(x, 'files')).toBe('xs:files')
+  expect(selectedOf(x, 'commits')).toBe('xi:' + SHA3)
+  expect(moveSel(x, -1, 'commits')).toBe(INCOMING)
+  expect(planAction(x, 'revert', { branch: 'main', head: SHA1, dirty: 0 })).toEqual({ refused: 'select a commit first' })
+  expect('action' in planAction({ ...x, selected: 'xc:' + SHA1 }, 'revert', { branch: 'main', head: SHA1, dirty: 0 })).toBe(true)
 })
 
 // F103 in the pane: each action behind a confirm that names its argv; only Run runs it.
