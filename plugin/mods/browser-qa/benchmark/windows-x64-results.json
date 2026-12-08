@@ -1,0 +1,141 @@
+{
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26300",
+    "arch": "x64",
+    "node": "v22.23.4",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1355U",
+    "logicalCores": 12,
+    "memoryBytes": 16876888064
+  },
+  "configuration": {
+    "playwright": "1.65.2",
+    "concurrency": 4,
+    "sessions": 20,
+    "timeoutMs": 5000
+  },
+  "engines": {
+    "chromium": {
+      "version": "159.0.8154.6",
+      "protocol": "Playwright",
+      "coldConnectMs": 259.97,
+      "sessionStartup": {
+        "samples": 20,
+        "p50Ms": 160.67,
+        "p95Ms": 319.92
+      },
+      "firstAction": {
+        "samples": 20,
+        "p50Ms": 140.24,
+        "p95Ms": 364.79
+      },
+      "startupFailures": {
+        "count": 0
+      },
+      "closeFailures": {
+        "count": 0
+      },
+      "peakMemory": {
+        "metric": "process-tree working set",
+        "intervalMs": 500,
+        "samples": 5,
+        "peakMiB": 504.42,
+        "sampleError": "Command failed: powershell.exe -NoProfile -NonInteractive -Command Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))\" }"
+      },
+      "compatibility": {
+        "html": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "javascript": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "iframe": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "screenshot": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "form": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        }
+      }
+    },
+    "obscura": {
+      "version": "obscura 0.2.8",
+      "protocol": "CDP",
+      "release": "v0.2.8",
+      "binarySha256": "f9ce0cc50444b22e68beed1c2b9721efbcfe77a872e31dfd26eddea545695b8f",
+      "coldConnectMs": 121.86,
+      "sessionStartup": {
+        "samples": 20,
+        "p50Ms": 55.91,
+        "p95Ms": 88.03
+      },
+      "firstAction": {
+        "samples": 20,
+        "p50Ms": 243.47,
+        "p95Ms": 285.68
+      },
+      "startupFailures": {
+        "count": 0
+      },
+      "closeFailures": {
+        "count": 0
+      },
+      "peakMemory": {
+        "metric": "process-tree working set",
+        "intervalMs": 500,
+        "samples": 3,
+        "peakMiB": 86.94,
+        "sampleError": "Command failed: powershell.exe -NoProfile -NonInteractive -Command Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))\" }"
+      },
+      "compatibility": {
+        "html": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "javascript": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "iframe": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "screenshot": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        },
+        "form": {
+          "passed": 20,
+          "failed": 0,
+          "skipped": 0,
+          "firstError": null
+        }
+      }
+    }
+  }
+}
