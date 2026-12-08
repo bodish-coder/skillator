@@ -3,12 +3,12 @@
 // through the host's absolute git, A150), folded back by their `then`. Pure, as state.ts.
 import type { Seg } from './draw'
 import { clean } from '../hooks/lib/bandlines'
-import type { Action, ActionKind, Explorer, ExplorerAiDelegate, Here, WorkTreeFile } from '../hooks/lib/explorer'
+import type { Action, ActionKind, Explorer, ExplorerAiDelegate, GitActivity, Here, WorkTreeFile } from '../hooks/lib/explorer'
 import type { Effect, Key, RunResult, State, Step, Then } from './state'
 import {
   abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, outputTail, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
-  changeArgs, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
-  INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, OUTGOING_ARGS, parseFiles, parseStatus,
+  changeArgs, commitLines, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
+  INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
   pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature,
   staleAction, STATUS_ARGS, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
   withError, withFiles, withIncoming, withLog, withUpstream, withWorktree,
@@ -18,7 +18,8 @@ import {
 export type ExState = { x: Explorer; files: string[] | null; action?: Action | null }
 export const EX0: ExState = { x: EMPTY, files: null, action: null }
 
-const git = (args: string[], then: Then, o?: { env?: Record<string, string>; timeoutMs?: number }): Effect => ({ kind: 'git', args, then, ...o })
+const git = (args: string[], then: Then, o?: { env?: Record<string, string>; timeoutMs?: number }): Effect =>
+  ({ kind: 'git', args, then, quiet: !o?.timeoutMs, ...o })
 // F154: a write or remote action: no credential prompt waits unseen, and a remote has its time
 const ACT = { env: ACTION_ENV, timeoutMs: ACTION_TIMEOUT_MS }
 const setX = (s: State, f: (x: Explorer) => Explorer): State => ({ ...s, explorer: { ...s.explorer, x: f(s.explorer.x) } })
@@ -26,6 +27,326 @@ const why = (name: string, r: RunResult) =>
   (r.err === NO_GIT ? NO_GIT : `git ${name} failed: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`)
 // A second failure joins the first, said once.
 const addError = (x: Explorer, e: string) => withError(x, x.error && x.error !== e ? `${x.error}; ${e}` : e)
+
+// F261: the terminal host's Git snapshot. Explorer keeps commits, incoming, upstream,
+// worktree and the one confirm. This record is only identity, the head/branch notice,
+// and fetch metadata. The read poll never fetches.
+const ascii = (t: string) => t.replace(/[^\x09\x0a\x0d\x20-\x7e]/g, ' ').replace(/[ \t]+/g, ' ').trim().slice(0, 180)
+const shortErr = (r: RunResult) => ascii(r.err.trim() || r.out.trim() || 'exit ' + r.code)
+const cacheSkipped = (r: RunResult) => r.code === 0 || r.err === 'read only (--once)'
+const liveGen = (gen: number, s: State) => s.gitGen === gen
+
+export function gitVerb(args: string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '-c') { i++; continue }
+    if (a.startsWith('-')) continue
+    return a
+  }
+  return ''
+}
+export const isNetworkGit = (args: string[]) => gitVerb(args) === 'fetch' || gitVerb(args) === 'pull' || gitVerb(args) === 'push'
+
+type CacheRow = { seen: { branch: string; head: string } | null; lastFetchAt: number | null; autoFetch: boolean }
+const cacheText = (s: State, patch?: Partial<Pick<CacheRow, 'lastFetchAt' | 'autoFetch'>>): string => JSON.stringify({
+  seen: s.gitSeen ? { branch: s.gitSeen.branch, head: s.gitSeen.head } : null,
+  lastFetchAt: patch && 'lastFetchAt' in patch ? patch.lastFetchAt ?? null : s.gitActivity.lastFetchAt,
+  autoFetch: patch && 'autoFetch' in patch ? patch.autoFetch === true : s.gitActivity.autoFetch,
+} satisfies CacheRow)
+const cacheWrite = (body: string, then: Then): Effect => ({ kind: 'git-cache', op: 'write', body, then })
+const cacheRead = (then: Then): Effect => ({ kind: 'git-cache', op: 'read', then })
+
+function parseCache(out: string): CacheRow | null {
+  if (!out.trim()) return null
+  try {
+    const v = JSON.parse(out) as Partial<CacheRow> & { seen?: { branch?: string; head?: string } | null }
+    if (!v || typeof v !== 'object') return null
+    const seen = v.seen && typeof v.seen.branch === 'string' && typeof v.seen.head === 'string'
+      ? { branch: v.seen.branch, head: v.seen.head } : null
+    return { seen, lastFetchAt: typeof v.lastFetchAt === 'number' ? v.lastFetchAt : null, autoFetch: v.autoFetch === true }
+  } catch { return null }
+}
+
+function failRead(s: State, err: string): State {
+  return {
+    ...s,
+    gitActivity: { ...s.gitActivity, readError: ascii(err) },
+    explorer: { ...s.explorer, x: { ...s.explorer.x, upstream: null, incoming: null, commits: null, worktree: null } },
+  }
+}
+
+function publishRead(
+  s: State, gen: number, root: string, branch: string, head: string, descends: boolean | null,
+  lg: RunResult, st: RunResult, up: RunResult, ct: RunResult | null, inc: RunResult | null,
+): State | Step {
+  if (!liveGen(gen, s)) return s
+  const seen = s.gitSeen
+  const observed = observeGitActivity(s.gitActivity, { root, branch, head, descendsFromSeen: descends, error: null }, seen)
+  const emptyLog = lg.code !== 0 && head === '' && lg.code === 128
+  const bits = [
+    lg.code !== 0 && !emptyLog ? shortErr(lg) : '',
+    st.code !== 0 ? shortErr(st) : '',
+    up.code !== 0 && up.code !== 128 ? shortErr(up) : '',
+    ct && ct.code !== 0 ? shortErr(ct) : '',
+    ct && ct.code === 0 && !parseCount(ct.out) ? 'git counts not checked' : '',
+    inc && inc.code !== 0 ? shortErr(inc) : '',
+  ].filter(Boolean)
+  let x = s.explorer.x
+  x = lg.code === 0 || emptyLog ? withLog(x, lg.code === 0 ? lg.out : '') : { ...x, commits: null, changes: {} }
+  x = st.code === 0 ? withWorktree(x, parseStatus(st.out)) : { ...x, worktree: null }
+  if (up.code === 128) x = withUpstream(x, null, null)
+  else if (up.code !== 0) x = { ...x, upstream: null, incoming: null }
+  else {
+    x = withUpstream(x, up.out.trim(), ct && ct.code === 0 ? ct.out : null)
+    x = inc && inc.code === 0 ? withIncoming(x, inc.out) : { ...x, incoming: null }
+  }
+  const activity: GitActivity = { ...observed, readError: bits.join('; ') || null }
+  let next: State = { ...s, gitActivity: activity, explorer: { ...s.explorer, x } }
+  if (!seen && branch && head) {
+    next = { ...next, gitSeen: { branch, head } }
+    return {
+      state: next,
+      effects: [cacheWrite(cacheText(next), r => cur => {
+        if (!liveGen(gen, cur)) return cur
+        if (!cacheSkipped(r)) return { ...cur, gitActivity: { ...cur.gitActivity, readError: 'Seen state not saved' } }
+        return cur
+      })],
+    }
+  }
+  return next
+}
+
+function finishRead(
+  gen: number, retry: boolean, root: string, branch: string, head: string,
+  lg: RunResult, st: RunResult, up: RunResult, ct: RunResult | null, inc: RunResult | null,
+): (s: State) => State | Step {
+  return s => {
+    if (!liveGen(gen, s)) return s
+    return {
+      state: s, effects: [git(BRANCH_ARGS, br2 => s8 => {
+        if (!liveGen(gen, s8)) return s8
+        return {
+          state: s8, effects: [git(HEAD_ARGS, hd2 => s9 => {
+            if (!liveGen(gen, s9)) return s9
+            const b2 = br2.code === 0 ? (br2.out.trim() || 'HEAD') : null
+            const h2 = hd2.code === 0 ? hd2.out.trim() : hd2.code === 128 ? '' : null
+            if (b2 === null || h2 === null || b2 !== branch || h2 !== head) {
+              if (!retry) return { state: s9, effects: [readLoop(gen, true)] }
+              return failRead(s9, 'Not checked (checkout moved during read)')
+            }
+            const seen = s9.gitSeen
+            if (!seen || !seen.head || (seen.branch === branch && seen.head === head)) return publishRead(s9, gen, root, branch, head, null, lg, st, up, ct, inc)
+            return {
+              state: s9, effects: [git(['merge-base', '--is-ancestor', seen.head, 'HEAD'], an => s10 => {
+                if (!liveGen(gen, s10)) return s10
+                const now = s10.gitSeen
+                if (!now || (now.branch === branch && now.head === head)) return publishRead(s10, gen, root, branch, head, null, lg, st, up, ct, inc)
+                const descends = now.branch === seen.branch && now.head === seen.head ? (an.code === 0 ? true : an.code === 1 ? false : null) : null
+                return publishRead(s10, gen, root, branch, head, descends, lg, st, up, ct, inc)
+              })],
+            }
+          })],
+        }
+      })],
+    }
+  }
+}
+
+function readLoop(gen: number, retry: boolean): Effect {
+  return git(BRANCH_ARGS, br => s => {
+    if (!liveGen(gen, s)) return s
+    if (br.code !== 0) return failRead(s, why('branch', br))
+    const branch = br.out.trim() || 'HEAD'
+    const root = s.gitActivity.root ?? ''
+    return {
+      state: s, effects: [git(HEAD_ARGS, hd => s2 => {
+        if (!liveGen(gen, s2)) return s2
+        const head = hd.code === 0 ? hd.out.trim() : hd.code === 128 ? '' : null
+        if (head === null) return failRead(s2, why('rev-parse', hd))
+        return {
+          state: s2, effects: [git(LOG_ARGS, lg => s3 => {
+            if (!liveGen(gen, s3)) return s3
+            return {
+              state: s3, effects: [git(STATUS_ARGS, st => s4 => {
+                if (!liveGen(gen, s4)) return s4
+                return {
+                  state: s4, effects: [git(UPSTREAM_ARGS, up => s5 => {
+                    if (!liveGen(gen, s5)) return s5
+                    if (up.code !== 0) return finishRead(gen, retry, root, branch, head, lg, st, up, null, null)(s5)
+                    return {
+                      state: s5, effects: [git(COUNT_ARGS, ct => s6 => {
+                        if (!liveGen(gen, s6)) return s6
+                        return {
+                          state: s6, effects: [git(INCOMING_ARGS, inc => s7 => {
+                            if (!liveGen(gen, s7)) return s7
+                            return finishRead(gen, retry, root, branch, head, lg, st, up, ct, inc)(s7)
+                          })],
+                        }
+                      })],
+                    }
+                  })],
+                }
+              })],
+            }
+          })],
+        }
+      })],
+    }
+  })
+}
+
+function onCache(gen: number): Then {
+  return r => s => {
+    if (!liveGen(gen, s)) return s
+    const root = (r.argv[0] || '').trim()
+    if (!root) return { ...s, gitActivity: { ...s.gitActivity, readError: 'Not checked: not a git repo' } }
+    let next = s
+    if (s.gitActivity.root !== root) {
+      const stored = r.code === 0 ? parseCache(r.out) : null
+      next = {
+        ...s,
+        gitSeen: stored?.seen ?? null,
+        gitActivity: {
+          root, branch: null, head: null, headNotice: null, readError: null, fetchError: null,
+          lastFetchAt: stored?.lastFetchAt ?? null,
+          autoFetch: stored?.autoFetch === true,
+        },
+        explorer: {
+          ...s.explorer,
+          x: {
+            ...s.explorer.x,
+            selected: null, commits: null, incoming: null, upstream: null, worktree: null, changes: {},
+            open: s.explorer.x.open.filter(k => !k.startsWith('xc:') && !k.startsWith('xi:')),
+          },
+        },
+      }
+    }
+    return { state: next, effects: [readLoop(gen, false)] }
+  }
+}
+
+export function pollGitActivity(s: State): Step {
+  const gen = s.gitGen + 1
+  return { state: { ...s, gitGen: gen }, effects: [cacheRead(onCache(gen))] }
+}
+
+export function markGitSeen(s: State): Step {
+  const a = s.gitActivity
+  if (!a.root || !a.branch || !a.head) return { state: s, effects: [] }
+  const next: State = {
+    ...s,
+    gitSeen: { branch: a.branch, head: a.head },
+    gitActivity: { ...a, headNotice: null, readError: a.readError === 'Seen state not saved' ? null : a.readError },
+  }
+  return {
+    state: next,
+    effects: [cacheWrite(cacheText(next), r => cur => cacheSkipped(r) ? cur : { ...cur, gitActivity: { ...cur.gitActivity, readError: 'Seen state not saved' } })],
+  }
+}
+
+export function setAutoFetch(s: State, enabled: boolean): Step {
+  const a = s.gitActivity
+  if (!a.root) return { state: s, effects: [] }
+  const next: State = { ...s, gitAutoAsk: false, gitActivity: { ...a, autoFetch: enabled, fetchError: null } }
+  return {
+    state: next,
+    effects: [cacheWrite(cacheText(next, { autoFetch: enabled }), r => cur => {
+      if (cacheSkipped(r)) return cur
+      return { ...cur, gitActivity: { ...cur.gitActivity, autoFetch: !enabled, fetchError: 'Auto-fetch setting not saved' } }
+    })],
+  }
+}
+
+export function openCommitView(s: State, side: 'local' | 'incoming'): Step {
+  const item = side === 'local' ? 'xs:commits' : 'xs:incoming'
+  let next: State = {
+    ...s,
+    tab: 'runs',
+    commitView: side,
+    runsOpen: s.runsOpen.includes('commits') ? s.runsOpen : [...s.runsOpen, 'commits'],
+    runsSelected: item,
+    gitCursor: null,
+    explorer: {
+      ...s.explorer,
+      x: {
+        ...s.explorer.x,
+        selected: item,
+        open: s.explorer.x.open.includes(item) ? s.explorer.x.open : [...s.explorer.x.open, item],
+      },
+    },
+  }
+  const ack = side === 'local' && !!s.gitActivity.root && !!s.gitActivity.branch && !!s.gitActivity.head
+  if (ack) {
+    next = {
+      ...next,
+      gitSeen: { branch: s.gitActivity.branch!, head: s.gitActivity.head! },
+      gitActivity: { ...s.gitActivity, headNotice: null, readError: s.gitActivity.readError === 'Seen state not saved' ? null : s.gitActivity.readError },
+    }
+  }
+  const polled = pollGitActivity(next)
+  const effects: Effect[] = []
+  if (s.tab !== 'runs') effects.push({ kind: 'poll', what: 'runs' })
+  effects.push(...polled.effects)
+  if (ack) effects.push(cacheWrite(cacheText(polled.state), r => cur => cacheSkipped(r) ? cur : { ...cur, gitActivity: { ...cur.gitActivity, readError: 'Seen state not saved' } }))
+  return { state: polled.state, effects }
+}
+
+const FETCH_GAP = 300_000
+export function backgroundFetchStep(s: State, now: number, attemptAt: number): Effect | null {
+  const a = s.gitActivity
+  if (!a.autoFetch || !a.root || s.explorer.action || isActionRunning(s.explorer.action)) return null
+  if (now - Math.max(a.lastFetchAt ?? -Infinity, attemptAt) < FETCH_GAP) return null
+  const root = a.root
+  return git(['fetch', '--prune'], r => cur => {
+    if (cur.gitActivity.root !== root) return cur
+    const ok = r.code === 0 && !/^timed out after /.test(r.err)
+    const stamped: State = ok
+      ? { ...cur, gitActivity: { ...cur.gitActivity, lastFetchAt: cur.now, fetchError: null } }
+      : { ...cur, gitActivity: { ...cur.gitActivity, fetchError: shortErr(r) || 'fetch failed' } }
+    const polled = pollGitActivity(stamped)
+    const effects = [...polled.effects]
+    if (ok) effects.push(cacheWrite(cacheText(polled.state, { lastFetchAt: stamped.gitActivity.lastFetchAt }), wr => wcur => {
+      if (cacheSkipped(wr) || wcur.gitActivity.root !== root) return wcur
+      return { ...wcur, gitActivity: { ...wcur.gitActivity, fetchError: 'Fetch succeeded; last fetch time not saved' } }
+    }))
+    return { state: polled.state, effects }
+  }, ACT)
+}
+
+export function commitsFocused(s: State): boolean {
+  if (s.tab !== 'runs') return false
+  const cur = s.runsSelected ?? ''
+  return cur === 'head:commits' || cur.startsWith('xs:') || cur.startsWith('xc:') || cur.startsWith('xi:')
+}
+
+export function commitCursorItems(s: State): string[] {
+  if (!s.runsOpen.includes('commits')) return []
+  const side = s.commitView
+  const out: string[] = []
+  for (const l of commitLines(s.explorer.x, Math.max(20, s.cols), s.team)) {
+    if (!l.item) continue
+    if (l.item === 'xs:commits' || l.item === 'xs:incoming') { out.push(l.item); continue }
+    if (side === 'local' && l.item.startsWith('xc:')) out.push(l.item)
+    if (side === 'incoming' && l.item.startsWith('xi:')) out.push(l.item)
+  }
+  return out
+}
+
+export function commitItemStep(s: State, id: string): Step {
+  if (id === 'xs:commits' && s.commitView !== 'local') return openCommitView(s, 'local')
+  if (id === 'xs:incoming' && s.commitView !== 'incoming') return openCommitView(s, 'incoming')
+  const x0 = { ...s.explorer.x, selected: id }
+  const t = toggle(x0, id)
+  const state = setX({ ...s, runsSelected: id }, () => t.x)
+  const effects: Effect[] = []
+  if (t.need.sha) effects.push(git(changeArgs(t.need.sha), changesThen(t.need.sha)))
+  if (t.need.files) {
+    const files = s.explorer.files
+    if (files) return { state: setX(state, y => withFiles(y, files)), effects }
+    effects.push(git(LS_ARGS, filesThen))
+  }
+  return { state, effects }
+}
 
 const statusThen: Then = r => s => setX(s, x => (r.code !== 0 ? addError(x, why('status', r)) : withWorktree(x, parseStatus(r.out))))
 
@@ -76,7 +397,7 @@ export function planExplorerAction(
     const msg = `■ git ${s.explorer.action!.kind} is still running`
     return { ...s, toast: msg, explorer: { ...s.explorer, x: withActionNotice(s.explorer.x, msg) } }
   }
-  const x = { ...s.explorer.x, selected: selectedOf(s.explorer.x) }
+  const x = { ...s.explorer.x, selected: selectedOf(s.explorer.x, 'commits') }
   const p = planAction(x, kind, here)
   if ('refused' in p) {
     const msg = '■ ' + p.refused
@@ -143,19 +464,26 @@ const actionDoneThen = (plan: Action): Then => r => cur => {
   if (r.code === 0 && !timedOut) {
     const firstLine = (r.out.trim() || r.err.trim()).split(/\r?\n/)[0] || 'done'
     const msg = `✓ git ${plan.args.join(' ')}: ${firstLine}`
-    const next: State = {
+    let next: State = {
       ...cur,
       toast: msg,
       explorer: { ...cur.explorer, action: null, x: withActionNotice(cur.explorer.x, msg) },
     }
+    const extra: Effect[] = []
+    if (plan.kind === 'fetch') {
+      next = { ...next, gitActivity: { ...next.gitActivity, lastFetchAt: cur.now, fetchError: null } }
+      extra.push(cacheWrite(cacheText(next), r2 => wcur => cacheSkipped(r2) || wcur.gitActivity.root !== next.gitActivity.root ? wcur
+        : { ...wcur, gitActivity: { ...wcur.gitActivity, fetchError: 'Fetch succeeded; last fetch time not saved' } }))
+    }
     const reload = enterExplorer(next)
-    return { state: reload.state, effects: reload.effects }
+    const polled = pollGitActivity(reload.state)
+    return { state: polled.state, effects: [...reload.effects, ...polled.effects, ...extra] }
   }
   const combined = [r.err, r.out].filter(Boolean).join('\n')
   const isConflict = (plan.kind === 'merge' || plan.kind === 'revert' || plan.kind === 'pull' || plan.kind === 'sync') && /CONFLICT/i.test(combined)
   const errMsg = finished.result ?? why(plan.kind, r)
   const updatedAction: Action = isConflict ? { ...finished, conflictAi: true } : finished
-  const next: State = {
+  let next: State = {
     ...cur,
     toast: '■ ' + errMsg,
     explorer: {
@@ -164,8 +492,10 @@ const actionDoneThen = (plan: Action): Then => r => cur => {
       x: addError(withActionNotice(cur.explorer.x, errMsg), errMsg),
     },
   }
+  if (plan.kind === 'fetch') next = { ...next, gitActivity: { ...next.gitActivity, fetchError: shortErr(r) || 'fetch failed' } }
   const reload = enterExplorer(next)
-  return { state: reload.state, effects: reload.effects }
+  const polled = pollGitActivity(reload.state)
+  return { state: polled.state, effects: [...reload.effects, ...polled.effects] }
 }
 
 export function executeExplorerAction(
@@ -333,6 +663,10 @@ function openActionByKey(s: State, kind: ActionKind): Step {
   return { state: s, effects: [git(BRANCH_ARGS, thenBranch)] }
 }
 
+export function openGitAction(s: State, kind: ActionKind): Step {
+  return openActionByKey(s, kind)
+}
+
 const KEY_TO_ACTION: Record<string, ActionKind> = {
   c: 'commit',
   p: 'pull',
@@ -343,52 +677,59 @@ const KEY_TO_ACTION: Record<string, ActionKind> = {
   v: 'revert',
 }
 
-export function explorerKey(s: State, k: Key): Step {
-  const x = s.explorer.x
+export function explorerConfirmKey(s: State, k: Key): Step | null {
   const activeAction = s.explorer.action
-  if (activeAction) {
-    if (isActionRunning(activeAction)) {
-      return { state: { ...s, toast: `■ git ${activeAction.kind} is still running` }, effects: [] }
-    }
-    if (k.name === 'escape' || k.name === 'n') {
-      return { state: { ...s, explorer: { ...s.explorer, action: null } }, effects: [] }
-    }
-    if (activeAction.conflictAi && activeAction.result) {
-      if (k.name === 'a') return abortExplorerConflict(s)
-      if (k.name === 'm') {
-        // F153/F154: this app has no Claude session to hand off to - said as blocked, with the
-        // prompt to run there; the conflict is left exactly as git left it
-        const cp = buildConflictResolutionPlan(x, activeAction)
-        const msg = `▲ merge-smith handoff is blocked here (no Claude session) - run in Claude Code: ${cp.prompt}`
-        return {
-          state: {
-            ...s,
-            toast: msg,
-            explorer: { ...s.explorer, action: null, x: withActionNotice(x, msg) },
-          },
-          effects: [],
-        }
+  if (!activeAction) return null
+  const x = s.explorer.x
+  if (isActionRunning(activeAction)) {
+    return { state: { ...s, toast: `■ git ${activeAction.kind} is still running` }, effects: [] }
+  }
+  if (k.name === 'escape' || k.name === 'n') {
+    return { state: { ...s, explorer: { ...s.explorer, action: null } }, effects: [] }
+  }
+  if (activeAction.conflictAi && activeAction.result) {
+    if (k.name === 'a') return abortExplorerConflict(s)
+    if (k.name === 'm') {
+      // F153/F154: this app has no Claude session to hand off to - said as blocked, with the
+      // prompt to run there; the conflict is left exactly as git left it
+      const cp = buildConflictResolutionPlan(x, activeAction)
+      const msg = `▲ merge-smith handoff is blocked here (no Claude session) - run in Claude Code: ${cp.prompt}`
+      return {
+        state: {
+          ...s,
+          toast: msg,
+          explorer: { ...s.explorer, action: null, x: withActionNotice(x, msg) },
+        },
+        effects: [],
       }
     }
-    if (activeAction.pick && activeAction.pick.length > 0 && (k.name === 'return' || k.name === 'enter' || k.name === 'o')) {
-      return { state: pickExplorerBranch(s, activeAction.pick[0]!), effects: [] }
-    }
-    if (k.name === 'y' || k.name === 'return' || k.name === 'enter') return confirmExplorerAction(s)
-    return { state: s, effects: [] }
   }
+  if (activeAction.pick && activeAction.pick.length > 0 && (k.name === 'return' || k.name === 'enter' || k.name === 'o')) {
+    return { state: pickExplorerBranch(s, activeAction.pick[0]!), effects: [] }
+  }
+  if (k.name === 'y' || k.name === 'return' || k.name === 'enter') return confirmExplorerAction(s)
+  return { state: s, effects: [] }
+}
 
+export function runsGitKey(s: State, k: Key): Step | null {
+  if (!commitsFocused(s) || k.ctrl || k.meta) return null
+  const kind = KEY_TO_ACTION[k.name]
+  return kind ? openActionByKey(s, kind) : null
+}
+
+export function explorerKey(s: State, k: Key): Step {
+  const confirmed = explorerConfirmKey(s, k)
+  if (confirmed) return confirmed
+  const x = s.explorer.x
   const move = (by: number): Step => {
-    const to = moveSel(x, by)
+    const to = moveSel(x, by, 'files')
     return { state: to ? setX(s, y => ({ ...y, selected: to })) : s, effects: [] }
-  }
-  if (k.name in KEY_TO_ACTION && !k.ctrl) {
-    return openActionByKey(s, KEY_TO_ACTION[k.name]!)
   }
   switch (k.name) {
     case 'up': case 'k': return move(-1)
     case 'down': case 'j': return move(1)
     case 'space': {
-      const sel = selectedOf(x)
+      const sel = selectedOf(x, 'files')
       if (sel.startsWith('xw:')) {
         const path = sel.slice(3)
         const f = (x.worktree ?? []).find(w => w.path === path)
@@ -399,7 +740,7 @@ export function explorerKey(s: State, k: Key): Step {
       return { state: s, effects: [] }
     }
     case 'return': case 'enter': {
-      const t = toggle(x, selectedOf(x))
+      const t = toggle(x, selectedOf(x, 'files'))
       let state = setX(s, () => t.x)
       const effects: Effect[] = []
       if (t.need.stagePath) {
@@ -475,20 +816,74 @@ export function actionConfirmSegs(a: Action): Seg[][] {
   return rows
 }
 
-// B25: the git actions as buttons (the keys c p u m b f v), wrapped to the width.
+const gitBtn = (text: string, action: ActionKind): Seg => ({ text, color: 'suggestion', action: { kind: 'git-action', action } })
+
+// B25: the git actions as buttons, on the Commits section. A click is the action, not the
+// Workflows letter (p there still pushes a pending run).
 function actionBar(cols: number): Seg[][] {
-  const items: [string, string][] = [['c commit', 'c'], ['p pull', 'p'], ['u push', 'u'], ['m merge', 'm'], ['b switch', 'b'], ['f fetch', 'f'], ['v revert', 'v']]
+  const items: [string, ActionKind][] = [['c commit', 'commit'], ['p pull', 'pull'], ['u push', 'push'], ['m merge', 'merge'], ['b switch', 'switch'], ['f fetch', 'fetch'], ['v revert', 'revert']]
   const rows: Seg[][] = []
   let row: Seg[] = [], w = 0
-  for (const [label, key] of items) {
-    const t = `[${label}]`
-    const add = (row.length ? 1 : 0) + t.length
+  const push = (seg: Seg, n: number) => {
+    const add = (row.length ? 1 : 0) + n
     if (row.length && w + add > cols - 1) { rows.push(row); row = []; w = 0 }
     if (row.length) { row.push({ text: ' ' }); w += 1 }
-    row.push(btn(t, key)); w += t.length
+    row.push(seg); w += n
   }
+  push({ text: '[Refresh]', color: 'suggestion', action: { kind: 'git-refresh' } }, 9)
+  for (const [label, kind] of items) push(gitBtn(`[${label}]`, kind), label.length + 2)
   if (row.length) rows.push(row)
   return rows
+}
+
+export function commitBlock(s: State, sel: string): { key: string; segs: Seg[] }[] {
+  const on = s.runsOpen.includes('commits')
+  const hk = 'head:commits'
+  const out: { key: string; segs: Seg[] }[] = [{
+    key: hk,
+    segs: [{ text: hk === sel ? '› ' : '  ' }, { text: (on ? '▾' : '▸') + ' Commits', bold: true, inverse: hk === sel, color: 'permission' }],
+  }]
+  if (!on) return out
+  actionBar(s.cols).forEach((segs, i) => out.push({ key: 'git:bar:' + i, segs }))
+  const side = s.commitView
+  out.push({
+    key: 'git:sides',
+    segs: [
+      { text: 'Local', color: 'suggestion', bold: side === 'local', inverse: side === 'local', action: { kind: 'git-open', side: 'local' } },
+      { text: '  ' },
+      { text: 'Incoming', color: 'suggestion', bold: side === 'incoming', inverse: side === 'incoming', action: { kind: 'git-open', side: 'incoming' } },
+      { text: '  ' },
+      { text: '[Auto-fetch ' + (s.gitActivity.autoFetch ? 'on' : 'off') + ']', color: 'suggestion', action: { kind: 'git-auto' } },
+    ],
+  })
+  if (s.gitAutoAsk) {
+    const remote = s.explorer.x.upstream && s.explorer.x.upstream !== 'none' ? s.explorer.x.upstream.name : 'remote not checked'
+    out.push({ key: 'git:auto:preview', segs: [{ text: 'Fetch only. git fetch --prune. ' + remote + '. every 5 min. No pull.', dim: true }] })
+    out.push({
+      key: 'git:auto:yn',
+      segs: [
+        { text: '[Enable auto-fetch]', color: 'suggestion', action: { kind: 'git-auto' } },
+        { text: ' ' },
+        { text: '[Cancel]', color: 'suggestion', action: { kind: 'key', key: { name: 'n' } } },
+      ],
+    })
+  }
+  const lines = commitLines(s.explorer.x, s.cols, s.team)
+  const shaOf = (key: string) => key.split(':')[1] ?? ''
+  for (const l of lines) {
+    const item = l.item
+    const localChange = l.key.startsWith('xch:') && s.explorer.x.open.includes('xc:' + shaOf(l.key))
+    const incomingChange = l.key.startsWith('xch:') && s.explorer.x.open.includes('xi:' + shaOf(l.key))
+    const show = item === 'xs:commits' || item === 'xs:incoming'
+      || (side === 'local' && (!!item?.startsWith('xc:') || localChange || l.key === 'xlog:none'))
+      || (side === 'incoming' && (!!item?.startsWith('xi:') || incomingChange || l.key === 'xin:none'))
+    if (!show || l.key === 'xerr' || l.key === 'xnotice') continue
+    out.push({ key: item ? 'row:' + item : l.key, segs: l.segs.map(g => ({ ...g, text: clean(g.text) })) })
+  }
+  if (!s.explorer.x.worktree?.some(f => f.staged !== null)) {
+    out.push({ key: 'git:stage', segs: [{ text: '    Stage files in Explorer', dim: true }] })
+  }
+  return out
 }
 
 const stripLead = (t: string) => t.replace(/^[■✗✓▲]\s*/, '').trim()
@@ -501,13 +896,10 @@ export function explorerBody(s: State, h: number): Seg[][] {
   const isShown = (t: string | null | undefined) => !!t && said.some(x => x.includes(stripLead(t)))
   const x0 = s.explorer.x
   const x = { ...x0, actionNotice: isShown(x0.actionNotice) ? null : x0.actionNotice, error: isShown(x0.error) ? null : x0.error }
-  const prefix = s.explorer.action ? actionConfirmSegs(s.explorer.action) : (h >= 6 ? [...actionBar(s.cols), []] : [])
-  const remH = Math.max(0, h - prefix.length)
-  const lines = explorerLines(x, s.cols, s.team).map(l => ({ ...l, segs: l.segs.map(g => ({ ...g, text: clean(g.text), ...(l.item ? { action: { kind: 'row' as const, area: 'explorer' as const, id: l.item } } : {}) })) }))
-  if (lines.length <= remH) return [...prefix, ...lines.map(l => l.segs)]
-  if (remH <= 1) return [...prefix, ...(remH ? [lines[0]!.segs] : [])].slice(0, h)
-  const top = explorerOffset(lines, selectedOf(x), 0, remH - 1) ?? 0
-  const shown = lines.slice(top, top + remH - 1).map(l => l.segs)
-  const body = top + remH - 1 < lines.length ? [...shown, [{ text: '  …', dim: true }]] : lines.slice(lines.length - remH).map(l => l.segs)
-  return [...prefix, ...body]
+  const lines = explorerLines(x, s.cols, s.team, 'files').map(l => ({ ...l, segs: l.segs.map(g => ({ ...g, text: clean(g.text), ...(l.item ? { action: { kind: 'row' as const, area: 'explorer' as const, id: l.item } } : {}) })) }))
+  if (lines.length <= h) return lines.map(l => l.segs)
+  if (h <= 1) return h ? [lines[0]!.segs] : []
+  const top = explorerOffset(lines, selectedOf(x, 'files'), 0, h - 1) ?? 0
+  const shown = lines.slice(top, top + h - 1).map(l => l.segs)
+  return top + h - 1 < lines.length ? [...shown, [{ text: '  …', dim: true }]] : lines.slice(lines.length - h).map(l => l.segs)
 }

@@ -2,7 +2,7 @@
 // under the OS temp dir, has its own user.name/email, and never reads the person's git config
 // (GIT_CONFIG_GLOBAL points at an empty file, the system config is off). Nothing here touches the
 // repo the tests run from.
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { gitFor, spawnArgv } from '../nodehost'
@@ -96,6 +96,18 @@ export function hostFor(repo: Repo, gitHook?: GitHook): Host {
       const run = async () => spawnArgv([await gitBin(), ...args], repo.dir, o?.timeoutMs ?? 30000, undefined, { ...process.env, ...repo.env, ...(o?.env ?? {}) }, o?.onOut)
       return gitHook ? gitHook(args, run, o) : run()
     },
+    async readGitActivity() {
+      try { return await readFile(join(repo.root, 'app-cache', 'activity.json'), 'utf8') } catch { return null }
+    },
+    async writeGitActivity(_root, text) {
+      const dir = join(repo.root, 'app-cache')
+      await mkdir(dir, { recursive: true })
+      const dest = join(dir, 'activity.json')
+      const tmp = dest + '.tmp'
+      await writeFile(tmp, text, 'utf8')
+      await rm(dest, { force: true })
+      await rename(tmp, dest)
+    },
   }
 }
 
@@ -105,4 +117,11 @@ export function engineFor(repo: Repo, gitHook?: GitHook): Engine {
 }
 
 // The engine's Explorer: its state read again (each key's effects have run when key() resolves).
-export const keys = async (e: Engine, ...names: string[]) => { for (const name of names) await e.key({ name }) }
+const GIT_KEYS = new Set(['c', 'p', 'u', 'm', 'b', 'f', 'v'])
+// F261: commit/pull/push/merge/switch/fetch/revert live on Workflows, not Explorer.
+export const keys = async (e: Engine, ...names: string[]) => {
+  for (const name of names) {
+    if (GIT_KEYS.has(name) && e.state.tab === 'explorer' && !e.state.explorer.action) await e.point({ kind: 'git-open', side: 'local' })
+    await e.key({ name })
+  }
+}

@@ -4,14 +4,17 @@ import { engineFor, gitBin, keys, tempRepo, withRemote } from './gitrepo'
 import type { GitHook, Repo } from './gitrepo'
 import { spawnArgv } from '../nodehost'
 import type { RunResult } from '../nodehost'
-import { explorerBody } from '../explorer'
+import { actionConfirmSegs, explorerBody } from '../explorer'
 
 // F156: a git action's lifecycle in the standalone app, on real temporary repositories: its
 // output streamed onto the confirm as it comes, a second press dispatching nothing, a spawn
 // failure, git's stderr, a timeout's uncertain outcome, and nothing landing after shutdown.
 
 const toast = (e: { state: { toast: string | null } }) => e.state.toast ?? ''
-const drawn = (e: ReturnType<typeof engineFor>) => explorerBody(e.state, 30).map(r => r.map(g => g.text).join('')).join('\n')
+// F261: the confirm is drawn on Workflows, not in the files body.
+const drawn = (e: ReturnType<typeof engineFor>) =>
+  (e.state.explorer.action ? actionConfirmSegs(e.state.explorer.action) : explorerBody(e.state, 30))
+    .map(r => r.map(g => g.text).join('')).join('\n')
 
 // A fetch that writes progress, then waits on the test before it ends.
 function slowFetch(seen: string[][]) {

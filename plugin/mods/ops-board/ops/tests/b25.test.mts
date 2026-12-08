@@ -11,19 +11,15 @@ const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
 const textOf = (s: State) => frame(s, { color: false, ascii: false }).join('\n')
 
 test('B25: Explorer action bar and confirm buttons have hitboxes', () => {
-  let s: State = { ...initial(80, 24, Date.now()), tab: 'explorer' }
+  let s: State = { ...initial(80, 24, Date.now()), tab: 'runs', runsOpen: ['runs', 'workflows', 'commits'], runsSelected: 'head:commits' }
   const scr = screen(s, { color: false, ascii: false })
-  // Action bar buttons present in hits
-  const cBtn = scr.hits.find(h => h.action.kind === 'key' && h.action.key.name === 'c')
-  const pBtn = scr.hits.find(h => h.action.kind === 'key' && h.action.key.name === 'p')
-  const uBtn = scr.hits.find(h => h.action.kind === 'key' && h.action.key.name === 'u')
-  const mBtn = scr.hits.find(h => h.action.kind === 'key' && h.action.key.name === 'm')
-  const bBtn = scr.hits.find(h => h.action.kind === 'key' && h.action.key.name === 'b')
-  assert.ok(cBtn, 'commit button hit present')
-  assert.ok(pBtn, 'pull button hit present')
-  assert.ok(uBtn, 'push button hit present')
-  assert.ok(mBtn, 'merge button hit present')
-  assert.ok(bBtn, 'switch button hit present')
+  // Action bar buttons present in hits, on Workflows once Commits is open
+  const hit = (action: string) => scr.hits.find(h => h.action.kind === 'git-action' && h.action.action === action)
+  assert.ok(hit('commit'), 'commit button hit present')
+  assert.ok(hit('pull'), 'pull button hit present')
+  assert.ok(hit('push'), 'push button hit present')
+  assert.ok(hit('merge'), 'merge button hit present')
+  assert.ok(hit('switch'), 'switch button hit present')
 
   // When an action confirm modal is up with branch picker
   s = {

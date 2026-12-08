@@ -418,7 +418,8 @@ test('F76: runs and workflows sections - both start open, Enter on a header clos
   assert.equal(runsCursor(press(s, 'up')), 'head:runs')
   assert.equal(runsCursor(press(s, 'up', 'up')), 'head:runs')
   assert.equal(runsCursor(press(s, 'down', 'down')), 'head:workflows')
-  assert.equal(runsCursor(press(s, 'down', 'down', 'down')), 'head:workflows')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down')), 'head:commits')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down')), 'head:commits')
   // Enter on the Runs header closes it; the cursor stays on the header; down goes to Workflows
   const shut = press(s, 'up', 'return')
   assert.deepEqual(shut.runsOpen, ['workflows'])
@@ -517,7 +518,9 @@ test('F200: filtered Auto-assign confirms the same scope and requires a fresh pr
 
 test('tabs, filter mode, team view, refresh, quit', () => {
   assert.equal(reduce(s0, key('8')).state.tab, 'runs')
-  assert.deepEqual(reduce(s0, key('8')).effects, [{ kind: 'poll', what: 'runs' }])
+  const openedRuns = reduce(s0, key('8'))
+  assert.deepEqual(openedRuns.effects.map(e => e.kind), ['poll', 'git-cache'])
+  assert.equal(openedRuns.effects.some(e => e.kind === 'git' && ['fetch', 'pull', 'push'].includes(e.args[0] ?? '')), false)
   assert.equal(reduce(s0, key('3')).state.tab, 'health')
   assert.equal(reduce(press(s0, '3'), key('2')).state.tab, 'tickets')
   assert.equal(reduce(s0, key('tab')).state.tab, 'health')

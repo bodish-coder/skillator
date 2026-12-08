@@ -26,9 +26,9 @@ import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
 import { FIVE_HOLD_PCT, resetsText, updateCommandLines, usageColor, WEEKLY_STOP_PCT } from '../hooks/lib/healthlines'
 import { runLines as runTabLines } from './runtab'
-import { explorerBody } from './explorer'
+import { actionConfirmSegs, commitBlock, explorerBody } from './explorer'
 import { connectRows } from '../hooks/lib/teamsconnect'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, quickWords } from '../hooks/lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
@@ -302,6 +302,11 @@ function keysOf(s: State, m: Model): Seg[][] {
     if (s.runForm) return [[dim('type the name')], h('enter save', 'return'), cancel]
     return [move, h('enter run', 'return'), h('n rename', 'n'), h('r rescan', 'r'), ...(s.runJob && s.runJob.ended === null ? [h('s stop', 's')] : []), quit]
   }
+  if (s.explorer.action) {
+    const a = s.explorer.action
+    return a.conflictAi && a.result ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
+      : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
+  }
   if (s.tab === 'runs') {
     const cur = runsCursor(s)
     const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open') : 'enter stages'
@@ -332,11 +337,6 @@ function keysOf(s: State, m: Model): Seg[][] {
     const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
     return [move, h('enter open', 'return'), h(s.msgMentions ? 'f all messages' : 'f mentions', 'f'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'),
       ...(g?.configured && g.inbound !== 'webhook' ? [h(`e every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, 'e')] : []), h('p pull', 'p'), h('s setup', 's'), quit]
-  }
-  if (s.tab === 'explorer' && s.explorer.action) {
-    const a = s.explorer.action
-    return a.conflictAi && a.result ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
-      : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
   }
   if (s.tab === 'explorer') return [move, h('enter open/close', 'return'), h('r reload', 'r'), quit]
   if (s.tab === 'docs') return [move, h('enter open document', 'return'), h('X complete', 'X'), quit]
@@ -671,6 +671,7 @@ function stageLine(st: Stage, planned: boolean): Seg[] {
 // with its count that Enter opens and closes, as F61's groups. The Workflow tool's runs
 // are seen only by the host that runs it (the Claude Code pane), so here it says so.
 function runsBody(s: State, h: number): Seg[][] {
+  if (s.explorer.action) return actionConfirmSegs(s.explorer.action).slice(0, Math.max(0, h))
   const sel = runsCursor(s)
   const out: Keyed[] = []
   for (const sec of RUNS_SECTIONS) {
@@ -684,6 +685,7 @@ function runsBody(s: State, h: number): Seg[][] {
     if (sec === 'workflows') out.push({ key: 'wf:none', segs: [dim('    not observable here - only the host that runs a workflow sees it')] })
     else out.push(...runRows(s, sel))
   }
+  out.push(...commitBlock(s, sel))
   return windowOf(out, sel, h, 'runs')
 }
 
@@ -1457,8 +1459,84 @@ export function helpBody(s: State, room: number): Seg[][] {
 
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
+// F261: Git inside Health. Core rows (identity and both counts) stay when the pane is short.
+function gitBadgeRows(s: State): { core: Seg[][]; extra: Seg[][] } {
+  const g = gitSummary(s.gitActivity, s.explorer.x)
+  const on = (id: 'identity' | 'seen' | 'local' | 'incoming') => s.tab === 'dashboard' && s.gitCursor === id
+  const openLocal: PointerAction = { kind: 'git-open', side: 'local' }
+  const openIn: PointerAction = { kind: 'git-open', side: 'incoming' }
+  const core: Seg[][] = [[
+    { text: 'GIT  ', color: HEADING, bold: true, inverse: on('identity'), action: openLocal },
+    { text: g.identity, inverse: on('identity'), action: openLocal },
+  ]]
+  if (g.notice) core.push([
+    { text: 'Local HEAD: ' + g.notice, color: 'warning', inverse: on('seen') },
+    { text: '  ' },
+    { text: 'Mark seen', color: 'suggestion', inverse: on('seen'), action: { kind: 'git-seen' } },
+  ])
+  const local: Seg = { text: '[' + g.local + ']', inverse: on('local'), action: openLocal }
+  const incoming: Seg = { text: '[' + g.incoming + ']', inverse: on('incoming'), action: openIn }
+  const pair = [local, { text: ' · ' }, incoming]
+  if (s.cols >= 60 && width(pair) <= s.cols) core.push(pair)
+  else { core.push([local]); core.push([incoming]) }
+  const age: Seg = { text: g.fetchAge, dim: true }
+  const dirty: Seg = { text: g.dirty, dim: true }
+  const meta = [age, { text: ' · ' }, dirty]
+  const extra: Seg[][] = s.cols >= 60 && width(meta) <= s.cols ? [meta] : [[age], [dirty]]
+  if (g.error) extra.push([{ text: g.error, color: 'warning' }])
+  if (g.stale) extra.push([{ text: 'Stale tracking data', color: 'warning' }])
+  return { core, extra }
+}
+
+function placeGit(lines: Seg[][], at: number, git: { core: Seg[][]; extra: Seg[][] }, room: number, cols: number): Seg[][] {
+  let body = lines
+  let health = at
+  const core = git.core
+  const dropBlank = () => {
+    const blank = body.findIndex((row, i) => i >= health && row.length === 0)
+    if (blank < 0) return false
+    body = body.filter((_, i) => i !== blank)
+    return true
+  }
+  while (body.length + core.length > room && dropBlank()) { /* a gap before a panel row */ }
+  // Keep the Health title and its first row (RAM | Disk). The 5h | 7d line goes before Messages does.
+  while (body.length + core.length > room && health > 2) {
+    body = [...body.slice(0, health - 1), ...body.slice(health)]
+    health -= 1
+  }
+  const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
+  const dropAt = (i: number) => {
+    body = body.filter((_, j) => j !== i)
+    if (i < health) health -= 1
+  }
+  while (body.length + core.length > room) {
+    const i = body.findIndex(row => textOf(row).includes('listener not checked'))
+    if (i < 0) break
+    dropAt(i)
+  }
+  while (body.length + core.length > room) {
+    const i = body.findIndex(row => /RUN-\d+/.test(textOf(row)))
+    if (i <= 0 || width([...body[i - 1]!, { text: '  ' }, ...body[i]!]) > cols) break
+    body = [...body.slice(0, i - 1), fitSegs([...body[i - 1]!, { text: '  ' }, ...body[i]!], cols), ...body.slice(i + 1)]
+  }
+  const withRows = (rows: Seg[][]) => [...body.slice(0, health), ...rows, ...body.slice(health)]
+  if (withRows([...core, ...git.extra]).length <= room) return withRows([...core, ...git.extra])
+  if (withRows(core).length <= room) return withRows(core)
+  const rest = body.slice(health)
+  const keep = Math.max(0, room - health - core.length)
+  const shown = rest.slice(0, keep)
+  const dropped = rest[keep]
+  if (dropped && shown.length) {
+    const last = shown[shown.length - 1]!
+    const joined = [...last, { text: '  ' }, ...dropped]
+    if (width(joined) <= cols) shown[shown.length - 1] = fitSegs(joined, cols)
+  }
+  return [...body.slice(0, health), ...core, ...shown]
+}
+
 function overviewBody(s: State, room: number): Seg[][] {
-  // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide (as Status | Priority)
+  // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide.
+  // F261: Git sits under Health. Blank gaps go before a panel row does.
   const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)
   const cellRoom = (i: number) => (wide && i ? half : s.cols)
   const source = dashboardPanels({
@@ -1473,21 +1551,22 @@ function overviewBody(s: State, room: number): Seg[][] {
   const summaryRow = (panel: typeof source[number]): Seg[] => [{ text: panel.summary, color: panel.warning ? 'warning' as Color : undefined }]
   const panels = source.map((panel, i) => [
     titleRow(panel, i),
-    // F226: an ordered body when the panel gives one (Health's two-column pairs, joined when the cell is narrow)
     ...(panel.lines
       ? panel.lines.map(l => fitParts(l, cellRoom(i)).map(p => ({ text: p.text, color: p.color, dim: p.dim, bold: p.bold })))
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
-  // F226 review: a cramped board keeps each panel's title and summary - Health's hold word or RAM | Disk, never the versions
   const short = source.map((panel, i) => [titleRow(panel, i), summaryRow(panel)])
+  const git = gitBadgeRows(s)
   if (!wide) {
-    if (room < 8) return short.map(panel => [...panel[0]!, { text: '  ' }, ...panel[1]!])
+    if (room < 8) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
     const contentRows = panels.reduce((sum, panel) => sum + panel.length, 0)
-    if (room < contentRows) return short.flat()
-    return room < contentRows + panels.length - 1 ? panels.flat() : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
+    const full = room < contentRows ? short.flat()
+      : room < contentRows + panels.length - 1 ? panels.flat()
+        : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
+    const healthLen = room < contentRows ? 2 : panels[0]!.length
+    return placeGit(full, healthLen, git, room, s.cols)
   }
-  // Health alone, then Workflows | Messages two to a row; under four rows, one line a panel
-  if (room < 4) return short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols))
+  if (room < 4) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
   const contentRows = panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
   const cramped = room < contentRows, shown = cramped ? short : panels
   const left = shown[1]!, right = shown[2]!
@@ -1495,7 +1574,9 @@ function overviewBody(s: State, room: number): Seg[][] {
     const l = fitSegs(left[row] ?? [], half)
     return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
-  return [...shown[0]!.map(r => fitSegs(r, s.cols)), ...(room > contentRows ? [[]] : []), ...pair]
+  const health = shown[0]!.map(r => fitSegs(r, s.cols))
+  const gap = room > contentRows ? [[]] as Seg[][] : []
+  return placeGit([...health, ...gap, ...pair], health.length, git, room, s.cols)
 }
 
 // F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
@@ -1667,7 +1748,11 @@ function dashboardBody(s: State, room: number): Seg[][] {
   // one line keeps the board's state, blocked and decide in view - the panel's old summary, nothing more
   // only when it fits: below 8 rows the overview is one line a panel whatever the room
   const rest = room >= 2 ? overviewBody(s, room - 1) : []
-  return room >= 2 && rest.length + 1 <= room ? [ticketLine(s), ...rest] : base
+  const keepsGit = (lines: Seg[][]) => {
+    const t = lines.map(l => plain(l)).join('\n')
+    return t.includes('local') && t.includes('incoming')
+  }
+  return room >= 2 && rest.length + 1 <= room && keepsGit(rest) ? [ticketLine(s), ...rest] : base
 }
 
 function ticketLine(s: State): Seg[] {

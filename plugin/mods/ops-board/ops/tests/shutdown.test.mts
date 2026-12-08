@@ -81,7 +81,7 @@ test('A176: stop clears owned timers and stops the job once without requiring on
   await f.e.key({ name: 'return' })
   await f.e.key({ name: 'return' })
   assert.ok(f.calls.includes('spawn'))
-  assert.equal(timers.size, 6)   // F229: one more - the Dashboard's listener read; F245: the automatic Teams pull
+  assert.equal(timers.size, 7)   // F261: the git read timer. The previous 6 were five board timers (F229 listener, F245 Teams pull) plus the run-tab job tick.
   f.e.stop()
   f.e.stop()
   const state = f.e.state, draws = f.draws

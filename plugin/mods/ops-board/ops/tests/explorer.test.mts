@@ -4,6 +4,7 @@ import { initial, reduce, afterRun } from '../state'
 import type { Effect, State, Step } from '../state'
 import { frame, cells } from '../draw'
 import { makeEngine } from '../engine'
+import { clone, engineFor, tempRepo, withRemote } from './gitrepo'
 import { parseArgs } from '../app'
 import type { Host, RunResult } from '../nodehost'
 import {
@@ -15,7 +16,7 @@ import {
   selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLog, withUpstream, withWorktree,
 } from '../../hooks/lib/explorer'
 import {
-  abortExplorerConflict, editExplorerCommitMessage, executeExplorerAction, pickExplorerBranch, planExplorerAction,
+  abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
 } from '../explorer'
 
 // F75: the standalone app's Explorer tab (5) - the same model as the pane's
@@ -129,7 +130,7 @@ test('5 opens Explorer: git ls-files and git log asked as git effects, nothing r
 test('the tree: sections start collapsed; enter opens Files, then a folder; counts on every folder', () => {
   let s = press(initial(80, 24, 0), '5')
   assert.match(text(s), /^▸ Files \(4\)$/m)
-  assert.match(text(s), /^▸ Commits \(2\) {2}↑1 ↓1 vs origin\/main$/m)
+  assert.doesNotMatch(text(s), /Commits/)
   s = press(s, 'return')
   assert.match(text(s), /^▾ Files \(4\)$/m)
   assert.match(text(s), /^ {2}▸ mods\/ \(3\)$/m)
@@ -141,7 +142,7 @@ test('the tree: sections start collapsed; enter opens Files, then a folder; coun
 })
 
 test('the commits: one opens to its files with A/M/D and +/- counts, read only when opened; closing drops them', () => {
-  let s = press({ ...initial(80, 24, 0), team }, '5', 'down', 'return')     // the Commits section
+  let s = settle(openCommitView(press({ ...initial(80, 24, 0), team }, '5'), 'local'))
   assert.match(text(s), /^ {2}▸ 1234567 {2}2026-10-24 {2}@Ops {2}F75: explorer$/m)
   assert.match(text(s), /^ {2}▸ 89abcde {2}2026-10-23 {2}Asha {2}F74: rename$/m)
   assert.doesNotMatch(text(s), /example\.test/)
@@ -186,12 +187,13 @@ test('a long file name or subject with an ESC and a CR is cut to the width of an
     for (const e of gits(step.effects)) x = afterRun(e, ok(e.args === LS_ARGS ? files : log), x, 0).state
     return x
   }
-  const s = ['5', 'return', 'down', 'down', 'down', 'return'].reduce(key, initial(40, 24, 0))   // Files, then Commits open
-  const rows = text(s).split('\n')
-  const width = (re: RegExp) => rows.filter(l => re.test(l)).map(l => cells(l))
-  const [a, b] = width(/^ {4}[ab]{5}/)
+  const filesState = ['5', 'return'].reduce(key, initial(40, 24, 0))
+  const fileRows = text(filesState).split('\n')
+  const width = (rows: string[], re: RegExp) => rows.filter(l => re.test(l)).map(l => cells(l))
+  const [a, b] = width(fileRows, /^ {4}[ab]{5}/)
   assert.equal(b, a)
-  const [c, d] = width(/2026-10-2[34] {2}[VA] {2}[cd]{5}/)
+  const commits = openCommitView(filesState, 'local').state
+  const [c, d] = width(text(commits).split('\n'), /2026-10-2[34] {2}[VA] {2}[cd]{5}/)
   assert.ok(c && d)
   assert.equal(d, c)
 })
@@ -220,31 +222,34 @@ test('the engine runs git effects through the host (--once too: git only reads)'
 // F103: read-only here - the upstream's ahead/behind and the incoming commits, no actions.
 test('F103 ahead/behind vs the upstream and the incoming commits, read-only; no upstream said', () => {
   let s = settle(reduce({ ...initial(80, 24, 0), team }, { name: '5' }))
+  assert.doesNotMatch(text(s), /Incoming/)
+  s = openCommitView(s, 'incoming').state
   assert.match(text(s), /↑1 ↓1 vs origin\/main/)
-  assert.match(text(s), /^▸ Incoming \(1\)$/m)
-  s = press(s, 'down', 'down', 'return')                          // Files, Commits, Incoming
   assert.match(text(s), /^ {2}▸ fedcba9 {2}2026-10-26 {2}@ash {2}F100: incoming$/m)
-  assert.match(text(s), /^\[↑↓ move\] · \[enter open\/close\] · \[r reload\] · \[q quit\]$/m)
   const st = reduce(initial(80, 24, 0), { name: '5' })
   let n = st.state
   for (const e of gits(st.effects)) {
     n = afterRun(e, e.args === UPSTREAM_ARGS ? { code: 128, out: '', err: 'fatal: no upstream configured\n', argv: [] } : gitOut(e.args), n, 0).state
   }
-  assert.match(text(n), /^▸ Commits \(2\) {2}no upstream$/m)
+  n = { ...n, tab: 'runs', runsOpen: [...n.runsOpen, 'commits'], explorer: { ...n.explorer, x: { ...n.explorer.x, open: ['xs:commits'] } } }
+  assert.match(text(n), /Commits \(2\) {2}no upstream/)
   assert.doesNotMatch(text(n), /git rev-parse failed/)
 })
 
 // A159: as the pane - an upstream read failing other than 128 leaves no stale counts or Incoming.
 test('A159 an upstream read failing (not 128) clears the counts and Incoming', () => {
   const s = settle(reduce(initial(80, 24, 0), { name: '5' }))
-  assert.match(text(s), /↑1 ↓1 vs origin\/main/)
+  assert.equal(s.explorer.x.upstream && s.explorer.x.upstream !== 'none' && s.explorer.x.upstream.ahead, 1)
   const st = reduce(s, { name: 'r' })
   let n = st.state
   for (const e of gits(st.effects)) {
     n = afterRun(e, e.args === UPSTREAM_ARGS ? { code: 1, out: '', err: 'fatal: something else\n', argv: [] } : gitOut(e.args), n, 0).state
   }
-  assert.match(text(n), /^▸ Commits \(2\)$/m)
-  assert.doesNotMatch(text(n), /Incoming/)
+  assert.equal(n.explorer.x.upstream, null)
+  assert.equal(n.explorer.x.incoming, null)
+  n = { ...n, tab: 'runs', runsOpen: [...n.runsOpen, 'commits'], commitView: 'incoming', explorer: { ...n.explorer, x: { ...n.explorer.x, open: ['xs:incoming'] } } }
+  assert.match(text(n), /incoming not checked/)
+  assert.doesNotMatch(text(n), /↑1/)
 })
 
 test('--tab explorer is a tab the app opens on', () => {
@@ -544,7 +549,7 @@ test('F154 & F156: standalone Explorer action flow, bounded diagnostics, duplica
   // F154: standalone commit plan, message edit, execution, and conflict abort
   let s = initial(80, 24, 1000)
   const wt = parseStatus('M  src/app.ts\0')
-  s = { ...s, tab: 'explorer', explorer: { ...s.explorer, x: withUpstream(withWorktree(s.explorer.x, wt), 'origin/main', '0\t0') } }
+  s = { ...s, tab: 'runs', runsOpen: ['runs', 'workflows', 'commits'], explorer: { ...s.explorer, x: withUpstream(withWorktree(s.explorer.x, wt), 'origin/main', '0\t0') } }
 
   s = planExplorerAction(s, 'commit', { branch: 'main', head: SHA1, dirty: 1 }, { diff: '+const x = 1;\n' })
   assert.equal(s.explorer.action?.kind, 'commit')
@@ -591,4 +596,117 @@ test('F154 & F156: standalone Explorer action flow, bounded diagnostics, duplica
   const afterAbort = afterRun(gits(abortStep.effects)[0]!, ok(''), abortStep.state, 4000)
   assert.equal(afterAbort.state.explorer.action, null)
   assert.match(afterAbort.state.toast ?? '', /✓ git merge --abort: aborted/)
+})
+
+test('F261 Task 3: the read poll is local git only and auto-fetch stays off', () => {
+  const step = pollGitActivity(initial(80, 24, 0))
+  const args = JSON.stringify(step.effects)
+  assert.equal(args.includes('fetch'), false)
+  assert.equal(args.includes('pull'), false)
+  assert.equal(args.includes('push'), false)
+  assert.equal(initial(40, 24, 0).gitActivity.autoFetch, false)
+  assert.equal(backgroundFetchStep(initial(40, 24, 0), 1_000_000, -Infinity), null)
+  const opened = openCommitView(initial(40, 24, 0), 'incoming')
+  assert.equal(opened.state.tab, 'runs')
+  assert.equal(opened.state.commitView, 'incoming')
+  assert.ok(opened.state.runsOpen.includes('commits'))
+  assert.equal(initial(40, 24, 0).runsOpen.includes('commits'), false)
+  const on = { ...initial(40, 24, 0), gitActivity: { ...initial(40, 24, 0).gitActivity, root: '/r', branch: 'main', head: 'abc', autoFetch: true } }
+  const fx = backgroundFetchStep(on, 1_000_000, -Infinity)
+  assert.equal(fx?.kind, 'git')
+  if (fx?.kind === 'git') assert.deepEqual(fx.args, ['fetch', '--prune'])
+  assert.equal(backgroundFetchStep({ ...on, gitActivity: { ...on.gitActivity, lastFetchAt: 900_000 } }, 1_000_000, -Infinity), null)
+  const first = pollGitActivity(initial(40, 24, 0))
+  const second = pollGitActivity(first.state)
+  const stale = (first.effects[0] as { then: (r: RunResult) => (s: State) => State | Step }).then({ code: 0, out: '', err: '', argv: ['/repo'] })(second.state)
+  const kept = 'effects' in stale ? stale.state : stale
+  assert.equal(kept.gitGen, second.state.gitGen)
+  assert.equal(kept.gitActivity.root, null)
+})
+
+test('F261 Task 3: descendant HEAD, incoming fetch, divergence, dirty, branch and once', async () => {
+  const repo = await tempRepo()
+  try {
+    await withRemote(repo)
+    const asked: string[][] = []
+    let writes = 0
+    const e = engineFor(repo, async (args, run) => { asked.push(args); return run() })
+    const hostWrite = e
+    await e.point({ kind: 'tab', tab: 'dashboard' })
+    assert.equal(e.state.gitActivity.headNotice, null)
+    assert.equal(e.state.gitActivity.autoFetch, false)
+    assert.equal(asked.some(a => a[0] === 'fetch' || a[0] === 'pull' || a[0] === 'push'), false)
+    await repo.write('n.txt', 'n\n')
+    await repo.ok('add', 'n.txt')
+    await repo.ok('commit', '-q', '-m', 'local extra')
+    await e.point({ kind: 'git-refresh' })
+    assert.equal(e.state.gitActivity.headNotice, 'new-local')
+    const ahead = e.state.explorer.x.upstream
+    assert.equal(ahead !== null && ahead !== 'none' && ahead.ahead, 1)
+    await repo.ok('push', '-q', 'origin', 'main')
+    await e.point({ kind: 'git-refresh' })
+    assert.equal(e.state.gitActivity.headNotice, 'new-local')
+    const pushed = e.state.explorer.x.upstream
+    assert.equal(pushed !== null && pushed !== 'none' && pushed.ahead, 0)
+    e.resize(40, 24)
+    const dash = (await import('../draw')).screen(e.state, { color: false, ascii: true, plain: true })
+    assert.ok(dash.lines.some(l => l.includes('[^ 0 local]')))
+    const other = await clone(repo, repo.root + '/origin.git')
+    await other.write('z.txt', 'z\n')
+    await other.ok('add', 'z.txt')
+    await other.ok('commit', '-q', '-m', 'theirs')
+    await other.ok('push', '-q', 'origin', 'main')
+    await e.point({ kind: 'git-refresh' })
+    const before = e.state.explorer.x.upstream
+    assert.equal(before !== null && before !== 'none' && before.behind, 0)
+    await e.point({ kind: 'git-open', side: 'incoming' })
+    await e.key({ name: 'f' })
+    assert.deepEqual(e.state.explorer.action?.args, ['fetch', '--prune'])
+    await e.key({ name: 'y' })
+    const after = e.state.explorer.x.upstream
+    assert.equal(after !== null && after !== 'none' && after.behind, 1)
+    await repo.write('div.txt', 'd\n')
+    await repo.ok('add', 'div.txt')
+    await repo.ok('commit', '-q', '-m', 'diverge')
+    await e.point({ kind: 'git-refresh' })
+    const diverged = e.state.explorer.x.upstream
+    assert.equal(diverged !== null && diverged !== 'none' && diverged.ahead, 1)
+    assert.equal(diverged !== null && diverged !== 'none' && diverged.behind, 1)
+    await repo.write('README.md', 'dirty\n')
+    await e.point({ kind: 'git-refresh' })
+    assert.match(e.state.explorer.x.worktree?.length + ' dirty files', /[1-9] dirty files/)
+    await repo.ok('checkout', '--', 'README.md')
+    await repo.ok('switch', '-q', '-c', 'feature')
+    await e.point({ kind: 'git-refresh' })
+    assert.equal(e.state.gitActivity.headNotice, 'branch-changed')
+    void hostWrite
+    void writes
+    const onceAsked: string[][] = []
+    let onceWrites = 0
+    const base = (await import('./gitrepo')).hostFor(repo)
+    const onceHost = {
+      ...base,
+      async git(args: string[], o?: Parameters<NonNullable<typeof base.git>>[1]) {
+        onceAsked.push(args)
+        return base.git!(args, o)
+      },
+      async writeGitActivity() { onceWrites++ },
+    }
+    const once = makeEngine({ host: onceHost, email: null, once: true, state: { ...initial(80, 24, 0), tab: 'dashboard' }, onChange: () => {}, onQuit: () => {} })
+    await once.readAll()
+    assert.ok(onceAsked.some(a => a.includes('rev-parse') || a[0] === 'branch'))
+    assert.equal(onceAsked.some(a => a[0] === 'fetch' || a[0] === 'pull' || a[0] === 'push'), false)
+    assert.equal(onceWrites, 0)
+    const linked = reduce({ ...e.state, tab: 'dashboard', gitCursor: null, cols: 40, rows: 24 }, { name: 'down' })
+    assert.equal(linked.state.gitCursor, 'identity')
+    // branch-changed inserts the notice stop: identity, seen, local, incoming
+    const atIncoming = reduce(reduce(reduce(linked.state, { name: 'down' }).state, { name: 'down' }).state, { name: 'down' }).state
+    assert.equal(atIncoming.gitCursor, 'incoming')
+    const opened = reduce(atIncoming, { name: 'return' })
+    assert.equal(opened.state.tab, 'runs')
+    assert.equal(opened.state.commitView, 'incoming')
+    const pointed = (await import('../state')).point(e.state, { kind: 'git-open', side: 'local' })
+    assert.equal(pointed.state.commitView, 'local')
+    assert.ok(pointed.state.runsOpen.includes('commits'))
+  } finally { await repo.cleanup() }
 })

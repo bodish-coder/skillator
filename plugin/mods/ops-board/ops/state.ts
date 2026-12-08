@@ -38,7 +38,9 @@ import { enterRunEffect, RUN_INITIAL, runKey } from './runtab'
 import type { RunState } from './runtab'
 import { codexKey, openCodexPanel, selectCodexTarget, sendCodexPrompt } from './codex-session-ui'
 import type { CodexAction, CodexControls } from './codex-session-ui'
-import { enterExplorer, EX0, explorerKey, pickExplorerBranch } from './explorer'
+import { isActionRunning } from '../hooks/lib/explorer'
+import type { ActionKind, GitActivity } from '../hooks/lib/explorer'
+import { commitCursorItems, commitItemStep, commitsFocused, enterExplorer, EX0, explorerConfirmKey, explorerKey, markGitSeen, openCommitView, openGitAction, pickExplorerBranch, pollGitActivity, runsGitKey, setAutoFetch } from './explorer'
 import type { ExState } from './explorer'
 
 // F79: run = the Run tab (runtab.ts); F75: explorer = the Explorer tab (explorer.ts); F160: help = the Help tab
@@ -116,6 +118,11 @@ export type PointerAction =
   | { kind: 'help-copy'; id?: string }
   | { kind: 'start-run-field'; field: StartRunField }
   | { kind: 'explorer-branch'; branch: string }       // B25: a branch in the Explorer confirm's picker
+  | { kind: 'git-open'; side: 'local' | 'incoming' }  // F261: Dashboard Git counts open the commit list
+  | { kind: 'git-seen' }
+  | { kind: 'git-refresh' }
+  | { kind: 'git-action'; action: ActionKind }
+  | { kind: 'git-auto' }
 
 export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview || s.rules?.confirm || s.decide || s.reconcile || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.runForm || s.help?.runPrompt != null || s.help?.filtering || s.codex?.panel)
 
@@ -174,6 +181,11 @@ export function point(s: State, a: PointerAction): Step {
     const act = s.explorer.action
     return act?.pick?.includes(a.branch) ? { state: pickExplorerBranch(s, a.branch), effects: [] } : same
   }
+  if (a.kind === 'git-open') return openCommitView(s, a.side)
+  if (a.kind === 'git-seen') return markGitSeen(s)
+  if (a.kind === 'git-refresh') return pollGitActivity(s)
+  if (a.kind === 'git-action') return openGitAction(s, a.action)
+  if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : s.gitAutoAsk ? setAutoFetch(s, true) : { state: { ...s, gitAutoAsk: true }, effects: [] }
   if (a.kind === 'person-field') return s.person ? { state: { ...s, personField: a.field }, effects: [] } : same
   if (a.kind === 'setup-field') {
     if (!s.setup || s.setup.confirmClear || s.setup.confirmLogin || s.setup.confirmCheck || s.setup.confirmWalk) return same
@@ -268,6 +280,12 @@ export type State = {
   ruleEdit?: RuleEdit
   rulesPreview?: { busy?: boolean; message?: string; preview?: { token: string; counts: string; rows: string[]; offset: number; warning?: string } }
   explorer: ExState                        // F75: the Explorer tab (ops/explorer.ts)
+  gitActivity: GitActivity                 // F261: identity, head/branch notice, and fetch metadata. Commits stay on Explorer.
+  commitView: 'local' | 'incoming'
+  gitSeen: { branch: string; head: string } | null
+  gitGen: number
+  gitCursor: 'identity' | 'seen' | 'local' | 'incoming' | null
+  gitAutoAsk: boolean
   dashInsights?: boolean                   // F215: the Dashboard's insights view is up (i)
   codex?: CodexControls                    // Standalone opt-in; the engine owns the app-server processes.
   release?: boolean                        // F206: a release commit not yet on the upstream - p push joins the quick words
@@ -295,8 +313,9 @@ export type Then = (r: RunResult) => (s: State) => State | Step
 export type Effect = { kind: 'run'; call: Call; args: string[]; then: Then; stdin?: string }
   | { kind: 'poll'; what: 'board' | 'slow' | 'runs' } | { kind: 'quit' }
   | { kind: 'runfile'; scanIfMissing: boolean } | { kind: 'job'; argv: string[]; cwd: string } | { kind: 'stop' }   // F79
-  | { kind: 'git'; args: string[]; then: Then; env?: Record<string, string>; timeoutMs?: number   // F75: git by the host's absolute path; F154: an action's env and time limit
+  | { kind: 'git'; args: string[]; then: Then; env?: Record<string, string>; timeoutMs?: number; quiet?: boolean   // F75: git by the host's absolute path; F154: an action's env and time limit; F261: a read poll does not raise a board note
       stream?: (stream: 'stdout' | 'stderr', text: string) => (s: State) => State }             // F156: each piece of output folded in as it comes
+  | { kind: 'git-cache'; op: 'read' | 'write'; body?: string; then: Then }                       // F261: per-checkout seen/fetch cache, outside the work tree
   | { kind: 'mute'; text: string; then?: Then }       // F87: write the watchdog mute file ('' = unmuted); code 1 + err when it failed
   | { kind: 'skill-doc'; skillId: string; then: Then } // A198: read-only bounded SKILL.md load
   | { kind: 'copy'; text: string; label?: string; then?: Then } // A198 / F160: clipboard write
@@ -323,6 +342,12 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
+  gitActivity: { root: null, branch: null, head: null, lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false },
+  commitView: 'local',
+  gitSeen: null,
+  gitGen: 0,
+  gitCursor: null,
+  gitAutoAsk: false,
   ...RUN_INITIAL,
 })
 
@@ -1198,7 +1223,8 @@ export function onRuns(s: State, list: string, chains: Record<string, string>, s
 // host that runs it). A run hidden in a closed section shows as its header selected, and
 // stays the one stored, so opening the section lands back on it - as F61's groups.
 export function runsItems(s: State): string[] {
-  return RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' && s.runsOpen.includes('runs') ? s.runs.map(r => r.id) : [])])
+  return [...RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' && s.runsOpen.includes('runs') ? s.runs.map(r => r.id) : [])]),
+    headKey('commits'), ...commitCursorItems(s)]
 }
 export function runsCursor(s: State): string {
   const items = runsItems(s)
@@ -1390,6 +1416,10 @@ export function startRunKey(s: State, k: Key): Step {
 }
 
 function runsKey(s: State, k: Key): Step {
+  const confirmed = explorerConfirmKey(s, k)
+  if (confirmed) return confirmed
+  const git = runsGitKey(s, k)
+  if (git) return git
   const items = runsItems(s)
   const cur = runsCursor(s)
   const move = (by: number): Step => {
@@ -1407,6 +1437,7 @@ function runsKey(s: State, k: Key): Step {
         const keep = sec === 'runs' && s.runs.some(r => r.id === s.runsSelected)
         return { state: { ...s, runsSelected: keep ? s.runsSelected : cur, runsOpen: toggleGroup(s.runsOpen, sec) }, effects: [] }
       }
+      if (cur.startsWith('xs:') || cur.startsWith('xc:') || cur.startsWith('xi:')) return commitItemStep(s, cur)
       return { state: { ...s, runsExpanded: s.runsExpanded !== cur ? cur : null }, effects: [] }
     }
     case 'e': return openEngage(s)
@@ -2470,7 +2501,20 @@ function recentKey(s: State, k: Key): Step | null {
   }
 }
 
+function withGitPoll(from: State, step: Step): Step {
+  const tab = step.state.tab
+  if (from.tab === tab || (tab !== 'dashboard' && tab !== 'runs')) return step
+  const polled = pollGitActivity(step.state)
+  return { state: polled.state, effects: [...step.effects, ...polled.effects] }
+}
+
 function toTab(s: State, tab: Tab): Step {
+  if (s.explorer.action && tab !== s.tab) {
+    const msg = isActionRunning(s.explorer.action)
+      ? `git ${s.explorer.action.kind} is still running`
+      : 'Git confirm is open - y run or n cancel first'
+    return { state: { ...s, toast: msg }, effects: [] }
+  }
   if (tab === 'help') return openHelp(s)
   const effects: Effect[] = tab === 'runs' && s.tab !== 'runs' ? [{ kind: 'poll', what: 'runs' }] : []
   if (tab === 'messages' && s.tab !== 'messages') {
@@ -2483,10 +2527,32 @@ function toTab(s: State, tab: Tab): Step {
   if (tab === 'dashboard' && s.tab !== 'dashboard') effects.push(releaseCheck)   // F206
   if (tab === 'explorer' && s.tab !== 'explorer') effects.push(...enterExplorer(s).effects)
   if (tab === 'run' && s.tab !== 'run') effects.push(enterRunEffect())
-  if (tab === 'priorities' && s.tab !== 'priorities') return { state: { ...loadingRules(s), tab, help: null }, effects: [...effects, loadRulesEffect()] }
+  if (tab === 'priorities' && s.tab !== 'priorities') return withGitPoll(s, { state: { ...loadingRules(s), tab, help: null }, effects: [...effects, loadRulesEffect()] })
   // B44: coming back to Tickets from another tab collapses every group, the selection at the top (F202, as the pane)
-  if (tab === 'tickets' && s.tab !== 'tickets') return { state: { ...s, tab, help: null, open: [], selected: null, expanded: null }, effects }
-  return { state: { ...s, tab, help: null }, effects }
+  if (tab === 'tickets' && s.tab !== 'tickets') return withGitPoll(s, { state: { ...s, tab, help: null, open: [], selected: null, expanded: null }, effects })
+  return withGitPoll(s, { state: { ...s, tab, help: null }, effects })
+}
+
+const GIT_STOPS = (s: State): Array<'identity' | 'seen' | 'local' | 'incoming'> =>
+  s.gitActivity.headNotice ? ['identity', 'seen', 'local', 'incoming'] : ['identity', 'local', 'incoming']
+
+function dashboardGitKey(s: State, k: Key): Step | null {
+  if (s.recent || s.dashInsights || s.codex?.panel) return null
+  const name = k.name
+  if (name !== 'up' && name !== 'down' && name !== 'return' && name !== 'enter') return null
+  const stops = GIT_STOPS(s)
+  const at = s.gitCursor ? stops.indexOf(s.gitCursor) : -1
+  if (name === 'up') {
+    if (at < 0) return { state: { ...s, gitCursor: stops[stops.length - 1]! }, effects: [] }
+    return { state: { ...s, gitCursor: at <= 0 ? null : stops[at - 1]! }, effects: [] }
+  }
+  if (name === 'down') {
+    if (at < 0) return { state: { ...s, gitCursor: stops[0]! }, effects: [] }
+    return { state: { ...s, gitCursor: at >= stops.length - 1 ? null : stops[at + 1]! }, effects: [] }
+  }
+  if (!s.gitCursor) return null
+  if (s.gitCursor === 'seen') return markGitSeen(s)
+  return openCommitView(s, s.gitCursor === 'incoming' ? 'incoming' : 'local')
 }
 
 
@@ -3771,6 +3837,11 @@ export function reduce(s: State, k: Key): Step {
   if (s.teamConfirm) return teamKey(s, k)
   if (s.engage) return engageKey(s, k)          // F85
   if (s.startRun) return startRunKey(s, k)      // F113
+  if (s.gitAutoAsk && !s.explorer.action) {
+    if (k.name === 'y' || k.name === 'return' || k.name === 'enter') return setAutoFetch(s, true)
+    if (k.name === 'n' || k.name === 'escape') return { state: { ...s, gitAutoAsk: false }, effects: [] }
+    return { state: s, effects: [] }
+  }
   if (s.filterField) return filterKey(s, k)
   if (s.tab === 'explorer' && k.name === 'r') return explorerKey(s, k)     // F75: r reads git again too
   if (s.tab === 'run' && (s.runForm || k.name === 'r')) return runKey(s, k)   // F79: r rescans here
@@ -3791,6 +3862,7 @@ export function reduce(s: State, k: Key): Step {
     else if (k.name === 't') return { state: { ...s, testerView: nextTesterView(testerViewOf(s)) }, effects: [] }   // F243: the Testers view
     if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
+    if (!s.recent && !s.dashInsights) { const git = dashboardGitKey(s, k); if (git) return git }
     const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]
     if (word && s.codex?.target) return sendCodexPrompt(s, s.codex.target, word)
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }

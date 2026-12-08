@@ -17,7 +17,7 @@ import { parseRunFile, RUN_FILE } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import { enterRunEffect, onJobEnd, onJobOut, onRunFile, rescan } from './runtab'
 import { NO_GIT } from '../hooks/lib/explorer'
-import { enterExplorer } from './explorer'
+import { backgroundFetchStep, enterExplorer, isNetworkGit, pollGitActivity } from './explorer'
 import type { CodexSessions } from './codex-sessions'
 import { onCodexSessions } from './codex-session-ui'
 
@@ -57,6 +57,10 @@ export function makeEngine(o: EngineOpts): Engine {
   let codex: CodexSessions | undefined
   let codexStop: Promise<void> | undefined
   const timers: ReturnType<typeof setInterval>[] = []
+  let gitBusy = false
+  let gitAgain = false
+  let autoRunning = false
+  let autoAttemptAt = -Infinity
   const draw = () => { if (!stopped) o.onChange() }
   const setNote = (drop: (n: string) => boolean, add: string | null) => {
     const kept = state.notes.filter(n => !drop(n))
@@ -114,8 +118,30 @@ export function makeEngine(o: EngineOpts): Engine {
       if (!stopped) await apply(afterRun(e, r, state, Date.now()))
       return
     }
-    if (e.kind === 'git') {                     // F75: read-only, so --once runs it too
-      const g = await command('git', async () => host.git ? host.git(e.args, { env: e.env, timeoutMs: e.timeoutMs, ...(e.stream ? { onOut: streamed(e.stream) } : {}) }) : { code: 127, out: '', err: NO_GIT, argv: [] })
+    if (e.kind === 'git-cache') {               // F261: seen/fetch cache. --once may read it and must not write it.
+      const root = host.repoRoot
+      let r: RunResult = { code: 0, out: '', err: '', argv: [root] }
+      try {
+        if (e.op === 'write') {
+          if (once) r = { code: 1, out: '', err: 'read only (--once)', argv: [root] }
+          else if (!host.writeGitActivity) r = { code: 1, out: '', err: 'seen state not saved', argv: [root] }
+          else await host.writeGitActivity(root, e.body ?? '')
+        } else if (host.readGitActivity) {
+          r.out = await host.readGitActivity(root) ?? ''
+        }
+      } catch (err) { r = { code: 1, out: '', err: errorText(err), argv: [root] } }
+      if (stopped) return
+      return apply(afterRun(e, r, state, Date.now()))
+    }
+    if (e.kind === 'git') {                     // F75: read-only, so --once runs it too. F261: never fetch/pull/push in --once.
+      if (once && isNetworkGit(e.args)) {
+        if (stopped) return
+        return apply(afterRun(e, { code: 1, out: '', err: 'read only (--once)', argv: e.args }, state, Date.now()))
+      }
+      const runGit = async () => host.git ? host.git(e.args, { env: e.env, timeoutMs: e.timeoutMs, ...(e.stream ? { onOut: streamed(e.stream) } : {}) }) : { code: 127, out: '', err: NO_GIT, argv: [] }
+      const g = e.quiet
+        ? await runGit().catch(err => ({ code: -1, out: '', err: errorText(err), argv: e.args }))
+        : await command('git', runGit)
       if (stopped) return
       return apply(afterRun(e, g, state, Date.now()))
     }
@@ -367,6 +393,31 @@ export function makeEngine(o: EngineOpts): Engine {
     if (u.code === 0 && u.out.trim()) await apply(onUsage(state, u.out, Date.now()))
   }
 
+  // F261: one local read at a time. A newer request bumps the generation so a stale
+  // branch cannot publish, then this loop reads once more. Fetch is not part of the read.
+  const refreshGit = async (allowFetch: boolean) => {
+    if (stopped || (state.tab !== 'dashboard' && state.tab !== 'runs')) return
+    if (gitBusy || autoRunning) {
+      gitAgain = true
+      state = { ...state, gitGen: state.gitGen + 1 }
+      return
+    }
+    gitBusy = true
+    try {
+      do {
+        gitAgain = false
+        await apply(pollGitActivity(state))
+      } while (gitAgain && !stopped)
+    } finally { gitBusy = false }
+    if (stopped || once || !allowFetch || autoRunning) return
+    if (state.tab !== 'dashboard' && state.tab !== 'runs' || state.explorer.action) return
+    const fx = backgroundFetchStep(state, Date.now(), autoAttemptAt)
+    if (!fx) return
+    autoRunning = true
+    autoAttemptAt = Date.now()
+    try { await apply({ state, effects: [fx] }) } finally { autoRunning = false }
+  }
+
   return {
     get state() { return state },
     resize(cols, rows) { if (!stopped && (cols !== state.cols || rows !== state.rows)) state = { ...state, cols, rows } },
@@ -390,6 +441,8 @@ export function makeEngine(o: EngineOpts): Engine {
       if (stopped) return
       if (state.tab === 'dashboard') await runEffect(releaseCheck)   // F206: push when a release is ready
       if (stopped) return
+      if (state.tab === 'dashboard' || state.tab === 'runs') await apply(pollGitActivity(state))   // F261: local read, no fetch
+      if (stopped) return
       if (state.tab === 'help') {
         if (!state.help) await apply(openHelp(state))
         else await runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -409,6 +462,7 @@ export function makeEngine(o: EngineOpts): Engine {
       if (state.tab === 'priorities') void runEffect(loadRulesEffect())
       if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
       if (state.tab === 'dashboard') void runEffect(releaseCheck)   // F206
+      if (state.tab === 'dashboard' || state.tab === 'runs') void refreshGit(false)   // F261: read on open, never fetch here
       if (state.tab === 'help') {
         if (!state.help) void apply(openHelp(state))
         else void runEffect({ kind: 'skill-doc', skillId: state.help.selected, then: onSkillDoc(state.help.selected) })
@@ -426,6 +480,9 @@ export function makeEngine(o: EngineOpts): Engine {
       }, ARM_MS))
       // F245: every minute while the board is open, only with inbound poll (team.mjs gates and backs off)
       timers.push(setInterval(() => { const a = autoPull(state, true); if (a) void apply(a) }, 60_000))
+      // F261: local git read while Dashboard or Workflows is up. Auto-fetch, when opted in,
+      // rides this same timer and is fetch --prune only.
+      timers.push(setInterval(() => { void refreshGit(true) }, 5000))
     },
     stop() {
       if (stopped) return codexStop

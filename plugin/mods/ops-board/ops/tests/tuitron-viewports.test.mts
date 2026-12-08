@@ -31,7 +31,11 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
     }
     const selected = reduce({ ...withRuns, cols, rows: 18 }, { name: '1' })
     // F229: the first Dashboard visit reads the Teams status for its listener line; F206: and whether a release is ready
-    assert.deepEqual(selected.effects.map(e => (e as { call?: string }).call ?? e.kind), ['team-arm-status', 'git'])
+    // F261: then a local git read (cache, no fetch/pull/push)
+    const kinds = selected.effects.map(e => (e as { call?: string }).call ?? e.kind)
+    assert.deepEqual(kinds.slice(0, 2), ['team-arm-status', 'git'])
+    assert.ok(kinds.includes('git-cache'))
+    assert.equal(selected.effects.some(e => e.kind === 'git' && ['fetch', 'pull', 'push'].includes(e.args[0] ?? '')), false)
     const { lines } = screen(selected.state, { ...P, ascii: true })
     const contents = lines.slice(2).join('\n')
     assert.doesNotMatch(contents, /open \/ \d+ blocked/)   // F224: no Tickets panel
@@ -50,17 +54,59 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
   }
 })
 
-test('Dashboard in a short split pane: the ticket line, then the three panels (F224)', () => {
-  const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 12 }, P).slice(2).join('\n')
-  assert.match(lines, /^TICKETS {2}7 open · 1 blocked · 1 decide$/m)
-  // review: a body too short for the line keeps one line a panel and never overflows its room
-  for (const rows of [5, 6, 7, 8, 9, 10]) {
-    const short = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows }, P)
-    assert.equal(short.length, rows, `${rows} rows`)
+test('Dashboard in a short split pane: Health and both Git counts stay, the frame never overflows (F261)', () => {
+  const git = {
+    ...withRuns.explorer,
+    x: { ...withRuns.explorer.x, upstream: { name: 'origin/main' as const, ahead: 0, behind: 2 }, worktree: [] },
   }
-  assert.match(lines, /^HEALTH {2}Machine facts unavailable/m)
-  assert.match(lines, /^WORKFLOWS {2}Running 2/m)
-  assert.match(lines, /^MESSAGES {2}0 unread/m)
+  const activity = { root: 'C:/repo', branch: 'main', head: 'abc', lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false }
+  const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 12, explorer: git, gitActivity: activity }, { ...P, ascii: true }).slice(2).join('\n')
+  assert.match(lines, /HEALTH/)
+  assert.match(lines, /\[\^ 0 local\]/)
+  assert.match(lines, /\[v 2 incoming\]/)
+  for (const rows of [5, 6, 7, 8, 9, 10, 11, 12]) {
+    const short = screen({ ...withRuns, tab: 'dashboard', cols: 40, rows, explorer: git, gitActivity: activity }, { ...P, ascii: true })
+    assert.equal(short.lines.length, rows, `${rows} rows`)
+    for (const l of short.lines) assert.ok(cells(l) <= 40, `${cells(l)} > 40: ${l}`)
+    for (const hit of short.hits) {
+      assert.ok(hit.x >= 1 && hit.y >= 1 && hit.y <= rows, `hit out of ${rows} rows`)
+      assert.ok(hit.x + hit.width - 1 <= 40, `hit wider than 40`)
+    }
+  }
+})
+
+test('F261 Git count badges and deep-link hits at 40, 60, 80, 100 and 120', () => {
+  const git = {
+    ...withRuns.explorer,
+    x: { ...withRuns.explorer.x, upstream: { name: 'origin/main' as const, ahead: 0, behind: 2 }, worktree: [] },
+  }
+  const activity = { root: 'C:/repo', branch: 'main', head: 'abc', lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false }
+  for (const cols of VIEWPORT_WIDTHS) {
+    const sc = screen({ ...withRuns, tab: 'dashboard', cols, rows: 24, explorer: git, gitActivity: activity }, { ...P, ascii: true })
+    const body = sc.lines.join('\n')
+    assert.match(body, /\[\^ 0 local\]/, `local badge at ${cols}`)
+    assert.match(body, /\[v 2 incoming\]/, `incoming badge at ${cols}`)
+    assert.ok(sc.hits.some(h => h.action.kind === 'git-open' && h.action.side === 'local'), `local hit at ${cols}`)
+    assert.ok(sc.hits.some(h => h.action.kind === 'git-open' && h.action.side === 'incoming'), `incoming hit at ${cols}`)
+    assert.equal(sc.lines.length, 24)
+    for (const l of sc.lines) assert.ok(cells(l) <= cols, `${cells(l)} > ${cols}: ${l}`)
+    for (const hit of sc.hits) {
+      assert.ok(hit.y <= 24 && hit.x >= 1 && hit.x + hit.width - 1 <= cols)
+    }
+  }
+  const none = screen({
+    ...withRuns, tab: 'dashboard', cols: 40, rows: 24,
+    explorer: { ...git, x: { ...git.x, upstream: 'none' } },
+    gitActivity: activity,
+  }, { ...P, ascii: true })
+  assert.match(none.lines.join('\n'), /\[v No upstream incoming\]/)
+  const failed = screen({
+    ...withRuns, tab: 'dashboard', cols: 80, rows: 24, explorer: git,
+    gitActivity: { ...activity, fetchError: 'unable to access origin' },
+  }, { ...P, ascii: true })
+  const failedText = failed.lines.join('\n')
+  assert.match(failedText, /Fetch failed: unable to access origin/)
+  assert.match(failedText, /Stale tracking data/)
 })
 
 test('F206: Dashboard quick row copies each word and its badges fit 40 columns', () => {

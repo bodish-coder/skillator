@@ -373,7 +373,14 @@ test('F76: Runs and Workflows sections draw as headers; closed, their rows go', 
   const wfShut = sized(reduce(down2, { name: 'return' }).state)
   assert.ok(wfShut.some(l => /^› ▸ Workflows$/.test(l)), wfShut.join('\n'))
   assert.ok(!wfShut.some(l => /not observable here - only the host/.test(l)), wfShut.join('\n'))
-  assert.match(text(reduce(onRuns(s, '', {}), { name: '8' }).state), /▾ Runs \(0\)\n    no open runs/)
+  const empty = reduce(onRuns(s, '', {}), { name: '8' }).state
+  assert.match(text(empty), /▾ Runs \(0\)\n    no open runs/)
+  assert.match(text(empty), /Workflows/)
+  assert.match(text(empty), /Commits/)
+  const shutRuns = reduce(empty, { name: 'return' }).state
+  assert.doesNotMatch(text(shutRuns), /no open runs/)
+  assert.match(text(shutRuns), /Workflows/)
+  assert.match(text(shutRuns), /Commits/)
   assert.match(text(reduce(s, { name: '8' }).state), /▾ Runs\n    reading runs…/)
 })
 // F76 (owner): every run and stage row has a `●` in its status colour, the Tickets tab's

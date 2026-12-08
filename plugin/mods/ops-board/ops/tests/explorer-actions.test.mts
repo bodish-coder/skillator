@@ -67,6 +67,15 @@ test('F154 fetch, pull and push against a local bare remote: each runs only on y
   assert.match(toast(e), /^✓ git push origin HEAD:refs\/heads\/main/)
   await other.ok('fetch', '-q')
   assert.equal(await head(other, 'origin/main'), await head(r))
+  // a fetch that cannot reach its remote records the failure and leaves the counts
+  const kept = e.state.explorer.x.upstream
+  await r.ok('remote', 'set-url', 'origin', r.root + '/missing.git')
+  await keys(e, 'f')
+  await keys(e, 'y')
+  const err = e.state.gitActivity.fetchError ?? ''
+  assert.match(err, /missing|not a git|fatal|unable/i)
+  assert.equal([...err].every(ch => ch.charCodeAt(0) < 128), true)
+  assert.deepEqual(e.state.explorer.x.upstream, kept)
 }, { remote: true }))
 
 test('F154 revert of the selected commit and merge of a picked branch, by pointer: the bar and the confirm buttons are the keys', () => scene(async r => {
@@ -77,8 +86,8 @@ test('F154 revert of the selected commit and merge of a picked branch, by pointe
   await r.ok('switch', '-q', 'main')
   const e = engineFor(r)
   await e.readAll()
-  await e.point({ kind: 'row', area: 'explorer', id: 'xs:commits' })      // a click selects and opens Commits
-  await e.point({ kind: 'row', area: 'explorer', id: 'xc:' + added })     // the commit row clicked
+  await e.point({ kind: 'git-open', side: 'local' })
+  await e.point({ kind: 'row', area: 'runs', id: 'xc:' + added })         // the commit row on Workflows
   assert.equal(e.state.explorer.x.selected, 'xc:' + added)
   await click(e, 'v')                                                      // [v revert]
   assert.deepEqual(e.state.explorer.action?.args, ['revert', '--no-edit', added])

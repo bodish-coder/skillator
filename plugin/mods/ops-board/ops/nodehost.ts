@@ -2,8 +2,10 @@
 // repo being viewed, and running a call from ../hooks/lib/calls. No Claude Code API here -
 // the standalone ops app uses it, and F56 (Pi) takes it as is. argv only, no shell.
 import { spawn, execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, stat as fsStat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat as fsStat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { argvFor, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from '../hooks/lib/calls'
 import { findBins } from '../hooks/lib/runentries'
@@ -37,6 +39,9 @@ export type Host = {
   // F75: git <args> by its absolute path (A150), cwd = repoRoot; 15 s. F154: an action's env over the host's, and its time limit
   // F156: onOut hears the output as it comes
   git?(args: string[], opts?: { env?: Record<string, string>; timeoutMs?: number; onOut?: (stream: 'stdout' | 'stderr', text: string) => void }): Promise<RunResult>
+  // F261: seen head/branch, last fetch and auto-fetch. Never inside the checkout or .git.
+  readGitActivity?(root: string): Promise<string | null>
+  writeGitActivity?(root: string, text: string): Promise<void>
   copy?(text: string): Promise<RunResult>          // A198 / F160: write text to clipboard via system utility
   status?(refresh: boolean): Promise<RunResult>    // F176: the ops --status table (app.ts sets it)
   codexSessions?(onChange: (sessions: CodexSessionView[]) => void): CodexSessions
@@ -272,6 +277,35 @@ export async function nodeFor(execPath: string, env: Env, win: boolean, exists: 
 // PATH entry holding one, else none - never a bare `git`, which libuv looks up in the cwd
 // first. Elsewhere `git` as is (Ruling: execvp searches PATH only, never the cwd, unless
 // PATH itself names '.' or an empty entry - the user's own shell does the same there).
+// F261: one file per checkout, under the app cache (or SKILLATOR_OPS_CACHE), never the work tree.
+export function gitActivityCacheFile(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.SKILLATOR_OPS_CACHE?.trim() || join(homedir(), '.skillator', 'ops-board')
+  const key = createHash('sha256').update(norm(resolve(root))).digest('hex') + '.json'
+  return join(base, 'git-activity', key)
+}
+
+const cacheInsideCheckout = (file: string, root: string): boolean => {
+  const c = norm(resolve(file))
+  const r = norm(resolve(root))
+  return c === r || c.startsWith(r + '/')
+}
+
+export async function readGitActivityFile(root: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const file = gitActivityCacheFile(root, env)
+  if (cacheInsideCheckout(file, root)) return null
+  try { return await readFile(file, 'utf8') } catch { return null }
+}
+
+export async function writeGitActivityFile(root: string, text: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const file = gitActivityCacheFile(root, env)
+  if (cacheInsideCheckout(file, root)) throw new Error('seen state not saved')
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = file + '.' + process.pid + '.tmp'
+  await writeFile(tmp, text, 'utf8')
+  await rm(file, { force: true })
+  try { await rename(tmp, file) } catch (err) { await rm(tmp, { force: true }); throw err }
+}
+
 export async function gitFor(env: Env, win: boolean, exists: (p: string) => Promise<boolean>): Promise<string | null> {
   return win ? findExe('git', env.PATH ?? env.Path, true, exists) : 'git'
 }
@@ -331,6 +365,8 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
       if (!bin) return { code: 127, out: '', err: NO_GIT, argv: [] }
       return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined, opts?.onOut)
     },
+    readGitActivity: root => readGitActivityFile(root),
+    writeGitActivity: (root, text) => writeGitActivityFile(root, text),
     copy: text => copyToClipboard(text, repoRoot),
     ...(opts.managedCodex ? { codexSessions: (onChange: (sessions: CodexSessionView[]) => void) => createCodexSessions({
       cwd: repoRoot, onChange,
