@@ -17,7 +17,7 @@ upstream commit `ff5d093`, two days and several content commits after the
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | code-yoda files / sections |
 |---|---|---|---|---|---|
-| ponytail | `DietrichGebert/ponytail` | `skills/ponytail/SKILL.md`<br>`skills/ponytail-review/SKILL.md`<br>`skills/ponytail-audit/SKILL.md`<br>`skills/ponytail-debt/SKILL.md`<br>`LICENSE` | `2a1fe842d078cf66ec7f3e6096a8ca4279c2cad7` | 2026-10-09 | `skills/ponytail/SKILL.md` → SKILL.md §1 See before acting (scope list: callers, tests, fixtures, config, exports), §2 The ladder (reuse rung, house component over native widget, vague request → core job, one line at a glance), §3 Rules (restraint about the solution not the change, keep the codebase's structure and the platform's forms, comment only the why) and The marker (`shortcut:` current, `ponytail:` honoured), §4 Output (risk / unchecked line), §5 Level (lite/full/ultra and the cache example), §6 Knowing when not to cut (trust boundaries, hardware knob, moved code keeps its checks, the one runnable check incl. a whole new script or app); `skills/ponytail-review/SKILL.md` → `references/review.md` (target default, read the callers, numbered one-line format, `reuse:` and `merge:` tags, grep before `delete:`, a marker is a decision, `net:`, `Lean already. Ship.`, scope); `skills/ponytail-audit/SKILL.md` → `references/audit.md` (hunt list incl. duplicate helpers, numbered ranked format, 20-finding cap, unread parts named, `net: … deps`); `skills/ponytail-debt/SKILL.md` → `references/debt.md` (grep for both spellings, keyboard-shortcut false positive, ledger row, `no-trigger` tag, totals line, `No shortcut debt.`). Not absorbed: `ponytail-gain`, `ponytail-help` (promo and help cards), the hooks (the SessionStart banner, the statusline badge, the mode tracker, the SubagentStart injector — grayskull-power arms code-yoda instead), `argument-hint` (not portable frontmatter), and the 5.x widening of review/audit into correctness, security, scale and speed (see § Absorbed 5.x) |
+| ponytail | `DietrichGebert/ponytail` | `skills/ponytail/SKILL.md`<br>`skills/ponytail-review/SKILL.md`<br>`skills/ponytail-audit/SKILL.md`<br>`skills/ponytail-debt/SKILL.md`<br>`LICENSE` | `df9e89941d50419fd5bcf1de41e28097f1db49b2` | 2026-12-08 | `skills/ponytail/SKILL.md` → SKILL.md §1 See before acting (scope list: callers, tests, fixtures, config, exports), §2 The ladder (reuse rung, house component over native widget, vague request → core job, one line at a glance), §3 Rules (restraint about the solution not the change, keep the codebase's structure and the platform's forms, comment only the why) and The marker (`shortcut:` current, `ponytail:` honoured), §4 Output (risk / unchecked line), §5 Level (lite/full/ultra and the cache example), §6 Knowing when not to cut (trust boundaries, hardware knob, moved code keeps its checks, the one runnable check incl. a whole new script or app); `skills/ponytail-review/SKILL.md` → `references/review.md` (target default, read the callers, numbered one-line format, `reuse:` and `merge:` tags, grep before `delete:`, a marker is a decision, `net:`, `Lean already. Ship.`, scope); `skills/ponytail-audit/SKILL.md` → `references/audit.md` (hunt list incl. duplicate helpers, numbered ranked format, 20-finding cap, unread parts named, `net: … deps`); `skills/ponytail-debt/SKILL.md` → `references/debt.md` (grep for both spellings, keyboard-shortcut false positive, ledger row, `no-trigger` tag, totals line, `No shortcut debt.`). Not absorbed: `ponytail-gain`, `ponytail-help` (promo and help cards), the hooks (the SessionStart banner, the statusline badge, the mode tracker, the SubagentStart injector — grayskull-power arms code-yoda instead), `argument-hint` (not portable frontmatter), and the 5.x widening of review/audit into correctness, security, scale and speed (see § Absorbed 5.x) |
 
 Notes on the row:
 
@@ -94,6 +94,19 @@ A110 sections).
 | Debt: `No shortcut debt. Clean ledger.` | adopt | debt.md § The ledger |
 | Debt: everything else (ledger row, `no-trigger`, totals, blame) | unchanged | debt.md's own rule that nothing fills an empty trigger slot stays ours |
 | LICENSE | unchanged | no commit in range |
+
+## Absorbed 2026-12-08 — A266, 2a1fe84..df9e899
+
+Watched paths that did not change: `ponytail-review`, `ponytail-audit`, `LICENSE`.
+`ponytail-gain` and `ponytail-help` changed and stay unabsorbed, as in the row note.
+
+| Upstream change | Verdict | Where / why |
+|---|---|---|
+| `argument-hint` gains `off` | reject | argument-hint is not portable frontmatter; already rejected at F29. `off` is the grayskull `code-yoda:` line, not a slash argument |
+| Debt scan uses `git grep --no-index --exclude-standard` so gitignore drops dependencies and build output | already held | `debt.md` § Scan already uses `git grep --untracked`, which honours `.gitignore` |
+| Debt drops the "stop ponytail-debt / normal mode" revert line | reject | code-yoda has no mode toggle; grayskull-power arms it |
+
+Nothing in code-yoda's text changed.
 
 ## When the check reports a change
 
