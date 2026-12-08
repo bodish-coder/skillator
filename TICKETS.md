@@ -317,7 +317,7 @@ their section.
 
 - [c] F260 — Message board-managed Codex sessions. In standalone Ops Board Dashboard, launch and select a managed Codex session, send a free-text prompt, and show acknowledgement and response. Route quick actions to an explicitly selected session and keep the clipboard path available. Use local stdio and retain Codex sandbox protections. Verified protocol fixtures and a live Windows Codex prompt and reply. [app: ops-board] [priority: P3] (@codex-8f7bfcde:sher:direct)
 
-- [~] F261 — Show Git activity in Dashboard and Workflows. Implement `docs/prompts/ops-dashboard-workflows-git-activity.md`: local/incoming counts and new-HEAD notice, explicit or opt-in fetch, move commit history from Explorer into collapsible Workflows, and improve Runs/Engage controls in pane and TUI without changing Git safety gates. [app: opbd] [src: owner] [priority: P3] [owner: @sher] [working: cx-g82p] [progress: de154aa Task 1 shared model; left pane, terminal, integration and verify] (@cx-g82p:sher:direct)
+- [~] F261 — Show Git activity in Dashboard and Workflows. Implement `docs/prompts/ops-dashboard-workflows-git-activity.md`: local/incoming counts and new-HEAD notice, explicit or opt-in fetch, move commit history from Explorer into collapsible Workflows, and improve Runs/Engage controls in pane and TUI without changing Git safety gates. [app: opbd] [src: owner] [priority: P3] [owner: @sher] [working: cx-g82p] [progress: a9be020 pane Health and Workflows; left terminal host, legacy removal, and verify] (@cx-g82p:sher:direct)
 
 ## Documentation
 
