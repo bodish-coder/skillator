@@ -109,9 +109,18 @@ Close with **one line** naming the single highest-leverage change, and the `impr
 or the `redesign` depth that would deliver it. Nothing else — no score-out-of-ten unless
 asked, no encouragement paragraph, no "overall this is a solid foundation".
 
+**Evidence steps that did not run.** After the findings (and before the leverage line),
+list every skipped or failed evidence step with the observed reason and the fallback
+used — e.g. `detect skipped: not installed — fallback: manual contrast + overflow`;
+`320px capture failed: blank mid-transition — fallback: re-shot after settle`. An empty
+or missing detector run is never "clean". Keep this list out of the ranked findings;
+it is accounting, not taste.
+
 **Panel option.** For a whole app rather than one screen, run the 2–3 expert lenses from
 [redesign.md](redesign.md) §3 and reconcile their findings into one ranked list before
 reporting. Same rule holds: reconcile, don't average, and still write no code.
 
 **Scored or persona review.** Asked for heuristic scores, personas, or design judgment
 kept apart from detector evidence? That is `impeccable critique`, not this pass — name it.
+Arwen keeps its own P0–P2 list; mechanical detector hits feed triage, they do not replace
+judgment.

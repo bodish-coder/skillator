@@ -130,9 +130,13 @@ it fails the item (craft.md, Motion). Where `backdrop-filter` ships, emulate
 it again mid-flight: it must reverse from where it is, never jump to the end or ignore the
 input.
 
-**Mechanical scan, if `impeccable` is installed.** Run `impeccable detect --json` once on
-the changed web files and triage its hits (contrast, tiny text, skipped headings, bounce
-easing, overused fonts). Not installed, or a native target: skip it and say so in one line.
+**Mechanical scan, if `impeccable` is installed.** Two tiers, in order: (1) run
+`impeccable detect --json` once on the changed web files for mechanical defects
+(contrast, tiny text, skipped headings, bounce easing, overused fonts, broken images);
+(2) triage hits with craft judgment — detector output is evidence, not a ship verdict.
+Not installed, detector fails to load, or a native target: skip it and say so in the
+report with the reason and what you used instead (manual contrast/overflow steps above,
+or "none"). Never treat a skipped or empty scan as a clean pass.
 
 **LCP / CLS / INP.** Delegate to `web-perf` — it owns the Chrome DevTools workflow and the
 measured numbers. Arwen owns the design-time rules; it does not re-implement the audit.
@@ -168,12 +172,19 @@ Contrast: body 8.1 · muted 4.7 · placeholder 4.6 · focus ring 3.4  (all pass)
 Overflow: none at any width, incl. longest label ("Rechnungsempfänger")
 Reduced motion: content visible, reveals crossfade
 Console: clean · Network: all 24 assets 200
+Mechanical: detect ran · 3 hits triaged (2 keep, 1 false positive)
 Not verified: INP (no field data) — run web-perf for measured vitals
+Skipped: colour-blind emulation (no DevTools) — fallback: contrast pairs + non-colour signals checked in source
 Chose for you: audience platform engineers · style Minimalism · dials 3/2/9 · dark only · route targeted evolution
 ```
 
 **Always state what you did not verify.** The list of unchecked items is the most useful
 line in the report, and omitting it is how "done" comes back at 3am.
+
+**Skipped or failed steps.** For every gate step you could not run (driver missing,
+detector unavailable, native-only target, CSP blocking injection, mutation API
+read-only), write one compact line: step · observed reason · fallback used. A silent
+skip reads as a pass; that is a lie.
 
 **`Chose for you:` is mandatory when nobody was there to ask** (SKILL.md Phase 0 item 6):
 every Design Read field and route decision you picked rather than read, in the final

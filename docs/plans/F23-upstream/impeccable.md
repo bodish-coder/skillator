@@ -79,3 +79,7 @@ Boundary applied: arwen's description hands "craft without aesthetic direction" 
 ## 2026-12-08 absorb (A264)
 
 Range `71a3341..fe62323` (2778 commits). `skill/reference/craft.md`, `layout.md`, `colorize.md`, `delight.md`, and `ios.md` were byte-identical. Landed: wider side-stripe ban and the loaded-symbols ban in `references/anti-slop.md`; hover motion on a child, not the hovered element, plus heading hard-breaks and `text-box` trim, in `craft.md`; missing DESIGN.md is not greenfield, in `redesign.md`. Rejected the command-router trim, critique sub-agents, and `motion-capture` / `font-fetch` / `measure align` as their harness. Absorbed commit `fe6232355932c8303a4b4f50fba3680215bad172`.
+
+## 2026-12-09 absorb (A267)
+
+Range `fe62323..96376d8`. Craft sources unchanged. Rejected foundations routing/removal, doctor/generate/init/live/visualize compaction, manual-edit-applier, and the hooks install harness. Adapted two disciplines: (1) Run Notes-style skip/fail accounting with reason + fallback into `verify.md` Reporting and `critique.md` §5; (2) hooks two-tier mechanical-then-judgment into `verify.md` Mechanical scan (`detect` evidence, then craft triage — empty/skipped scan is never clean). Snapshot persistence and Codex Run Notes harness stayed upstream. Absorbed commit `96376d862041ae75b72d1dd751907ded25ffe11e`.
