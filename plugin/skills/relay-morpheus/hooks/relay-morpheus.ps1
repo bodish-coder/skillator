@@ -108,6 +108,7 @@ param(
   [string]$ChainMode = 'workflow',
   [string]$Driver = '',
   [string]$ExpectedLedgerSha256 = '',
+  [switch]$GuardedCompletion,
   [switch]$Take,
   [switch]$Confirmed,
   [switch]$Override,
@@ -625,6 +626,15 @@ function DoResume($spec) {
 # Keyed by stage number, so a redispatch rewrites its row instead of appending
 # a second one - that is what makes a resume idempotent.
 function DoStage($n, $state, $owner, $landed) {
+  if ($GuardedCompletion) {
+    if ($state -cne 'x' -or $owner -or $Driver -cnotmatch '\A@[A-Za-z0-9._-]{1,64}\z' -or
+        $ExpectedLedgerSha256 -cnotmatch '\A[0-9a-fA-F]{64}\z' -or
+        [string]::IsNullOrWhiteSpace($landed) -or $landed -match '[|\p{Cc}]') {
+      Die 'guarded completion requires landed state, exact ledger SHA-256, driver tag and printable receipt'
+    }
+  } elseif ($ExpectedLedgerSha256 -or $script:PSBoundParameters.ContainsKey('ExpectedLedgerSha256')) {
+    Die 'stage: -ExpectedLedgerSha256 requires -GuardedCompletion'
+  }
   if (-not $n) { Die "usage: -Mode stage -N <n> -State <s> [-Owner o] [-Landed l]" }
   if ($state -eq 'pending') { $state = '' }
   if ($state -notin @('', '~', 'x', '!', '?', '>')) { Die "unknown state: $state (one of pending ~ x ! ? >)" }
@@ -642,6 +652,19 @@ function DoStage($n, $state, $owner, $landed) {
   NeedRun
   Lock
   try {
+    if ($GuardedCompletion) {
+      Assert-RelayLedgerRevision $ExpectedLedgerSha256 'review the current active stage before completing'
+      $header = HdrParts
+      if (-not $header -or -not (CodeOf $n) -or (RowCellN $n 3) -cne '~') {
+        Refuse "stage $n is not an active chain stage"
+      }
+      if ($header[0].Split(' ')[0] -cne $Driver -or (InflightField $n 'claim-driver') -cne $Driver) {
+        Refuse "stage $n belongs to a different or unrecorded chain driver"
+      }
+      if (InflightField $n 'worktree') {
+        Refuse "stage $n uses a separate stage worktree; use Relay's merge workflow"
+      }
+    }
     if (-not (SetRow $n $state $owner $landed)) { Die "no stage $n in $Run" }
     # A153: a landed or re-planned stage is no longer in flight; a failed one keeps its block.
     if ($state -ceq 'x' -or $state -ceq '>') { DropInFlight $n }
@@ -650,6 +673,15 @@ function DoStage($n, $state, $owner, $landed) {
   # F36: any state but in flight frees the stage's files (landed, failed,
   # re-planned, parked, reset). Chain runs only; never fails the landed write.
   if ($state -cne '~' -and (HasChain)) { try { LeaseRelease $n } catch { [Console]::Error.WriteLine("note: lease release failed: $_") } }
+  if ($GuardedCompletion) { "stage $n landed: $landed" }
+}
+
+# The caller holds the run lock. Compare exact saved bytes before any update.
+function Assert-RelayLedgerRevision([string]$Expected, [string]$NextStep) {
+  $ledger = Get-Item -LiteralPath $Run -Force
+  if ($ledger.PSIsContainer -or ($ledger.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Refuse 'expected a regular saved run ledger' }
+  $actual = (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash
+  if ($actual -ne $Expected) { Refuse "saved run ledger changed since preview; $NextStep" }
 }
 
 # Rewrite row <n>'s state/owner/heartbeat/landed ('' state = pending). The
@@ -1208,10 +1240,7 @@ function DoChainDispatch($n) {
   Lock
   try {
     if ($ExpectedLedgerSha256) {
-      $ledger = Get-Item -LiteralPath $Run -Force
-      if ($ledger.PSIsContainer -or ($ledger.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Refuse 'expected a regular saved run ledger' }
-      $actual = (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash
-      if ($actual -ne $ExpectedLedgerSha256) { Refuse 'saved run ledger changed since preview; review the current ledger before dispatch' }
+      Assert-RelayLedgerRevision $ExpectedLedgerSha256 'review the current ledger before dispatch'
     }
     $hp = HdrParts; $c = CodeOf $n
     if (-not $hp -or -not $c) { Die "stage $n has no chain block - chain plan $n first" }
@@ -1310,6 +1339,9 @@ function DoChainDispatch($n) {
       [Console]::Error.WriteLine("stage $n works and commits in: $swt (branch $sbr) - chain merge $n when it lands")
     }
     $blk = @("### stage $n - $name  (dispatched $t, $drv)", 'run: -')
+    if ($ExpectedLedgerSha256 -and $drv -cmatch '\A@[A-Za-z0-9._-]{1,64}\z') {
+      $blk += "claim-driver: $drv"
+    }
     if ($swt) { $blk += @("worktree: $swt", "branch: $sbr") }
     $blk += @('prompt: |') + (Indent $prompt)
     DropInFlight $n
