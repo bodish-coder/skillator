@@ -109,6 +109,9 @@ param(
   [string]$Driver = '',
   [string]$ExpectedLedgerSha256 = '',
   [switch]$GuardedCompletion,
+  [string]$ClaimNonce = '',
+  [string]$ClaimReceipt = '',
+  [string]$ClaimReceiptSha256 = '',
   [switch]$Take,
   [switch]$Confirmed,
   [switch]$Override,
@@ -626,6 +629,9 @@ function DoResume($spec) {
 # Keyed by stage number, so a redispatch rewrites its row instead of appending
 # a second one - that is what makes a resume idempotent.
 function DoStage($n, $state, $owner, $landed) {
+  if ($ClaimNonce -and (-not $GuardedCompletion -or $landed -cne $ClaimReceipt)) {
+    Die 'stage: claim receipt completion requires -GuardedCompletion and matching -Landed'
+  }
   if ($GuardedCompletion) {
     if ($state -cne 'x' -or $owner -or $Driver -cnotmatch '\A@[A-Za-z0-9._-]{1,64}\z' -or
         $ExpectedLedgerSha256 -cnotmatch '\A[0-9a-fA-F]{64}\z' -or
@@ -661,9 +667,18 @@ function DoStage($n, $state, $owner, $landed) {
       if ($header[0].Split(' ')[0] -cne $Driver -or (InflightField $n 'claim-driver') -cne $Driver) {
         Refuse "stage $n belongs to a different or unrecorded chain driver"
       }
+      $storedNonce = InflightField $n 'claim-nonce'
+      $storedReceipt = InflightField $n 'claim-receipt'
+      if ($storedNonce -cne $ClaimNonce -or $storedReceipt -cne $ClaimReceipt) {
+        Refuse "stage $n belongs to a different or unrecorded receipt claim"
+      }
       if (InflightField $n 'worktree') {
         Refuse "stage $n uses a separate stage worktree; use Relay's merge workflow"
       }
+    }
+    if ($ClaimReceiptSha256) {
+      Assert-RelayAttestedReceipt
+      AddRuling "stage ${n}: receipt $ClaimReceipt attested for claim $ClaimNonce with SHA-256 $ClaimReceiptSha256"
     }
     if (-not (SetRow $n $state $owner $landed)) { Die "no stage $n in $Run" }
     # A153: a landed or re-planned stage is no longer in flight; a failed one keeps its block.
@@ -677,11 +692,42 @@ function DoStage($n, $state, $owner, $landed) {
 }
 
 # The caller holds the run lock. Compare exact saved bytes before any update.
-function Assert-RelayLedgerRevision([string]$Expected, [string]$NextStep) {
+function Read-RelayLedgerRevision {
   $ledger = Get-Item -LiteralPath $Run -Force
   if ($ledger.PSIsContainer -or ($ledger.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Refuse 'expected a regular saved run ledger' }
-  $actual = (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash
-  if ($actual -ne $Expected) { Refuse "saved run ledger changed since preview; $NextStep" }
+  (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Assert-RelayLedgerRevision([string]$Expected, [string]$NextStep) {
+  if ((Read-RelayLedgerRevision) -ne $Expected) { Refuse "saved run ledger changed since preview; $NextStep" }
+}
+
+function Assert-RelayClaimReceipt {
+  if ($ClaimNonce -cnotmatch '\A[a-f0-9]{64}\z' -or $ClaimReceipt.Length -gt 512 -or
+      $ClaimReceipt -cnotmatch '\A(?:[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?/)*spark-relay-[a-f0-9]{64}\.json\z' -or
+      ($ClaimReceipt.Split('/')[-1]) -cne "spark-relay-$ClaimNonce.json") {
+    Die 'claim receipt requires a lowercase 64-hex nonce and a project-relative spark-relay-<nonce>.json path'
+  }
+}
+
+function Assert-RelayAttestedReceipt {
+  $path = (Get-Location).ProviderPath
+  foreach ($part in $ClaimReceipt.Split('/')) {
+    $path = Join-Path $path $part
+    $entry = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { Refuse 'attested receipt path was redirected' }
+  }
+  if ($entry.PSIsContainer) { Refuse 'expected a regular attested receipt' }
+  $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+  try {
+    $reader = [IO.BinaryReader]::new($stream)
+    try { $bytes = $reader.ReadBytes(65537) } finally { $reader.Dispose() }
+  } finally { $stream.Dispose() }
+  if ($bytes.Length -gt 65536) { Refuse 'attested receipt exceeds 64 KiB' }
+  $hasher = [Security.Cryptography.SHA256]::Create()
+  try { $actual = -join ($hasher.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) }
+  finally { $hasher.Dispose() }
+  if ($actual -cne $ClaimReceiptSha256) { Refuse 'attested receipt changed before completion' }
 }
 
 # Rewrite row <n>'s state/owner/heartbeat/landed ('' state = pending). The
@@ -1226,6 +1272,9 @@ function DoChainDispatch($n) {
   $drv = if ($Driver) { $Driver } else { $env:RELAY_CHAIN_DRIVER }
   if (-not $drv) { Die "chain dispatch: name this session (-Driver @cc-xxxx or RELAY_CHAIN_DRIVER) - two sessions must not drive one chain" }
   if ($drv -match '[ |]') { Die "chain dispatch: driver tag has a space or a pipe: $drv" }
+  if ($ClaimNonce -and (-not $ExpectedLedgerSha256 -or $drv -cnotmatch '\A@[A-Za-z0-9._-]{1,64}\z')) {
+    Die 'chain dispatch: a receipt claim requires an exact ledger SHA-256 and a driver tag'
+  }
   NeedRun
   # F48: a watchdog hold (disk or memory red) refuses every new stage, before
   # any lease or lock is taken.
@@ -1247,6 +1296,9 @@ function DoChainDispatch($n) {
     if ($hp[1] -ne '-') { Refuse "chain is held ($($hp[1])) - chain release first, or chain wait" }
     $st = RowCellN $n 3
     if ($st -notin @('', '!')) { Refuse "stage $n is '$st', not pending or failed - a stage is never dispatched twice" }
+    if ($ClaimNonce -and @(ChainScan | Where-Object { $_ -match '^IDLE \d+ inflight$' }).Count) {
+      Refuse 'a receipt claim requires a stage that runs without a separate stage worktree'
+    }
     if (HasChain) {
       $files = @(StageFiles $n)
       if ($files.Count) {
@@ -1342,6 +1394,7 @@ function DoChainDispatch($n) {
     if ($ExpectedLedgerSha256 -and $drv -cmatch '\A@[A-Za-z0-9._-]{1,64}\z') {
       $blk += "claim-driver: $drv"
     }
+    if ($ClaimNonce) { $blk += @("claim-nonce: $ClaimNonce", "claim-receipt: $ClaimReceipt") }
     if ($swt) { $blk += @("worktree: $swt", "branch: $sbr") }
     $blk += @('prompt: |') + (Indent $prompt)
     DropInFlight $n
@@ -1350,10 +1403,19 @@ function DoChainDispatch($n) {
     if ($note) { AddRuling ($note -join '; ') }
     if (-not (SetRow $n '~' $Owner '')) { Die "no stage $n in $Run" }
     StampUpdated
+    if ($ClaimNonce) {
+      # The active claim already exists if reading its acknowledgement fails.
+      $leased = $false
+      $claim = @{
+        nonce = $ClaimNonce; receipt = $ClaimReceipt; driver = $drv
+        active_ledger_sha256 = (Read-RelayLedgerRevision)
+      } | ConvertTo-Json -Compress
+    }
   } finally { Unlock }
   } catch { if ($leased) { try { LeaseRelease $n } catch {} }; throw }
   $c
   $prompt
+  if ($ClaimNonce) { $claim }
 }
 
 # F36: a stage's files are leased across runs at dispatch, in one registry per
@@ -4265,6 +4327,18 @@ try {
     $f = Resolve-Run $Id
     if (-not $f -and $Mode -cnotin @('resume', 'queue-run', 'push-pending', 'land')) { Die "no run matching '$Id' - see: -Mode list" }
     if ($f) { $Run = $f }
+  }
+  if ($script:PSBoundParameters.ContainsKey('ClaimNonce') -or $script:PSBoundParameters.ContainsKey('ClaimReceipt')) {
+    if (($Mode -ne 'chain' -or $Action -ne 'dispatch') -and ($Mode -ne 'stage' -or -not $GuardedCompletion)) {
+      Die 'claim receipt arguments require exact chain dispatch or guarded stage completion'
+    }
+    Assert-RelayClaimReceipt
+  }
+  if ($script:PSBoundParameters.ContainsKey('ClaimReceiptSha256') -and (
+      $Mode -ne 'stage' -or -not $GuardedCompletion -or -not $ClaimNonce -or
+      $ClaimReceiptSha256 -cnotmatch '\A[a-f0-9]{64}\z'
+  )) {
+    Die 'an attested receipt SHA-256 requires a guarded stage receipt claim'
   }
   switch ($Mode) {
     'list'      { DoList }
