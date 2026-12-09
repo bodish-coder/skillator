@@ -630,7 +630,7 @@ test('Testing is its own open group in its colour; a legacy [v] joins it, no Ver
   await start($, clock)
   const ui = await mountPane($, 'terminal')
   await openAll(ui)
-  expect(await heads(ui)).toEqual(['IN PROGRESS  1', 'TESTING  2', 'BLOCKED  1', 'PENDING  1'])
+  expect(await heads(ui)).toEqual(['IN PROGRESS  1', 'DEV TESTING  2', 'BLOCKED  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F7' }))?.text).toMatch(/^▌  F7  built thing/)
   expect(((await ui.find({ key: 'head:%' }))!.children[0] as { props: { color?: string } }).props.color).toBe(HEX.cyan)
   expect((await ui.find({ key: 'row:F10' }))?.text).toMatch(/^▌  F10  checked/)
@@ -1304,7 +1304,7 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
   await start($, clock)
   const ui = await mountPane($, 'terminal')
   await openAll(ui)
-  expect(await heads(ui)).toEqual(['TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
+  expect(await heads(ui)).toEqual(['DEV TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
   expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe(HEX.blue)   // F231: live testing blue, apart from testing (F232: hex)
   expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
@@ -1314,7 +1314,7 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
 // F215: the Dashboard's ticket insights - the model's numbers, each row a link into Tickets
 const INSIGHT_ROWS: [string, RegExp][] = [
   ['insight:open', /^Open 10$/], ['insight:deferred', /^Deferred 1$/], ['insight:closed', /^Closed 3$/], ['insight:total', /^Total 14$/],
-  ['insight:box:~', /^In progress +2$/], ['insight:box:c', /^Coded +1$/], ['insight:box:%', /^Testing +2$/], ['insight:box:^', /^Live testing +1$/],
+  ['insight:box:~', /^In progress +2$/], ['insight:box:c', /^Coded +1$/], ['insight:box:%', /^Dev testing +2$/], ['insight:box:b', /^Bench testing +0$/], ['insight:box:^', /^Live testing +1$/],
   ['insight:box:!', /^Blocked +1$/], ['insight:box:?', /^Decide +1$/],
   ['insight:box: ', /^Pending +2$/], ['insight:box:>', /^Deferred +1$/], ['insight:box:x', /^Done +2$/], ['insight:box:-', /^Cancelled +1$/],
   ['insight:app:api', /^api +5$/], ['insight:app:ui', /^ui +2$/], ['insight:app:web', /^web +2$/], ['insight:app:', /^No app +2$/],
@@ -1618,7 +1618,7 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   await ui.press({ key: 'insight:testers:view' })   // F243: these counts are the Total view's
   expect(await ui.find({ type: 'Text', text: 'Testers' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'verified since ' + dayText(isoDay(PANE_NOW, 2), true) })).toBeDefined()
-  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Assigned +Coded +Pass +Owner +Fail +Live +Live pass +Live fail +Total │ Closed +Last 7d$/)   // F241: Assigned first; F243: the live columns
+  expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Assigned +Coded +Pass +Owner +Fail +Bnc +Live +BnP +BnF +Live pass +Live fail +Total │ Closed +Last 7d$/)   // F241: Assigned first; F243: the live columns
   expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +2 +1 +· +· +1 +· +· +· +2 │ +1 +1$/)
   expect((await ui.find({ key: 'insight:testers:tester:@dee' }))?.text).toMatch(/^@dee +1 +· +· +· +· +1 +· +· +1 │ +· +·$/)
   expect((await ui.find({ key: 'insight:testers:tester:@fay' }))?.text).toMatch(/^@fay( +·){9} │ +1 +1$/)
@@ -1638,7 +1638,7 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 54 })
-  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toMatch(/Asg +Cod +Pas +Own +Fai +Liv +LvP +LvF +Tot$/)
+  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toMatch(/Asg +Cod +Pas +Own +Fai +Bnc +Liv +BnP +BnF +LvP +LvF +Tot$/)
   expect((await narrow.findAll({ type: 'Button' })).some(b => String(b.key).startsWith('insight:tcl:'))).toBe(false)
   await narrow.unmount()
 })
@@ -1667,7 +1667,7 @@ test('F243: the pane Testers grid opens on P1+P2, its label cycles the view, a c
   expect((await view())?.props.hotkey).toBe('t')
   expect((await view())?.text).toBe('toggle view')
   expect(await viewName()).toBe('View - P1+P2')
-  expect(await line('head')).toMatch(/^ +Assigned +Coded +Pass +Owner +Fail +Live +Live pass +Live fail +Total │ Closed +Last 7d$/)
+  expect(await line('head')).toMatch(/^ +Assigned +Coded +Pass +Owner +Fail +Bnc +Live +BnP +BnF +Live pass +Live fail +Total │ Closed +Last 7d$/)
   expect(await line('tester:@ben')).toMatch(/^@ben +2 +1( +·){6} +1 │ +· +·$/)
   expect(await line('tester:@dee')).toMatch(/^@dee +1( +·){4} +1 +· +1 +1 │ +· +·$/)
   expect(await line('tester:')).toMatch(/^Unassigned( +·){9} │ +· +·$/)
@@ -1698,7 +1698,7 @@ test('F243: the pane Testers grid opens on P1+P2, its label cycles the view, a c
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const narrow = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40 })
-  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toBe('     Asg Cod Pas Own Fai Liv LvP LvF Tot')
+  expect((await narrow.find({ key: 'insight:testers:head' }))?.text).toBe('     Asg Cod Pas Own Fai Bnc Liv BnP BnF LvP LvF Tot')
   expect((await narrow.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben {3}2 {3}1( {3}.){6} {3}1$/)
   expect(await narrow.find({ key: 'insight:testers:narrow' })).toBeUndefined()
   expect((await narrow.find({ key: 'insight:testers:title' }))?.props.flexWrap).toBe('wrap')

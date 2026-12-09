@@ -15,7 +15,7 @@ import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
-import { appliedHead, appliedLine, applyOf, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
+import { appliedHead, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
@@ -402,9 +402,9 @@ function addNotes(xs: string[], add: string[], drop: (n: string) => boolean = ()
 // F77: no ticket yet (its ID still to be typed) - me, else the first member.
 // F207: a live tester is picked from the designated live testers only (owner P4).
 export function startHandle(t: Ticket | null, kind: AssignDraft['kind'], team: Member[], me: string | null): string | null {
-  const pool = kind === 'live' ? liveTesters(team) : team
+  const pool = kind === 'live' ? liveTesters(team) : kind === 'bench' ? benchTesters(team) : team
   const on = (h: string | null) => pool.find(m => sameHandle(m.handle, h))?.handle ?? null
-  return on(t && kind !== 'session' ? (kind === 'owner' ? t.owner : kind === 'decide' ? t.decide : kind === 'live' ? t.liveTester ?? null : t.tester) : null) ?? on(me) ?? pool[0]?.handle ?? null
+  return on(t && kind !== 'session' ? (kind === 'owner' ? t.owner : kind === 'decide' ? t.decide : kind === 'live' ? t.liveTester ?? null : kind === 'bench' ? t.benchTester ?? null : t.tester) : null) ?? on(me) ?? pool[0]?.handle ?? null
 }
 
 // The people the dialog lists: the team, plus the draft's handle when it is not on it.
@@ -412,14 +412,16 @@ export function startHandle(t: Ticket | null, kind: AssignDraft['kind'], team: M
 export function peopleOf(s: State): Member[] {
   const d = s.dialog
   if (d?.kind === 'live') return liveTesters(s.team)
+  if (d?.kind === 'bench') return benchTesters(s.team)
   return d?.handle && !s.team.some(m => m.handle === d.handle) ? [...s.team, { handle: d.handle, emails: [] }] : s.team
 }
 // F207: the live tester kind on a team with no designated live tester says how to designate one.
 export const noLiveTester = (s: State): boolean => s.dialog?.kind === 'live' && s.team.length > 0 && liveTesters(s.team).length === 0
+export const noBenchTester = (s: State): boolean => s.dialog?.kind === 'bench' && s.team.length > 0 && benchTesters(s.team).length === 0
 
 // F77: the heading names the ticket the Ticket field resolves to, else "a ticket".
 const titleOf = (d: AssignDraft, t: Ticket | null) =>
-  `Assign ${t ? t.id : 'a ticket'}${d.kind === 'decide' ? ' for a decision' : d.kind === 'tester' ? ' for testing' : d.kind === 'live' ? ' for live testing' : d.kind === 'session' ? ' to a session' : ''}`
+  `Assign ${t ? t.id : 'a ticket'}${d.kind === 'decide' ? ' for a decision' : d.kind === 'tester' ? ' for testing' : d.kind === 'bench' ? ' for bench testing' : d.kind === 'live' ? ' for live testing' : d.kind === 'session' ? ' to a session' : ''}`
 // F178: the code a session draft assigns - its pick, else this app's own session.
 const sessionOf = (s: State): string | null => s.dialog?.session ?? s.session
 // The ticket the dialog's Ticket field names (typed in any case), or null.
@@ -431,15 +433,16 @@ export function dialogLines(s: State): string[] {
   const tk = dialogTicket(s)
   const from: Box = tk?.box ?? ' '
   // Q2/O6: an owner assign keeps the box; it reopens to pending only from cancelled
-  const to: Box = d.kind === 'decide' ? '?' : d.kind === 'live' ? '^' : from === '-' ? ' ' : from
+  const to: Box = d.kind === 'decide' ? '?' : d.kind === 'bench' ? 'b' : d.kind === 'live' ? '^' : from === '-' ? ' ' : from
   const radio = (k: AssignDraft['kind']) => (d.kind === k ? '(•)' : '( )')
   // F77: the Ticket line - the field as typed ('_' the cursor while the keys are on it),
   // then what it resolves to.
   const said = tk ? `[${tk.box}] ${STATE_NAME[tk.box]} · ${tk.title}` : d.id.trim() ? 'no such ticket' : 'type a ticket ID, e.g. F12'
   const out = [titleOf(d, tk), `  Ticket  ${d.id}${s.dialogField === 'ticket' ? '_' : ''} · ${said}`,
-    `  ${radio('owner')} implementation   ${radio('decide')} decision   ${radio('tester')} tester   ${radio('live')} live   a / d / t / l`]
+    `  ${radio('owner')} implementation   ${radio('decide')} decision   ${radio('tester')} tester   ${radio('bench')} bench   ${radio('live')} live   a / d / t / b / l`]
   const onAdd = s.dialogIndex === -1
   if (!s.team.length) out.push('  no .skillator/team.md yet - + add person creates it')
+  if (noBenchTester(s)) out.push('  no bench tester yet - add "  role: bench-tester" under a member in .skillator/team.md')
   if (noLiveTester(s)) out.push('  no live tester yet - add "  role: live-tester" under a member in .skillator/team.md')
   for (const m of peopleOf(s)) out.push(`  ${!onAdd && m.handle === d.handle ? '› ' : '  '}${m.handle.padEnd(10)}${m.name ?? ''}`.trimEnd())
   out.push(`  ${onAdd ? '› ' : '  '}+ add person`)
@@ -448,6 +451,8 @@ export function dialogLines(s: State): string[] {
   else if (tk) {
     if (d.kind === 'tester') {
       out.push(`  Change  [${from}] ${STATE_NAME[from]}, tester ${d.handle ?? '(pick someone)'}`)
+    } else if (d.kind === 'bench') {
+      out.push(`  Change  [${from}] ${STATE_NAME[from]} → [${to}] ${STATE_NAME[to]}, bench tester ${d.handle ?? '(pick someone)'}`)
     } else if (d.kind === 'live') {
       out.push(`  Change  [${from}] ${STATE_NAME[from]} → [${to}] ${STATE_NAME[to]}, live tester ${d.handle ?? '(pick someone)'}`)
     } else {
@@ -462,7 +467,7 @@ export function dialogLines(s: State): string[] {
   } else if (tk?.box === '~' && d.kind === 'owner' && held) {
     out.push(`  ! ${tk.id} is in progress under ${held} - the owner changes, the box stays; tell that session`)
   }
-  const metaCmd = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'live' ? 'live' : d.kind === 'session' ? 'assign-session' : 'assign'
+  const metaCmd = d.kind === 'decide' ? 'decide' : d.kind === 'tester' ? 'assign-tester' : d.kind === 'bench' ? 'bench' : d.kind === 'live' ? 'live' : d.kind === 'session' ? 'assign-session' : 'assign'
   if (!noReopen) out.push(`  Runs    ticket-meta ${metaCmd} ${tk?.id ?? '<ID>'} ${d.kind === 'session' ? sessionOf(s) ?? '?' : d.handle ?? '@?'}`)
   if (d.result) out.push(`  ${d.result}`)
   out.push('  Enter confirm · Esc cancel')
@@ -515,12 +520,12 @@ function confirmAssign(s: State): Step {
     // I5: the box ticket-meta printed back - assign keeps it unless the ticket was closed (Q2)
     const box = printedBox(r.out) ?? (d.kind === 'decide' ? '?' : closed || !t ? ' ' : t.box)
     const state = STATE_NAME[box]
-    const role = d.kind === 'decide' ? `for ${handle} to decide` : d.kind === 'tester' ? `tester ${handle}` : d.kind === 'live' ? `live tester ${handle}` : `owned by ${handle}`
+    const role = d.kind === 'decide' ? `for ${handle} to decide` : d.kind === 'tester' ? `tester ${handle}` : d.kind === 'bench' ? `bench tester ${handle}` : d.kind === 'live' ? `live tester ${handle}` : `owned by ${handle}`
     const kept = d.kind === 'owner' && !!t && !closed && box === t.box
-    const head = `✓ ${id} ${d.kind === 'tester' ? 'tester assigned ' + role : d.kind === 'live' ? 'now live testing, ' + role : kept ? `assigned to ${handle}, still ${state}` : closed ? 'reopened as ' + state + ', ' + role : 'now ' + state + ', ' + role}${t ? ': ' + t.title : ''}`
+    const head = `✓ ${id} ${d.kind === 'tester' ? 'tester assigned ' + role : d.kind === 'bench' ? 'now bench testing, ' + role : d.kind === 'live' ? 'now live testing, ' + role : kept ? `assigned to ${handle}, still ${state}` : closed ? 'reopened as ' + state + ', ' + role : 'now ' + state + ', ' + role}${t ? ': ' + t.title : ''}`
     return { ...x, dialog: null, toast: [head, ...notesOf(r.out), ran(r.argv)].join('\n') }
   }
-  const call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
+  const call = d.kind === 'decide' ? 'meta-decide' : d.kind === 'tester' ? 'meta-assign-tester' : d.kind === 'bench' ? 'meta-bench' : d.kind === 'live' ? 'meta-live' : 'meta-assign'
   return { state: s, effects: [run(call, [id, handle], then)] }
 }
 
@@ -560,6 +565,11 @@ function dialogKey(s: State, k: Key): Step {
     case 'a': return { state: { ...s, dialog: { ...d, kind: 'owner', result: null } }, effects: [] }
     case 'd': return { state: { ...s, dialog: { ...d, kind: 'decide', result: null } }, effects: [] }
     case 't': return { state: { ...s, dialog: { ...d, kind: 'tester', result: null } }, effects: [] }
+    case 'b': {
+      const pool = benchTesters(s.team), tk = dialogTicket(s)
+      const handle = pool.some(m => m.handle === d.handle) ? d.handle : pool.find(m => sameHandle(m.handle, tk?.benchTester ?? null))?.handle ?? pool[0]?.handle ?? null
+      return { state: { ...s, dialog: { ...d, kind: 'bench', handle, result: null }, dialogIndex: handle ? Math.max(0, pool.findIndex(m => m.handle === handle)) : -1 }, effects: [] }
+    }
     case 'l': {
       // F207: keep the handle only when it is a live tester; else the ticket's own, else the first one
       const pool = liveTesters(s.team), tk = dialogTicket(s)

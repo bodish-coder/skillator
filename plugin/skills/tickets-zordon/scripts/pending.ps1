@@ -124,7 +124,7 @@ function Get-AreaVal([string]$s, [string]$key) {
     $c = $s[$e - 1]; $b = -1; $t = $null
     if ($c -eq [char]']') {
       $i = $s.LastIndexOf([char]'[', $e - 1)
-      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
+      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|bench-tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
     } elseif ($c -eq [char]')') {
       $d = 0
       for ($i = $e - 1; $i -ge 0; $i--) { if ($s[$i] -eq [char]')') { $d++ } elseif ($s[$i] -eq [char]'(') { $d--; if ($d -eq 0) { $b = $i; break } } }
@@ -151,12 +151,12 @@ function Get-Board {
       $m = [regex]::Match($l, $TicketRe)
       if (-not $m.Success) { continue }
       $k = $m.Groups[1].Value
-      if ($k -ceq 'v') { $k = '%' }   # F218: a legacy [v] row reads as [%] testing
+      if ($k -ceq 'v') { $k = '%' }   # F218: a legacy [v] row reads as [%] dev testing
       $id = $m.Groups[2].Value
       $alias = ''
       if ($m.Groups[3].Success) { $alias = $m.Groups[3].Value }
       if ($c.ContainsKey($k)) { $c[$k] = $c[$k] + 1 } else { $c[$k] = 1 }
-      if (@(' ', '~', 'c', '!', '?', '%', '^', '>') -cnotcontains $k) { continue }
+      if (@(' ', '~', 'c', '!', '?', '%', 'b', '^', '>') -cnotcontains $k) { continue }
       if ($id -cnotmatch '^D[0-9]' -and $k -cne '>' -and $l.ToLowerInvariant() -cmatch '(^|[^a-z0-9_])owed([^a-z0-9_]|$)') { [void]$owed.Add('OWED=' + $id) }
       $dash = $m.Groups[4]
       $r = ConvertTo-Ascii $l.Substring($dash.Index + $dash.Length)
@@ -165,6 +165,10 @@ function Get-Board {
       if ($k -ceq '?') {
         $v = Get-AreaVal $r 'decide'
         if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "decide $v" }
+      }
+      if ($k -ceq 'b') {
+        $v = Get-AreaVal $r 'bench-tester'
+        if ($v -ne '') { if ($tag -ne '') { $tag += ' ' }; $tag += "bench $v" }
       }
       if ($k -ceq '^') {
         $v = Get-AreaVal $r 'live-tester'
@@ -179,7 +183,7 @@ function Get-Board {
       $note = ''
       $x = [regex]::Match($r, '\(testing:[^)]*\)')
       if ($x.Success) { $note = $x.Value.Substring(9, $x.Length - 10).Trim(' ') }
-      $r = [regex]::Replace($r, '\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|live-tester):[^\]]*\]', '')
+      $r = [regex]::Replace($r, '\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|bench-tester|live-tester):[^\]]*\]', '')
       $r = [regex]::Replace($r, '\(@[^() ]+\)', '')
       $r = [regex]::Replace($r, '\(testing:[^)]*\)', '')
       $a = $r.IndexOf(' (', [StringComparison]::Ordinal)
@@ -196,12 +200,12 @@ function Get-Board {
     }
   }
   $n = @{}
-  foreach ($k in @(' ', '~', 'c', '!', '?', '%', '^', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
+  foreach ($k in @(' ', '~', 'c', '!', '?', '%', 'b', '^', '>')) { $n[$k] = 0; if ($c.ContainsKey($k)) { $n[$k] = [int]$c[$k] } }
   $out = New-Object System.Collections.ArrayList
   foreach ($l in @(
-    ('OPEN=' + ($n[' '] + $n['~'] + $n['c'] + $n['!'] + $n['?'] + $n['%'] + $n['^'])),
+    ('OPEN=' + ($n[' '] + $n['~'] + $n['c'] + $n['!'] + $n['?'] + $n['%'] + $n['b'] + $n['^'])),
     ('PENDING=' + $n[' ']), ('PROGRESS=' + $n['~']), ('BLOCKED=' + $n['!']),
-    ('DECISION=' + $n['?']), ('CODED=' + $n['c']), ('TESTING=' + $n['%']), ('LIVE=' + $n['^']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
+    ('DECISION=' + $n['?']), ('CODED=' + $n['c']), ('TESTING=' + $n['%']), ('BENCH=' + $n['b']), ('LIVE=' + $n['^']), ('DEFERRED=' + $n['>']))) { [void]$out.Add($l) }
   foreach ($set in @($tk, $te, $owed)) { foreach ($l in $set) { [void]$out.Add($l) } }
   return @($out)
 }
@@ -594,7 +598,7 @@ function Format-Human($facts) {
 
   $j = Get-Judge $facts
   $repo = ''; $br = ''; $up = ''; $ah = ''; $be = ''; $hasbr = $false; $no = 0; $nd = 0
-  $tix = @{}; foreach ($k in @('~', 'c', '%', '^', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
+  $tix = @{}; foreach ($k in @('~', 'c', '%', 'b', '^', '!', '?', ' ', '>')) { $tix[$k] = New-Object System.Collections.ArrayList }
   $tests = New-Object System.Collections.ArrayList
   $runs = New-Object System.Collections.ArrayList
   $q = New-Object System.Collections.ArrayList
@@ -655,8 +659,8 @@ function Format-Human($facts) {
   if ($h.Length -le 80) { & $add $h } else { & $wrap 'REPO      ' "$repo $bt $when" '          ' }
 
   & $add "TICKETS   $no open, $nd deferred"
-  $labels = @{ '~' = 'in progress'; 'c' = 'coded'; '%' = 'testing'; '^' = 'live testing'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
-  foreach ($m in @('~', 'c', '%', '^', '!', '?', ' ')) {
+  $labels = @{ '~' = 'in progress'; 'c' = 'coded'; '%' = 'dev testing'; 'b' = 'bench testing'; '^' = 'live testing'; '!' = 'blocked'; '?' = 'decide'; ' ' = 'pending' }
+  foreach ($m in @('~', 'c', '%', 'b', '^', '!', '?', ' ')) {
     $rows = $tix[$m]
     if ($rows.Count -eq 0) { continue }
     & $add "  $($labels[$m]) ($($rows.Count))"
@@ -821,6 +825,7 @@ function Invoke-Selftest {
       "- [>] F6 $dash deferred too",
       ("- [%] F7 " + [char]0x2013 + " en dash title " + [char]0x201C + "quoted" + [char]0x201D + " " + [char]0x2192 + " arrow (testing: owner looks at it)"),
       "- [^] F8 $dash live checked thing [owner: @vidul] [live-tester: @asha] (testing: unit run)",
+      "- [b] F90 $dash On the rig [bench-tester: @ben]",
       "- [c] F9 $dash coded thing [owner: @vidul]")
     W "$R/TICKETS.md" ([string]::Join("`n", $boardLines) + "`n")
     W "$R/.skillator/run-12-demo-run.md" ([string]::Join("`n", @(
@@ -878,12 +883,12 @@ function Invoke-Selftest {
     $env:RELAY_DIR = $null
 
     Eq 'kv' (Run --kv) ([string]::Join("`n", @('REPO=repo', 'BRANCH=main|base|2|0', 'UNPUSHED=2',
-      'OPEN=10', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'CODED=1', 'TESTING=2', 'LIVE=1', 'DEFERRED=2',
+      'OPEN=11', 'PENDING=2', 'PROGRESS=2', 'BLOCKED=1', 'DECISION=1', 'CODED=1', 'TESTING=2', 'BENCH=1', 'LIVE=1', 'DEFERRED=2',
       'TICKET=~|B1|@cc-aaaaaa|cart drawer keeps items', 'TICKET=!|B2|@vidul|orders 500 past page 3',
       'TICKET=?|F1|decide @asha|pick the chart library', 'TICKET=>|F2||later thing', 'TICKET=%|F4||built, under test',
       'TICKET= |F3||pending one', 'TICKET= |F3a||a towed car, slowed down',
       'TICKET=~|F5|@cc-bbbbbb|a very long title that goes on and on well past the eighty column limit of any terminal',
-      'TICKET=>|F6||deferred too', 'TICKET=%|F7||en dash title "quoted" -> arrow', 'TICKET=^|F8|@vidul live @asha|live checked thing', 'TICKET=c|F9|@vidul|coded thing',
+      'TICKET=>|F6||deferred too', 'TICKET=%|F7||en dash title "quoted" -> arrow', 'TICKET=^|F8|@vidul live @asha|live checked thing', 'TICKET=b|F90|bench @ben|On the rig', 'TICKET=c|F9|@vidul|coded thing',
       'TEST=F4|live check', 'TEST=F7|owner looks at it', 'OWED=B2',
       'RUN=RUN-0012|2/4|@vidul|stage three title|14', 'ACTIVE=RUN-0012|stage three title', 'ACTIVE=RUN-0012|stage four',
       'RUN=RUN-0014|1/2|-|later stage|44794', 'ACTIVE=RUN-0014|later stage',
@@ -895,15 +900,17 @@ function Invoke-Selftest {
     W "$R/.skillator/queue.md" "# Run queue`n"
     $human = [string]::Join("`n", @(
       'REPO      repo  main: 2 ahead of base  2026-01-01 12:34Z',
-      'TICKETS   10 open, 2 deferred',
+      'TICKETS   11 open, 2 deferred',
       '  in progress (2)',
       '    B1    cart drawer keeps items                                     @cc-aaaaaa',
       '    F5    a very long title that goes on and on well past the...      @cc-bbbbbb',
       '  coded (1)',
       '    F9    coded thing                                                     @vidul',
-      '  testing (2)',
+      '  dev testing (2)',
       '    F4    built, under test',
       '    F7    en dash title "quoted" -> arrow',
+      '  bench testing (1)',
+      '    F90   On the rig                                                  bench @ben',
       '  live testing (1)',
       '    F8    live checked thing                                   @vidul live @asha',
       '  blocked (1)',

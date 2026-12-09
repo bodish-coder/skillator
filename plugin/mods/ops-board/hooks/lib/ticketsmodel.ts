@@ -21,7 +21,7 @@ export const decideTickets = (tickets: readonly Ticket[], user: string | null): 
 
 // F207: what waits on my test - a [%] ticket I am the tester of, a [^] ticket I am the live tester of
 export const testTickets = (tickets: readonly Ticket[], user: string | null): Ticket[] =>
-  user ? tickets.filter(t => !isDocumentationId(t.id) && ((t.box === '%' && sameHandle(t.tester, user)) || (t.box === '^' && sameHandle(t.liveTester ?? null, user)))) : []
+  user ? tickets.filter(t => !isDocumentationId(t.id) && ((t.box === '%' && sameHandle(t.tester, user)) || (t.box === 'b' && sameHandle(t.benchTester ?? null, user)) || (t.box === '^' && sameHandle(t.liveTester ?? null, user)))) : []
 
 export const sessionTickets = (tickets: readonly Ticket[], code: string | null | undefined): Ticket[] =>
   code ? tickets.filter(t => isOpen(t) && sameHandle(t.workingSession ? (t.box === '~' ? t.workingSession : null) : t.assignedSession, code)) : []
@@ -102,7 +102,7 @@ export type Glyphs = { open: string; closed: string; rail: string; railDim: stri
   more: string; down: string; up: string; move: string; sep: string; active: string; cut: string }
 export const UNI: Glyphs = { open: '▾', closed: '▸', rail: '▌ ', railDim: '▏ ', dot: '●', more: '…', down: '↓', up: '↑', move: '↑↓', sep: '·', active: '● ', cut: '…' }
 export const ASCII: Glyphs = { open: 'v', closed: '>', rail: '| ', railDim: ': ', dot: '*', more: '...', down: 'v', up: '^', move: '^v', sep: '-', active: '', cut: '...' }
-export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', c: 'code', '%': 'test', '^': 'live', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
+export const STATE_WORD: Record<State, string> = { ' ': 'open', '~': 'wip ', c: 'code', '%': 'dev ', b: 'bnch', '^': 'live', '!': 'blkd', '?': 'dec ', '>': 'defr', x: 'done', '-': 'canc' }
 export const PANE_TABS = [
   { id: 'dashboard', label: 'Dashboard' }, { id: 'tickets', label: 'Tickets' },
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
@@ -216,7 +216,7 @@ export const toggleGroup = <T>(open: readonly T[], b: T): T[] =>
   open.includes(b) ? open.filter(x => x !== b) : [...open, b]
 
 export const chipsOf = (t: Ticket) =>
-  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.liveTester || !!t.verified || t.by.length > 0 || !!t.session || !!t.assignedSession || !!t.workingSession || isDecidable(t)
+  t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.benchTester || !!t.liveTester || !!t.verified || t.by.length > 0 || !!t.session || !!t.assignedSession || !!t.workingSession || isDecidable(t)
 export const isDecidable = (t: Ticket) => t.box === '?' && !!t.decide
 
 export function buildModel(v: View): Model {
@@ -364,13 +364,18 @@ export const statusTargets = (t: Ticket | null): (keyof typeof STATUS_FROM)[] =>
 // Each is one `ticket-meta tested` argv; nothing is typed.
 export const closeChoices = (t: Ticket | null): CloseChoice[] =>
   !t ? [] : isDocumentationId(t.id) ? canCompleteDocumentation(t) ? ['documented'] : []
-    : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail'] : t.box === '^' ? ['close', 'fail'] : []
+    : t.box === '%' ? ['close-system-test', 'close-not-possible', 'fail', 'bench']
+    : t.box === 'b' ? ['close-system-test', 'close-not-possible', 'fail', 'to-live']
+    : t.box === '^' ? ['close', 'fail'] : []
 export const closeLabel = (t: Ticket, c: CloseChoice): string =>
   c === 'documented' ? 'Mark documentation complete'
+    : c === 'bench' ? 'Send to bench'
+    : c === 'to-live' ? 'Send to live'
     : c === 'close' ? (t.box === '^' ? 'Close: live test passed' : 'Close: tested')
-    : c === 'close-system-test' ? 'Close: no live test - planned for system test'
-    : c === 'close-not-possible' ? 'Close: no live test - not possible'
-    : 'Failed: back to in progress'
+    : c === 'fail' ? 'Failed: back to in progress'
+    : t.box === '%'
+      ? (c === 'close-system-test' ? 'Close: no bench or live test - planned for system test' : 'Close: no bench or live test - not possible')
+      : (c === 'close-system-test' ? 'Close: no live test - planned for system test' : 'Close: no live test - not possible')
 export const closeArgs = (id: string, c: CloseChoice, line = ''): string[] => {
   if (c === 'documented') {
     const path = documentationArtifacts(line)[0]?.path
@@ -378,6 +383,8 @@ export const closeArgs = (id: string, c: CloseChoice, line = ''): string[] => {
   }
   return c === 'fail' ? [id, 'fail'] : c === 'close' ? [id, 'pass'] : [id, 'pass', '--no-live', c === 'close-system-test' ? 'system-test' : 'not-possible']
 }
-export const CLOSE_KEYS: Record<CloseChoice, string> = { close: 'x', 'close-system-test': 'y', 'close-not-possible': 'n', fail: 'f', documented: 'x' }
+export const CLOSE_KEYS: Record<CloseChoice, string> = { close: 'x', 'close-system-test': 'y', 'close-not-possible': 'n', fail: 'f', bench: 'b', 'to-live': 'l', documented: 'x' }
 // F207 (owner P4): who may be named a live tester - team.md members with `  role: live-tester`
 export const liveTesters = (team: readonly Member[]): Member[] => team.filter(m => (m.roles ?? []).includes('live-tester'))
+// F262: who may be named a bench tester - team.md members with `  role: bench-tester`
+export const benchTesters = (team: readonly Member[]): Member[] => team.filter(m => (m.roles ?? []).includes('bench-tester'))

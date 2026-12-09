@@ -326,7 +326,7 @@ test('Docs displays active and archived documentation and opens each linked arti
 test('[%] testing: group after in progress, its own hex cyan dot (F232), counted open', () => {
   const t = opened(onBoard(initial(80, 24, 0), parseBoard('- [!] B1 — stuck\n- [%] F7 — built thing (testing: owner live check)\n- [~] F8 — working\n', 'T', 1, 1), [], null))
   const f = text(t)
-  assert.match(f, /▾ In progress \(1\)\n[› ] ● F8 +working[^\n]*\n\n?  ▾ Testing \(1\)\n[› ] ● F7 +built thing[^\n]*\n\n?  ▾ Blocked \(1\)/)
+  assert.match(f, /▾ In progress \(1\)\n[› ] ● F8 +working[^\n]*\n\n?  ▾ Dev testing \(1\)\n[› ] ● F7 +built thing[^\n]*\n\n?  ▾ Blocked \(1\)/)
   assert.match(f, /^3 open \(0 pending · 1 in progress · 1 testing · 1 blocked · 0 decide\)$/m)
   assert.match(frame(t, { color: true, ascii: false }).find(l => l.includes('built thing'))!, new RegExp(`\\x1b\\[${rgb(HEX.cyan)}m●\\x1b\\[0m\\x1b\\[${rgb(HEX.cyan)};1m F7  \\x1b\\[0mbuilt thing`))
   assert.doesNotMatch(text(s), /testing/)          // none under test: the count line stays as it was

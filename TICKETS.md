@@ -1,6 +1,6 @@
 # TICKETS
 
-Legend: `[ ]` pending · `[~]` in-progress · `[c]` coded · `[%]` testing · `[^]` live testing · `[v]` verified · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
+Legend: `[ ]` pending · `[~]` in-progress · `[c]` coded · `[%]` dev testing · `[b]` bench testing · `[^]` live testing · `[v]` verified · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
 IDs are permanent — never reuse or renumber. Append new tickets at the end of
 their section.
 
@@ -318,6 +318,8 @@ their section.
 - [%] F260 — Message board-managed Codex sessions. In standalone Ops Board Dashboard, launch and select a managed Codex session, send a free-text prompt, and show acknowledgement and response. Route quick actions to an explicitly selected session and keep the clipboard path available. Use local stdio and retain Codex sandbox protections. Verified protocol fixtures and a live Windows Codex prompt and reply. [app: ops-board] [priority: P3] [verified: OWNER 2026-12-08] (verified OWNER 2026-12-08: steps pre-check PASS, done-list PASS, gates PASS, tests PASS, code-review OFF, code-vader PASS, evidence OWNER - protocol fixtures 16 of 16, live Windows Codex prompt and reply not re-run) (@cu-g47b:sher:direct)
 
 - [%] F261 — Show Git activity in Dashboard and Workflows. Implement `docs/prompts/ops-dashboard-workflows-git-activity.md`: local/incoming counts and new-HEAD notice, explicit or opt-in fetch, move commit history from Explorer into collapsible Workflows, and improve Runs/Engage controls in pane and TUI without changing Git safety gates. [app: opbd] [src: owner] [priority: P3] [owner: @sher] [working: cu-g47b] [work-history: cx-g82p] [progress: terminal host in tree, touched suites green; left legacy removal, full suite, commit, and verify] [verified: PASS 2026-12-08] (verified PASS 2026-12-08: steps pre-check PASS, done-list PASS, gates PASS, tests PASS, code-review OFF, code-vader PASS, evidence PASS - 48f3809 and a31cf78, explorer and failures tests 29 of 29, tsc clean, reconcile no change, pane suite 648 of 648) (@cu-g47b:sher:direct)
+
+- [~] F262 — Dev, bench and live testing. Three open stages: `[%]` dev testing is the developers' stage and keeps today's mark; `[b]` bench testing is a rig test, a bench test, or any other hardware test, with `[bench-tester:]` and `role: bench-tester`; `[^]` live testing stays a live flight or the live hardware. `bench <ID> @handle` promotes `[%]` to `[b]`. `live` starts from `[b]`, not from `[%]`. A ticket closes from `[%]` or `[b]` with the existing `--no-live system-test|not-possible` notes, and from `[^]` with a plain pass. Some tickets close after bench and never go live. Done when ticket-meta sh and ps1, the status-flow drawing, pending, check-tickets, the board page, queue-jarvis, relay-morpheus, holo-r2d2, the Teams post, and the ops board pane and TUI including the Testers grid use these names and `[b]`. A documentation ticket is refused for bench. verify-shifu still lands only in `[%]`. SATISFIES: R1-R24. [Spec](specs/dev-bench-live/spec.md) [Design](docs/plans/dev-bench-live-design.md) [Plan](docs/plans/dev-bench-live.md) [app: tickets-zordon, ops-board] [priority: P2] [priority-rule: owner-request] (@cu-db09:-:direct)
 
 ## Documentation
 

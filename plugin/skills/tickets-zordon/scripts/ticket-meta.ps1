@@ -3,7 +3,7 @@
 #
 #   ticket-meta.ps1 apps | app-of <path>... | by <ID> | apps-of <ID>
 #   ticket-meta.ps1 assign <ID> @handle | assign-app <ID> <app,...> | assign-tester <ID> @handle | assign-session <ID> <code>|- | decide <ID> @handle | decided <ID>
-#   ticket-meta.ps1 testing <ID> <what test> | tested <ID> pass|fail [--no-live system-test|not-possible] | live <ID> @handle | verify <ID> pass|fail|owner <evidence>
+#   ticket-meta.ps1 testing <ID> <what test> | tested <ID> pass|fail [--no-live system-test|not-possible] | bench <ID> @handle | live <ID> @handle | verify <ID> pass|fail|owner <evidence>
 #   ticket-meta.ps1 done <ID> [--no-live system-test|not-possible] [evidence] | block <ID> <on what> | defer <ID> <until what>
 #   ticket-meta.ps1 tag [--force-app] <ID> | src <ID> <value> | selftest
 #   ticket-meta.ps1 team add @handle "Name" email[,email...] | team remove @handle | team list
@@ -368,7 +368,7 @@ function Get-AreaTags([string]$s) {
     $c = $s[$e - 1]; $b = -1; $t = $null
     if ($c -eq [char]']') {
       $i = $s.LastIndexOf([char]'[', $e - 1)
-      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
+      if ($i -ge 0) { $t = [regex]::Match($s.Substring($i, $e - $i), '(?i)^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|bench-tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$'); if ($t.Success) { $b = $i } else { $t = $null } }
     } elseif ($c -eq [char]')') {
       $d = 0
       for ($i = $e - 1; $i -ge 0; $i--) { if ($s[$i] -eq [char]')') { $d++ } elseif ($s[$i] -eq [char]'(') { $d--; if ($d -eq 0) { $b = $i; break } } }
@@ -414,7 +414,7 @@ function Set-Tag([string]$line, [string]$key, [string]$val) {
   $tag = " [$key" + ": $val]"
   $m = Find-Tag $line $key
   if ($m.Success) { return $line.Substring(0, $m.Index) + $tag + $line.Substring($m.Index + $m.Length) }
-  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'decide-from', 'owner', 'session', 'tester', 'live-tester', 'by', 'working', 'work-history', 'progress', 'verified')
+  $ord = @('app', 'src', 'priority', 'severity', 'release', 'depends-on', 'decide', 'decide-from', 'owner', 'session', 'tester', 'bench-tester', 'live-tester', 'by', 'working', 'work-history', 'progress', 'verified')
   $pos = -1
   for ($i = [array]::IndexOf($ord, $key) + 1; $i -lt $ord.Length; $i++) {
     $m = Find-Tag $line $ord[$i]
@@ -486,18 +486,18 @@ function Get-WaitMatches([string]$line) {
 # refuses an $o.flow move whose box is not a from of that key.
 $script:FlowTable = @(
   'start| |~', 'coded|~|c', 'verify pass|c|%', 'verify fail|c|~', 'verify owner|c|%',
-  'testing|%|%', 'live|%|^', 'live|^|^',
-  'tested pass --no-live|%|x', 'tested pass|^|x', 'tested fail|%|~', 'tested fail|^|~',
-  'done --no-live|%|x', 'done|^|x', 'done|x|x', 'verify pass|%|%', 'verify fail|%|~', 'verify owner|%|%',
+  'testing|%|%', 'bench|%|b', 'bench|b|b', 'live|b|^', 'live|^|^',
+  'tested pass --no-live|%|x', 'tested pass --no-live|b|x', 'tested pass|^|x', 'tested fail|%|~', 'tested fail|b|~', 'tested fail|^|~',
+  'done --no-live|%|x', 'done --no-live|b|x', 'done|^|x', 'done|x|x', 'verify pass|%|%', 'verify fail|%|~', 'verify owner|%|%',
   'decide| |?', 'decide|~|?', 'decide|?|?', 'decided|?| ', 'decided|?|~',
   'block| |!', 'block|~|!', 'block|!|!', 'defer| |>', 'defer|~|>', 'defer|>|>', 'unblock|!| ',
   'status pending|!| ', 'status pending|>| ', 'status blocked| |!', 'status blocked|~|!', 'status blocked|!|!',
   'status deferred| |>', 'status deferred|~|>', 'status deferred|>|>',
-  'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|%|%', 'assign|^|^',
+  'assign| | ', 'assign|~|~', 'assign|c|c', 'assign|%|%', 'assign|b|b', 'assign|^|^',
   'assign|!|!', 'assign|?|?', 'assign|>|>', 'assign|-| ',
   'hand cancel| |-')
 function Get-BoxName([string]$b) {
-  switch -CaseSensitive ($b) { ' ' { 'pending' } '~' { 'in progress' } 'c' { 'coded' } '%' { 'testing' } '^' { 'live testing' }
+  switch -CaseSensitive ($b) { ' ' { 'pending' } '~' { 'in progress' } 'c' { 'coded' } '%' { 'dev testing' } 'b' { 'bench testing' } '^' { 'live testing' }
     '!' { 'blocked' } '?' { 'decide' } '>' { 'deferred' } 'x' { 'done' } '-' { 'cancelled' } default { 'unknown' } }
 }
 function Do-Flow { foreach ($r in $script:FlowTable) { $p = $r.Split('|'); "$($p[0])`t[$($p[1])]`t[$($p[2])]" } }
@@ -528,7 +528,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $b = $line.IndexOf('- [') + 3
     $mk = $line.Substring($b, 1)
     $script:WasMark = $mk   # A255: the box before this edit, for the Teams post
-    # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
+    # F218: a legacy [v] row moves as [%] dev testing; a literal [v] is never a no-op - the box becomes [%]
     if ($mk -ceq 'v') { $mk = '%'; if (-not $o.mark) { $o.mark = '%' } }
     # F238: start on a [~] row is the claim - no box move; the row's own holder decides
     $holder = Get-Worker $line
@@ -554,11 +554,13 @@ function Edit-Line([string]$id, [hashtable]$o) {
     }
     if ($o.need -and $mk -cne $o.need) { Fail "$id is [$mk], not [$($o.need)] - nothing to change" }
     # noliveneeded is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
-    if ($o.noliveneeded -and $mk -ceq '%') { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
+    # F262: [%] dev testing promotes to bench; [b] bench testing promotes to live. A plain pass says why.
+    if ($o.noliveneeded -and $mk -ceq '%') { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to bench testing: bench $id @handle)" }
+    if ($o.noliveneeded -and $mk -ceq 'b') { Fail "$id is [$mk] - a close without a live test says why: $($o.noliveneeded) --no-live system-test|not-possible (or send it to live testing: live $id @handle)" }
     # F216: a status command moves a ticket only along a row of FlowTable; a key with one row
     # from this box puts the box at that row's to.
     if ($id -cmatch '^D[0-9]') {
-      if ($o.flow -cmatch '^(coded|verify|testing|tested|live)( |$)') {
+      if ($o.flow -cmatch '^(coded|verify|testing|tested|live|bench)( |$)') {
         Fail "$id is a documentation ticket - record the findings and use done $id"
       }
       if ($o.cmd -ceq 'done') {
@@ -591,7 +593,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       if ($o.flow -ceq 'verify fail') { $o.keepsession = $true }
       # F218: re-verify on [%] only once verified
       if ($o.flow.StartsWith('verify ') -and $mk -ceq '%' -and -not (Find-Tag $line 'verified').Success) {
-        Fail "$id is [%] testing with no [verified: ..] tag - $($o.flow) is allowed from: [c] coded, or [%] testing once verified"
+        Fail "$id is [%] dev testing with no [verified: ..] tag - $($o.flow) is allowed from: [c] coded, or [%] dev testing once verified"
       }
     }
     # F64: refuse lists the boxes this change may not start from.
@@ -683,7 +685,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
       }
     }
     if ($o.mark) { $line = $line.Substring(0, $b) + $o.mark + $line.Substring($b + 1) }
-    foreach ($k in @('app', 'src', 'decide', 'owner', 'session', 'tester', 'live-tester', 'by')) {
+    foreach ($k in @('app', 'src', 'decide', 'owner', 'session', 'tester', 'bench-tester', 'live-tester', 'by')) {
       if ($k -ceq 'app' -and $o.fillapp -and (Find-Tag $line 'app').Success) { continue }
       if ($o[$k]) { $line = Set-Tag $line $k $o[$k] }
     }
@@ -693,6 +695,10 @@ function Edit-Line([string]$id, [hashtable]$o) {
     if ($o.dropdecidefrom) { $m = Find-Tag $line 'decide-from'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     if ($o.decidefrom) { $line = Set-Tag $line 'decide-from' $o.decidefrom }
     if ($o.verifytag) { $line = Set-Tag $line 'verified' $o.verifytag }   # F218
+    # F262: a --no-live close always drops [live-tester:]. From [%] it also drops [bench-tester:];
+    # from [b] that tag stays. The box is known here, not in Do-Tested.
+    if ($o.nolive -and $mk -ceq '%') { $o.dropbenchtester = $true }
+    if ($o.dropbenchtester) { $m = Find-Tag $line 'bench-tester'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     if ($o.droplivetester) { $m = Find-Tag $line 'live-tester'; if ($m.Success) { $line = $line.Remove($m.Index, $m.Length) } }
     # F62/F64: a note replaces the one matching its pattern, else goes before a
     # trailing (@agent-id) session tag, else at the end of the line. (testing: ..)
@@ -1080,6 +1086,7 @@ function Do-Pick([string[]]$a) {
     if ($id -cmatch '^D[0-9]') { if ($given) { [void]$res.Add("skip $id documentation") }; continue }
     if ($mk[$id] -ceq 'c') { [void]$res.Add("skip $id coded"); continue }
     if ($mk[$id] -ceq 'v' -or $vf[$id]) { [void]$res.Add("skip $id verified"); continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
+    if ($mk[$id] -ceq 'b') { [void]$res.Add("skip $id bench"); continue }
     if ($mk[$id] -ceq '^') { [void]$res.Add("skip $id live"); continue }
     $o = ''; $p = ''
     if ($ow.ContainsKey($id)) { $o = $ow[$id]; $p = $pr[$id] }
@@ -1198,9 +1205,10 @@ function Do-Defer([string[]]$a) {
   return (Edit-Line $id @{ mark = '>'; notekey = 'deferred'; noteval = $t; cmd = 'defer'; flow = 'defer' })
 }
 
-# The test's result (F216 flow): pass [^] -> [x] (or [%] -> [x] with --no-live), fail [%] or [^] -> [~]; the (testing: ..) note stays.
-# F207: a pass from [%] (the dev team closes) must say why there was no live test -
+# The test's result (F216 flow): pass [^] -> [x] (or [%] or [b] -> [x] with --no-live), fail [%], [b] or [^] -> [~]; the (testing: ..) note stays.
+# F207/F262: a pass from [%] or [b] must say why there was no live test -
 # `--no-live system-test|not-possible`; from [^] (the live tester's word) it takes no reason.
+# From [%] the refusal sends the ticket to bench; from [b] it sends the ticket to live.
 function Do-Tested([string[]]$a) {
   $tu = 'usage: tested <ID> pass|fail [--no-live system-test|not-possible]'
   if ($a.Count -ne 2 -and $a.Count -ne 4) { Fail $tu }
@@ -1225,6 +1233,16 @@ function Get-NoLiveReason([string]$r, [string]$tu) {
   Fail "$tu - not '$r'"
 }
 
+# F262: is @handle a team member with the role bench-tester (an indented `role: a, b` line)?
+function Test-BenchTester([string]$h) {
+  $f = Get-TeamFile
+  if ($null -eq $f) { return $false }
+  foreach ($r in (Get-TeamMembers $f)) {
+    if ($r.h -ceq $h) { foreach ($x in ($r.r -split ',')) { if ($x.Trim(" `t") -ceq 'bench-tester') { return $true } } }
+  }
+  return $false
+}
+
 # F207: is @handle a team member with the role live-tester (an indented `role: a, b` line)?
 function Test-LiveTester([string]$h) {
   $f = Get-TeamFile
@@ -1235,9 +1253,18 @@ function Test-LiveTester([string]$h) {
   return $false
 }
 
-# F207: the dev-team tester hands the ticket to a live tester: [%] -> [^],
+# F262: the dev-team tester hands the ticket to a bench tester: [%] -> [b],
+# [bench-tester: @handle] (a team member with `  role: bench-tester`). On a [b] line it
+# changes the bench tester; the same one is a no-op. A (no live test: ..) note is dropped.
+function Do-Bench([string[]]$a) {
+  $x = Get-IdAndHandle 'bench' $a
+  if (-not (Test-BenchTester $x[1])) { Fail ('note: ' + $x[1] + ' is not a bench tester - add "  role: bench-tester" under ' + $x[1] + ' in .skillator/team.md') }
+  return (Edit-Line $x[0] @{ mark = 'b'; 'bench-tester' = $x[1]; samekey = 'bench-tester'; sameval = $x[1]; dropnolive = $true; cmd = 'bench'; flow = 'bench' })
+}
+
+# F207: a bench tester hands the ticket to a live tester: [b] -> [^],
 # [live-tester: @handle] (a team member with `  role: live-tester`). On a [^] line it
-# changes the live tester; the same one is a no-op.
+# changes the live tester; the same one is a no-op. [bench-tester:] stays. [%] is refused.
 function Do-Live([string[]]$a) {
   $x = Get-IdAndHandle 'live' $a
   if (-not (Test-LiveTester $x[1])) { Fail ('note: ' + $x[1] + ' is not a live tester - add "  role: live-tester" under ' + $x[1] + ' in .skillator/team.md') }
@@ -1715,10 +1742,10 @@ function Do-TeamRemove([string[]]$a) {
   foreach ($bl in ([System.IO.File]::ReadAllText($b, $Utf8).Replace("`r", '').Split([char]10))) {
     $m = [regex]::Match($bl, '^[ \t]*- \[(.)\][ \t]+([A-Z]+[0-9]+[a-z]?)')
     if (-not $m.Success) { continue }
-    if (@(' ', '~', 'c', 'v', '!', '?', '%', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
+    if (@(' ', '~', 'c', 'v', '!', '?', '%', 'b', '^') -cnotcontains $m.Groups[1].Value) { continue }   # open: [ ] [~] [c] [!] [?] [%] [b] [^] (legacy [v] = [%])
     $hit = $false
     foreach ($tg in (Get-AreaTags $bl)) {   # B52: the tag area only
-      if (@('owner', 'decide', 'tester', 'live-tester', 'by') -cnotcontains $tg.k) { continue }
+      if (@('owner', 'decide', 'tester', 'bench-tester', 'live-tester', 'by') -cnotcontains $tg.k) { continue }
       foreach ($x in ($tg.v -split ',')) { if ($x.Trim(" `t") -ceq $h) { $hit = $true } }
     }
     if ($hit) { [void]$ids.Add($m.Groups[2].Value) }
@@ -1989,6 +2016,7 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'coded' { return (Do-Coded $a) }
     'testing' { return (Do-Testing $a) }
     'tested' { return (Do-Tested $a) }
+    'bench' { return (Do-Bench $a) }
     'live' { return (Do-Live $a) }
     'verify' { return (Do-Verify $a) }
     'done' { return (Do-Done $a) }
@@ -2329,7 +2357,7 @@ function Invoke-Selftest {
     Eq 'assign from [-]' (Run assign F23 '@vidul') "- [ ] F23 $dash Dropped thing [owner: @vidul]"
     # O6: a done [x] is not reopened by assign (a failure after done is a new ticket with [src: F26])
     $e = ErrOf assign F26 '@asha'
-    if (-not $e.Contains('F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled')) { Write-Output "FAIL: O6: assign from [x]: [$e]"; $script:fail = 1 }
+    if (-not $e.Contains('F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] dev testing, [b] bench testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled')) { Write-Output "FAIL: O6: assign from [x]: [$e]"; $script:fail = 1 }
     Eq 'decided' (Run decided F24) "- [ ] F24 $dash Waiting"
     # the same handle with the box not yet the target still moves the box
     $env:SKILLATOR_ME = '@asha'; try { Eq 'same owner from [-]' (Run assign F27 '@asha') "- [ ] F27 $dash Kept [owner: @asha]" } finally { $env:SKILLATOR_ME = $null }   # by its owner, F80 review
@@ -2367,7 +2395,7 @@ function Invoke-Selftest {
       "- [~] F31 $dash Working [owner: @asha] (@cc-bbbbbb)`n- [?] F32 $dash Busy [decide: @vidul] [decide-from: ~] (a note) (@cc-cccccc)`n"
     if (-not (& $same $want45)) { Write-Output 'FAIL: F45 board bytes'; $script:fail = 1 }
 
-    # --- F62: [%] testing - waiting on a test; pass -> [x], fail -> [~]. F218: testing replaces the
+    # --- F62: [%] dev testing - waiting on a test; pass -> [x], fail -> [~]. F218: testing replaces the
     # note on [%] (a legacy [v] row moves as [%]); [~] and [ ] are refused
     $P = "$T/f62"
     Init-Repo $P
@@ -2394,9 +2422,9 @@ function Invoke-Selftest {
     if (-not (Refused testing F46 'run (it)')) { Write-Output 'FAIL: testing took a test with parentheses'; $script:fail = 1 }
     if (-not (Refused testing F46 "a`nb")) { Write-Output 'FAIL: testing took a test with a line break'; $script:fail = 1 }
     $e = ErrOf testing F47 unit tests
-    if (-not $e.Contains('F47 is [~] in progress - testing is allowed from: [%] testing')) { Write-Output "FAIL: F216: testing from [~]: [$e]"; $script:fail = 1 }
+    if (-not $e.Contains('F47 is [~] in progress - testing is allowed from: [%] dev testing')) { Write-Output "FAIL: F216: testing from [~]: [$e]"; $script:fail = 1 }
     $e = ErrOf testing F46 unit tests
-    if (-not $e.Contains('F46 is [ ] pending - testing is allowed from: [%] testing')) { Write-Output "FAIL: F216: testing from [ ]: [$e]"; $script:fail = 1 }
+    if (-not $e.Contains('F46 is [ ] pending - testing is allowed from: [%] dev testing')) { Write-Output "FAIL: F216: testing from [ ]: [$e]"; $script:fail = 1 }
     if (-not (& $same $f62a)) { Write-Output 'FAIL: a refused testing/tested changed the board'; $script:fail = 1 }
     $want62 = "# TICKETS`n`n- [%] F40 $dash Built (testing: owner live check in Antigravity) (@cc-dddddd)`n- [%] F41 $dash Plain (testing: unit tests)`n" +
       "- [%] F42 $dash Under test (testing: new check)`n- [x] F43 $dash Passing (testing: unit run) (no live test: planned for system test)`n" +
@@ -2407,14 +2435,14 @@ function Invoke-Selftest {
     # ruled by tested; a dev-team close from [%] / [v] must say why there was no live test
     $L = "$T/f207"
     Init-Repo $L
-    W "$L/.skillator/team.md" "- @vidul: vidul@ikran.in`n  name: Vidul`n  role: live-tester`n- @asha: asha@x.com`n  role: lead, live-tester`n  name: Asha Rao`n- @neo: neo@x.com`n  name: Neo`n- @ldev: ldev@x.com`n  role: live-tester`n  role: dev`n- @dlive: dlive@x.com`n  role: dev`n  role: live-tester`n"
+    W "$L/.skillator/team.md" "- @vidul: vidul@ikran.in`n  name: Vidul`n  role: live-tester`n- @asha: asha@x.com`n  role: lead, live-tester`n  name: Asha Rao`n- @neo: neo@x.com`n  name: Neo`n- @ldev: ldev@x.com`n  role: live-tester`n  role: dev`n- @dlive: dlive@x.com`n  role: dev`n  role: live-tester`n- @ben: ben@x.com`n  role: bench-tester`n"
     W "$L/TICKETS.md" ("# TICKETS`n`n- [%] F200 $dash Promote (testing: unit run) (@cc-hhhhhh)`n- [%] F201 $dash Sys (testing: unit run) (@cc-iiiiii)`n" +
       "- [%] F202 $dash Nope [tester: @vidul] [live-tester: @asha] (testing: unit run)`n- [^] F203 $dash Live fails [live-tester: @asha] (testing: unit run)`n" +
       "- [ ] F204 $dash Not built`n- [^] F205 $dash In live [live-tester: @asha]`n- [%] F206 $dash Reopened (testing: unit run) (no live test: not possible)`n" +
       "- [v] F207 $dash Checked (verified PASS 2026-01-01: ok)`n- [ ] F208 $dash Reopened later (no live test: not possible)`n" +
       "- [v] F209 $dash Verified close (verified PASS 2026-01-01: ok)`n- [%] F210 $dash Verified fails [verified: PASS 2026-01-01] (verified PASS 2026-01-01: ok)`n" +
       "- [%] F211 $dash Done sys (testing: unit run)`n- [%] F212 $dash Done nope (verified PASS 2026-01-01: ok)`n" +
-      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [%] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n" +
+      "- [^] F213 $dash Done live [live-tester: @vidul]`n- [b] F214 $dash Two roles (testing: unit run)`n- [x] F215 $dash Closed [live-tester: @vidul]`n" +
       "- [%] F216 $dash Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)`n")
     Commit 'vidul@ikran.in' 'init' 'README.md'
     Commit 'vidul@ikran.in' 'F208: work' 'src/a.txt'
@@ -2454,15 +2482,18 @@ function Invoke-Selftest {
     if ($e255 -eq '') { Write-Output 'FAIL: A255: live took a member whose last role: line is dev'; $script:fail = 1 }
     if (-not $e255.Contains('note: @ldev is not a live tester')) { Write-Output "FAIL: A255: live refusal, last role: dev: [$e255]"; $script:fail = 1 }
     if ($Utf8.GetString([System.IO.File]::ReadAllBytes($board)) -cne $f207a) { Write-Output 'FAIL: F207: a refused live/tested/verify changed the board'; $script:fail = 1 }
-    Eq 'F207: live from [%]' (Run live F200 '@asha') "- [^] F200 $dash Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
-    Eq 'F207: live, same tester' (Run live F200 '@asha') "- [^] F200 $dash Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
-    Eq 'F207: live changes the live tester' (Run live F200 '@vidul') "- [^] F200 $dash Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
-    Eq 'F207: live tester passes' (Run tested F200 pass) "- [x] F200 $dash Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+    Eq 'F207: bench from [%]' (Run bench F200 '@ben') "- [b] F200 $dash Promote [bench-tester: @ben] (testing: unit run) (@cc-hhhhhh)"
+    Eq 'F207: live from [b]' (Run live F200 '@asha') "- [^] F200 $dash Promote [bench-tester: @ben] [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
+    Eq 'F207: live, same tester' (Run live F200 '@asha') "- [^] F200 $dash Promote [bench-tester: @ben] [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
+    Eq 'F207: live changes the live tester' (Run live F200 '@vidul') "- [^] F200 $dash Promote [bench-tester: @ben] [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+    Eq 'F207: live tester passes' (Run tested F200 pass) "- [x] F200 $dash Promote [bench-tester: @ben] [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
     Eq 'F207: close, planned for system test' (Run tested F201 pass '--no-live' 'system-test') "- [x] F201 $dash Sys (testing: unit run) (no live test: planned for system test) (@cc-iiiiii)"
     Eq 'F207: close, not possible' (Run tested F202 PASS '--no-live' 'not-possible') "- [x] F202 $dash Nope [tester: @vidul] (testing: unit run) (no live test: not possible)"
     Eq 'F207: live tester fails' (Run tested F203 fail) "- [~] F203 $dash Live fails [live-tester: @asha] (testing: unit run)"
-    Eq 'F207: live drops a no-live note' (Run live F206 '@asha') "- [^] F206 $dash Reopened [live-tester: @asha] (testing: unit run)"
-    Eq 'F207: live from legacy [v]' (Run live F207 '@vidul') "- [^] F207 $dash Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
+    Eq 'F207: bench drops a no-live note' (Run bench F206 '@ben') "- [b] F206 $dash Reopened [bench-tester: @ben] (testing: unit run)"
+    $e207v = ErrOf live F207 '@vidul'
+    if (-not $e207v.Contains('F207 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing')) { Write-Output "FAIL: F207: live from legacy [v]: [$e207v]"; $script:fail = 1 }
+    if (-not ([System.IO.File]::ReadAllText("$L/TICKETS.md", $Utf8) -match '(?m)^- \[v\] F207 ')) { Write-Output 'FAIL: F207: a refused live from [v] changed the box'; $script:fail = 1 }
     Eq 'A255/F218: fail from [%] drops the verified note and tag' (Run tested F210 fail) "- [~] F210 $dash Verified fails"
     Eq 'A255: done from [%], planned for system test' (Run done F211 '--no-live' 'system-test') "- [x] F211 $dash Done sys (testing: unit run) (no live test: planned for system test)"
     Eq 'A255: done from [%], not possible, evidence' (Run done F212 '--no-live' 'not-possible' shipped) ("- [x] F212 $dash Done nope **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": shipped** (no live test: not possible)")
@@ -2478,13 +2509,13 @@ function Invoke-Selftest {
     $l207 = [string]::Join(' ', @(Run team list))
     if ($l207 -notlike '*@vidul: vidul@ikran.in (Vidul)*@asha: asha@x.com (Asha Rao)*@neo: neo@x.com (Neo)*') { Write-Output "FAIL: F207: a role line lost a member's name: [$l207]"; $script:fail = 1 }
     $t207 = [string]::Join(' ', @(Run team remove '@asha'))
-    if (-not $t207.Contains('warning: @asha is still named on open tickets: F203, F205, F206 - reassign them')) { Write-Output "FAIL: F207: team remove did not warn about live testers: [$t207]"; $script:fail = 1 }
+    if (-not $t207.Contains('warning: @asha is still named on open tickets: F203, F205 - reassign them')) { Write-Output "FAIL: F207: team remove did not warn about live testers: [$t207]"; $script:fail = 1 }
     if ([System.IO.File]::ReadAllText("$L/.skillator/team.md", $Utf8) -match 'Asha Rao|role: lead') { Write-Output "FAIL: F207: team remove left the member's name or role line"; $script:fail = 1 }
     # --- F216: status flow v2 - [c] coded, verify on [c], decided returns where it came from,
     # and every move the flow does not draw refused, naming the allowed boxes
     $R216 = "$T/f216"
     Init-Repo $R216
-    W "$R216/.skillator/team.md" "- @vidul: vidul@ikran.in`n- @asha: asha@x.com`n  role: live-tester`n"
+    W "$R216/.skillator/team.md" "- @vidul: vidul@ikran.in`n- @asha: asha@x.com`n  role: live-tester`n- @ben: ben@x.com`n  role: bench-tester`n"
     W "$R216/TICKETS.md" ("# TICKETS`n`n- [ ] F300 $dash Fresh`n- [~] F301 $dash Working (@cc-aaaaaa)`n- [c] F302 $dash Landed pass`n" +
       "- [c] F303 $dash Landed fail`n- [c] F304 $dash Landed owner`n- [v] F305 $dash Verified to testing (verified PASS 2026-01-01: ok)`n" +
       "- [v] F306 $dash Verified to live (verified PASS 2026-01-01: ok)`n- [%] F307 $dash Testing to live (testing: unit run)`n" +
@@ -2511,12 +2542,12 @@ function Invoke-Selftest {
     No216 'F319 is [%] - a close without a live test says why: done F319 --no-live' done F319 shipped
     No216 'F300 is [ ] pending - done is allowed from: [^] live testing, [x] done' done F300
     No216 'F301 is [~] in progress - done is allowed from: [^] live testing, [x] done' done F301 looks fine
-    No216 'F301 is [~] in progress - testing is allowed from: [%] testing' testing F301 unit run
-    No216 'F322 is [c] coded - testing is allowed from: [%] testing' testing F322 unit run
-    No216 'F308 is [%] testing with no [verified: ..] tag - verify pass is allowed from: [c] coded, or [%] testing once verified' verify F308 pass unit tests green
-    No216 'F319 is [%] testing with no [verified: ..] tag - verify fail is allowed from: [c] coded, or [%] testing once verified' verify F319 fail export test red
-    No216 'F301 is [~] in progress - verify pass is allowed from: [c] coded, [%] testing' verify F301 pass looks fine
-    No216 'F301 is [~] in progress - verify owner is allowed from: [c] coded, [%] testing' verify F301 owner visual check
+    No216 'F301 is [~] in progress - testing is allowed from: [%] dev testing' testing F301 unit run
+    No216 'F322 is [c] coded - testing is allowed from: [%] dev testing' testing F322 unit run
+    No216 'F308 is [%] dev testing with no [verified: ..] tag - verify pass is allowed from: [c] coded, or [%] dev testing once verified' verify F308 pass unit tests green
+    No216 'F319 is [%] dev testing with no [verified: ..] tag - verify fail is allowed from: [c] coded, or [%] dev testing once verified' verify F319 fail export test red
+    No216 'F301 is [~] in progress - verify pass is allowed from: [c] coded, [%] dev testing' verify F301 pass looks fine
+    No216 'F301 is [~] in progress - verify owner is allowed from: [c] coded, [%] dev testing' verify F301 owner visual check
     No216 'F300 is [ ] pending - coded is allowed from: [~] in progress' coded F300
     No216 'F322 is [c] coded - coded is allowed from: [~] in progress' coded F322
     No216 'F317 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F317 waits on F300
@@ -2529,7 +2560,7 @@ function Invoke-Selftest {
     Eq 'F238: start on [~] with no session' @(Run start F301)[1] 'no change: F301 is [~] and this session has no tag to claim it with'
     No216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
     No216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
-    No216 'F322 is [c] coded - live is allowed from: [%] testing, [^] live testing' live F322 '@asha'
+    No216 'F322 is [c] coded - live is allowed from: [b] bench testing, [^] live testing' live F322 '@asha'
     No216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [~] in progress, [>] deferred' status F315 deferred "[!] F315 $dash Blocked (blocked: F300)" later
     No216 'tested F308 pass --no-live system-test|not-possible' tested F308 pass
     No216 'done F308 --no-live system-test|not-possible' done F308
@@ -2547,8 +2578,11 @@ function Invoke-Selftest {
     Eq 'F218: same note on a legacy [v] still moves the box' (Run testing F331 unit run) "- [%] F331 $dash Same note (testing: unit run)"
     $env:SKILLATOR_ME = '@vidul'; $o = [string]::Join(' ', @(Run assign F332 '@vidul')); $env:SKILLATOR_ME = $null
     if (-not $o.StartsWith("- [%] F332 $dash Same owner [owner: @vidul]", [StringComparison]::Ordinal)) { Write-Output "FAIL: F218: same owner on a legacy [v] still moves the box: [$o]"; $script:fail = 1 }
-    Eq 'F218: live from legacy [v]' (Run live F306 '@asha') "- [^] F306 $dash Verified to live [live-tester: @asha] (verified PASS 2026-01-01: ok)"
-    Eq 'F216: live from [%]' (Run live F307 '@asha') "- [^] F307 $dash Testing to live [live-tester: @asha] (testing: unit run)"
+    $e306 = ErrOf live F306 '@asha'
+    if (-not $e306.Contains('F306 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing')) { Write-Output "FAIL: F218: live from legacy [v]: [$e306]"; $script:fail = 1 }
+    if (-not ([System.IO.File]::ReadAllText("$R216/TICKETS.md", $Utf8) -match '(?m)^- \[v\] F306 ')) { Write-Output 'FAIL: F218: a refused live from [v] changed the box'; $script:fail = 1 }
+    Eq 'F216: bench from [%]' (Run bench F307 '@ben') "- [b] F307 $dash Testing to live [bench-tester: @ben] (testing: unit run)"
+    Eq 'F216: live from [b]' (Run live F307 '@asha') "- [^] F307 $dash Testing to live [bench-tester: @ben] [live-tester: @asha] (testing: unit run)"
     Eq 'F216: close from [%]' (Run tested F308 pass '--no-live' system-test) "- [x] F308 $dash Testing closes (testing: unit run) (no live test: planned for system test)"
     Eq 'F216: fail from [%]' (Run tested F309 fail) "- [~] F309 $dash Testing fails (testing: unit run)"
     Eq 'F216: live pass' (Run tested F310 pass) "- [x] F310 $dash Live passes [live-tester: @asha]"
@@ -2572,7 +2606,7 @@ function Invoke-Selftest {
     Eq 'F216: assign on [c] keeps [c]' (Run assign F322 '@vidul') "- [c] F322 $dash Coded stays [owner: @vidul]"
     # O6 (owner ruling): no done -> pending reopen - assign on [x] is refused, the board untouched
     $o6 = $Utf8.GetString([System.IO.File]::ReadAllBytes($board))
-    No216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 '@vidul'
+    No216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] dev testing, [b] bench testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 '@vidul'
     if (-not (& $same $o6)) { Write-Output 'FAIL: O6: a refused assign on [x] changed the board'; $script:fail = 1 }
     Eq 'F216: assign on [-] reopens to [ ]' (Run assign F318 '@vidul') "- [ ] F318 $dash Dropped [owner: @vidul]"
     # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
@@ -2591,7 +2625,7 @@ function Invoke-Selftest {
     Eq 'F216: defer from [~]' @(Run defer F327 q4)[0] "- [>] F327 $dash Defer from progress (deferred: q4) (@cc-eeeeee)"
     Eq 'F216: status deferred from [~]' @(Run status F329 deferred "[~] F329 $dash Status defer from progress (@cc-ffffff)" q4)[0] "- [>] F329 $dash Status defer from progress (deferred: q4) (@cc-ffffff)"
     Eq 'F216: status blocked from [~], as block' @(Run status F330 blocked "[~] F330 $dash Status block from progress (@cc-gggggg)" F300)[0] "- [!] F330 $dash Status block from progress (blocked: F300) (@cc-gggggg)"
-    Eq 'F216: flow rows' (@(Run flow).Count) '48'
+    Eq 'F216: flow rows' (@(Run flow).Count) '54'
     Eq 'F218: no flow row ends in [v]' (@(Run flow | Where-Object { $_.EndsWith('[v]') }).Count) '0'
     Eq 'F216: flow first rows' (@(Run flow)[0..1] -join '|') "start`t[ ]`t[~]|coded`t[~]`t[c]"
     # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
@@ -3363,6 +3397,44 @@ function Invoke-Selftest {
       if ($null -eq $savedHk[1]) { Remove-Item Env:\SKILLATOR_QUEUE_MJS -ErrorAction SilentlyContinue }
       if ($null -eq $savedHk[2]) { Remove-Item Env:\SKILLATOR_PRIORITY_HOOK -ErrorAction SilentlyContinue }
     }
+    # --- F262: [b] bench testing. Each case reseeds F90 so the box in the comment is the box it starts from.
+    $Z = "$T/f262"
+    Init-Repo $Z
+    W "$Z/.skillator/team.md" "- @ben: ben@x.com`n  role: bench-tester`n- @asha: asha@x.com`n  role: live-tester, bench-tester`n  name: Asha`n- @neo: neo@x.com`n  name: Neo`n"
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [%] F90 $dash On the rig (testing: unit run) (no live test: not possible)`n- [ ] F91 $dash Not yet`n"
+    Commit 'ben@x.com' 'init' 'README.md'
+    Eq 'F262: bench from [%]' (Run bench F90 '@ben') "- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)"
+    Eq 'F262: bench, same tester' (Run bench F90 '@ben') "- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run) no change: F90 already has [bench-tester: @ben]"
+    $keep262 = [System.IO.File]::ReadAllBytes("$Z/TICKETS.md")
+    $e262 = ErrOf bench F90 '@neo'
+    if (-not $e262.Contains('note: @neo is not a bench tester - add "  role: bench-tester" under @neo in .skillator/team.md')) { Write-Output "FAIL: F262: bench refusal for a non-bench-tester: [$e262]"; $script:fail = 1 }
+    Eq 'F262: a refused bench keeps the board' ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$Z/TICKETS.md"))) ([Convert]::ToBase64String($keep262))
+    Eq 'F262: bench changes the bench tester' (Run bench F90 '@asha') "- [b] F90 $dash On the rig [bench-tester: @asha] (testing: unit run)"
+    $e91 = ErrOf bench F91 '@ben'
+    if (-not $e91.Contains('F91 is [ ] pending - bench is allowed from: [%] dev testing, [b] bench testing')) { Write-Output "FAIL: F262: bench from [ ]: [$e91]"; $script:fail = 1 }
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [%] F90 $dash On the rig (testing: unit run)`n"
+    $e90 = ErrOf live F90 '@asha'
+    if (-not $e90.Contains('F90 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing')) { Write-Output "FAIL: F262: live from [%]: [$e90]"; $script:fail = 1 }
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)`n"
+    Eq 'F262: live from [b]' (Run live F90 '@asha') "- [^] F90 $dash On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)"
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)`n"
+    Eq 'F262: tested pass --no-live from [b]' (Run tested F90 pass '--no-live' 'system-test') "- [x] F90 $dash On the rig [bench-tester: @ben] (testing: unit run) (no live test: planned for system test)"
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [%] F90 $dash On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)`n"
+    Eq 'F262: tested pass --no-live from [%] drops both tester tags' (Run tested F90 pass '--no-live' 'not-possible') "- [x] F90 $dash On the rig (testing: unit run) (no live test: not possible)"
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [b] F90 $dash On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)`n"
+    Eq 'F262: done --no-live from [b]' (Run done F90 '--no-live' 'system-test' 'evidence') ("- [x] F90 $dash On the rig [bench-tester: @ben] (testing: unit run) **Done " + [DateTime]::UtcNow.ToString('yyyy-MM-dd') + ": evidence** (no live test: planned for system test)")
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)`n"
+    $keepPass = [System.IO.File]::ReadAllBytes("$Z/TICKETS.md")
+    if (-not (Refused tested F90 pass)) { Write-Output 'FAIL: F262: a plain pass closed a [b] ticket'; $script:fail = 1 }
+    Eq 'F262: a refused pass keeps the board' ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$Z/TICKETS.md"))) ([Convert]::ToBase64String($keepPass))
+    Eq 'F262: tested fail from [b]' (Run tested F90 fail) "- [~] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)"
+    W "$Z/TICKETS.md" "# TICKETS`n`n- [b] F90 $dash On the rig [bench-tester: @ben] (testing: unit run)`n"
+    $keepVer = [System.IO.File]::ReadAllBytes("$Z/TICKETS.md")
+    if (-not (Refused verify F90 pass evidence)) { Write-Output 'FAIL: F262: verify ruled on a [b] ticket'; $script:fail = 1 }
+    Eq 'F262: a refused verify keeps the board' ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$Z/TICKETS.md"))) ([Convert]::ToBase64String($keepVer))
+    $p262 = [string]::Join(' ', @(Run pick F90))
+    if (-not $p262.Contains('skip F90 bench')) { Write-Output "FAIL: F262: pick did not skip a [b] ticket: [$p262]"; $script:fail = 1 }
+
   } finally {
     Set-Location -LiteralPath $here
     $env:GIT_CONFIG_GLOBAL = $savedMe[0]; $env:SKILLATOR_ME = $savedMe[1]; $env:EMAIL = $savedMe[2]
@@ -3374,7 +3446,7 @@ function Invoke-Selftest {
 }
 
 if ($args.Count -lt 1) {
-  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|hook|selftest')
+  [Console]::Error.WriteLine('usage: ticket-meta.ps1 apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|bench|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|hook|selftest')
   exit 1
 }
 $cmd = [string]$args[0]
@@ -3397,5 +3469,5 @@ $stdout = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $Ut
 $stdout.NewLine = "`n"
 foreach ($o in @($out)) { if ($null -ne $o) { $stdout.WriteLine([string]$o) } }
 $stdout.Flush()
-if (@('assign', 'assign-app', 'assign-tester', 'coded', 'testing', 'tested', 'live', 'verify', 'done', 'block', 'defer') -ccontains $cmd) { Invoke-TeamsPost $cmd $rest }
+if (@('assign', 'assign-app', 'assign-tester', 'coded', 'testing', 'tested', 'bench', 'live', 'verify', 'done', 'block', 'defer') -ccontains $cmd) { Invoke-TeamsPost $cmd $rest }
 exit 0

@@ -17,7 +17,7 @@
 #   relay-morpheus.sh status
 #   relay-morpheus.sh orphans [minutes]                default 20
 #   relay-morpheus.sh board <ID> <mark>               flip a ticket's box in the main checkout's
-#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c % ^ ! ? > x -);
+#                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c b % ^ ! ? > x -);
 #                                                      F216: only a move `ticket-meta flow` draws under a box-only key (else exit 1);
 #                                                      F82: board-fresh first (a stale board: exit 2),
 #                                                      the flip committed at once (`board: <ID> [<mark>]`)
@@ -877,12 +877,12 @@ lease_foreign_() {   # <run> <registry>: other runs' live leases
 # lock - one board, however many run worktrees there are.
 cmd_board() {
   bid=${1:-}; mk=${2-}
-  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ c % ^ ! ? > x -)"
+  [ "$#" = 2 ] || die "usage: relay-morpheus.sh board <ID> <mark>  (mark: ' ' ~ c b % ^ ! ? > x -)"
   printf '%s' "$bid" | grep -Eqx '[A-Z]{1,3}[0-9]+[a-z]?' || die "board: '$bid' is not a ticket id"
   # F45: '?' is decide (tickets-zordon), an open state like '!'.
-  # F62: '%' is testing (tickets-zordon), open too. F216: every box; the flow says which moves.
+  # F62: '%' is dev testing (tickets-zordon), open too. F262: 'b' is bench testing, open too. F216: every box; the flow says which moves.
   # F218: no [v] box - nothing writes it; a legacy [v] row moves as [%] (to [%] it is a box-only flip)
-  case "$mk" in ' '|'~'|c|'%'|'^'|'!'|'?'|'>'|x|'-') ;; *) die "board: mark is one of ' ' ~ c % ^ ! ? > x -" ;; esac
+  case "$mk" in ' '|'~'|c|b|'%'|'^'|'!'|'?'|'>'|x|'-') ;; *) die "board: mark is one of ' ' ~ c b % ^ ! ? > x -" ;; esac
   _bm=$(main_of) || _bm=$(pwd); _bf="$_bm/TICKETS.md"
   [ -f "$_bf" ] || die "board: no $_bf"
   _bsv=$LOCK; LOCK=; lock "$_bf.lock"
@@ -907,7 +907,7 @@ cmd_board() {
     [ -n "$_bfl" ] || { _bnf=1; _bfl="start$TAB[ ]$TAB[~]"; }
     _brf=$(printf '%s\n' "$_bfl" | awk -F "$TAB" -v id="$bid" -v f="[$_bo]" -v t="[$mk]" '
       BEGIN { if (f == "[v]") f = "[%]"
-              split("[ ]=pending|[~]=in progress|[c]=coded|[%]=testing|[^]=live testing|[!]=blocked|[?]=decide|[>]=deferred|[x]=done|[-]=cancelled", a, "|")
+              split("[ ]=pending|[~]=in progress|[c]=coded|[%]=dev testing|[b]=bench testing|[^]=live testing|[!]=blocked|[?]=decide|[>]=deferred|[x]=done|[-]=cancelled", a, "|")
               for (i in a) n[substr(a[i], 1, 3)] = substr(a[i], 5)
               split("start|coded|unblock|hand cancel", b, "|")
               for (i in b) bo[b[i]] = 1 }

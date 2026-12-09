@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, liveTesters, STATE_WORD, canApply, applyOf } from '../hooks/lib/ticketsmodel'
+import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, benchTesters, liveTesters, STATE_WORD, canApply, applyOf } from '../hooks/lib/ticketsmodel'
 import type { View } from '../hooks/lib/ticketsmodel'
 import type { Box } from '../types'
 import { bandLines, countsOf, statusText, NARROW_COLUMNS } from '../hooks/lib/bandlines'
@@ -7,7 +7,7 @@ import { argvFor } from '../hooks/lib/calls'
 import { parseTeam } from '../hooks/lib/team'
 import { healthLines } from '../hooks/lib/healthlines'
 import { runLines, waves } from '../hooks/lib/runlines'
-import { isOpen, parseBoard } from '../hooks/lib/board'
+import { assignRefusal, isOpen, parseBoard } from '../hooks/lib/board'
 import { ticketsOf } from '../hooks/lib/team'
 import { BOARD } from './fixtures'
 
@@ -260,14 +260,15 @@ test('F207 groups and counts: Live testing after Testing; an open state by prior
 test('F207 close choices: [%] closes with a reason or fail; [^] passes or fails; nothing else closes here (F216: not [c])', () => {
   const b = parseBoard('- [%] F1 — a\n- [^] F2 — b [live-tester: @asha]\n- [~] F3 — c\n- [c] F4 — d\n', 'T', 0, 0)
   const [t1, t2, t3, t4] = b.tickets
-  expect(closeChoices(t1!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
+  expect(closeChoices(t1!)).toEqual(['close-system-test', 'close-not-possible', 'fail', 'bench'])
   expect(closeChoices(t4!)).toEqual([])
   expect(closeChoices(t2!)).toEqual(['close', 'fail'])
   expect(closeChoices(t3!)).toEqual([])
   expect(closeChoices(null)).toEqual([])
   expect(closeLabel(t2!, 'close')).toBe('Close: live test passed')
-  expect(closeLabel(t1!, 'close-system-test')).toBe('Close: no live test - planned for system test')
-  expect(closeLabel(t1!, 'close-not-possible')).toBe('Close: no live test - not possible')
+  expect(closeLabel(t1!, 'close-system-test')).toBe('Close: no bench or live test - planned for system test')
+  expect(closeLabel(t1!, 'close-not-possible')).toBe('Close: no bench or live test - not possible')
+  expect(closeLabel(t1!, 'bench')).toBe('Send to bench')
   expect(closeLabel(t2!, 'fail')).toBe('Failed: back to in progress')
   expect(closeArgs('F2', 'close')).toEqual(['F2', 'pass'])
   expect(closeArgs('F1', 'close-system-test')).toEqual(['F1', 'pass', '--no-live', 'system-test'])
@@ -281,11 +282,25 @@ test('F216 reconcile applies coded, not testing; Close: the reasons on [%] (and 
   expect(applyOf({ id: 'F1', from: '~', to: 'c', why: 'w' })).toEqual({ call: 'meta-coded', args: ['F1'] })
   expect(canApply({ id: 'F1', from: '~', to: '%', why: 'w' })).toBe(false)
   const [v, pct, live] = parseBoard('- [v] F1 — a\n- [%] F2 — b\n- [^] F3 — c\n', 'T', 0, 0).tickets
-  expect(closeChoices(v!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
-  expect(closeChoices(pct!)).toEqual(['close-system-test', 'close-not-possible', 'fail'])
+  expect(closeChoices(v!)).toEqual(['close-system-test', 'close-not-possible', 'fail', 'bench'])
+  expect(closeChoices(pct!)).toEqual(['close-system-test', 'close-not-possible', 'fail', 'bench'])
   expect(closeChoices(live!)).toEqual(['close', 'fail'])
   expect(argvFor('meta-coded', false, '/s/skills', ['F1'], '/bin/sh')).toEqual(['/bin/sh', '/s/skills/tickets-zordon/scripts/ticket-meta.sh', 'coded', 'F1'])
   expect(STATE_WORD.c).toBe('code')
+})
+test('F262 close: [%] can send to bench; [b] closes with no live test or sends to live; a documentation ticket is refused for bench', () => {
+  const [dev, bench, live] = parseBoard('- [%] F1 — a\n- [b] F2 — b [bench-tester: @ben]\n- [^] F3 — c\n', 'T', 0, 0).tickets
+  expect(closeChoices(dev!)).toEqual(['close-system-test', 'close-not-possible', 'fail', 'bench'])
+  expect(closeLabel(dev!, 'close-system-test')).toBe('Close: no bench or live test - planned for system test')
+  expect(closeLabel(dev!, 'bench')).toBe('Send to bench')
+  expect(closeChoices(bench!)).toEqual(['close-system-test', 'close-not-possible', 'fail', 'to-live'])
+  expect(closeLabel(bench!, 'close-system-test')).toBe('Close: no live test - planned for system test')
+  expect(closeLabel(bench!, 'close-not-possible')).toBe('Close: no live test - not possible')
+  expect(closeLabel(bench!, 'to-live')).toBe('Send to live')
+  expect(closeChoices(live!)).toEqual(['close', 'fail'])
+  expect(assignRefusal(parseBoard('- [ ] D1 — a note\n', 'T', 0, 0).tickets[0]!, 'bench')).toBe('D1 is a documentation ticket and does not enter testing.')
+  const team = parseTeam('- @ben: b@x.com\n  role: bench-tester\n- @neo: n@x.com\n')
+  expect(benchTesters(team).map(m => m.handle)).toEqual(['@ben'])
 })
 test('F207 live testers: only team.md members with role: live-tester, in either line order', () => {
   const team = parseTeam('- @asha: a@x.com\n  role: lead, live-tester\n  name: Asha\n- @vidul: v@x.com\n  name: Vidul\n  role: live-tester\n- @neo: n@x.com\n  name: Neo\n')

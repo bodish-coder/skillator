@@ -406,6 +406,19 @@ test('rules match any comma-separated part of a ticket tag value on every field'
   assert.equal(run(cwd, 'list', 'release=1.1').stdout.includes('F1'), false);
 });
 
+test('F262: [b] is the open status bench; [bench-tester:] is metadata, not title', t => {
+  const { cwd, board } = fixture(t);
+  writeFileSync(board, '# TICKETS\n\n- [b] B90 — On the rig [bench-tester: @ben]\n- [%] B2 — Startup flicker\n- [x] B8 — Done\n');
+  const bench = run(cwd, 'list', 'status=bench');
+  assert.equal(bench.status, 0, bench.stderr);
+  assert.match(bench.stdout, /B90/);
+  assert.doesNotMatch(bench.stdout, /bench-tester/);
+  assert.doesNotMatch(bench.stdout, /B2/);
+  const dev = run(cwd, 'list', 'status=dev');
+  assert.match(dev.stdout, /B2/);
+  assert.doesNotMatch(dev.stdout, /B90/);
+});
+
 test('F207: [^] is the open status live; [live-tester:] is metadata, not title', t => {
   const { cwd, board } = fixture(t);
   writeFileSync(board, '# TICKETS\n\n- [^] B9 — Live checked [app: installer] [live-tester: @asha]\n- [x] B8 — Done\n');

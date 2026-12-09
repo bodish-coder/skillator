@@ -477,7 +477,7 @@ function bandSegs(s: State): Seg[][] {
 // --- the Tickets tab, as the mock ---
 
 const GROUP_WORD: Record<Box, string> = {
-  '~': 'In progress', c: 'Coded', '%': 'Testing', '^': 'Live testing', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
+  '~': 'In progress', c: 'Coded', '%': 'Dev testing', b: 'Bench testing', '^': 'Live testing', '!': 'Blocked', '?': 'Decide', ' ': 'Pending', '>': 'Deferred', x: 'Done', '-': 'Cancelled',
 }
 
 function filterLine(s: State): Seg[] {
@@ -522,6 +522,7 @@ function chipLine(t: Ticket): Seg[] {
   if (t.assignedSession) groups.push(chip('session', t.assignedSession))
   if (t.decide) groups.push(chip('decide', t.decide))
   if (t.tester) groups.push(chip('tester', t.tester))
+  if (t.benchTester) groups.push(chip('bench-tester', t.benchTester))   // F262
   if (t.liveTester) groups.push(chip('live-tester', t.liveTester))   // F207
   if (t.verified) groups.push(chip('verified', t.verified))   // F218
   if (t.by.length) groups.push(chip('by', t.by.join(' ')))
@@ -536,7 +537,7 @@ function chipLine(t: Ticket): Seg[] {
 // The tag a row carries at its right: the session working it (only while [~], [c] or [%] - A143
 // keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
 // F238: a [~] row names its holder ([working:]) - the trailing tag is whoever touched the line last.
-const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === '~' && t.workingSession ? '@' + t.workingSession : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === 'b' && t.benchTester ? 'bench ' + t.benchTester : null) ?? (t.box === '~' && t.workingSession ? '@' + t.workingSession : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' || t.box === 'b' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'

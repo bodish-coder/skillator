@@ -31,14 +31,16 @@ export type Insights = { totals: InsightRow[]; sections: InsightSection[]; grid:
 // F237: the Testers columns - heading, its short form, and the count's colour (board.ts HEX)
 // F241: Assigned first - every open ticket the tester holds (ts:<tester>/assigned), so it is at least the rest
 // F243: Live pass (closed by a live pass) and Live fail (a live test failed) by the live tester; the P1+P2 column is a view now
-export const TESTER_COLS: { col: TesterCol | 'assigned' | 'livepass' | 'livefail'; head: string; short: string; color: Color }[] = [
+export const TESTER_COLS: { col: TesterCol | 'assigned' | 'benchpass' | 'benchfail' | 'livepass' | 'livefail'; head: string; short: string; color: Color }[] = [
   { col: 'assigned', head: 'Assigned', short: 'Asg', color: HEX.blue },
   { col: 'coded', head: 'Coded', short: 'Cod', color: HEX.yellow }, { col: 'pass', head: 'Pass', short: 'Pas', color: HEX.green },
   { col: 'owner', head: 'Owner', short: 'Own', color: HEX.violet }, { col: 'fail', head: 'Fail', short: 'Fai', color: HEX.red },
+  { col: 'bench', head: 'Bnc', short: 'Bnc', color: HEX.teal },
   { col: 'live', head: 'Live', short: 'Liv', color: HEX.cyan },
+  { col: 'benchpass', head: 'BnP', short: 'BnP', color: HEX.green }, { col: 'benchfail', head: 'BnF', short: 'BnF', color: HEX.red },
   { col: 'livepass', head: 'Live pass', short: 'LvP', color: HEX.green }, { col: 'livefail', head: 'Live fail', short: 'LvF', color: HEX.red },
 ]
-const TESTER_NAME: Record<string, string> = { assigned: 'assigned', coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', live: 'live', livepass: 'live passed', livefail: 'live failed', '': 'in testing' }
+const TESTER_NAME: Record<string, string> = { assigned: 'assigned', coded: 'coded', pass: 'passed', owner: 'owner check', fail: 'failed', bench: 'bench', live: 'live', benchpass: 'bench passed', benchfail: 'bench failed', livepass: 'live passed', livefail: 'live failed', '': 'in testing' }
 // F243: the Testers views, in the order t cycles them; the surfaces start on p12
 export type TesterView = 'p12' | 'total' | '30d'
 export const TESTER_VIEW: Record<TesterView, string> = { p12: 'P1+P2', total: 'Total', '30d': 'Last 30 days' }
@@ -174,7 +176,7 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
       recent: h ? row(`tcl:${h}/${from}..${isoDay(now)}${view === 'p12' ? tail : ''}`, HEX.green) : none('recent') }
   }
   // F243: a live tester has a line too (a live fail is back with its tester, or with nobody)
-  const testers = [...new Set([...tickets, ...archive].flatMap(t => [testerOf(t), t.liveTester ?? null].filter((h): h is string => !!h)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const testers = [...new Set([...tickets, ...archive].flatMap(t => [testerOf(t), t.benchTester ?? null, t.liveTester ?? null].filter((h): h is string => !!h)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   // a line per tester with a count in this view; Unassigned last and always drawn
   const tLines = [...testers.map(testerLine).filter(l => l.cells.some(c => c.count > 0) || l.closed.count > 0), testerLine('')]
   return {
@@ -258,7 +260,7 @@ export const insightGridLabel = (label: string, w: number, cut = '…'): string 
 export const insightClosedOnly = (key: string | null | undefined): boolean =>
   key === 'closed' || key === 'box:x' || key === 'box:-' || !!key?.startsWith('cl:') || !!key?.startsWith('id:')   // F234: cl:<owner>/<from>..<to>; id: a Recently closed row
   || !!key?.startsWith('tcl:')   // F237: a tester's closes
-  || /^ts:[^/]*\/livepass(\/|$)/.test(key ?? '')   // F243: a live pass is a closed ticket
+  || /^ts:[^/]*\/(livepass|benchpass)(\/|$)/.test(key ?? '')   // F243/F262: a live pass or a bench pass is a closed ticket
 // The rows no open ticket matches: their count line counts the tickets shown, not the open ones.
 export const insightNotOpen = (key: string | null | undefined): boolean => insightClosedOnly(key) || key === 'deferred' || key === 'box:>'
 

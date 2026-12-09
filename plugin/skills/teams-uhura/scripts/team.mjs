@@ -460,7 +460,7 @@ const titleOf = line => {
 // B52: the [live-tester: @x] of a ticket line's tag area - the trailing run of known tags, (..) notes,
 // **Done ..** stamps, @handles and Plan: S<n>, each standing alone (the ops board's lineTags, ticket-meta
 // area()); an example tag in the description is text, never a tester to mention.
-const AREA_TAG = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$/i
+const AREA_TAG = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|bench-tester|live-tester|by|working|work-history|progress|verified):([^\]]*)\]$/i
 const AREA_WORD = /(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/
 export function areaTag(s, key) {
   let v = null
@@ -493,11 +493,12 @@ export function statusText(sub, args, line, repo, was) {
   const reason = sub === 'tested' && rest[1] === '--no-live' ? noLive[rest[2]] : undefined
   const tested = reason ? `${rest[0]} (no live test: ${reason})` : detail
   const liveTester = sub === 'tested' && !reason && was === '^' ? /^(@[^\]\s]+)$/.exec(areaTag(line ?? '', 'live-tester') ?? '')?.[1] : undefined
-  const verbs = { done: doneReason ? `done (no live test: ${doneReason})` : 'done', testing: 'in testing', tested: `tested: ${tested}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
+  const benchTester = sub === 'tested' && !reason && was === 'b' ? /^(@[^\]\s]+)$/.exec(areaTag(line ?? '', 'bench-tester') ?? '')?.[1] : undefined
+  const verbs = { done: doneReason ? `done (no live test: ${doneReason})` : 'done', testing: 'in testing', tested: `tested: ${tested}`, bench: `sent to bench testing: ${detail}`, live: `sent to live testing: ${detail}`, block: 'blocked', defer: 'deferred', assign: `assigned to ${detail}`, verify: `${verification || 'verified'}: ${(verification ? rest.slice(1) : rest).join(' ').trim()}` }
   const verb = verbs[sub] ?? sub
-  const withDetail = !['tested', 'live', 'assign', 'verify'].includes(sub) && detail
+  const withDetail = !['tested', 'bench', 'live', 'assign', 'verify'].includes(sub) && detail
   const head = `${repo}: ${id} ${verb}`
-  const tail = liveTester ? ` (live tester ${liveTester})` : ''
+  const tail = liveTester ? ` (live tester ${liveTester})` : benchTester ? ` (bench tester ${benchTester})` : ''
   if (title) return head + ` - ${title}` + (withDetail ? ` (${detail})` : '') + tail
   return head + (withDetail ? ` - ${detail}` : '') + tail
 }

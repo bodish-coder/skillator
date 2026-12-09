@@ -27,7 +27,7 @@ Create it if missing, with exactly this shape:
 ```markdown
 # TICKETS
 
-Legend: `[ ]` pending · `[~]` in-progress · `[c]` coded · `[%]` testing · `[^]` live · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
+Legend: `[ ]` pending · `[~]` in-progress · `[c]` coded · `[%]` dev testing · `[b]` bench testing · `[^]` live testing · `[!]` blocked · `[?]` decide · `[>]` deferred · `[x]` done · `[-]` cancelled
 IDs are permanent — never reuse or renumber. Append new tickets at the end of
 their section.
 
@@ -126,9 +126,12 @@ Every tag is optional and lines without them stay valid; never add an empty one.
 - `src` is one optional value for who or what raised the ticket, such as `owner`,
   `tester`, `agent`, or a tool name - or the done ticket it follows up (`[src: F12]`,
   O6: a failure after done is a new ticket, never a reopen). It follows `[app:]` when both are present.
+- `[bench-tester: @handle]` - who rules a ticket in bench testing `[b]`; written by
+  `ticket-meta bench`, a `.skillator/team.md` member designated a bench tester (an
+  indented `  role: bench-tester` line). It follows `[tester:]`.
 - `[live-tester: @handle]` - who rules a ticket in live testing `[^]`; written by
   `ticket-meta live`, a `.skillator/team.md` member designated a live tester (an
-  indented `  role: live-tester` line under the member). It follows `[tester:]`.
+  indented `  role: live-tester` line under the member). It follows `[bench-tester:]`.
 - `priority` is P1 through P5, highest first. Use `queue-jarvis` to preview bulk
   changes. Its filters also read optional `severity`, `release`, and `depends-on`
   tags. Put comma-separated ticket IDs in `[depends-on:]`.
@@ -164,10 +167,11 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh coded F12                     
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh verify F12 pass unit tests green   # [c] -> [%] + [verified: PASS <date>]; fail -> [~]; owner -> [%]
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh testing F12 dev team run           # on [%]: the dev-team test it waits on
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh migrate-verified                   # F218, once: legacy [v] rows -> [%] + their [verified:] tag
-sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass --no-live system-test   # [%] -> [x], says why no live test (or: not-possible); fail -> [~]
-sh <skills>/tickets-zordon/scripts/ticket-meta.sh live F12 @asha     # [%] -> [^] live testing, [live-tester: @asha]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh bench F12 @ben      # [%] -> [b] bench testing, [bench-tester: @ben]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass --no-live system-test   # [%] or [b] -> [x], says why no live test (or: not-possible); fail -> [~]
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh live F12 @asha     # [b] -> [^] live testing, [live-tester: @asha]; [%] is refused
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh tested F12 pass    # the live tester's word: [^] -> [x]; fail -> [~]
-sh <skills>/tickets-zordon/scripts/ticket-meta.sh done F12 --no-live system-test abc1234  # [%] -> [x] + tag, ` **Done <date>: ..**`; from [^]: done F12 abc1234
+sh <skills>/tickets-zordon/scripts/ticket-meta.sh done F12 --no-live system-test abc1234  # [%] or [b] -> [x] + tag, ` **Done <date>: ..**`; from [^]: done F12 abc1234
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh flow               # the allowed moves: key TAB [from] TAB [to]
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh block F12 S3 creds from ops     # [!] ` (blocked: ..)`
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh defer F12 after the parser rewrite  # [>] ` (deferred: ..)`
@@ -474,17 +478,21 @@ write the ticket.**
   `live <ID> @tester` → `[^]` (the live tester's `tested <ID> pass` closes it there),
   `tested <ID> fail` → back to `[~]` to fix; the `(testing: ..)` note stays as
   the record (a fail drops a `(verified PASS ..)` note and `[verified: PASS ..]` tag - no longer true, A255). Not for a test you can run yourself this turn — run it.
-- **Two exits from testing (F207).** The dev-team tester either closes - and
-  must say why there was no live test: `tested <ID> pass --no-live system-test`
-  writes ` (no live test: planned for system test)`, `--no-live not-possible`
-  writes ` (no live test: not possible)`; a plain `tested <ID> pass` on `[%]`
-  is refused - or hands the ticket to a live tester:
-  `ticket-meta live <ID> @handle` → `[^]` live testing with
-  `[live-tester: @handle]` (from `[%]`; a team member with
-  `  role: live-tester`; again on a `[^]` line changes the tester). The live
-  tester rules with `tested <ID> pass|fail` (`[x]` / `[~]`), no reason. `[^]` is
-  open; `verify` and `/verify-shifu` never rule on it, `/sync-zordon` never
-  moves it, `pick` skips it.
+- **Three stages (F262).** Dev testing `[%]` is the stage the developers run.
+  Bench testing `[b]` is a rig test, a bench test, or any other hardware test.
+  Live testing `[^]` is a live flight or live hardware test. Some tickets close
+  after bench and never go live.
+  Dev testing closes with `tested <ID> pass --no-live system-test|not-possible`
+  (` (no live test: planned for system test)` or ` (no live test: not possible)`;
+  a plain pass is refused) or promotes with `ticket-meta bench <ID> @handle`
+  → `[b]` and `[bench-tester: @handle]` (a member with `  role: bench-tester`).
+  Bench testing closes the same way, keeping `[bench-tester:]`, or promotes with
+  `ticket-meta live <ID> @handle` → `[^]` and `[live-tester: @handle]`, keeping
+  the bench tester. `live` from `[%]` is refused. Live testing closes with
+  `tested <ID> pass` (`[x]`) or `fail` (`[~]`), no reason. `[^]` and `[b]` are
+  open; `verify` and `/verify-shifu` still land only in `[%]` and never rule on
+  `[b]` or `[^]`; `pick` prints `skip <ID> bench` and `skip <ID> live`. A
+  documentation ticket is refused for bench, as it is for tester and live.
 - Can't proceed — waiting on someone, a credential, an upstream fix, or another
   ticket → `[!]`, with ` (blocked: <what on>)` on the line, via
   `ticket-meta block <ID> <what on>`. Blocked is still
@@ -1022,15 +1030,15 @@ Agent-found
   [ ] A1 — Unhandled promise rejection in the upload worker
   [>] A2 — `parseDate` returns Invalid Date on empty string (deferred: after the parser rewrite)
 
-7 open (4 pending · 1 in-progress · 0 coded · 0 testing · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+7 open (4 pending · 1 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
 ```
 
 ### By status (`list tickets status`)
 
 Same lines, regrouped. Sections in this order — **in-progress first**, because
 that is what someone asking for a status view wants to see — In progress,
-Coded, Testing, Blocked, Decide, Deferred, Pending (this board has nothing
-under test, so no Testing section):
+Coded, Dev testing, Bench testing, Live testing, Blocked, Decide, Deferred, Pending (this board has nothing
+under test, so no Dev testing section):
 
 ```
 In progress
@@ -1051,7 +1059,7 @@ Pending
   [ ] F2 — Bulk delete in the table view
   [ ] A1 — Unhandled promise rejection in the upload worker
 
-7 open (4 pending · 1 in-progress · 0 coded · 0 testing · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+7 open (4 pending · 1 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
 ```
 
 A sub-part shown away from its parent carries the parent ID in trailing
@@ -1079,27 +1087,27 @@ parentheses — `(B2)` — since the indentation that explained it is gone. Incl
   board counts and leave them out of implementation picks and tester lists.
 - **The counts must add up, and the line must show its work.** Ten mutually
   exclusive states, two buckets and a loner:
-  `open = pending + in-progress + coded + testing + live + blocked + decide`
-  (coded, testing, live, blocked and decide are open, just waiting; a legacy `[v]` counts as testing) ·
+  `open = pending + in-progress + coded + dev + bench + live + blocked + decide`
+  (coded, dev, bench, live, blocked and decide are open, just waiting; a legacy `[v]` counts as dev) ·
   `closed = done + cancelled` · deferred is **neither** — it stands alone
   between them, so it never inflates the open count someone is judging the
   week by · `total = open + deferred + closed`. Each bucket prints its own
   subtotal with the breakdown in parentheses, so the arithmetic is checkable on
   sight and blocked is never mistaken for a bucket beside open.
-- **Always print all nine states, zeros included.** Never drop a term because
+- **Always print every count term, zeros included** (pending, in-progress, coded, dev, bench, live, blocked, decide). Never drop a term because
   it is `0`. `0 blocked` is information — it says nothing is stuck, which is
   exactly what someone scanning the board wants to know — and a fixed-shape line
   can be compared against last session's at a glance. An empty board still
   prints the full line:
 
   ```
-  0 open (0 pending · 0 in-progress · 0 coded · 0 testing · 0 live · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total
+  0 open (0 pending · 0 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 0 blocked · 0 decide) · 0 deferred · 0 closed (0 done · 0 cancelled) · 0 total
   ```
 - **One count line after the list**, and nothing else. No commentary on the
   board's health, no suggested next ticket unless asked:
 
   ```
-  7 open (4 pending · 1 in-progress · 0 coded · 0 testing · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
+  7 open (4 pending · 1 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 1 blocked · 1 decide) · 1 deferred · 9 closed (8 done · 1 cancelled) · 17 total
   ```
 - Legend only if the user seems new to the board, and then one line.
 

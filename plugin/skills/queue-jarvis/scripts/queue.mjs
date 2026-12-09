@@ -4,17 +4,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'testing', '^': 'live', v: 'testing', '>': 'deferred', x: 'done', '-': 'cancelled' };
-// F218: no verified status - a legacy [v] row reads as testing; a verdict is the [verified: ..] tag
-const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'testing', 'live']);
+const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'dev', b: 'bench', '^': 'live', v: 'dev', '>': 'deferred', x: 'done', '-': 'cancelled' };
+// F218: no verified status - a legacy [v] row reads as dev; a verdict is the [verified: ..] tag
+// F262: [%] is dev testing, [b] is bench testing, both open
+const open = new Set(['pending', 'in-progress', 'coded', 'blocked', 'decide', 'dev', 'bench', 'live']);
 const types = { B: 'bug', F: 'feature', A: 'agent-found', D: 'documentation' };
 const fields = ['id', 'app', 'src', 'owner', 'type', 'status', 'severity', 'release', 'depends-on'];
-const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|live-tester|working|work-history|progress|verified):[ \t]*([^\]\r\n]*)\]/gi;
+const metadata = /[ \t]*\[(app|src|priority|priority-rule|severity|release|depends-on|owner|decide|decide-from|by|session|tester|bench-tester|live-tester|working|work-history|progress|verified):[ \t]*([^\]\r\n]*)\]/gi;
 // B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes, **Done ..** stamps,
 // bare @handles and a "Plan: S<n>" pointer, each standing alone; scanned from the end, the first other
 // token ends it. Tags count only there, so example tags in the description stay text. The same rule as
 // the ops board's lineTags (hooks/lib/board.ts) and ticket-meta sh/ps1.
-const areaTag = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^\]]*\]$/i;
+const areaTag = /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|bench-tester|live-tester|by|working|work-history|progress|verified):[^\]]*\]$/i;
 const areaWord = /(?:\*\*(?:Done|Cancelled) (?:[^*]|\*[^*])*\*\*|@[A-Za-z0-9_.-]+|Plan: S[0-9]+\.?)$/;
 function areaTagStarts(s) {
   const starts = new Set();
@@ -40,7 +41,7 @@ const tagsOf = body => areaTagStarts(body).map(b => {
   metadataAt.lastIndex = s;
   return metadataAt.exec(body);
 }).filter(Boolean);
-const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^cx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
+const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^cbx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:[ \t]+\(was[ \t]+[A-Z]{1,3}\d+[a-z]?\))?[ \t]*[—–-][ \t]*)(.*)$/;
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const tokenPattern = /^[a-f0-9]{64}$/;
 const usage = `Queue Jarvis

@@ -14,21 +14,24 @@
 #                                       [decide-from: ~]); on [?] it changes the decider
 #   ticket-meta.sh decided <ID>         [?] -> back where it came from ([~] with [decide-from: ~], else [ ]);
 #                                       the [decide:] and [decide-from:] tags are cleared
-#   ticket-meta.sh testing <ID> <test>  on [%] testing, the line says ` (testing: <test>)`; it replaces the note
+#   ticket-meta.sh testing <ID> <test>  on [%] dev testing, the line says ` (testing: <test>)`; it replaces the note
 #   ticket-meta.sh tested <ID> pass|fail [--no-live system-test|not-possible]
-#                                       pass: [^] -> [x], or [%] -> [x] with --no-live, which writes
+#                                       pass: [^] -> [x], or [%] or [b] -> [x] with --no-live, which writes
 #                                       ` (no live test: planned for system test|not possible)`;
-#                                       fail: [%] or [^] -> [~]; fail and a --no-live close drop a
+#                                       fail: [%], [b] or [^] -> [~]; fail and a --no-live close drop a
 #                                       (verified PASS ..) note and tag (A255); the (testing: ..) note stays
-#   ticket-meta.sh live <ID> @handle    F207: [%] -> [^] live testing, [live-tester: @handle] (a team member
-#                                       with `  role: live-tester`); on [^] it changes the live tester
+#   ticket-meta.sh bench <ID> @handle   F262: [%] -> [b] bench testing, [bench-tester: @handle] (a team
+#                                       member with `  role: bench-tester`); on [b] it changes the bench tester
+#   ticket-meta.sh live <ID> @handle    F207: [b] -> [^] live testing, [live-tester: @handle] (a team member
+#                                       with `  role: live-tester`); on [^] it changes the live tester.
+#                                       [bench-tester:] stays. [%] is refused
 #   ticket-meta.sh verify <ID> pass|fail|owner <evidence>  F216/F218: on [c], or a [%] row with a [verified:] tag -
 #                                       PASS -> [%], FAIL -> [~], OWNER -> [%]; tag [verified: PASS|FAIL|OWNER <date>]
 #                                       and a dated (verified ..) note, each replacing the earlier one
 #   ticket-meta.sh migrate-verified     F218: every legacy [v] row -> [%] + [verified: PASS <date>]; a row with a dated
 #                                       (verified ..) note and no tag gets its tag; one line per row, a count; idempotent
 #   ticket-meta.sh done <ID> [--no-live system-test|not-possible] [evidence]
-#                                       [^] -> [x], or [%] -> [x] with --no-live (as tested pass), tagged,
+#                                       [^] -> [x], or [%] or [b] -> [x] with --no-live (as tested pass), tagged,
 #                                       ` **Done <date>: <evidence>**`; on [x] it adds or replaces the Done note
 #   ticket-meta.sh block <ID> <on what> [ ] or [~] -> [!], the line says ` (blocked: <on what>)`; on [!] replaces it
 #   ticket-meta.sh defer <ID> <until>   [ ] or [~] -> [>] (O2), the line says ` (deferred: <until>)`; on [>] replaces it
@@ -101,7 +104,7 @@ LOCK_ME=''
 # Guarded options never come from the inherited environment.
 GUARDED_STATUS='' EXPECT_ROW='' DROP_WAIT='' KEEP_SESSION='' SET_SESSION='' DROP_SESSION='' DROP_DECIDE=''
 FILL_APP='' SET_SRC=''
-SET_TESTER='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE='' DROP_VPASS=''
+SET_TESTER='' NOLIVE_NOTE='' NOLIVE_NEEDED='' SET_BENCH_TESTER='' DROP_BENCH_TESTER='' SET_LIVE_TESTER='' DROP_LIVE_TESTER='' DROP_NOLIVE='' DROP_VPASS=''
 FLOW_KEY='' SET_DECIDE_FROM='' DROP_DECIDE_FROM='' VERIFY_TAG=''
 START_CLAIM='' SET_PROGRESS='' CLAIMED_ONLY=''   # F238
 
@@ -406,13 +409,18 @@ verify pass|c|%
 verify fail|c|~
 verify owner|c|%
 testing|%|%
-live|%|^
+bench|%|b
+bench|b|b
+live|b|^
 live|^|^
 tested pass --no-live|%|x
+tested pass --no-live|b|x
 tested pass|^|x
 tested fail|%|~
+tested fail|b|~
 tested fail|^|~
 done --no-live|%|x
+done --no-live|b|x
 done|^|x
 done|x|x
 verify pass|%|%
@@ -442,6 +450,7 @@ assign| |
 assign|~|~
 assign|c|c
 assign|%|%
+assign|b|b
 assign|^|^
 assign|!|!
 assign|?|?
@@ -454,8 +463,8 @@ flow_from() { printf '%s\n' "$FLOW_TABLE" | K=$1 awk -F'|' '$1 == ENVIRON["K"] {
 # the to boxes of key $1 from box $2, as one string of box characters
 flow_to() { printf '%s\n' "$FLOW_TABLE" | K=$1 B=$2 awk -F'|' '$1 == ENVIRON["K"] && $2 == ENVIRON["B"] { printf "%s", ($3 == "" ? " " : $3) }'; }
 box_name() {
-  case $1 in ' ') echo pending ;; '~') echo 'in progress' ;; c) echo coded ;; '%') echo testing ;;
-    '^') echo 'live testing' ;; '!') echo blocked ;; '?') echo decide ;; '>') echo deferred ;; x) echo done ;; -) echo cancelled ;; *) echo unknown ;; esac
+  case $1 in ' ') echo pending ;; '~') echo 'in progress' ;; c) echo coded ;; '%') echo 'dev testing' ;;
+    b) echo 'bench testing' ;; '^') echo 'live testing' ;; '!') echo blocked ;; '?') echo decide ;; '>') echo deferred ;; x) echo done ;; -) echo cancelled ;; *) echo unknown ;; esac
 }
 # "[b] name, [b] name" - the from boxes of key $1, table order, each once, named by box_name
 flow_allowed() {
@@ -485,7 +494,7 @@ AREA_AWK='
         c = substr(line, e, 1); b = 0; k = ""
         if (c == "]") {
           for (i = e - 1; i > 0 && substr(line, i, 1) != "["; i--) ;
-          if (i > 0) { t = tolower(substr(line, i, e - i + 1)); if (t ~ /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|live-tester|by|working|work-history|progress|verified):[^]]*\]$/) { b = i; k = substr(t, 2, index(t, ":") - 2) } }
+          if (i > 0) { t = tolower(substr(line, i, e - i + 1)); if (t ~ /^\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|session|tester|bench-tester|live-tester|by|working|work-history|progress|verified):[^]]*\]$/) { b = i; k = substr(t, 2, index(t, ":") - 2) } }
         } else if (c == ")") {
           d = 0
           for (i = e; i > 0; i--) { c = substr(line, i, 1); if (c == ")") d++; else if (c == "(" && --d == 0) break }
@@ -569,7 +578,7 @@ edit_line() {
   cur=$(RE=$re awk '$0 ~ ENVIRON["RE"]' "$f" | tr -d '\r')
   mk=$(printf '%s\n' "$cur" | awk '{ match($0, /- \[/); print substr($0, RSTART + 3, 1) }')
   WAS_MARK=$mk   # A255: the box before this edit, for the Teams post
-  # F218: a legacy [v] row moves as [%] testing; a literal [v] is never a no-op - the box becomes [%]
+  # F218: a legacy [v] row moves as [%] dev testing; a literal [v] is never a no-op - the box becomes [%]
   if [ "$mk" = v ]; then mk='%'; [ -n "${SET_MARK:-}" ] || { SET_MARK='%'; export SET_MARK; }; fi
   # F238: start on a [~] row is the claim - no box move; the row's own holder decides
   if [ -n "${START_CLAIM:-}" ] && [ "$mk" = '~' ]; then
@@ -611,7 +620,7 @@ edit_line() {
   fi
   case $ID in D[0-9]*)
     case $SUB in
-      coded|verify|testing|tested|live) die "$ID is a documentation ticket - record the findings and use done $ID" ;;
+      coded|verify|testing|tested|live|bench) die "$ID is a documentation ticket - record the findings and use done $ID" ;;
       done)
         [ -z "${NOLIVE_NOTE:-}" ] || die "$ID is a documentation ticket - use done $ID without --no-live"
         case $mk in ' '|'~'|x) FLOW_KEY=''; NOLIVE_NEEDED='' ;;
@@ -620,7 +629,11 @@ edit_line() {
     esac ;;
   esac
   # NOLIVE_NEEDED is the command that closes, as the refusal names it (tested <ID> pass, done <ID>)
+  # F262: [%] dev testing promotes to bench; [b] bench testing promotes to live. A plain pass says why.
   if [ -n "${NOLIVE_NEEDED:-}" ] && [ "$mk" = '%' ]; then
+    die "$ID is [$mk] - a close without a live test says why: $NOLIVE_NEEDED --no-live system-test|not-possible (or send it to bench testing: bench $ID @handle)"
+  fi
+  if [ -n "${NOLIVE_NEEDED:-}" ] && [ "$mk" = b ]; then
     die "$ID is [$mk] - a close without a live test says why: $NOLIVE_NEEDED --no-live system-test|not-possible (or send it to live testing: live $ID @handle)"
   fi
   # F216: a status command moves a ticket only along a row of FLOW_TABLE; a key with one row
@@ -645,7 +658,7 @@ edit_line() {
     esac
     # F218: re-verify on [%] only once verified
     case $FLOW_KEY in 'verify '*) [ "$mk" != '%' ] || printf '%s\n' "$cur" | awk "$SETTAG_AWK"'{ exit !find($0, "verified") }' ||
-      die "$ID is [%] testing with no [verified: ..] tag - $FLOW_KEY is allowed from: [c] coded, or [%] testing once verified" ;; esac
+      die "$ID is [%] dev testing with no [verified: ..] tag - $FLOW_KEY is allowed from: [c] coded, or [%] dev testing once verified" ;; esac
     export SET_MARK SET_DECIDE_FROM DROP_DECIDE_FROM
   fi
   # F64: REFUSE_MARKS lists the boxes this change may not start from.
@@ -721,6 +734,11 @@ edit_line() {
   [ "$moved" = 0 ] || SET_TAG=''
   if [ -n "$KEEP_SESSION" ] && printf '%s\n' "$cur" | grep -Eq '\(@[A-Za-z0-9_.]+-[A-Za-z0-9_.:-]+\)[ \t]*$'; then SET_TAG=''; fi
   export SET_TAG
+  # F262: a --no-live close always drops [live-tester:] (set by the command). From [%] it also
+  # drops [bench-tester:]; from [b] that tag stays. The box is known here, not in cmd_tested.
+  DROP_BENCH_TESTER=''
+  if [ -n "${NOLIVE_NOTE:-}" ] && [ "$mk" = '%' ]; then DROP_BENCH_TESTER=1; fi
+  export DROP_BENCH_TESTER SET_BENCH_TESTER
   eol=0
   [ "$(tail -c 1 "$f" | od -An -tx1 | tr -d ' \n')" = 0a ] && eol=1
   tmp="$f.ticket-meta.$$"
@@ -749,7 +767,7 @@ edit_line() {
       sub(/[ \t]+$/, "", line)
       return line note
     }
-    BEGIN { ord_count = split("app src priority severity release depends-on decide decide-from owner session tester live-tester by working work-history progress verified", ORD); re = ENVIRON["RE"] }
+    BEGIN { ord_count = split("app src priority severity release depends-on decide decide-from owner session tester bench-tester live-tester by working work-history progress verified", ORD); re = ENVIRON["RE"] }
     { line = $0; cr = ""
       if (sub(/\r$/, "", line)) cr = "\r"
       if (line ~ re) {
@@ -770,7 +788,9 @@ edit_line() {
         if (ENVIRON["WORKING"] != "") line = settag(line, "working", ENVIRON["WORKING"])
         if (ENVIRON["SET_PROGRESS"] != "") line = settag(line, "progress", ENVIRON["SET_PROGRESS"])   # F238
         if (ENVIRON["SET_TESTER"] != "") line = settag(line, "tester", ENVIRON["SET_TESTER"])
+        if (ENVIRON["SET_BENCH_TESTER"] != "") line = settag(line, "bench-tester", ENVIRON["SET_BENCH_TESTER"])
         if (ENVIRON["SET_LIVE_TESTER"] != "") line = settag(line, "live-tester", ENVIRON["SET_LIVE_TESTER"])
+        if (ENVIRON["DROP_BENCH_TESTER"] != "" && find(line, "bench-tester")) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
         if (ENVIRON["DROP_LIVE_TESTER"] != "" && find(line, "live-tester")) line = substr(line, 1, RSTART - 1) substr(line, RSTART + RLENGTH)
         if (ENVIRON["SET_BY"] != "") line = settag(line, "by", ENVIRON["SET_BY"])
         if (ENVIRON["VERIFY_TAG"] != "") line = settag(line, "verified", ENVIRON["VERIFY_TAG"])   # F218
@@ -1116,6 +1136,7 @@ cmd_pick() {
       if (!(L[i] in mk) && b != L[i]) { o = ow[b]; p = pr[b] } else { o = ow[L[i]]; p = pr[L[i]] }   # a sub-part with no row takes its parent owner and priority (tested before mk[L[i]] is read: reading creates it)
       if (mk[L[i]] == "c") { print "skip " L[i] " coded"; continue }
       if (mk[L[i]] == "v" || vf[L[i]] == "v") { print "skip " L[i] " verified"; continue }   # F218: a legacy [v] box or a [verified: PASS ..] tag
+      if (mk[L[i]] == "b") { print "skip " L[i] " bench"; continue }
       if (mk[L[i]] == "^") { print "skip " L[i] " live"; continue }
       if (np && !(p in wantp)) { if (given) print "skip " L[i] " " (p == "" ? "unranked" : p); continue }
       if (nw && !(tolower(o) in wanto)) { if (given) print "skip " L[i] " " (o == "" ? "unowned" : o); continue }
@@ -1149,9 +1170,10 @@ cmd_testing() {
   SET_MARK='%' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' NOTE_KEY=testing NOTE_VAL=$t SAME_KEY='' NEED_MARK='' FLOW_KEY=testing edit_line
 }
 
-# The test's result (F216 flow): pass [^] -> [x] (or [%] -> [x] with --no-live), fail [%] or [^] -> [~]; the (testing: ..) note stays.
-# F207: a pass from [%] (the dev team closes) must say why there was no live test -
+# The test's result (F216 flow): pass [^] -> [x] (or [%] or [b] -> [x] with --no-live), fail [%], [b] or [^] -> [~]; the (testing: ..) note stays.
+# F207/F262: a pass from [%] or [b] must say why there was no live test -
 # `--no-live system-test|not-possible`; from [^] (the live tester's word) it takes no reason.
+# From [%] the refusal sends the ticket to bench; from [b] it sends the ticket to live.
 cmd_tested() {
   CMD=tested
   tu="usage: tested <ID> pass|fail [--no-live system-test|not-possible]"
@@ -1187,9 +1209,18 @@ no_live_reason() {
   esac
 }
 
-# F207: the dev-team tester hands the ticket to a live tester: [%] -> [^],
+# F262: the dev-team tester hands the ticket to a bench tester: [%] -> [b],
+# [bench-tester: @handle] (a team member with `  role: bench-tester`). On a [b] line it
+# changes the bench tester; the same one is a no-op. A (no live test: ..) note is dropped.
+cmd_bench() {
+  CMD=bench; id_and_handle "$@"
+  is_bench_tester "$HANDLE" || die "note: $HANDLE is not a bench tester - add \"  role: bench-tester\" under $HANDLE in .skillator/team.md"
+  SET_MARK='b' SET_APP='' SET_DECIDE='' SET_OWNER='' SET_BY='' SET_BENCH_TESTER=$HANDLE DROP_NOLIVE=1 NOTE_VAL='' SAME_KEY=bench-tester SAME_VAL=$HANDLE NEED_MARK='' FLOW_KEY=bench edit_line
+}
+
+# F207: a bench tester hands the ticket to a live tester: [b] -> [^],
 # [live-tester: @handle] (a team member with `  role: live-tester`). On a [^] line it
-# changes the live tester; the same one is a no-op.
+# changes the live tester; the same one is a no-op. [bench-tester:] stays. [%] is refused.
 cmd_live() {
   CMD=live; id_and_handle "$@"
   is_live_tester "$HANDLE" || die "note: $HANDLE is not a live tester - add \"  role: live-tester\" under $HANDLE in .skillator/team.md"
@@ -1210,7 +1241,7 @@ note_text() {
 # F64: finished and verified: the box [x], the tag a close owes (app + by from
 # the commits), and with evidence ` **Done <YYYY-MM-DD>: <evidence>**` - the
 # form the board's closed lines use; it replaces an earlier Done note.
-# F216: only along the flow - [^] -> [x], [%] -> [x] with --no-live, [x] -> [x] for the Done note. A255: from [%] it says why
+# F216: only along the flow - [^] -> [x], [%] or [b] -> [x] with --no-live, [x] -> [x] for the Done note. A255/F262: from [%] or [b] it says why
 # there was no live test - `--no-live system-test|not-possible`, as tested pass.
 cmd_done() {
   CMD=done
@@ -1572,6 +1603,13 @@ team_handle() {
   one_line "$TH" && printf '%s' "$TH" | grep -Eqx -- "$2" || die "not a handle (@name, $3): $1"
 }
 
+# F262: 0 when @handle $1 is a team member with the role bench-tester.
+is_bench_tester() {
+  f=$(team_file) || return 1
+  team_members "$f" | H=$1 awk -F'\t' '$1 == ENVIRON["H"] { n = split($4, r, ", "); for (i = 1; i <= n; i++) if (r[i] == "bench-tester") ok = 1 }
+    END { exit ok ? 0 : 1 }'
+}
+
 # F207: 0 when @handle $1 is a team member with the role live-tester.
 is_live_tester() {
   f=$(team_file) || return 1
@@ -1654,10 +1692,10 @@ team_remove() {
     match($0, /^[ \t]*- \[.\][ \t]+[A-Z]+[0-9]+[a-z]?/) {
       id = substr($0, RSTART, RLENGTH); sub(/^[ \t]*- \[.\][ \t]+/, "", id)
       mk = substr($0, index($0, "- [") + 3, 1)
-      if (mk != " " && mk != "~" && mk != "c" && mk != "v" && mk != "!" && mk != "?" && mk != "%" && mk != "^") next   # open: [ ] [~] [c] [!] [?] [%] [^] (legacy [v] = [%])
+      if (mk != " " && mk != "~" && mk != "c" && mk != "v" && mk != "!" && mk != "?" && mk != "%" && mk != "b" && mk != "^") next   # open: [ ] [~] [c] [!] [?] [%] [b] [^] (legacy [v] = [%])
       hit = 0; area($0)   # B52: the tag area only
       for (j = 1; j <= NT; j++) {
-        if (TK[j] !~ /^(owner|decide|tester|live-tester|by)$/) continue
+        if (TK[j] !~ /^(owner|decide|tester|bench-tester|live-tester|by)$/) continue
         t = substr($0, TS[j], TE[j] - TS[j] + 1); sub(/^\[[^:]*:/, "", t); sub(/\]$/, "", t)
         n = split(t, p, ",")
         for (i = 1; i <= n; i++) { x = p[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == ENVIRON["H"]) hit = 1 }
@@ -1954,7 +1992,7 @@ selftest() {
   eq "assign from [-]" "$(run assign F23 @vidul)" "- [ ] F23 $D Dropped thing [owner: @vidul]"
   # O6: a done [x] is not reopened by assign (a failure after done is a new ticket with [src: F26])
   sh "$self" assign F26 @asha > "$T/out" 2>&1 && { echo "FAIL: O6: assign reopened a done [x] ticket"; fail=1; }
-  grep -qF 'F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' "$T/out" || { echo "FAIL: O6: assign from [x]: $(cat "$T/out")"; fail=1; }
+  grep -qF 'F26 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] dev testing, [b] bench testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' "$T/out" || { echo "FAIL: O6: assign from [x]: $(cat "$T/out")"; fail=1; }
   eq "decided" "$(run decided F24)" "- [ ] F24 $D Waiting"
   # the same handle with the box not yet the target still moves the box (by its owner, F80 review)
   eq "same owner from [-]" "$(SKILLATOR_ME=@asha sh "$self" assign F27 @asha 2>&1)" "- [ ] F27 $D Kept [owner: @asha]"
@@ -2003,7 +2041,7 @@ selftest() {
   } > "$T/want45.md"
   cmp -s TICKETS.md "$T/want45.md" || { echo "FAIL: F45 board bytes"; diff "$T/want45.md" TICKETS.md; fail=1; }
 
-  # --- F62: [%] testing - waiting on a test; pass -> [x], fail -> [~]. F218: testing replaces the
+  # --- F62: [%] dev testing - waiting on a test; pass -> [x], fail -> [~]. F218: testing replaces the
   # note on [%] (a legacy [v] row moves as [%]); [~] and [ ] are refused
   P="$T/f62"
   mkdir -p "$P" && cd "$P" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
@@ -2036,9 +2074,9 @@ selftest() {
   sh "$self" testing F46 'run (it)' > /dev/null 2>&1 && { echo "FAIL: testing took a test with parentheses"; fail=1; }
   sh "$self" testing F46 "a${NL}b" > /dev/null 2>&1 && { echo "FAIL: testing took a test with a line break"; fail=1; }
   sh "$self" testing F47 unit tests > "$T/out" 2>&1 && { echo "FAIL: F216: testing took a [~] ticket"; fail=1; }
-  grep -qF 'F47 is [~] in progress - testing is allowed from: [%] testing' "$T/out" || { echo "FAIL: F216: testing from [~]: $(cat "$T/out")"; fail=1; }
+  grep -qF 'F47 is [~] in progress - testing is allowed from: [%] dev testing' "$T/out" || { echo "FAIL: F216: testing from [~]: $(cat "$T/out")"; fail=1; }
   sh "$self" testing F46 unit tests > "$T/out" 2>&1 && { echo "FAIL: F216: testing took a [ ] ticket"; fail=1; }
-  grep -qF 'F46 is [ ] pending - testing is allowed from: [%] testing' "$T/out" || { echo "FAIL: F216: testing from [ ]: $(cat "$T/out")"; fail=1; }
+  grep -qF 'F46 is [ ] pending - testing is allowed from: [%] dev testing' "$T/out" || { echo "FAIL: F216: testing from [ ]: $(cat "$T/out")"; fail=1; }
   cmp -s TICKETS.md "$T/f62a.md" || { echo "FAIL: a refused testing/tested changed the board"; fail=1; }
   {
     printf -- '# TICKETS\n\n'
@@ -2056,7 +2094,7 @@ selftest() {
   # ruled by tested; a dev-team close from [%] / [v] must say why there was no live test
   L="$T/f207"
   mkdir -p "$L/.skillator" "$L/src" && cd "$L" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
-  printf -- '- @vidul: vidul@ikran.in\n  name: Vidul\n  role: live-tester\n- @asha: asha@x.com\n  role: lead, live-tester\n  name: Asha Rao\n- @neo: neo@x.com\n  name: Neo\n- @ldev: ldev@x.com\n  role: live-tester\n  role: dev\n- @dlive: dlive@x.com\n  role: dev\n  role: live-tester\n' > .skillator/team.md
+  printf -- '- @vidul: vidul@ikran.in\n  name: Vidul\n  role: live-tester\n- @asha: asha@x.com\n  role: lead, live-tester\n  name: Asha Rao\n- @neo: neo@x.com\n  name: Neo\n- @ldev: ldev@x.com\n  role: live-tester\n  role: dev\n- @dlive: dlive@x.com\n  role: dev\n  role: live-tester\n- @ben: ben@x.com\n  role: bench-tester\n' > .skillator/team.md
   {
     printf -- '# TICKETS\n\n'
     printf -- '- [%%] F200 %s Promote (testing: unit run) (@cc-hhhhhh)\n' "$D"
@@ -2073,7 +2111,7 @@ selftest() {
     printf -- '- [%%] F211 %s Done sys (testing: unit run)\n' "$D"
     printf -- '- [%%] F212 %s Done nope (verified PASS 2026-01-01: ok)\n' "$D"
     printf -- '- [^] F213 %s Done live [live-tester: @vidul]\n' "$D"
-    printf -- '- [%%] F214 %s Two roles (testing: unit run)\n' "$D"
+    printf -- '- [b] F214 %s Two roles (testing: unit run)\n' "$D"
     printf -- '- [x] F215 %s Closed [live-tester: @vidul]\n' "$D"
     printf -- '- [%%] F216 %s Tested nolive [verified: PASS 2026-01-01] (testing: unit run) (verified PASS 2026-01-01: ok)\n' "$D"
   } > TICKETS.md
@@ -2110,15 +2148,18 @@ selftest() {
   sh "$self" live F214 @ldev > "$T/out" 2>&1 && { echo "FAIL: A255: live took a member whose last role: line is dev"; fail=1; }
   grep -qF 'note: @ldev is not a live tester' "$T/out" || { echo "FAIL: A255: live refusal, last role: dev: $(cat "$T/out")"; fail=1; }
   cmp -s TICKETS.md "$T/f207a.md" || { echo "FAIL: F207: a refused live/tested/verify changed the board"; diff "$T/f207a.md" TICKETS.md; fail=1; }
-  eq "F207: live from [%]" "$(run live F200 @asha)" "- [^] F200 $D Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
-  eq "F207: live, same tester" "$(run live F200 @asha)" "- [^] F200 $D Promote [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
-  eq "F207: live changes the live tester" "$(run live F200 @vidul)" "- [^] F200 $D Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
-  eq "F207: live tester passes" "$(run tested F200 pass)" "- [x] F200 $D Promote [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: bench from [%]" "$(run bench F200 @ben)" "- [b] F200 $D Promote [bench-tester: @ben] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: live from [b]" "$(run live F200 @asha)" "- [^] F200 $D Promote [bench-tester: @ben] [live-tester: @asha] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: live, same tester" "$(run live F200 @asha)" "- [^] F200 $D Promote [bench-tester: @ben] [live-tester: @asha] (testing: unit run) (@cc-hhhhhh) no change: F200 already has [live-tester: @asha]"
+  eq "F207: live changes the live tester" "$(run live F200 @vidul)" "- [^] F200 $D Promote [bench-tester: @ben] [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
+  eq "F207: live tester passes" "$(run tested F200 pass)" "- [x] F200 $D Promote [bench-tester: @ben] [live-tester: @vidul] (testing: unit run) (@cc-hhhhhh)"
   eq "F207: close, planned for system test" "$(run tested F201 pass --no-live system-test)" "- [x] F201 $D Sys (testing: unit run) (no live test: planned for system test) (@cc-iiiiii)"
   eq "F207: close, not possible" "$(run tested F202 PASS --no-live not-possible)" "- [x] F202 $D Nope [tester: @vidul] (testing: unit run) (no live test: not possible)"
   eq "F207: live tester fails" "$(run tested F203 fail)" "- [~] F203 $D Live fails [live-tester: @asha] (testing: unit run)"
-  eq "F207: live drops a no-live note" "$(run live F206 @asha)" "- [^] F206 $D Reopened [live-tester: @asha] (testing: unit run)"
-  eq "F207: live from legacy [v]" "$(run live F207 @vidul)" "- [^] F207 $D Checked [live-tester: @vidul] (verified PASS 2026-01-01: ok)"
+  eq "F207: bench drops a no-live note" "$(run bench F206 @ben)" "- [b] F206 $D Reopened [bench-tester: @ben] (testing: unit run)"
+  sh "$self" live F207 @vidul > "$T/out" 2>&1 && { echo "FAIL: F207: live from legacy [v] was accepted"; fail=1; }
+  grep -qF 'F207 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing' "$T/out" || { echo "FAIL: F207: live from legacy [v]: $(cat "$T/out")"; fail=1; }
+  grep -q '^- \[v\] F207 ' TICKETS.md || { echo "FAIL: F207: a refused live from [v] changed the box"; fail=1; }
   eq "A255/F218: fail from [%] drops the verified note and tag" "$(run tested F210 fail)" "- [~] F210 $D Verified fails"
   eq "A255: done from [%], planned for system test" "$(run done F211 --no-live system-test)" "- [x] F211 $D Done sys (testing: unit run) (no live test: planned for system test)"
   eq "A255: done from [%], not possible, evidence" "$(run done F212 --no-live not-possible shipped)" "- [x] F212 $D Done nope **Done $(date -u +%Y-%m-%d): shipped** (no live test: not possible)"
@@ -2132,13 +2173,13 @@ selftest() {
   tl=$(run team list)
   case "$tl" in *"@vidul: vidul@ikran.in (Vidul)"*"@asha: asha@x.com (Asha Rao)"*"@neo: neo@x.com (Neo)"*) ;; *) echo "FAIL: F207: a role line lost a member's name: $tl"; fail=1 ;; esac
   sh "$self" team remove @asha > "$T/out" 2>&1 || { echo "FAIL: F207: team remove failed: $(cat "$T/out")"; fail=1; }
-  grep -q 'warning: @asha is still named on open tickets: F203, F205, F206 - reassign them' "$T/out" || { echo "FAIL: F207: team remove did not warn about live testers: $(cat "$T/out")"; fail=1; }
+  grep -q 'warning: @asha is still named on open tickets: F203, F205 - reassign them' "$T/out" || { echo "FAIL: F207: team remove did not warn about live testers: $(cat "$T/out")"; fail=1; }
   grep -Eq 'Asha Rao|role: lead' .skillator/team.md && { echo "FAIL: F207: team remove left the member's name or role line: $(cat .skillator/team.md)"; fail=1; }
   # --- F216: status flow v2 - [c] coded, verify on [c], decided returns where it came from,
   # and every move the flow does not draw refused, naming the allowed boxes
   W="$T/f216"
   mkdir -p "$W/.skillator" && cd "$W" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
-  printf -- '- @vidul: vidul@ikran.in\n- @asha: asha@x.com\n  role: live-tester\n' > .skillator/team.md
+  printf -- '- @vidul: vidul@ikran.in\n- @asha: asha@x.com\n  role: live-tester\n- @ben: ben@x.com\n  role: bench-tester\n' > .skillator/team.md
   {
     printf -- '# TICKETS\n\n'
     printf -- '- [ ] F300 %s Fresh\n' "$D"
@@ -2186,12 +2227,12 @@ selftest() {
   no216 'F319 is [%] - a close without a live test says why: done F319 --no-live' done F319 shipped
   no216 'F300 is [ ] pending - done is allowed from: [^] live testing, [x] done' done F300
   no216 'F301 is [~] in progress - done is allowed from: [^] live testing, [x] done' done F301 looks fine
-  no216 'F301 is [~] in progress - testing is allowed from: [%] testing' testing F301 unit run
-  no216 'F322 is [c] coded - testing is allowed from: [%] testing' testing F322 unit run
-  no216 'F308 is [%] testing with no [verified: ..] tag - verify pass is allowed from: [c] coded, or [%] testing once verified' verify F308 pass unit tests green
-  no216 'F319 is [%] testing with no [verified: ..] tag - verify fail is allowed from: [c] coded, or [%] testing once verified' verify F319 fail export test red
-  no216 'F301 is [~] in progress - verify pass is allowed from: [c] coded, [%] testing' verify F301 pass looks fine
-  no216 'F301 is [~] in progress - verify owner is allowed from: [c] coded, [%] testing' verify F301 owner visual check
+  no216 'F301 is [~] in progress - testing is allowed from: [%] dev testing' testing F301 unit run
+  no216 'F322 is [c] coded - testing is allowed from: [%] dev testing' testing F322 unit run
+  no216 'F308 is [%] dev testing with no [verified: ..] tag - verify pass is allowed from: [c] coded, or [%] dev testing once verified' verify F308 pass unit tests green
+  no216 'F319 is [%] dev testing with no [verified: ..] tag - verify fail is allowed from: [c] coded, or [%] dev testing once verified' verify F319 fail export test red
+  no216 'F301 is [~] in progress - verify pass is allowed from: [c] coded, [%] dev testing' verify F301 pass looks fine
+  no216 'F301 is [~] in progress - verify owner is allowed from: [c] coded, [%] dev testing' verify F301 owner visual check
   no216 'F300 is [ ] pending - coded is allowed from: [~] in progress' coded F300
   no216 'F322 is [c] coded - coded is allowed from: [~] in progress' coded F322
   no216 'F317 is [x] done - block is allowed from: [ ] pending, [~] in progress, [!] blocked' block F317 waits on F300
@@ -2204,7 +2245,7 @@ selftest() {
   eq 'F238: start on [~] with no session' "$(run start F301 | sed 's/.*no change/no change/')" "no change: F301 is [~] and this session has no tag to claim it with"
   no216 'F300 is [ ] pending - unblock is allowed from: [!] blocked' unblock F300
   no216 'F300 is [ ] pending - decided is allowed from: [?] decide' decided F300
-  no216 'F322 is [c] coded - live is allowed from: [%] testing, [^] live testing' live F322 @asha
+  no216 'F322 is [c] coded - live is allowed from: [b] bench testing, [^] live testing' live F322 @asha
   no216 'F315 is [!] blocked - status deferred is allowed from: [ ] pending, [~] in progress, [>] deferred' status F315 deferred "[!] F315 $D Blocked (blocked: F300)" later
   no216 'tested F308 pass --no-live system-test|not-possible' tested F308 pass
   no216 'done F308 --no-live system-test|not-possible' done F308
@@ -2221,8 +2262,11 @@ selftest() {
   eq "F218: same note on a legacy [v] still moves the box" "$(run testing F331 unit run)" "- [%] F331 $D Same note (testing: unit run)"
   o=$(SKILLATOR_ME=@vidul run assign F332 @vidul)
   case $o in "- [%] F332 $D Same owner [owner: @vidul]"*) ;; *) echo "FAIL: F218: same owner on a legacy [v] still moves the box: [$o]"; fail=1 ;; esac
-  eq "F218: live from legacy [v]" "$(run live F306 @asha)" "- [^] F306 $D Verified to live [live-tester: @asha] (verified PASS 2026-01-01: ok)"
-  eq "F216: live from [%]" "$(run live F307 @asha)" "- [^] F307 $D Testing to live [live-tester: @asha] (testing: unit run)"
+  sh "$self" live F306 @asha > "$T/out" 2>&1 && { echo "FAIL: F218: live from legacy [v] was accepted"; fail=1; }
+  grep -qF 'F306 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing' "$T/out" || { echo "FAIL: F218: live from legacy [v]: $(cat "$T/out")"; fail=1; }
+  grep -q '^- \[v\] F306 ' TICKETS.md || { echo "FAIL: F218: a refused live from [v] changed the box"; fail=1; }
+  eq "F216: bench from [%]" "$(run bench F307 @ben)" "- [b] F307 $D Testing to live [bench-tester: @ben] (testing: unit run)"
+  eq "F216: live from [b]" "$(run live F307 @asha)" "- [^] F307 $D Testing to live [bench-tester: @ben] [live-tester: @asha] (testing: unit run)"
   eq "F216: close from [%]" "$(run tested F308 pass --no-live system-test)" "- [x] F308 $D Testing closes (testing: unit run) (no live test: planned for system test)"
   eq "F216: fail from [%]" "$(run tested F309 fail)" "- [~] F309 $D Testing fails (testing: unit run)"
   eq "F216: live pass" "$(run tested F310 pass)" "- [x] F310 $D Live passes [live-tester: @asha]"
@@ -2245,7 +2289,7 @@ selftest() {
   eq "F216: assign on [c] keeps [c]" "$(run assign F322 @vidul)" "- [c] F322 $D Coded stays [owner: @vidul]"
   # O6 (owner ruling): no done -> pending reopen - assign on [x] is refused, the board untouched
   cp TICKETS.md "$T/o6.md"
-  no216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 @vidul
+  no216 'F324 is [x] done - assign is allowed from: [ ] pending, [~] in progress, [c] coded, [%] dev testing, [b] bench testing, [^] live testing, [!] blocked, [?] decide, [>] deferred, [-] cancelled' assign F324 @vidul
   cmp -s TICKETS.md "$T/o6.md" || { echo "FAIL: O6: a refused assign on [x] changed the board"; fail=1; }
   eq "F216: assign on [-] reopens to [ ]" "$(run assign F318 @vidul)" "- [ ] F318 $D Dropped [owner: @vidul]"
   # with a session set: assign on [~] keeps the worker's tag; decided back to [ ] stamps the deciding session
@@ -2260,7 +2304,7 @@ selftest() {
   # O3 (owner ruling): verify FAIL back to [~] keeps the worker's session tag, not the verifier's
   case "$(SKILLATOR_SESSION=@cx-zzzz run verify F328 fail export test red)" in "- [~] F328 "*"(@cc-aaaa)") ;;
     *) echo "FAIL: F216: verify fail replaced the worker's session tag: $(grep F328 TICKETS.md)"; fail=1 ;; esac
-  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "48"
+  eq "F216: flow rows" "$(sh "$self" flow | tr -d '\r' | wc -l | tr -d ' ')" "54"
   eq "F218: no flow row ends in [v]" "$(sh "$self" flow | tr -d '\r' | grep -c '\[v\]$')" "0"
   eq "F216: flow first rows" "$(sh "$self" flow | tr -d '\r' | sed -n '1,2p' | tr '\t\n' '| ' | sed 's/ $//')" "start|[ ]|[~] coded|[~]|[c]"
   # --- F64: done / block / defer - the boxes /sync-zordon used to hand-edit. F216: done
@@ -3021,6 +3065,68 @@ selftest() {
     git worktree remove --force "$T/f247wt" > /dev/null 2>&1
   fi
 
+  # --- F262: [b] bench testing. Each case reseeds F90 so the box in the comment is the box it starts from.
+  Z="$T/f262"
+  mkdir -p "$Z/.skillator" && cd "$Z" && git init -q . && git config core.autocrlf false || die "cannot init fixture"
+  printf -- '- @ben: ben@x.com\n  role: bench-tester\n- @asha: asha@x.com\n  role: live-tester, bench-tester\n  name: Asha\n- @neo: neo@x.com\n  name: Neo\n' > .skillator/team.md
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [%%] F90 %s On the rig (testing: unit run) (no live test: not possible)\n' "$D"
+    printf -- '- [ ] F91 %s Not yet\n' "$D"
+  } > TICKETS.md
+  commit ben@x.com "init" README.md
+  eq "F262: bench from [%]" "$(run bench F90 @ben)" "- [b] F90 $D On the rig [bench-tester: @ben] (testing: unit run)"
+  eq "F262: bench, same tester" "$(run bench F90 @ben)" "- [b] F90 $D On the rig [bench-tester: @ben] (testing: unit run) no change: F90 already has [bench-tester: @ben]"
+  cp TICKETS.md "$T/f262a.md"
+  sh "$self" bench F90 @neo > "$T/out" 2>&1 && { echo "FAIL: F262: bench took a member who is not a bench tester"; fail=1; }
+  grep -qF 'note: @neo is not a bench tester - add "  role: bench-tester" under @neo in .skillator/team.md' "$T/out" || { echo "FAIL: F262: bench refusal for a non-bench-tester: $(cat "$T/out")"; fail=1; }
+  cmp -s TICKETS.md "$T/f262a.md" || { echo "FAIL: F262: a refused bench changed the board"; fail=1; }
+  eq "F262: bench changes the bench tester" "$(run bench F90 @asha)" "- [b] F90 $D On the rig [bench-tester: @asha] (testing: unit run)"
+  sh "$self" bench F91 @ben > "$T/out" 2>&1 && { echo "FAIL: F262: bench took a [ ] ticket"; fail=1; }
+  grep -qF 'F91 is [ ] pending - bench is allowed from: [%] dev testing, [b] bench testing' "$T/out" || { echo "FAIL: F262: bench from [ ]: $(cat "$T/out")"; fail=1; }
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [%%] F90 %s On the rig (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  sh "$self" live F90 @asha > "$T/out" 2>&1 && { echo "FAIL: F262: live took a [%] ticket"; fail=1; }
+  grep -qF 'F90 is [%] dev testing - live is allowed from: [b] bench testing, [^] live testing' "$T/out" || { echo "FAIL: F262: live from [%]: $(cat "$T/out")"; fail=1; }
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [b] F90 %s On the rig [bench-tester: @ben] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  eq "F262: live from [b]" "$(run live F90 @asha)" "- [^] F90 $D On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)"
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [b] F90 %s On the rig [bench-tester: @ben] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  eq "F262: tested pass --no-live from [b]" "$(run tested F90 pass --no-live system-test)" "- [x] F90 $D On the rig [bench-tester: @ben] (testing: unit run) (no live test: planned for system test)"
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [%%] F90 %s On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  eq "F262: tested pass --no-live from [%] drops both tester tags" "$(run tested F90 pass --no-live not-possible)" "- [x] F90 $D On the rig (testing: unit run) (no live test: not possible)"
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [b] F90 %s On the rig [bench-tester: @ben] [live-tester: @asha] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  eq "F262: done --no-live from [b]" "$(run done F90 --no-live system-test evidence)" "- [x] F90 $D On the rig [bench-tester: @ben] (testing: unit run) **Done $(date -u +%Y-%m-%d): evidence** (no live test: planned for system test)"
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [b] F90 %s On the rig [bench-tester: @ben] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  cp TICKETS.md "$T/f262b.md"
+  sh "$self" tested F90 pass > "$T/out" 2>&1 && { echo "FAIL: F262: a plain pass closed a [b] ticket"; fail=1; }
+  cmp -s TICKETS.md "$T/f262b.md" || { echo "FAIL: F262: a refused pass changed the board"; fail=1; }
+  eq "F262: tested fail from [b]" "$(run tested F90 fail)" "- [~] F90 $D On the rig [bench-tester: @ben] (testing: unit run)"
+  {
+    printf -- '# TICKETS\n\n'
+    printf -- '- [b] F90 %s On the rig [bench-tester: @ben] (testing: unit run)\n' "$D"
+  } > TICKETS.md
+  cp TICKETS.md "$T/f262c.md"
+  sh "$self" verify F90 pass evidence > "$T/out" 2>&1 && { echo "FAIL: F262: verify ruled on a [b] ticket"; fail=1; }
+  cmp -s TICKETS.md "$T/f262c.md" || { echo "FAIL: F262: a refused verify changed the board"; fail=1; }
+  case "$(run pick F90)" in *"skip F90 bench") ;; *) echo "FAIL: F262: pick did not skip a [b] ticket: $(run pick F90)"; fail=1 ;; esac
+
   cd "$T/.." || true
   [ "$fail" = 0 ] || exit 1
   echo ok
@@ -3209,7 +3315,7 @@ $_hm2"
   esac
 }
 
-[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|hook|selftest"
+[ $# -ge 1 ] || die "usage: ticket-meta.sh apps|app-of|by|apps-of|assign|assign-app|assign-tester|assign-session|decide|decided|coded|testing|tested|bench|live|verify|done|block|defer|tag|src|team|whoami|iam|stamp|session|claim|pick|reconcile|unblock|start|handoff|takeover|progress|holder|migrate-verified|flow|hook|selftest"
 c=$1; shift
 SUB=$c
 [ "$c" = selftest ] && { selftest; exit 0; }
@@ -3231,6 +3337,7 @@ case $c in
   coded) cmd_coded "$@" && teams_post coded "$@" ;;
   testing) cmd_testing "$@" && teams_post testing "$@" ;;
   tested) cmd_tested "$@" && teams_post tested "$@" ;;
+  bench) cmd_bench "$@" && teams_post bench "$@" ;;
   live) cmd_live "$@" && teams_post live "$@" ;;
   verify) cmd_verify "$@" && teams_post verify "$@" ;;
   done) cmd_done "$@" && teams_post done "$@" ;;

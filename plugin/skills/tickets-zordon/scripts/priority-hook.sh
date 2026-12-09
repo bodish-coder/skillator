@@ -29,7 +29,7 @@ git diff --cached --quiet -- TICKETS.md 2>/dev/null && exit 0
 row_ids() {
   LC_ALL=C awk -v open_only="$1" '{
     sub(/^\357\273\277/, "")
-    if (open_only && $0 !~ /^[ \t]*- \[[ ~c!?%v^]\]/) next
+    if (open_only && $0 !~ /^[ \t]*- \[[ ~cb!?%v^]\]/) next
     if (!sub(/^[ \t]*- \[.\][ \t]+/, "") || !match($0, /^[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?/)) next
     if (substr($0, RLENGTH + 1) ~ /^([ \t-]|\342\200[\223\224])/) print substr($0, 1, RLENGTH)
   }'

@@ -106,6 +106,7 @@ EOF
     echo "SELFTEST FAIL: a legacy [v] line duplicating an ID passed" >&2; exit 1
   fi
   # F207: [^] (live testing) likewise - it passes, is open, counts toward duplicates, and its title is checked like any open line's.
+  # F262: [b] (bench testing) is open the same way, between dev testing and live testing.
   printf '# Board\n\n- [^] A8 - built, in live test [live-tester: @asha]\n- [ ] A9 - open\n' > "$stmp/l.md"
   sh "$0" "$stmp/l.md" >"$stmp/l.out" 2>&1 || {
     echo "SELFTEST FAIL: a board with a [^] line failed" >&2; cat "$stmp/l.out" >&2; exit 1; }
@@ -114,6 +115,11 @@ EOF
   printf '# Board\n\n- [^] A8 - %061d [live-tester: @asha]\n' 0 > "$stmp/lw.md"
   sh "$0" "$stmp/lw.md" 2>&1 | grep -q 'WARN: A8 title is 61 characters' || {
     echo "SELFTEST FAIL: a [^] line's 61-character title drew no warning" >&2; exit 1; }
+  printf '# Board\n\n- [b] A8 - on the rig [bench-tester: @ben]\n- [ ] A9 - open\n' > "$stmp/b.md"
+  sh "$0" "$stmp/b.md" >"$stmp/b.out" 2>&1 || {
+    echo "SELFTEST FAIL: a board with a [b] line failed" >&2; cat "$stmp/b.out" >&2; exit 1; }
+  grep -q '2 ticket IDs' "$stmp/b.out" || {
+    echo "SELFTEST FAIL: [b] line not counted as a ticket" >&2; cat "$stmp/b.out" >&2; exit 1; }
   # F216: [c] (coded) likewise - it passes, is open, counts as a ticket; [decide-from:] is not title text
   printf '# Board\n\n- [c] A8 - built, landed [decide-from: ~]\n- [ ] A9 - open\n' > "$stmp/c.md"
   sh "$0" "$stmp/c.md" >"$stmp/c.out" 2>&1 || {
@@ -300,11 +306,11 @@ fi
 # the first " (" or ". ". Characters, not bytes: a UTF-8 sequence counts one.
 LC_ALL=C awk '
   { sub(/\r$/, "") }
-  /^[ \t]*- \[[ ~!?%v^c]\][ \t]+[A-Z]+[0-9]+[a-z]*([ \t]|$)/ {
+  /^[ \t]*- \[[ ~!?%v^cb]\][ \t]+[A-Z]+[0-9]+[a-z]*([ \t]|$)/ {
     r = $0; sub(/^[ \t]*- \[.\][ \t]+/, "", r); match(r, /^[A-Z]+[0-9]+[a-z]*/)
     id = substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1)
     sub(/^[ \t]*(\342\200\224|\342\200\223|-)?[ \t]*/, "", r)
-    gsub(/\[(app|src|priority|priority-rule|severity|release|depends-on|owner|session|decide|decide-from|by|live-tester):[^]]*\]/, "", r); gsub(/\(@[^() ]+\)/, "", r); gsub(/\(testing:[^)]*\)/, "", r)
+    gsub(/\[(app|src|priority|priority-rule|severity|release|depends-on|owner|session|decide|decide-from|by|bench-tester|live-tester):[^]]*\]/, "", r); gsub(/\(@[^() ]+\)/, "", r); gsub(/\(testing:[^)]*\)/, "", r)
     a = index(r, " ("); b = index(r, ". "); if (b && (!a || b < a)) a = b
     if (a) r = substr(r, 1, a - 1)
     gsub(/[ \t]+/, " ", r); gsub(/^ +| +$/, "", r)

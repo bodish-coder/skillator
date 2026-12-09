@@ -231,7 +231,7 @@ test("A204 / A180: historical aliases before dash and at end of title parse, gro
     Array.from(grouped(visible()), (g) => ({ title: g.title, ids: Array.from(g.items, (t) => t.id) })),
     [
       { title: "Pending", ids: ["F107a"] },
-      { title: "Testing", ids: ["F107"] },
+      { title: "Dev testing", ids: ["F107"] },
       { title: "Blocked", ids: ["B8"] },
     ]
   );
@@ -251,7 +251,23 @@ test("F207: [^] live testing parses, counts as open, sits after testing", () => 
   const c = tally(tickets);
   assert.equal(c.live, 1);
   assert.equal(c.open, 3);
-  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 0 coded · 2 testing · 1 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 0 coded · 2 dev · 0 bench · 1 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
+});
+
+test("F262: [b] bench testing parses, counts as open bench, not dev and not live", () => {
+  const { parse, tally, tallyLine } = loadBoardRuntime();
+  const { tickets, errs } = parse("## Features\n- [b] F90 — On the rig [bench-tester: @ben]\n- [%] F40 — Built\n- [^] F44 — In live test\n- [x] F42 — Done\n");
+  assert.equal(errs.length, 0);
+  const bench = tickets.find(t => t.id === "F90");
+  assert.equal(bench.st, "b");
+  assert.equal(bench.title, "On the rig");
+  assert.equal(bench.tags.map(([k, v]) => `${k}=${v}`).join(","), "bench-tester=@ben");
+  const c = tally(tickets);
+  assert.equal(c.bench, 1);
+  assert.equal(c.dev, 1);
+  assert.equal(c.live, 1);
+  assert.equal(c.open, 3);
+  assert.equal(tallyLine(c), "3 open (0 pending · 0 in-progress · 0 coded · 1 dev · 1 bench · 1 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total");
 });
 
 test("F216: [c] coded parses, counts as open, [decide-from:] is a tag", () => {

@@ -19,9 +19,10 @@ const STATES = {
   "c": ["coded", "[c]"],       // F216: coded - landed, waits on verify-shifu
   "!": ["blocked", "[!]"],
   "?": ["decision", "[?]"],   // F45: decide - open, waiting on a [decide:] person
-  "%": ["testing", "[%]"],
+  "%": ["dev", "[%]"],        // F262: dev testing - the stage the developers run
+  "b": ["bench", "[b]"],      // F262: bench testing - a rig, a bench, or any other hardware test
   "^": ["live", "[^]"],       // F207: live testing - with a live tester
-  "v": ["testing", "[%]"],    // F218: no verified box - a legacy [v] row reads as testing
+  "v": ["dev", "[%]"],        // F218: no verified box - a legacy [v] row reads as dev testing
   ">": ["deferred", "[>]"],
   "x": ["done", "[x]"],
   "-": ["cancelled", "[-]"],
@@ -33,10 +34,10 @@ const series = (id) => id.replace(/\d.*$/, "");
 const inGroups = (id) => GROUPS.some(([p]) => series(id) === p);
 // ID + em-dash + title is the whole line format the skill enforces.
 // A hyphen separator is tolerated because hand-typed tickets use one.
-const LINE = /^(\s*)- \[([ x~!?%v^c>-])\]\s+([A-Za-z]+\d+[a-z]?)\s*[—-]\s*(.*)$/;
+const LINE = /^(\s*)- \[([ x~!?%v^cb>-])\]\s+([A-Za-z]+\d+[a-z]?)\s*[—-]\s*(.*)$/;
 // F43/F45: trailing `[app: ..] [decide: @x] [owner: @x] [by: @y, a@b]` tags. Lifted out of the
 // title and drawn as chips; a line without them parses exactly as before.
-const TAG = /\s*\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|by|session|live-tester):\s*([^\]]*)\]/g;
+const TAG = /\s*\[(app|src|priority|priority-rule|severity|release|depends-on|decide|decide-from|owner|by|session|bench-tester|live-tester):\s*([^\]]*)\]/g;
 
 export function parse(md) {
   const out = [];
@@ -56,10 +57,10 @@ export function parse(md) {
 export function tally(ts) {
   const n = (s) => ts.filter((t) => t.status === s).length;
   const c = {
-    pending: n("pending"), inprogress: n("in-progress"), coded: n("coded"), testing: n("testing"), live: n("live"), blocked: n("blocked"),
+    pending: n("pending"), inprogress: n("in-progress"), coded: n("coded"), dev: n("dev"), bench: n("bench"), live: n("live"), blocked: n("blocked"),
     decision: n("decision"), deferred: n("deferred"), done: n("done"), cancelled: n("cancelled"),
   };
-  c.open = c.pending + c.inprogress + c.coded + c.testing + c.live + c.blocked + c.decision;
+  c.open = c.pending + c.inprogress + c.coded + c.dev + c.bench + c.live + c.blocked + c.decision;
   c.closed = c.done + c.cancelled;
   c.total = c.open + c.deferred + c.closed;
   return c;
@@ -68,7 +69,7 @@ export function tally(ts) {
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
 function countLine(c) {
-  return `${c.open} open (${c.pending} pending · ${c.inprogress} in-progress · ${c.coded} coded · ${c.testing} testing · ${c.live} live · ${c.blocked} blocked` +
+  return `${c.open} open (${c.pending} pending · ${c.inprogress} in-progress · ${c.coded} coded · ${c.dev} dev · ${c.bench} bench · ${c.live} live · ${c.blocked} blocked` +
     ` · ${c.decision} decide)` +
     ` · ${c.deferred} deferred · ${c.closed} closed (${c.done} done · ${c.cancelled} cancelled)` +
     ` · ${c.total} total`;
@@ -93,7 +94,7 @@ function section(name, ts) {
 }
 
 const CHIPS = [
-  ["pending", "pending"], ["inprogress", "in progress"], ["coded", "coded"], ["testing", "testing"], ["live", "live testing"], ["blocked", "blocked"], ["decision", "decide"],
+  ["pending", "pending"], ["inprogress", "in progress"], ["coded", "coded"], ["dev", "dev testing"], ["bench", "bench testing"], ["live", "live testing"], ["blocked", "blocked"], ["decision", "decide"],
   ["deferred", "deferred"], ["done", "done"], ["cancelled", "cancelled"],
 ];
 
@@ -162,7 +163,7 @@ h1 .repo{color:var(--mid);font-weight:400}
 .c-inprogress .v{color:var(--amber)}
 .c-blocked .v{color:var(--red)}
 .c-decision .v{color:var(--pink)}
-.c-coded .v,.c-testing .v,.c-live .v{color:var(--teal)}
+.c-coded .v,.c-dev .v,.c-bench .v,.c-live .v{color:var(--teal)}
 .c-total{background:color-mix(in oklab,var(--ground) 60%,var(--surface))}
 section{margin:0 0 2rem}
 h2{display:flex;align-items:baseline;gap:.5rem;font-family:var(--mono);font-size:.6875rem;font-weight:700;
@@ -181,7 +182,7 @@ li.sub{padding-left:1.4rem;grid-template-columns:1.9rem 3.4rem 1fr auto}
 .s-inprogress .id,.s-inprogress .g,.s-inprogress .st{color:var(--amber)}
 .s-blocked .id,.s-blocked .g,.s-blocked .st{color:var(--red)}
 .s-decision .id,.s-decision .g,.s-decision .st{color:var(--pink)}
-.s-coded .id,.s-coded .g,.s-coded .st,.s-testing .id,.s-testing .g,.s-testing .st,.s-live .id,.s-live .g,.s-live .st{color:var(--teal)}
+.s-coded .id,.s-coded .g,.s-coded .st,.s-dev .id,.s-dev .g,.s-dev .st,.s-bench .id,.s-bench .g,.s-bench .st,.s-live .id,.s-live .g,.s-live .st{color:var(--teal)}
 .s-deferred .id,.s-deferred .t{color:var(--mid)}
 .s-done .t,.s-cancelled .t{color:var(--mid);text-decoration:line-through;text-decoration-color:var(--rule)}
 details{margin-top:2.5rem;border-top:1px solid var(--rule);padding-top:.75rem}
@@ -232,7 +233,7 @@ not a ticket line
   const html = render(md, "demo");
   ok(html.includes("Working &lt;thing&gt; &amp; more"), "escapes html");
   ok(!/<(!doctype|html|head|body)\b/i.test(html), "no wrapper tags");
-  ok(html.includes('data-count-line="5 open (3 pending · 1 in-progress · 0 coded · 0 testing · 0 live · 1 blocked · 0 decide) · 1 deferred · 3 closed (2 done · 1 cancelled) · 9 total"'), "count line");
+  ok(html.includes('data-count-line="5 open (3 pending · 1 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 1 blocked · 0 decide) · 1 deferred · 3 closed (2 done · 1 cancelled) · 9 total"'), "count line");
   // every ticket the chips count must appear in a list — see inGroups
   const shown = (html.match(/<li /g) || []).length;
   ok(shown === 9, "every ticket rendered", shown);
@@ -273,7 +274,7 @@ not a ticket line
   const dc = tally(dts);
   ok(dc.decision === 1 && dc.open === 2 && dc.closed === 1 && dc.total === 3, "[?] counts as open", dc);
   const dh = render(dmd, "demo");
-  ok(dh.includes('data-count-line="2 open (1 pending · 0 in-progress · 0 coded · 0 testing · 0 live · 0 blocked · 1 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 3 total"'), "count line names decide", dh.match(/data-count-line="[^"]*"/)?.[0]);
+  ok(dh.includes('data-count-line="2 open (1 pending · 0 in-progress · 0 coded · 0 dev · 0 bench · 0 live · 0 blocked · 1 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 3 total"'), "count line names decide", dh.match(/data-count-line="[^"]*"/)?.[0]);
   ok(dh.includes('<li class="s-decision">') && dh.includes('<span class="st">decide<'), "[?] row has its own class and label");
   ok(dh.includes('c-decision"><span class="v">1</span><span class="k">decide<'), "a decide chip");
   ok(dh.indexOf(">F30<") < dh.indexOf("<details"), "[?] is listed open, not closed");
@@ -291,7 +292,7 @@ not a ticket line
   // F178: the [session: code] tag comes off the title like the others
   const f178 = parse("- [ ] F35 — Split [owner: @asha] [session: cc-1ir0]")[0];
   ok(f178.title === "Split", "[session:] tag lifted off the title", f178);
-  // F62: [%] is "testing" - built, waiting on a test result; open, its own row and chip.
+  // F62/F262: [%] is "dev" - built, with the developers; open, its own row and chip.
   const tmd = `## Features
 - [%] F40 — Built thing (testing: owner live check)
 - [v] F43 — Checked thing (verified PASS 2026-01-01: green)
@@ -299,13 +300,13 @@ not a ticket line
 - [x] F42 — Done
 `;
   const tts = parse(tmd);
-  ok(tts.length === 4 && tts[0].status === "testing" && tts[0].glyph === "[%]", "[%] parses as testing", tts[0]);
+  ok(tts.length === 4 && tts[0].status === "dev" && tts[0].glyph === "[%]", "[%] parses as dev", tts[0]);
   const tc = tally(tts);
-  ok(tc.testing === 2 && tts[1].glyph === "[%]" && tc.open === 3 && tc.closed === 1 && tc.total === 4, "[%] counts as open", tc);
+  ok(tc.dev === 2 && tts[1].glyph === "[%]" && tc.open === 3 && tc.closed === 1 && tc.total === 4, "[%] counts as open", tc);
   const thh = render(tmd, "demo");
-  ok(thh.includes('data-count-line="3 open (1 pending · 0 in-progress · 0 coded · 2 testing · 0 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total"'), "count line names testing", thh.match(/data-count-line="[^"]*"/)?.[0]);
-  ok(thh.includes('<li class="s-testing">') && thh.includes('>testing<'), "[%] row has its own class and label");
-  ok(thh.includes('c-testing'), "a testing chip");
+  ok(thh.includes('data-count-line="3 open (1 pending · 0 in-progress · 0 coded · 2 dev · 0 bench · 0 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 4 total"'), "count line names dev", thh.match(/data-count-line="[^"]*"/)?.[0]);
+  ok(thh.includes('<li class="s-dev">') && thh.includes('>dev<'), "[%] row has its own class and label");
+  ok(thh.includes('c-dev'), "a dev chip");
   ok(thh.indexOf(">F40<") < thh.indexOf("<details"), "[%] is listed open, not closed");
   // F207: [^] is "live" - promoted from testing to a live tester; open, its own row and chip.
   const lmd = `## Features
@@ -317,10 +318,24 @@ not a ticket line
   ok(lts.length === 3 && lts[1].status === "live" && lts[1].glyph === "[^]", "[^] parses as live", lts[1]);
   ok(lts[1].tags.some(([k, v]) => k === "live-tester" && v === "@asha"), "[live-tester:] is lifted off the title", lts[1]);
   const lc = tally(lts);
-  ok(lc.live === 1 && lc.testing === 1 && lc.open === 2 && lc.total === 3, "[^] counts as open", lc);
+  ok(lc.live === 1 && lc.dev === 1 && lc.open === 2 && lc.total === 3, "[^] counts as open", lc);
   const lhh = render(lmd, "demo");
-  ok(lhh.includes('data-count-line="2 open (0 pending · 0 in-progress · 0 coded · 1 testing · 1 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 3 total"'), "count line names live", lhh.match(/data-count-line="[^"]*"/)?.[0]);
+  ok(lhh.includes('data-count-line="2 open (0 pending · 0 in-progress · 0 coded · 1 dev · 0 bench · 1 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 3 total"'), "count line names live", lhh.match(/data-count-line="[^"]*"/)?.[0]);
   ok(lhh.includes('<li class="s-live">') && lhh.includes('c-live'), "[^] row and chip have their own class");
+  // F262: [b] is "bench" - open, after dev and before live, not testing and not live.
+  const bmd = `## Features
+- [b] F90 — On the rig [bench-tester: @ben]
+- [%] F40 — Built
+- [x] F42 — Done
+`;
+  const bts = parse(bmd);
+  ok(bts.length === 3 && bts[0].status === "bench" && bts[0].glyph === "[b]" && bts[0].title === "On the rig", "[b] parses as bench", bts[0]);
+  ok(bts[0].tags.some(([k, v]) => k === "bench-tester" && v === "@ben"), "[bench-tester:] is lifted off the title", bts[0]);
+  const bc = tally(bts);
+  ok(bc.bench === 1 && bc.dev === 1 && bc.live === 0 && bc.open === 2, "[b] counts as open bench", bc);
+  const bhh = render(bmd, "demo");
+  ok(bhh.includes('data-count-line="2 open (0 pending · 0 in-progress · 0 coded · 1 dev · 1 bench · 0 live · 0 blocked · 0 decide) · 0 deferred · 1 closed (1 done · 0 cancelled) · 3 total"'), "count line names bench", bhh.match(/data-count-line="[^"]*"/)?.[0]);
+  ok(bhh.includes('<li class="s-bench">') && bhh.includes('c-bench'), "[b] row and chip have their own class");
   // F216: [c] is "coded" - landed, waits on verify-shifu; open, its own row and chip.
   const cts = parse("- [c] F92 — landed [decide-from: ~]\n");
   ok(cts.length === 1 && cts[0].status === "coded" && cts[0].glyph === "[c]" && cts[0].title === "landed", "[c] parses as coded", cts[0]);

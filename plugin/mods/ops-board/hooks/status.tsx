@@ -72,6 +72,14 @@ export async function applyStatus($: EngineInterface): Promise<boolean> {
   if (!d) return false
   const t = await resolveTicket($, d.id)
   // Both completion paths use the same snapshot guard.
+  if (d.target === 'bench' || d.target === 'to-live') {
+    if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket and an available completion action.'); return false }
+    if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
+    await update($, flightA, () => null)
+    await update($, statusA, x => x?.generation === d.generation ? null : x)
+    await openAssign($, d.target === 'bench' ? 'bench' : 'live', t.id)
+    return true
+  }
   if (isClose(d.target)) {
     if (!t || !d.expectedRow || !closeChoices(t).includes(d.target)) { await finish($, d, 'Choose a ticket and an available completion action.'); return false }
     if (d.expectedRow !== snapshot(t)) { await finish($, d, 'Board changed; reopen status and reselect the change.'); return false }
@@ -149,7 +157,7 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
   const els = $.ui.resolve(e), { Box, Text, Button } = els
   const Input = e.surface !== 'mobile' && 'Input' in els ? els.Input : null
   const t = await resolveTicket($, d.id), focus = await read($, actionFocusA)
-  const armed = !d.busy && !!focus && ['status:pending', 'status:blocked', 'status:deferred', 'status:close', 'status:close-system-test', 'status:close-not-possible', 'status:fail', 'status:documented', 'status:apply', 'status:help', 'status:cancel', 'decide:assign', 'decide:questions'].includes(focus)
+  const armed = !d.busy && !!focus && ['status:pending', 'status:blocked', 'status:deferred', 'status:close', 'status:close-system-test', 'status:close-not-possible', 'status:fail', 'status:bench', 'status:to-live', 'status:documented', 'status:apply', 'status:help', 'status:cancel', 'decide:assign', 'decide:questions'].includes(focus)
   const setId = async (id: string) => {
     const tk = await resolveTicket($, id)
     await update($, statusA, x => x && !x.busy && x.generation === d.generation ? { ...fresh(id, tk, x.mode), generation: x.generation } : x)
@@ -188,15 +196,16 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
       {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{`${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`}</Button>)}
     </Box>}
     {d.mode === 'status' && t && !eligible(t) && closeChoices(t).length === 0 && <Text wrap="wrap">Use the existing worker, verification, decision or reopen workflow for this state.</Text>}
-    {d.target && !isClose(d.target) && d.target !== 'pending' && (Input && !d.busy ? <Input key="status:reason" label="Reason " value={d.reason} onInput={v => set(x => ({ ...x, reason: v, result: null }))} onSubmit={v => set(x => ({ ...x, reason: v, result: null }))} /> : <Text wrap="wrap">{d.busy ? d.reason : 'A new wait reason needs a keyboard surface.'}</Text>)}
+    {d.target && !isClose(d.target) && d.target !== 'bench' && d.target !== 'to-live' && d.target !== 'pending' && (Input && !d.busy ? <Input key="status:reason" label="Reason " value={d.reason} onInput={v => set(x => ({ ...x, reason: v, result: null }))} onSubmit={v => set(x => ({ ...x, reason: v, result: null }))} /> : <Text wrap="wrap">{d.busy ? d.reason : 'A new wait reason needs a keyboard surface.'}</Text>)}
     {t && isClose(d.target) && <Text wrap="wrap">{`${STATE_NAME[t.box]} -> ${d.target === 'fail' ? 'in progress' : 'done'}. Runs ticket-meta ${d.target === 'documented' ? 'done' : 'tested'} ${closeArgs(t.id, d.target).join(' ')}`}</Text>}
-    {d.target && !isClose(d.target) && <Text wrap="wrap">{`${t ? STATE_NAME[t.box] : '?'} -> ${d.target}. ${d.target === 'pending' ? 'Clear resolved managed wait notes.' : 'Record one wait reason; no parentheses.'} Ownership and existing session claims stay.`}</Text>}
+    {t && (d.target === 'bench' || d.target === 'to-live') && <Text wrap="wrap">{`${STATE_NAME[t.box]} -> ${d.target === 'bench' ? 'bench testing' : 'live testing'}. Opens Assign to pick the ${d.target === 'bench' ? 'bench' : 'live'} tester.`}</Text>}
+    {d.target && !isClose(d.target) && d.target !== 'bench' && d.target !== 'to-live' && <Text wrap="wrap">{`${t ? STATE_NAME[t.box] : '?'} -> ${d.target}. ${d.target === 'pending' ? 'Clear resolved managed wait notes.' : 'Record one wait reason; no parentheses.'} Ownership and existing session claims stay.`}</Text>}
     {d.result && <Box key="status:result"><Text wrap="wrap">{d.result}</Text></Box>}
     {d.helpPath && <Box key="status:path"><Text wrap="wrap">{d.helpPath}</Text></Box>}
     {d.mode === 'help' && <Text wrap="wrap">{`Read-only. Fallback: node <skills>/holo-r2d2/scripts/holo.mjs --ticket ${t?.id ?? '<ID>'} --html`}</Text>}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {d.mode === 'status' && d.target && (isClose(d.target) ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
+      {d.mode === 'status' && d.target && ((isClose(d.target) || d.target === 'bench' || d.target === 'to-live') ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
       {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>Help</Button>}
       <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>Cancel</Button>
       </Box>}

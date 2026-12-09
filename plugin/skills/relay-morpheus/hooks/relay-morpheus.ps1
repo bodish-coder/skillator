@@ -1758,7 +1758,7 @@ function DoBoard {
   # F45: '?' is decide (tickets-zordon), an open state like '!'.
   # F62: '%' is testing (tickets-zordon), open too. F216: every box; the flow says which moves.
   # F218: no [v] box - nothing writes it; a legacy [v] row moves as [%] (to [%] it is a box-only flip)
-  if ($Mark -cnotin @(' ', '~', 'c', '%', '^', '!', '?', '>', 'x', '-')) { Die "board: mark is one of ' ' ~ c % ^ ! ? > x -" }
+  if ($Mark -cnotin @(' ', '~', 'c', 'b', '%', '^', '!', '?', '>', 'x', '-')) { Die "board: mark is one of ' ' ~ c b % ^ ! ? > x -" }
   $m = MainOf; if (-not $m) { $m = (Get-Location).Path }
   $f = "$m/TICKETS.md"; if (-not (Test-Path -LiteralPath $f)) { Die "board: no $f" }
   $sv = $script:Lock; $script:Lock = $null
@@ -1796,7 +1796,7 @@ function DoBoard {
       $ok = $fb -ceq $tob; $key = ''
       foreach ($w in $rows) { if ($w[1] -ceq $fb -and $w[2] -ceq $tob) { if ($bo -ccontains $w[0]) { $ok = $true } elseif (-not $key) { $key = $w[0] } } }
       if (-not $ok) {
-        $nm = @{ '[ ]' = 'pending'; '[~]' = 'in progress'; '[c]' = 'coded'; '[%]' = 'testing'; '[^]' = 'live testing'
+        $nm = @{ '[ ]' = 'pending'; '[~]' = 'in progress'; '[c]' = 'coded'; '[%]' = 'dev testing'; '[b]' = 'bench testing'; '[^]' = 'live testing'
                  '[!]' = 'blocked'; '[?]' = 'decide'; '[>]' = 'deferred'; '[x]' = 'done'; '[-]' = 'cancelled' }
         if ($key) { $msg = "$Ticket is $fb $($nm[$fb]) - board $tob is drawn only as ticket-meta $key; run that" }
         else {

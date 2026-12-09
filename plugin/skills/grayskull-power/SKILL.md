@@ -95,7 +95,7 @@ the long tail.
   at 90% · scope breach · failed repro. Never approval between stages.
   Everything else is a `Ruling:` in `.skillator/run.md`, written **before**
   dispatch (`relay-morpheus`, `tasks-sentinels`).
-- **Ticket first, code second.** `[~]` on start, `[c]` when it lands, `[x]` only after testing.
+- **Ticket first, code second.** `[~]` on start, `[c]` when it lands, `[x]` only after dev testing, or after bench testing or live testing when the ticket goes there.
   **Claim first (F238):** whatever route takes a ticket for work, its first step is
   `ticket-meta start <ID>` (another session's: `takeover <ID> --from <code>`, history
   kept), then `ticket-meta progress <ID> <done - left>` after each commit (tickets-zordon).

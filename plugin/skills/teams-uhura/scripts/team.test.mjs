@@ -623,6 +623,13 @@ test('statusText: the ticket edit as one line, with the repo and the title', () 
   assert.equal(statusText('tested', ['F12', 'pass'], null, 'shop'), 'shop: F12 tested: pass')
 })
 
+// F262: bench testing - the promotion names the bench tester, the same sentence shape as live
+test('F262 statusText: bench promotion names the bench tester', () => {
+  const line = '- [b] F90 — On the rig [bench-tester: @ben] (testing: unit run)'
+  assert.equal(statusText('bench', ['F90', '@ben'], line, 'shop'), 'shop: F90 sent to bench testing: @ben - On the rig')
+  assert.equal(statusText('tested', ['F90', 'fail'], '- [~] F90 — On the rig [bench-tester: @ben]', 'shop', 'b'), 'shop: F90 tested: fail - On the rig (bench tester @ben)')
+})
+
 // F207: live testing - the promotion names the live tester (F205 mentions them), a close says why no live test
 test('F207 statusText: live promotion, the no-live reason, the live tester on a result', () => {
   const line = '- [^] F12 — Dark mode [live-tester: @sher] (testing: unit run)'
