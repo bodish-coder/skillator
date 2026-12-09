@@ -82,6 +82,12 @@ line in the run file's header, `owner -` clears it, and `init --owner @asha`
 with no team file any well-formed `@handle` is taken, with a note. `list`,
 `resume`, `status` and `queue-run list` show the owner.
 
+**Report a run as one table (F263).** `relay-morpheus.sh <id> report`
+(`-Mode report`) prints a fixed-width table: stage, ticket, status, work done,
+remaining work. Stages run one after another. A blocked stage does not stop a
+later stage that does not wait on it. Its remaining work is `ask at the end`,
+and those questions are asked once, after the table.
+
 ## The run file
 
 `.skillator/run-<0000>-<slug>.md`, one per run, in the repo. Markdown because a human and any
@@ -250,7 +256,7 @@ marathon saved as a Workflow script (`templates/marathon-workflow.js`), then run
 ## Scripts
 
 `hooks/relay-morpheus.sh` · `hooks/relay-morpheus.ps1` — the same commands, mirrored per
-`PLATFORMS.md`: `init`, `add`, `stage`, `heartbeat`, `status`, `orphans`, and
+`PLATFORMS.md`: `init`, `add`, `stage`, `heartbeat`, `status`, `report`, `orphans`, and
 `chain plan|dispatch|hold|release|wait|status|decide|next|edge`, and the
 marathon's `park`, `answer`, `queue`. They are
 bookkeeping, not judgement; every one reads or edits `.skillator/run.md` and

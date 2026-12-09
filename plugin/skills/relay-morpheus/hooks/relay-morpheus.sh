@@ -15,6 +15,7 @@
 #   relay-morpheus.sh stage <n> <state> [owner] [landed]
 #   relay-morpheus.sh heartbeat <n>
 #   relay-morpheus.sh status
+#   relay-morpheus.sh report                           F263: one plain-text stage table
 #   relay-morpheus.sh orphans [minutes]                default 20
 #   relay-morpheus.sh board <ID> <mark>               flip a ticket's box in the main checkout's
 #                                                      TICKETS.md, under its lock (F36; mark: ' ' ~ c b % ^ ! ? > x -);
@@ -739,6 +740,40 @@ cmd_status() {
   pick_run; [ -f "$RUN" ] || return 0
   ow=$(hdr_field "$RUN" owner); [ -z "$ow" ] || echo "owner: $ow"
   sed -n '/^## Stages/,/^## In flight/p' "$RUN" | sed '$d'
+}
+
+# F263: the run as one fixed-width table. A blocked stage stays blocked.
+# A later stage that does not wait on it still runs. Questions are the
+# blocked rows, asked once after the table.
+cmd_report() {
+  pick_run; [ -f "$RUN" ] || { echo "no run"; return 0; }
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function cut(s, n) { return length(s) > n ? substr(s, 1, n) : s }
+    function pad(s, n) { s = cut(s, n); return s sprintf("%*s", n - length(s), "") }
+    BEGIN { FS = "|" }
+    /^## / { sec = $0; next }
+    sec ~ /^## Stages/ && /^\| *[0-9]+ *\|/ {
+      n = trim($2) + 0; name[n] = trim($3); st[n] = trim($4); land[n] = trim($6); order[++k] = n
+    }
+    sec ~ /^## Chain/ && /^### / && match($0, /stage [0-9]+/) { cur = substr($0, RSTART + 6, RLENGTH - 6) + 0 }
+    sec ~ /^## Chain/ && index($0, "tickets: ") == 1 { t = substr($0, 10); gsub(/ /, "", t); if (cur != "") tickets[cur] = t }
+    END {
+      print pad("stage", 24) pad("ticket", 16) pad("status", 14) pad("work done", 16) "remaining work"
+      if (!k) { print pad("-", 24) pad("-", 16) pad("not started", 14) pad("none", 16) "none"; exit }
+      for (i = 1; i <= k; i++) {
+        n = order[i]; nm = name[n]; if (nm == "") nm = n
+        tk = tickets[n]; if (tk == "") tk = "-"
+        s = st[n]
+        if (s == "" || s == "pending") { status = "not started"; done = "none"; left = nm }
+        else if (s == "~") { status = "in progress"; done = "started"; left = nm }
+        else if (s == "x" || s == ">") { status = "done"; done = (land[n] == "" || land[n] == "-") ? "landed" : land[n]; left = "none" }
+        else if (s == "!" || s == "?") { status = "blocked"; done = "stopped"; left = "ask at the end" }
+        else if (s == "-") { status = "done"; done = "cancelled"; left = "none" }
+        else { status = s; done = "none"; left = nm }
+        print pad(nm, 24) pad(tk, 16) pad(status, 14) pad(done, 16) left
+      }
+    }' "$RUN"
 }
 
 # F44: `owner @handle` writes (or replaces) the run's `owner:` header line,
@@ -2730,6 +2765,22 @@ cmd_selftest() {
   [ ! -e "$RUN.lock" ] || die "F44: owner left the lock behind"
   RUN=""; cmd_list | grep -q '^          owner: @vidul$' || die "F44: list does not show the owner: $(cmd_list)"
   RUN="$d2/run-0003-third-thing.md"; cmd_status | head -1 | grep -qx 'owner: @vidul' || die "F44: status does not show the owner"
+  # F263: report is one fixed-width table. A blocked row says ask at the end.
+  printf '%s\n' '# RUN-0099 - report' 'plan: p' '' '## Stages' \
+    '| # | stage | state | owner | heartbeat | landed |' \
+    '|---|-------|-------|-------|-----------|--------|' \
+    '| 1 | drain | ~ | - | - | - |' \
+    '| 2 | verify coded |   | - | - | - |' \
+    '| 3 | ask | ! | - | - | - |' \
+    '' '## In flight' '- none' '' '## Chain' \
+    '### ABCD - stage 1 - drain' 'tickets: F263' > "$d2/run-0099-report.md"
+  RUN="$d2/run-0099-report.md"
+  rep=$(cmd_report)
+  printf '%s\n' "$rep" | head -1 | grep -q 'stage' || die "F263: report has no header: $rep"
+  printf '%s\n' "$rep" | grep -q 'F263' || die "F263: report dropped the ticket: $rep"
+  printf '%s\n' "$rep" | grep -q 'in progress' || die "F263: an in-flight stage is not in progress: $rep"
+  printf '%s\n' "$rep" | grep -q 'not started' || die "F263: a pending stage is not not-started: $rep"
+  printf '%s\n' "$rep" | grep -q 'ask at the end' || die "F263: a blocked stage does not wait until the end: $rep"
   cmd_resume 3 | grep -qx '# Run owner: @vidul' || die "F44: resume does not show the owner"
   ( cd "$d2" && cmd_owner - ) >/dev/null; ! grep -q '^owner: ' "$RUN" || die "F44: owner - did not clear it"
   RUN=""; ( cd "$d2" && cmd_init --owner @asha plan-d.md "fourth thing" one ) >/dev/null || die "F44: init --owner failed"
@@ -3945,6 +3996,7 @@ case "$c" in
   stage)     cmd_stage "$@" ;;
   heartbeat) cmd_heartbeat "$@" ;;
   status)    cmd_status "$@" ;;
+  report)    cmd_report "$@" ;;
   orphans)   cmd_orphans "$@" ;;
   chain)     cmd_chain "$@" ;;
   selftest)  cmd_selftest ;;

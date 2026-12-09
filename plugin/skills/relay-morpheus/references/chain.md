@@ -37,7 +37,11 @@ grep -nE '^\s*- \[[ ~c%v^!?]\]' TICKETS.md
    one item or different stages — never two agents in one stage.
 4. Tier each ticket per seat (`tickets-zordon` table): `A110 deep/build`.
 5. One stage = one Workflow call, at most six items, ordered by dependency
-   then age. The last stage is always `verify review bump commit push`, owned
+   then age. Stages run one after another. A blocked stage does not stop a
+   later stage that does not wait on it; its question is asked once, at the
+   end (`relay-morpheus.sh <id> report`). After the coding stages, one
+   verify-shifu process runs once over the tickets that landed Coded (F264).
+   The last stage is always `verify review bump commit push`, owned
    by the main session. A stage that needs another's output gets `--after <n>`.
 6. A ticket whose spec leaves a user-owned choice open → `RM park` it now
    ([marathon.md](marathon.md), Park); it joins no stage until answered.

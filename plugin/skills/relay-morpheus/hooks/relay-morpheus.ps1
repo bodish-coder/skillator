@@ -70,7 +70,7 @@
 # state is spelled `pending` rather than ''.
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('init','add','stage','heartbeat','status','orphans','list','resume','chain','park','answer','queue','board','queue-run','land','away','owner','watchdog','selftest')][string]$Mode,
+  [Parameter(Mandatory = $true)][ValidateSet('init','add','stage','heartbeat','status','report','orphans','list','resume','chain','park','answer','queue','board','queue-run','land','away','owner','watchdog','selftest')][string]$Mode,
   [ValidateSet('plan','dispatch','hold','release','wait','status','decide','next','on','off','merge','edge','triage')][string]$Action = 'status',
   [string]$Ticket = '',
   [string]$Reason = '',
@@ -712,6 +712,38 @@ function DoStatus {
     if ($_ -match '^## Stages')        { $on = $true }
     elseif ($_ -match '^## In flight') { $on = $false }
     if ($on) { $_ }
+  }
+}
+
+# F263: the same table as relay-morpheus.sh report.
+function DoReport {
+  PickRun
+  if (-not (Test-Path $Run)) { 'no run'; return }
+  function Pad([string]$s, [int]$n) { if ($s.Length -gt $n) { $s = $s.Substring(0, $n) }; return $s.PadRight($n) }
+  $name = @{}; $state = @{}; $land = @{}; $order = @(); $tickets = @{}; $sec = ''; $cur = ''
+  foreach ($line in @(Get-Content -Encoding UTF8 $Run)) {
+    if ($line -match '^## ') { $sec = $line; continue }
+    if ($sec -like '## Stages*' -and $line -match '^\| *[0-9]+ *\|') {
+      $c = $line.Split('|')
+      $n = ([int]$c[1].Trim()).ToString()
+      $name[$n] = $c[2].Trim(); $state[$n] = $c[3].Trim(); $land[$n] = $c[5].Trim(); $order += $n
+    }
+    if ($sec -like '## Chain*' -and $line -match '^### .*stage ([0-9]+)') { $cur = $Matches[1] }
+    if ($sec -like '## Chain*' -and $line.StartsWith('tickets: ') -and $cur) { $tickets[$cur] = ($line.Substring(9) -replace ' ', '') }
+  }
+  (Pad 'stage' 24) + (Pad 'ticket' 16) + (Pad 'status' 14) + (Pad 'work done' 16) + 'remaining work'
+  if (-not $order.Count) { (Pad '-' 24) + (Pad '-' 16) + (Pad 'not started' 14) + (Pad 'none' 16) + 'none'; return }
+  foreach ($n in $order) {
+    $nm = if ($name[$n]) { $name[$n] } else { $n }
+    $t = if ($tickets[$n]) { $tickets[$n] } else { '-' }
+    $s = $state[$n]
+    if ($s -eq '' -or $s -eq 'pending') { $status = 'not started'; $done = 'none'; $left = $nm }
+    elseif ($s -eq '~') { $status = 'in progress'; $done = 'started'; $left = $nm }
+    elseif ($s -eq 'x' -or $s -eq '>') { $status = 'done'; $done = if ($land[$n] -and $land[$n] -ne '-') { $land[$n] } else { 'landed' }; $left = 'none' }
+    elseif ($s -eq '!' -or $s -eq '?') { $status = 'blocked'; $done = 'stopped'; $left = 'ask at the end' }
+    elseif ($s -eq '-') { $status = 'done'; $done = 'cancelled'; $left = 'none' }
+    else { $status = $s; $done = 'none'; $left = $nm }
+    (Pad $nm 24) + (Pad $t 16) + (Pad $status 14) + (Pad $done 16) + $left
   }
 }
 
@@ -4215,6 +4247,7 @@ try {
     'stage'     { DoStage $N $State $Owner $Landed }
     'heartbeat' { DoHeartbeat $N }
     'status'    { DoStatus }
+    'report'    { DoReport }
     'orphans'   { DoOrphans $Minutes }
     'chain'     {
       switch ($Action) {

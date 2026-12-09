@@ -212,7 +212,7 @@ test('F228: no .skillator/verify.md resolves to the default sequence', t => {
   assert.equal(resolved.source, 'default');
   assert.equal(resolved.mode, 'run-all');
   assert.deepEqual(resolved.steps.map(s => `${s.n} ${s.step} ${s.on ? 'on' : 'off'}`), ['0 pre-check on', '1 done-list on', '2 gates on', '3 tests on',
-    '4 code-review off', '5 code-vader off', '6 evidence on', '7 record on']);
+    '4 code-review on', '5 code-vader off', '6 evidence on', '7 record on']);
   assert.deepEqual(resolved.steps[2].gates, [{ name: 'build', auto: true }, { name: 'ticket-meta', auto: true }]);
   assert.equal(sequence(repo, { deep: true }).steps[5].on, true);
   mkdirSync(join(repo, '.skillator'));

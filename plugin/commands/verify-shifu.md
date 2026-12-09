@@ -17,15 +17,15 @@ Pi versions with autocomplete providers offer live ticket and option suggestions
 4. Return `PASS`, `FAIL`, or `OWNER` with concrete evidence. Any FAIL step makes FAIL; otherwise any OWNER step makes OWNER. Preserve owner-only requirements such as an owner's visual check, account, or device as OWNER. Missing or failing checks and missing verifier results are FAIL. Include what failed and why when known. When called as the deep phase of `/analyse-shifu`, return the deep verdicts without writing the board. Analyse applies its combined verdict after its app checks. Otherwise, step 7 records each verdict with `ticket-meta verify <ID> pass|fail|owner <evidence>`, the evidence one line without parentheses or asterisks: `steps pre-check PASS, done-list PASS, gates PASS, tests FAIL, code-review OFF, code-vader OFF, evidence SKIP - <what failed and why>`. PASS and OWNER move the ticket to Testing with a `[verified: PASS|OWNER <date>]` tag, FAIL back to In progress (tag `[verified: FAIL <date>]`); there is no Verified box (F218). A ticket filed for a finding gets `node skills/queue-jarvis/scripts/queue.mjs auto log <ID>` right after it is logged (F221).
 5. Only with `--report` (owner 2026-12-03: no HTML unless asked): for that run, including zero eligible tickets, write an HTML report with `report <run.json>`. Without it, give the user the verdicts, each ticket's per-step results and the counts in chat, and write no report. Pass `{command:"verify-shifu", deep, unavailable, results:[{id, verdict, previous, state, evidence, steps, checks}]}`. `previous` is the original state and `state` is the actual resulting state, read back after any board writes. `steps` is the verifier's `{step, result, evidence}` list, shown per step in the report; a verdict that contradicts its steps is refused. `deep` is true when code-vader ran. `checks` is an optional array of evidence strings. For a deep phase called by analyse, defer the report until the outer workflow has applied and read back the board, and use the deep phase's verdicts. With `--report`, give the user the report path and the counts.
 
-`.skillator/verify.md` is per project, never global; grayskull-power asks for it on its first run in a repo. One setting per line, `#` lines are comments:
+`.skillator/verify.md` is per project, never global; grayskull-power asks for it once, on the first run in a repo that has none. To change the sequence or add a gate, open `skills/tickets-zordon/verify-sequence.html` beside this skill. One setting per line, `#` lines are comments:
 
 ```
 mode: run-all
 gates: on
 tests: on
-code-review: off
+code-review: on
 code-vader: off
 gate: lint run="npm run lint" pass=/0 problems/
 ```
 
-`mode` is `stop-first` or `run-all` (default). `gates`, `tests`, `code-review` and `code-vader` are `on` or `off`; the defaults are on, on, off, off, and `--deep` turns `code-vader` on for one run. `pre-check`, `done-list`, `evidence` and `record` always run. Each `gate: <name> run="<cmd>" pass=/<re>/` adds a custom gate after the auto ones, its name lowercase and unique, its regex valid. An unknown step, a bad value, or a malformed gate is refused with the line number.
+`mode` is `stop-first` or `run-all` (default). `gates`, `tests`, `code-review` and `code-vader` are `on` or `off`; the defaults are on, on, on, off, and `--deep` turns `code-vader` on for one run. `pre-check`, `done-list`, `evidence` and `record` always run. Each `gate: <name> run="<cmd>" pass=/<re>/` adds a custom gate after the auto ones, its name lowercase and unique, its regex valid. An unknown step, a bad value, or a malformed gate is refused with the line number.

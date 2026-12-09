@@ -224,7 +224,7 @@ export function combine(repo, { id, owner, apps }) {
 // F228: the verify sequence, per project in .skillator/verify.md; absent -> this default
 const verifyFile = '.skillator/verify.md';
 const steps = ['pre-check', 'done-list', 'gates', 'tests', 'code-review', 'code-vader', 'evidence', 'record'];
-const switchable = { gates: true, tests: true, 'code-review': false, 'code-vader': false };
+const switchable = { gates: true, tests: true, 'code-review': true, 'code-vader': false };
 const stepResults = ['PASS', 'FAIL', 'OWNER', 'SKIP', 'OFF'];
 
 export function parseSequence(text = '', { deep = false } = {}) {

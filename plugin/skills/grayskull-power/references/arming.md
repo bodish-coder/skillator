@@ -275,17 +275,17 @@ of the four files: checked on every invoke, even when activation is already
 persisted, and asked once, on the first invoke where it is missing. Per project only, never global. Show the default sequence from
 `node <tickets-zordon>/scripts/shifu.mjs sequence`: 0 pre-check, 1 done list,
 2 gates (auto-detected build + ticket-meta reconcile), 3 tests (on),
-4 /code-review fail at high (off), 5 code-vader all lenses fail at high (off),
+4 /code-review fail at high (on), 5 code-vader all lenses fail at high (off),
 6 evidence check, 7 record per-step results on the ticket line. Then one
-`AskUserQuestion` with three questions:
+`AskUserQuestion`, once:
 
-- **Sequence** — keep the default (recommended) · switch steps (gates, tests,
-  code-review on or off) · add a custom gate
-  (`gate: <name> run="<cmd>" pass=/<re>/`). A choice other than keep asks the
-  follow-up it needs.
-- **On a failed step** — run all, then report (recommended) · stop at the first fail.
-- **code-vader** — off (recommended) · on.
+- **Sequence** — keep this default (recommended) · change it in
+  `<tickets-zordon>/verify-sequence.html`.
 
-Write the answers as the file `/verify-shifu` documents (its format, in
-`commands/verify-shifu.md`), then run `shifu.mjs sequence` once: a refused line
-is fixed before moving on. The file kept, it is never asked again.
+Keep writes `.skillator/verify.md` with `mode: run-all`, `gates: on`,
+`tests: on`, `code-review: on`, `code-vader: off`. Change opens that page:
+the user sets the mode, the switches, and any `gate: <name> run="<cmd>" pass=/<re>/`
+lines, then copies the file text. Write that text, then run `shifu.mjs sequence`
+once: a refused line is fixed before moving on. The same page is what opens
+when the user later asks to change the sequence or add a gate. The file kept,
+the first-run question is never asked again.
