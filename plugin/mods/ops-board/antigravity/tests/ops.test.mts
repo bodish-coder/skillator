@@ -182,7 +182,9 @@ test('the panel: frames at the size the page reports, keys reach the reducer, q 
   f.send({ type: 'key', key: '3' })
   await new Promise(r => setTimeout(r, 50))
   assert.match(f.lastFrame(), /Usage .*from watch-cortana/)
-  f.send({ type: 'key', key: '2' })
+  f.send({ type: 'key', key: '2' })                   // B44: back on Tickets every group is collapsed
+  f.send({ type: 'key', key: 'ArrowDown' })            // down to the Pending header
+  f.send({ type: 'key', key: 'Enter' })                // open it again
   f.send({ type: 'key', key: 'ArrowDown' })            // from the Pending header to its row
   f.send({ type: 'key', key: 'a' })                    // assign: the dialog opens on the selected ticket
   await new Promise(r => setTimeout(r, 50))
