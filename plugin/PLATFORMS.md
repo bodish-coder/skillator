@@ -180,12 +180,20 @@ These four names are the **only** tier vocabulary skillator uses. `PRACTICE.md`
 §4 and [`practice/task-loop.md`](practice/task-loop.md) name seats with them and
 nothing else; this table is where they become a slug you can actually type.
 
-| Tier | Job | claude-code | cursor | codex | antigravity | pi | prime-agent |
-|------|-----|---|---|---|---|---|---|
-| **deep** | Creative design, hard reasoning, semantic judgement, the final whole-branch review | Fable / Opus | the strongest reasoning slug the Task tool offers (GPT-5.6-Sol, Claude Opus) | `model = "gpt-6-astra"`, then GPT-5.6-Sol — **never Luna** — with `reasoning_effort: high` or `xhigh` | `/model` → Gemini 3.1 Pro or Claude Opus | `/model` → the account's strongest reasoning model | the child-agent config's strongest provider |
-| **build** | Implement the design; review a task's diff — strongest coder available | Opus | Claude Opus, or the strongest coding slug allowed | `reasoning_effort: medium` | `/model` → Claude Sonnet or Opus | `/model` → the account's strongest coding model | the login provider, default child config |
-| **cheap** | Transcription, single-file mechanical edits, bulk summarizing, trivial conflicts | Sonnet / Haiku | the cheapest slug in the Task tool's list | `reasoning_effort: low` | `/model` → Gemini 3.5 Flash or GPT-OSS 120B | `/model` → the cheapest configured provider | a child agent on the cheapest configured provider |
-| **orchestrator** | Main session: dispatch, rule, keep the ledger, write files, checkpoints | the running session | the running session | the running session | the running session | the running session | the running session |
+| Tier | Job | claude-code | grok | cursor | codex | antigravity | pi | prime-agent |
+|------|-----|---|---|---|---|---|---|---|
+| **deep** | Creative design, hard reasoning, semantic judgement, the final whole-branch review | Fable / Opus | `gpt-5.6-sol-xhigh` · `gpt-5.4-xhigh` · `claude-opus-4-8-thinking-xhigh` | `gpt-5.6-sol-xhigh` · `claude-opus-4-8-thinking-xhigh` · `gpt-5.4-xhigh` | `model = "gpt-6-astra"`, then GPT-5.6-Sol — **never Luna** — with `reasoning_effort: high` or `xhigh` | `/model` → Gemini 3.1 Pro or Claude Opus | `/model` → the account's strongest reasoning model | the child-agent config's strongest provider |
+| **build** | Implement the design; review a task's diff — strongest coder available | Opus | `composer-2.5` · `gpt-5.4-high` · `claude-sonnet-5-5-high` | `composer-2.5` · `claude-sonnet-5-5-high` · `gpt-5.4-high` | `reasoning_effort: medium` | `/model` → Claude Sonnet or Opus | `/model` → the account's strongest coding model | the login provider, default child config |
+| **cheap** | Transcription, single-file mechanical edits, bulk summarizing, trivial conflicts | Sonnet / Haiku | `composer-2.5-fast` · `gemini-3-flash` · `gpt-5.4-mini-medium` | `composer-2.5-fast` · `gpt-5.4-mini-medium` · `gemini-3-flash` | `reasoning_effort: low` | `/model` → Gemini 3.5 Flash or GPT-OSS 120B | `/model` → the cheapest configured provider | a child agent on the cheapest configured provider |
+| **orchestrator** | Main session: dispatch, rule, keep the ledger, write files, checkpoints | the running session | the running session | the running session | the running session | the running session | the running session | the running session |
+
+**grok / cursor Task slugs.** Cells are ordered defaults: the first kebab slug is
+what `tiers.local.md` gets; later `·`-separated slugs are **same-tier alts** when
+the current one is `down:` (usage limit, not enabled, unknown model). Do not put
+account-burned Opus or `gpt-5.4-mini-low` first on grok — this profile hits those
+limits first. Grok Build exposes Cursor's `Task` tool; it is still host `grok`
+when `GROK_HOME` is set (see Detect the host), so it reads the **grok** column,
+not cursor's.
 
 **codex, complex work:** GPT-6-Astra is the prime model and the first choice for
 anything in the **deep** tier; GPT-5.6-Sol is the fallback when Astra is
@@ -206,14 +214,17 @@ default model on that host. `grayskull-power`'s `tiers` arm step writes them
 to `.skillator/tiers.local.md` (gitignored) once per session, and
 `build-jarvis` reads that file; with no file it takes these first slugs
 directly. A model that fails at dispatch as unavailable is marked `down:` in the
-file and the seat retries one tier lower.
+file; the seat retries the **next same-tier slug** in that host's column, and
+only after that column is exhausted steps one tier lower (see
+`build-jarvis/references/grade.md` § Unavailable at dispatch).
 
 ## Detect the host
 
 | Signal | Host |
 |--------|------|
 | `Skill` tool; `/compact` and `/clear` | `claude-code` |
-| `Task` tool with `subagent_type` + model slug list | `cursor` |
+| `GROK_HOME` set, or the session runs under a Grok Build profile (`.grok` / `grok-bodish`) | `grok` |
+| `Task` tool with `subagent_type` + model slug list (and not grok above) | `cursor` |
 | `commentary`/`final` channels; auto context compaction | `codex` |
 | `/skills`, `/agents`, `/model`; skills under `.agents/skills/` | `antigravity` |
 | `/skill:<name>`; AGENTS.md from `~/.pi/agent/`; `/model` mid-session | `pi` |
@@ -221,6 +232,7 @@ file and the seat retries one tier lower.
 | persistent IPython; `rlm(...)`; `prime-agent agents` | `prime-agent` |
 
 Ambiguous → ask once. The user can override with `platform: <host>`.
+Check **grok before cursor**: Grok Build also exposes `Task` + model slugs.
 
 ## The table
 

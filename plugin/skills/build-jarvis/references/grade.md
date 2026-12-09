@@ -26,19 +26,27 @@ down: fable 2026-10-15T14:02Z dispatch said: model not available
 
 On Claude Code the slugs are the Agent tool's `model` values: `fable`, `opus`,
 `sonnet`, `haiku`. On codex a tier is a `reasoning_effort`, so the file reads
-`build: gpt-6-astra/medium`. Elsewhere, whatever the host's column says.
+`build: gpt-6-astra/medium`. On **grok** / **cursor** they are Task-tool kebab
+slugs from that host's `PLATFORMS.md` column (first before `·`; alts after).
+Elsewhere, whatever the host's column says.
 
 ## Unavailable at dispatch
 
 A dispatch that fails because the model is unavailable — "model not
 available", "not enabled for this account", "unknown model", a 404 on the
-model — is not a failed task:
+model, or a **usage / spend limit** for that slug — is not a failed task:
 
 1. Append `down: <model> <UTC time> <the error, one line>` to the tiers file.
-2. Re-dispatch the **same prompt** one tier lower (deep → build → cheap; a
-   down cheap model goes to the next slug in the host's cheap column).
-3. Write `Ruling: <seat> <from>-><to> - <model> unavailable - <cost if wrong>`.
-4. A held (critical verify) seat takes the highest tier still up, never lower
+2. Re-dispatch the **same prompt** on the **next slug in the same tier's host
+   column** in `PLATFORMS.md` § Role tiers (`·`-separated; skip any slug already
+   `down:` today). Update that tier's line in `tiers.local.md` to the slug you
+   are about to use.
+3. Only when that tier's column is exhausted: step one tier lower (deep → build
+   → cheap) and take its first still-up slug. A down cheap column with no alt
+   left is a stop — ask; do not invent a slug.
+4. Write `Ruling: <seat> <from>-><to> - <model> unavailable - <cost if wrong>`
+   (same-tier alt or tier step).
+5. A held (critical verify) seat takes the highest tier still up, never lower
    than build; nothing left at build → that is a stop, ask.
 
 Any other failure — a timeout, a crash, an agent that returned nothing — is the

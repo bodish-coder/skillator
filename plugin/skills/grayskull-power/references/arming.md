@@ -102,14 +102,24 @@ percentage to give them — see `PLATFORMS.md`), so run
   states ("from now on", "always", "never", "in this repo") routes to
   `rules-orko` and is on disk before the next tool call.
 - **`tiers`** (F39) — resolve tier → model for this host once per session, so
-  `build-jarvis` never has to ask which model. Read `.skillator/tiers.local.md`:
+  `build-jarvis` never has to ask which model. Detect the host with
+  `PLATFORMS.md` § Detect the host (**`grok` before `cursor`** when `GROK_HOME`
+  is set). Read `.skillator/tiers.local.md`:
   - missing, or its `host:` is not this host → write it: `deep`, `build` and
-    `cheap` each set to the **first** slug in this host's column of
-    `PLATFORMS.md` § Role tiers (Claude Code: `fable` / `opus` / `sonnet`, the
-    Agent tool's `model` values; codex: `gpt-6-astra/high` / `gpt-6-astra/medium`
-    / `gpt-6-astra/low`), a model the user named in this session winning over
-    the column;
-  - present → keep its models, drop every `down:` line not dated today.
+    `cheap` each set to the **first** kebab (or Claude) slug in this host's
+    column of `PLATFORMS.md` § Role tiers — the text before the first `·` in
+    that cell (Claude Code: `fable` / `opus` / `sonnet`; grok/cursor: Task
+    tool slugs from the grok or cursor column; codex:
+    `gpt-6-astra/high` / `gpt-6-astra/medium` / `gpt-6-astra/low`). A model the
+    user named in this session wins over the column. Never invent a slug from
+    prose ("the cheapest slug…"); if the cell has no concrete first slug, ask
+    once;
+  - present and host matches → keep its models, drop every `down:` line not
+    dated today; if today's `down:` names the current tier model, advance that
+    tier to the next still-up slug in the host column before reporting;
+  - present but host wrong (e.g. `cursor` on a Grok Build session) → rewrite
+    as missing (above), keeping today's `down:` lines so burned slugs stay
+    skipped.
   The shape (`host:`, `deep:`, `build:`, `cheap:`, `written:`, `down:` lines) is
   `skills/build-jarvis/references/grade.md` § The tiers file. The file is local to
   this machine and account: make sure the repo's `.gitignore` carries
@@ -117,7 +127,7 @@ percentage to give them — see `PLATFORMS.md`), so run
   `.gitignore` gets one with that line). Report `tiers deep=<m> build=<m>
   cheap=<m>`, plus `(<m> down)` for any model marked down today. Nothing is
   probed: a model that turns out unavailable is marked down by build-jarvis at
-  dispatch, which retries one tier lower.
+  dispatch, which retries the next same-tier slug, then one tier lower.
   On **Claude Code** also check that `build-jarvis`'s `UserPromptSubmit` route
   hook and its `PreToolUse` grade gate are wired
   (`build-jarvis/references/route-hook.md`); either not wired → say so in
