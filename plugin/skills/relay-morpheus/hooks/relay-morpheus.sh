@@ -37,7 +37,7 @@
 #
 # Chain (F31) - stages that are ticket workflows, each started by the last:
 #   relay-morpheus.sh chain plan <n> --prompt-file F [--tickets T] [--fix t --verify t] [--files F] [--after 66,67] [--mode workflow|agents]
-#   relay-morpheus.sh chain dispatch <n> --driver @tag [--owner O] [--take] [--override] [--confirmed]
+#   relay-morpheus.sh chain dispatch <n> --driver @tag [--owner O] [--take] [--override] [--confirmed] [--expected-ledger-sha256 HASH]
 #   relay-morpheus.sh chain hold <pct> [--window 5h|7d] [--next n]
 #   relay-morpheus.sh chain release [--override [--confirmed]]
 #   relay-morpheus.sh chain wait [--interval 600] [--max 19800] [--for 1500]
@@ -1638,19 +1638,34 @@ chain_triage() {
   esac
 }
 
-# chain dispatch <n> --driver TAG [--owner O] [--take] [--override] [--confirmed]
+# chain dispatch <n> --driver TAG [--owner O] [--take] [--override] [--confirmed] [--expected-ledger-sha256 HASH]
 # The usage reading is taken first (it runs another script); then every check
 # on the file AND the claim - row `~`, In-flight block, driver stamp - happen
 # in one lock hold, so two sessions dispatching one stage at once get exactly
 # one winner and one exit 2.
+ledger_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 < "$1"
+  else
+    echo "chain dispatch: sha256sum or shasum is required to verify the saved run ledger" >&2
+    return 1
+  fi
+}
+
 chain_dispatch() {
-  n=${1:-}; [ -n "$n" ] && shift || die "usage: chain dispatch <n> --driver TAG [--owner O] [--take] [--override] [--confirmed]"
+  n=${1:-}; [ -n "$n" ] && shift || die "usage: chain dispatch <n> --driver TAG [--owner O] [--take] [--override] [--confirmed] [--expected-ledger-sha256 HASH]"
   case $n in *[!0-9]*) die "chain dispatch: '$n' is not a stage number" ;; esac
-  drv="${RELAY_CHAIN_DRIVER:-}" ow= take=0 conf=0 ov=0
+  drv="${RELAY_CHAIN_DRIVER:-}" ow= take=0 conf=0 ov=0 expected_ledger_sha256=
   while [ "$#" -gt 0 ]; do
     case $1 in
       --driver) [ "$#" -ge 2 ] || die "chain dispatch: --driver needs a value"; drv=$2; shift ;;
       --owner)  [ "$#" -ge 2 ] || die "chain dispatch: --owner needs a value"; ow=$2; shift ;;
+      --expected-ledger-sha256)
+        [ "$#" -ge 2 ] && [ "${#2}" -eq 64 ] || die "chain dispatch: --expected-ledger-sha256 needs a SHA-256 digest"
+        case "$2" in *[!0123456789abcdefABCDEF]*) die "chain dispatch: --expected-ledger-sha256 needs a SHA-256 digest" ;; esac
+        expected_ledger_sha256=$(printf "%s" "$2" | tr "A-F" "a-f"); shift ;;
       --take) take=1 ;; --override) ov=1 ;; --confirmed) conf=1 ;; *) die "chain dispatch: unknown flag $1" ;;
     esac
     shift
@@ -1667,6 +1682,11 @@ chain_dispatch() {
   # winner's lease.
   _dz=; LEASED_N=
   lock
+  if [ -n "$expected_ledger_sha256" ]; then
+    [ -f "$RUN" ] && [ ! -L "$RUN" ] || refuse "expected a regular saved run ledger"
+    ledger_hash=$(ledger_sha256 "$RUN") || die "chain dispatch: cannot hash the saved run ledger"
+    [ "${ledger_hash%% *}" = "$expected_ledger_sha256" ] || refuse "saved run ledger changed since preview; review the current ledger before dispatch"
+  fi
   hdr_check
   c=$(code_of "$n")
   [ -n "$(chain_hdr)" ] && [ -n "$c" ] || die "stage $n has no chain block - chain plan $n first"
@@ -3093,7 +3113,13 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   [ "$(cmd_watchdog release)" = "watchdog: released" ] && [ ! -e "$wdf" ] || die "R6: release after an empty-file hold"
   cd "$cd_save"
   if (chain_dispatch "$s1" >/dev/null 2>&1); then die "chain dispatch: ran with no driver named"; fi
-  out=$(chain_dispatch "$s1" --driver @cc-a --owner build:opus) || die "chain dispatch failed"
+  revision=$(ledger_sha256 "$RUN") || die "cannot hash selftest run ledger"
+  set +e
+  stale=$( (chain_dispatch "$s1" --driver @cc-a --expected-ledger-sha256 "$(printf '%064d' 0)") 2>&1 ); rc=$?
+  set -e
+  [ "$rc" = 2 ] && [ "$stale" = "REFUSED: saved run ledger changed since preview; review the current ledger before dispatch" ] || die "stale ledger dispatch: $rc: $stale"
+  [ "$(ledger_sha256 "$RUN")" = "$revision" ] || die "stale ledger dispatch changed the run"
+  out=$(chain_dispatch "$s1" --driver @cc-a --owner build:opus --expected-ledger-sha256 "${revision%% *}") || die "chain dispatch failed"
   [ "$(printf '%s\n' "$out" | head -1)" = "$c1" ] || die "chain dispatch: did not print the code first"
   [ "$(printf '%s\n' "$out" | sed 1d)" = "$(cat "$d4/p1")" ] || die "chain dispatch: printed prompt not verbatim"
   inflight=$(awk -v n="$s1" 'index($0, "### stage " n " - ") == 1 { on=1; next } on && /^## / { exit } on && /^prompt: \|$/ { p=1; next } on && p { sub(/^  /, ""); b[++k]=$0 } END { while (k && b[k]=="") k--; for (i=1;i<=k;i++) print b[i] }' "$RUN")

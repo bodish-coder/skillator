@@ -19,7 +19,7 @@
 #
 # Chain (F31) - stages that are ticket workflows, each started by the last:
 #   -Mode chain -Action plan -N <n> -PromptFile F [-Tickets T] [-Fix t -Verify t] [-Files F] [-After "66,67"] [-ChainMode workflow|agents]
-#   -Mode chain -Action dispatch -N <n> -Driver @tag [-Owner O] [-Take] [-Override] [-Confirmed]
+#   -Mode chain -Action dispatch -N <n> -Driver @tag [-Owner O] [-Take] [-Override] [-Confirmed] [-ExpectedLedgerSha256 HASH]
 #   -Mode chain -Action hold -Pct 84 [-Window 5h|7d] [-Next n]
 #   -Mode chain -Action release [-Override [-Confirmed]]
 #   -Mode chain -Action wait [-Interval 600] [-Max 19800] [-For 1500]
@@ -107,6 +107,7 @@ param(
   [string]$Verify = '',
   [string]$ChainMode = 'workflow',
   [string]$Driver = '',
+  [string]$ExpectedLedgerSha256 = '',
   [switch]$Take,
   [switch]$Confirmed,
   [switch]$Override,
@@ -1156,7 +1157,8 @@ function DoChainTriage($n) {
 }
 
 function DoChainDispatch($n) {
-  if (-not $n) { Die 'usage: -Mode chain -Action dispatch -N <n> -Driver @tag [-Owner O] [-Take] [-Override] [-Confirmed]' }
+  if (-not $n) { Die 'usage: -Mode chain -Action dispatch -N <n> -Driver @tag [-Owner O] [-Take] [-Override] [-Confirmed] [-ExpectedLedgerSha256 HASH]' }
+  if (($ExpectedLedgerSha256 -or $script:PSBoundParameters.ContainsKey('ExpectedLedgerSha256')) -and $ExpectedLedgerSha256 -notmatch '\A[0-9a-fA-F]{64}\z') { Die 'chain dispatch: -ExpectedLedgerSha256 needs a SHA-256 digest' }
   $drv = if ($Driver) { $Driver } else { $env:RELAY_CHAIN_DRIVER }
   if (-not $drv) { Die "chain dispatch: name this session (-Driver @cc-xxxx or RELAY_CHAIN_DRIVER) - two sessions must not drive one chain" }
   if ($drv -match '[ |]') { Die "chain dispatch: driver tag has a space or a pipe: $drv" }
@@ -1173,6 +1175,12 @@ function DoChainDispatch($n) {
   try {
   Lock
   try {
+    if ($ExpectedLedgerSha256) {
+      $ledger = Get-Item -LiteralPath $Run -Force
+      if ($ledger.PSIsContainer -or ($ledger.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Refuse 'expected a regular saved run ledger' }
+      $actual = (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash
+      if ($actual -ne $ExpectedLedgerSha256) { Refuse 'saved run ledger changed since preview; review the current ledger before dispatch' }
+    }
     $hp = HdrParts; $c = CodeOf $n
     if (-not $hp -or -not $c) { Die "stage $n has no chain block - chain plan $n first" }
     if ($hp[1] -ne '-') { Refuse "chain is held ($($hp[1])) - chain release first, or chain wait" }
@@ -2765,7 +2773,12 @@ function ChainSelftest($d) {
   $script:Driver = ''; $savedDrv = $env:RELAY_CHAIN_DRIVER; $env:RELAY_CHAIN_DRIVER = ''
   ShouldFail 'name this session' { DoChainDispatch $s1 }
   $script:Driver = '@cc-a'; $script:Owner = 'build:opus'
-  $out = @(DoChainDispatch $s1)
+  $revision = (Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash
+  $script:ExpectedLedgerSha256 = '0' * 64
+  ShouldFail '^REFUSED: saved run ledger changed since preview' { DoChainDispatch $s1 }
+  if ((Get-FileHash -LiteralPath $Run -Algorithm SHA256).Hash -ne $revision) { Die 'stale ledger dispatch changed the run' }
+  $script:ExpectedLedgerSha256 = $revision
+  try { $out = @(DoChainDispatch $s1) } finally { $script:ExpectedLedgerSha256 = '' }
   $script:Owner = ''
   if ($out[0] -ne $c1) { Die "chain dispatch: did not print the code first" }
   if ($out[1] -cne $want1) { Die "chain dispatch: printed prompt not verbatim" }
