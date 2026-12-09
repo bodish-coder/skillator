@@ -564,35 +564,69 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const wide = cols >= DASHBOARD_WIDE
     const half = wide ? Math.floor((cols - 4) / 2) : cols
     const git = gitSummary(await readGitActivity($), await readExplorer($))
-    const panels = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) }).map((panel, i) => {
+    const panelSource = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) })
+    const healthHoldWide = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
+    const lineRow = (l: (typeof panelSource)[number]['lines'] extends (infer U)[] | undefined ? U : never, room: number, j: number) =>
+      <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>
+    const gitHealth = (room: number) => (
+      <Box key="git:health" flexDirection="column" width={room}>
+        <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text bold color={HEADING}>{'GIT  '}</Text><Text wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
+        {git.notice && <Text key="git:notice" color="warning">{`Local HEAD: ${git.notice}`}</Text>}
+        {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>Mark seen</Button>}
+        <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{git.local}</Button>
+        <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{git.incoming}</Button>
+        <Text key="git:age" dimColor>{git.fetchAge}</Text>
+        <Text key="git:dirty" dimColor>{git.dirty}</Text>
+        {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}
+        {git.stale && <Text key="git:stale:health" color="warning">Stale tracking data</Text>}
+      </Box>
+    )
+    const renderPanel = (panel: (typeof panelSource)[number], i: number) => {
       const room = i ? half : cols
       return (
       <Box key={panel.title} width={room} flexDirection="column">
-        {/* F195: the title opens its tab, as the TUI's title links do (ops/draw.ts DASHBOARD_TABS) */}
         <Box key="title" flexDirection="row" gap={2}>
           <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
             <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
         {panel.lines
-          // F226: an ordered body (Health's two-column pairs)
-          ? panel.lines.map((l, j) => <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>)
+          ? panel.lines.map((l, j) => lineRow(l, room, j))
            : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
              ...(panel.details ?? []).map(text => <Text key={text} wrap="truncate-end" dimColor>{text}</Text>)]}
-        {i === 0 && <Box key="git:health" flexDirection="column">
-          <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text bold color={HEADING}>{'GIT  '}</Text><Text wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
-          {git.notice && <Text key="git:notice" color="warning">{`Local HEAD: ${git.notice}`}</Text>}
-          {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>Mark seen</Button>}
-          <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{git.local}</Button>
-          <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{git.incoming}</Button>
-          <Text key="git:age" dimColor>{git.fetchAge}</Text>
-          <Text key="git:dirty" dimColor>{git.dirty}</Text>
-          {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}
-          {git.stale && <Text key="git:stale:health" color="warning">Stale tracking data</Text>}
-        </Box>}
+        {!wide && i === 0 && gitHealth(room)}
       </Box>
       )
-    })
+    }
+    const healthWide = () => {
+      const panel = panelSource[0]!
+      let body = panel.lines ?? []
+      const fullWidth: typeof body = []
+      while (body.length && healthHoldWide.test(body[0]!.text)) { fullWidth.push(body[0]!); body = body.slice(1) }
+      return (
+        <Box key={panel.title} flexDirection="column" width={cols}>
+          <Box key="title" flexDirection="row" gap={2}>
+            <Button key={'panel:' + DASHBOARD_TABS[0]} plain onPress={() => switchTab('health')}>
+              <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
+            {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
+          </Box>
+          {fullWidth.map((l, j) => lineRow(l, cols, j))}
+          <Box key="health:split" flexDirection="row" gap={4}>
+            <Box key="health:system" width={half} flexDirection="column">
+              <Text bold color={HEADING}>SYSTEM</Text>
+              {body.map((l, j) => lineRow(l, half, j))}
+            </Box>
+            {gitHealth(half)}
+          </Box>
+        </Box>
+      )
+    }
+    const panels = wide
+      ? <Box key="dashboard:wide" flexDirection="column" gap={1}>
+          {healthWide()}
+          <Box flexDirection="row" gap={4}>{panelSource.slice(1).map((p, i) => renderPanel(p, i + 1))}</Box>
+        </Box>
+      : <Box key="dashboard:narrow" flexDirection="column" gap={1}>{panelSource.map((p, i) => renderPanel(p, i))}</Box>
     // F206: the words the owner types most, sent to the session as if typed
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
@@ -747,10 +781,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Text> </Text>
         {!recentBlock && quick}
         {!recentBlock && <Text> </Text>}
-        {!recentBlock && (wide ? <Box flexDirection="column" gap={1}>
-          {panels[0]}
-          <Box flexDirection="row" gap={4}>{panels.slice(1)}</Box>
-        </Box> : <Box flexDirection="column" gap={1}>{panels}</Box>)}
+        {!recentBlock && panels}
         {!recentBlock && <Text> </Text>}
         {recentBlock || insightBlock || (
           // F224 review: no Tickets panel, so an unread or broken board says so here

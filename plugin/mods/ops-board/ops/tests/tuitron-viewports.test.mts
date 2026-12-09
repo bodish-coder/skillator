@@ -75,6 +75,24 @@ test('Dashboard in a short split pane: Health and both Git counts stay, the fram
   }
 })
 
+test('F266: wide Dashboard Health shows SYSTEM and GIT as peer columns on one row band (cols >= 72)', () => {
+  const git = {
+    ...withRuns.explorer,
+    x: { ...withRuns.explorer.x, upstream: { name: 'origin/main' as const, ahead: 0, behind: 2 }, worktree: [] },
+  }
+  const activity = { root: 'C:/repo', branch: 'main', head: 'abc', lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false }
+  for (const cols of [80, 100, 120]) {
+    const sc = screen({ ...withRuns, tab: 'dashboard', cols, rows: 24, explorer: git, gitActivity: activity }, { ...P, ascii: true })
+    const body = sc.lines.slice(2).join('\n')
+    assert.match(body, /HEALTH/)
+    assert.match(body, /SYSTEM/)
+    assert.match(body, /GIT/)
+    assert.ok(sc.lines.slice(2).some(l => /SYSTEM/.test(l) && /\bGIT\b/.test(l)), `SYSTEM beside GIT label at ${cols} columns`)
+    assert.ok(sc.lines.slice(2).some(l => /RAM|Machine/.test(l) && /\[(?:\^|v)/.test(l)), `machine facts beside Git badges at ${cols} columns`)
+    for (const l of sc.lines) assert.ok(cells(l) <= cols, `${cells(l)} > ${cols}: ${l}`)
+  }
+})
+
 test('F261 Git count badges and deep-link hits at 40, 60, 80, 100 and 120', () => {
   const git = {
     ...withRuns.explorer,

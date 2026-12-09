@@ -1461,7 +1461,7 @@ export function helpBody(s: State, room: number): Seg[][] {
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F224: no Tickets panel - Status in the insights holds its counts
 
 // F261: Git inside Health. Core rows (identity and both counts) stay when the pane is short.
-function gitBadgeRows(s: State): { core: Seg[][]; extra: Seg[][] } {
+function gitBadgeRows(s: State, cols = s.cols): { core: Seg[][]; extra: Seg[][] } {
   const g = gitSummary(s.gitActivity, s.explorer.x)
   const on = (id: 'identity' | 'seen' | 'local' | 'incoming') => s.tab === 'dashboard' && s.gitCursor === id
   const openLocal: PointerAction = { kind: 'git-open', side: 'local' }
@@ -1478,12 +1478,12 @@ function gitBadgeRows(s: State): { core: Seg[][]; extra: Seg[][] } {
   const local: Seg = { text: '[' + g.local + ']', inverse: on('local'), action: openLocal }
   const incoming: Seg = { text: '[' + g.incoming + ']', inverse: on('incoming'), action: openIn }
   const pair = [local, { text: ' · ' }, incoming]
-  if (s.cols >= 60 && width(pair) <= s.cols) core.push(pair)
+  if (cols >= 60 && width(pair) <= cols) core.push(pair)
   else { core.push([local]); core.push([incoming]) }
   const age: Seg = { text: g.fetchAge, dim: true }
   const dirty: Seg = { text: g.dirty, dim: true }
   const meta = [age, { text: ' · ' }, dirty]
-  const extra: Seg[][] = s.cols >= 60 && width(meta) <= s.cols ? [meta] : [[age], [dirty]]
+  const extra: Seg[][] = cols >= 60 && width(meta) <= cols ? [meta] : [[age], [dirty]]
   if (g.error) extra.push([{ text: g.error, color: 'warning' }])
   if (g.stale) extra.push([{ text: 'Stale tracking data', color: 'warning' }])
   return { core, extra }
@@ -1535,6 +1535,53 @@ function placeGit(lines: Seg[][], at: number, git: { core: Seg[][]; extra: Seg[]
   return [...body.slice(0, health), ...core, ...shown]
 }
 
+const HOLD_WIDE = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
+
+function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[][] }, cols: number, half: number): { fullWidth: Seg[][]; split: Seg[][] } {
+  const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
+  let i = 1
+  const fullWidth: Seg[][] = []
+  while (i < health.length && HOLD_WIDE.test(textOf(health[i]!))) {
+    fullWidth.push(fitSegs(health[i]!, cols))
+    i++
+  }
+  const systemRows: Seg[][] = [[{ text: 'SYSTEM', color: HEADING, bold: true }], ...health.slice(i).map(r => fitSegs(r, half))]
+  const gitRows = [...git.core, ...git.extra].map(r => fitSegs(r, half))
+  const split = Array.from({ length: Math.max(systemRows.length, gitRows.length) }, (_, row) => {
+    const left = fitSegs(systemRows[row] ?? [], half)
+    return [...left, { text: ' '.repeat(half - width(left) + 4) }, ...fitSegs(gitRows[row] ?? [], half)]
+  })
+  return { fullWidth, split }
+}
+
+function trimWideOverview(prefix: Seg[][], split: Seg[][], tail: Seg[][], room: number, cols: number): Seg[][] {
+  let body = [...prefix, ...split, ...tail]
+  const dropBlank = () => {
+    const blank = body.findIndex(row => row.length === 0)
+    if (blank < 0) return false
+    body = body.filter((_, i) => i !== blank)
+    return true
+  }
+  while (body.length > room && dropBlank()) { /* gaps first */ }
+  let bands = split
+  while (body.length > room && bands.length > 1) {
+    bands = bands.slice(0, -1)
+    body = [...prefix, ...bands, ...tail]
+  }
+  const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
+  while (body.length > room) {
+    const i = body.findIndex(row => textOf(row).includes('listener not checked'))
+    if (i < 0) break
+    body = body.filter((_, j) => j !== i)
+  }
+  while (body.length > room) {
+    const i = body.findIndex(row => /RUN-\d+/.test(textOf(row)))
+    if (i <= 0 || width([...body[i - 1]!, { text: '  ' }, ...body[i]!]) > cols) break
+    body = [...body.slice(0, i - 1), fitSegs([...body[i - 1]!, { text: '  ' }, ...body[i]!], cols), ...body.slice(i + 1)]
+  }
+  return body.slice(0, room)
+}
+
 function overviewBody(s: State, room: number): Seg[][] {
   // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide.
   // F261: Git sits under Health. Blank gaps go before a panel row does.
@@ -1568,16 +1615,19 @@ function overviewBody(s: State, room: number): Seg[][] {
     return placeGit(full, healthLen, git, room, s.cols)
   }
   if (room < 4) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
-  const contentRows = panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
-  const cramped = room < contentRows, shown = cramped ? short : panels
+  const gitWide = gitBadgeRows(s, half)
+  const cramped = room < panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
+  const shown = cramped ? short : panels
+  const healthTitle = [fitSegs(shown[0]![0]!, s.cols)]
+  const { fullWidth, split } = healthSystemGitSplit(shown[0]!, gitWide, s.cols, half)
   const left = shown[1]!, right = shown[2]!
   const pair = Array.from({ length: Math.max(left.length, right.length) }, (_, row) => {
     const l = fitSegs(left[row] ?? [], half)
     return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
-  const health = shown[0]!.map(r => fitSegs(r, s.cols))
+  const contentRows = healthTitle.length + fullWidth.length + split.length + Math.max(left.length, right.length)
   const gap = room > contentRows ? [[]] as Seg[][] : []
-  return placeGit([...health, ...gap, ...pair], health.length, git, room, s.cols)
+  return trimWideOverview([...healthTitle, ...fullWidth], split, [...gap, ...pair], room, s.cols)
 }
 
 // F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
