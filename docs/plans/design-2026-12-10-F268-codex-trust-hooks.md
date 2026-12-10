@@ -48,6 +48,7 @@ node plugin/practice/scripts/codex-trust-hooks.mjs --selftest
 Expected: prints `ok` and exits 0.
 
 ## Decisions
+Ruling: F269 — `config/batchWrite` grant path uses the `edits` array (per-hook `keyPath` / `mergeStrategy` / `value`), not the obsolete top-level `keyPath`/`value` shape; still only Codex `currentHash`.
 Ruling: mode single - one script + install/docs wire - cost if wrong: parallel agents fight install twins.
 Ruling: critical yes - writes ~/.codex hook trust - cost if wrong: wrong keys trusted; mitigated by strict skillator match + Codex hashes only.
 Ruling: soft-fail on old Codex - installer must not hard-fail - cost if wrong: silent untrusted hooks; mitigated by explicit /hooks message.

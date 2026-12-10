@@ -120,15 +120,20 @@ a per-repo `.codex/hooks.json` also works in a trusted project):
 ```
 
 POSIX: `"command": "<SKILL>/hooks/usage-watch.sh gate"`. Then **trust the
-hook**. After `install.sh` / `install.ps1` refreshes Codex skills, F268 runs
+hook** (install/update does not write this `Stop` entry — add `hooks.json` yourself). After `install.sh` / `install.ps1` refreshes Codex skills, it runs
 `practice/scripts/codex-trust-hooks.mjs` (wrappers `.sh` / `.ps1`): a short-lived
-`codex app-server` lists hooks and writes `trusted_hash` **only** for
+`codex app-server` calls `hooks/list`, then `config/batchWrite` with an `edits`
+array that sets each skillator hook's `trusted_hash` from Codex's own `currentHash`
+(the full compound string when Codex returns `decl/content`) — **only** for
 skillator-owned entries (plugin id or command matching skillator / usage-watch /
-session-owner / team-hook / self-update), using Codex's own `currentHash` — never
-a forged hash and never `--dangerously-bypass-hook-trust`. Older Codex without
-`hooks/list` prints approve-via-`/hooks` and leaves config alone. Live sessions
-keep stale in-memory trust until restarted. Manual path unchanged: interactive
-`codex` → `/hooks` (or Trust all). Untrusted hooks are skipped silently
+session-owner / team-hook / self-update); never a forged hash and never
+`--dangerously-bypass-hook-trust`. Set `CODEX_HOME` when you use a profile (e.g.
+`~/.codex-bodish`) so trust hits the config Codex loads. Foreign or other-marketplace
+hooks that still show "plugin contents changed" need interactive `/hooks`; skillator
+never blanket-trusts those. Older Codex without `hooks/list` prints approve-via-`/hooks`
+and leaves config alone. **Restart** live Codex sessions after trust — they keep stale
+in-memory trust until then. Manual path unchanged: interactive `codex` → `/hooks`
+(or Trust all). Untrusted hooks are skipped silently
 (`--dangerously-bypass-hook-trust` is for tests only). To check it, run one turn
 with `CLAUDE_USAGE_HANDOFF_PCT=1` in the environment: codex prints
 `hook: Stop Blocked` and runs a second turn on the preserve order, whose `Stop`

@@ -190,16 +190,14 @@ export async function grantTrust(server, { cwd = process.cwd() } = {}) {
     return { status: 'none', message: 'no skillator hooks discovered', selected, skipped, wrote: 0 }
   }
 
-  // Write every skillator hook's currentHash so a "contents changed" state clears.
   const grant = selected
-  const stateValue = Object.fromEntries(grant.map(s => [s.key, { trusted_hash: s.hash }]))
-
+  const edits = grant.map(s => ({
+    keyPath: `hooks.state.${JSON.stringify(s.key)}.trusted_hash`,
+    mergeStrategy: 'replace',
+    value: s.hash,
+  }))
   await server.request('config/batchWrite', {
-    keyPath: 'hooks.state',
-    key_path: 'hooks.state',
-    value: stateValue,
-    mergeStrategy: 'upsert',
-    merge_strategy: 'upsert',
+    edits,
     reloadUserConfig: true,
     reload_user_config: true,
   })
@@ -285,13 +283,31 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     continue
   }
   if (method === 'config/batchWrite') {
-    const value = params?.value || {}
-    const keys = Object.keys(value)
-    if (keys.some(k => k.includes('other') || k.includes('user_prompt'))) {
-      send({ id, error: { code: -32000, message: 'refused foreign hook trust' } })
+    const edits = params?.edits
+    if (!Array.isArray(edits)) {
+      send({ id, error: { code: -32600, message: 'Invalid request: missing field edits' } })
       continue
     }
-    if (log) createWriteStream(log, { flags: 'a' }).end(JSON.stringify({ keys, value }) + '\\n')
+  const skillRe = /skillator|usage-watch|session-owner|team-hook|self-update/i
+    for (const edit of edits) {
+      const kp = String(edit?.keyPath ?? '')
+      const m = kp.match(/^hooks\\.state\\.(.+)\\.trusted_hash$/)
+      if (!m) {
+        send({ id, error: { code: -32000, message: 'invalid keyPath' } })
+        continue
+      }
+      let hookKey
+      try { hookKey = JSON.parse(m[1]) } catch {
+        send({ id, error: { code: -32000, message: 'invalid keyPath' } })
+        continue
+      }
+      const hook = hooks.find(h => h.key === hookKey)
+      if (!hook || !skillRe.test(JSON.stringify(hook))) {
+        send({ id, error: { code: -32000, message: 'refused foreign hook trust' } })
+        continue
+      }
+    }
+    if (log) createWriteStream(log, { flags: 'a' }).end(JSON.stringify({ edits }) + '\\n')
     phase = 'second'
     send({ id, result: { ok: true } })
     continue
