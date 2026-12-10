@@ -544,7 +544,11 @@ portable between them.
 ran from both `$CODEX_HOME/hooks.json` and a per-repo `.codex/hooks.json`. The
 per-repo file needs a trusted project. Both need hook trust. The historical probe bypassed that gate; it did not
 verify the normal interactive trust onboarding path.
-Untrusted hooks are skipped silently. Stdin carries `stop_hook_active` and
+Untrusted hooks are skipped silently. After a plugin/skills refresh Codex may
+print `plugin contents changed; hook approval required` until trust is rewritten:
+`practice/scripts/codex-trust-hooks.mjs` (F268; install runs it for the Codex
+dest) grants skillator-owned hooks only via `hooks/list` + `config/batchWrite`
+using Codex's `currentHash`. Restart live Codex sessions after a grant. Stdin carries `stop_hook_active` and
 `last_assistant_message`. **Exit 2 + stderr does not continue the turn**
 (reported `Stop Failed`). **stdout `{"decision":"block","reason":…}` does:** the
 reason re-enters as a `<hook_prompt>` and the model runs again with

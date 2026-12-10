@@ -944,6 +944,8 @@ function Invoke-SelfTest([string]$T) {
   $out = & $run @()
   if ($script:selfCode -ne 0) { return "install exited $script:selfCode" }
   if (-not $out.Contains('Codex: $skillator-ops opens the board')) { return 'install summary has no Codex $skillator-ops line (F105)' }
+  # F268: trust-hooks summary (live grant may soft-fail without hooks; the line must still appear)
+  if (-not ($out.Contains('hooks Codex:') -or $out.Contains('codex-trust-hooks:'))) { return 'install summary has no Codex hooks trust line (F268)' }
   # F89: the ops tab's Windows Terminal profile, the shipped fragment byte for byte, and how to remove it
   if (-not (Test-Path -LiteralPath $frag -PathType Leaf)) { return 'Windows Terminal fragment not written' }
   if ([IO.File]::ReadAllText($frag) -cne [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mods\ops-board\ops\wt-fragment.json'))) { return 'Windows Terminal fragment differs from the shipped one' }
@@ -1723,8 +1725,32 @@ foreach ($cli in $targets.Keys) {
   }
 }
 
+# F268: grant Codex trust for skillator hooks (Codex hashes only). Used by full install
+# summary and by scoped -TargetHost codex (that path exits before the summary).
+function Invoke-CodexHookTrust {
+  param([switch]$Would)
+  $trustScript = Join-Path $PSScriptRoot 'practice\scripts\codex-trust-hooks.mjs'
+  if (-not (Test-Path -LiteralPath $trustScript -PathType Leaf)) { return }
+  if ($Would) {
+    Write-Host 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+    return
+  }
+  Write-Host 'hooks Codex: trusting skillator hooks via app-server (F268)'
+  try {
+    $trustOut = & node $trustScript 2>&1 | Out-String
+    foreach ($line in ($trustOut -split "`r?`n")) {
+      if ($line.Trim().Length -gt 0) { Write-Host "      $line" }
+    }
+  } catch {
+    Write-Host "warn  Codex hook trust skipped: $($_.Exception.Message); approve via /hooks" -ForegroundColor Yellow
+  }
+}
+
 # Scoped updates keep the profile's board copy current without changing shared launchers.
-if ($TargetHost) { exit 0 }
+if ($TargetHost) {
+  if ($TargetHost -eq 'codex') { Invoke-CodexHookTrust -Would:$DryRun }
+  exit 0
+}
 
 # F134: Muse Code CLI plugin install/update
 Write-Muse
@@ -1784,7 +1810,10 @@ if ($shimSrc) { Write-Host "" }
 foreach ($d in $writtenDests) {
   Write-Host "ops   sh $($d.Replace('\', '/'))/ops-board/ops/ops.sh <repo>   (Windows: powershell -NoProfile -ExecutionPolicy Bypass -File $d\ops-board\ops\ops.ps1 -Repo <repo>)"
 }
-if ($writtenDests -contains "$codexHome\skills") { Write-Host 'ops   Codex: $skillator-ops opens the board' }
+if ($writtenDests -contains "$codexHome\skills") {
+  Write-Host 'ops   Codex: $skillator-ops opens the board'
+  Invoke-CodexHookTrust -Would:$DryRun
+}
 # B9: the default profile follows the Documents folder, not HOME - with no -Profile and a
 # USERPROFILE that is not the real user profile dir (a scratch install) it is skipped. Only
 # USERPROFILE: every dest is under $HOME, which PowerShell takes from it - a HOME of the

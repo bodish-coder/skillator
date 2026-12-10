@@ -1705,6 +1705,8 @@ $_w
   [ "$(grep -cxF /PLATFORMS.md "$T/.pi/agent/skills/.ignore")" = 1 ] || { echo "FAIL: pi .ignore lines duplicated on the second run"; exit 1; }
   printf '%s\n' "$out" | grep -q "not on your PATH" || { echo "FAIL: PATH note"; exit 1; }
   printf '%s\n' "$out" | grep -qF 'Codex: $skillator-ops opens the board' || { echo "FAIL: install summary has no Codex \$skillator-ops line (F105)"; exit 1; }
+  # F268: trust-hooks summary (live grant may soft-fail; the hooks Codex line must still appear)
+  printf '%s\n' "$out" | grep -Eq 'hooks Codex:|codex-trust-hooks:' || { echo "FAIL: install summary has no Codex hooks trust line (F268)"; exit 1; }
   if command -v cygpath >/dev/null 2>&1; then
     printf '%s\n' "$out" | grep -qF "remove: rm -r \"$(cygpath -u "$T/lad")/Microsoft/Windows Terminal/Fragments/skillator\"" || { echo "FAIL: fragment remove line"; exit 1; }
   fi
@@ -1856,6 +1858,24 @@ if [ -n "$target_host" ]; then
     install_into pi "$_pi_sibling"
     write_commands pi "$_pi_sibling"
   fi
+  # F268: scoped codex update exits before the full-install ops summary.
+  if [ "$target_host" = codex ]; then
+    _trust="$root/practice/scripts/codex-trust-hooks.mjs"
+    if [ -f "$_trust" ]; then
+      if [ -n "$dry" ]; then
+        echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+      else
+        echo 'hooks Codex: trusting skillator hooks via app-server (F268)'
+        if command -v node >/dev/null 2>&1; then
+          node "$_trust" 2>&1 | while IFS= read -r _line; do
+            [ -n "$_line" ] && echo "      $_line"
+          done || echo 'warn  Codex hook trust skipped; approve via /hooks'
+        else
+          echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
+        fi
+      fi
+    fi
+  fi
   exit 0
 fi
 
@@ -1948,7 +1968,25 @@ while IFS= read -r d; do
   if command -v cygpath >/dev/null 2>&1; then _ps1="\"$(cygpath -w "$d")\\ops-board\\ops\\ops.ps1\""; else _ps1="$d/ops-board/ops/ops.ps1"; fi
   echo "ops   sh $d/ops-board/ops/ops.sh <repo>   (Windows: powershell -NoProfile -ExecutionPolicy Bypass -File $_ps1 -Repo <repo>)"
 done < "$tmpdests"
-if grep -qxF "$codex_home/skills" "$tmpdests"; then echo 'ops   Codex: $skillator-ops opens the board'; fi
+if grep -qxF "$codex_home/skills" "$tmpdests"; then
+  echo 'ops   Codex: $skillator-ops opens the board'
+  # F268: re-trust skillator Codex hooks after skills refresh (Codex hashes only).
+  _trust="$root/practice/scripts/codex-trust-hooks.mjs"
+  if [ -f "$_trust" ]; then
+    if [ -n "$dry" ]; then
+      echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+    else
+      echo 'hooks Codex: trusting skillator hooks via app-server (F268)'
+      if command -v node >/dev/null 2>&1; then
+        node "$_trust" 2>&1 | while IFS= read -r _line; do
+          [ -n "$_line" ] && echo "      $_line"
+        done || echo 'warn  Codex hook trust skipped; approve via /hooks'
+      else
+        echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
+      fi
+    fi
+  fi
+fi
 if [ -n "$shim_src" ]; then
   if [ -n "$dry" ]; then
     echo "        would write $HOME/.local/bin/ops -> $shim_src/ops.sh"

@@ -120,12 +120,20 @@ a per-repo `.codex/hooks.json` also works in a trusted project):
 ```
 
 POSIX: `"command": "<SKILL>/hooks/usage-watch.sh gate"`. Then **trust the
-hook**: open an interactive `codex` once and approve it in the hook review.
-Untrusted hooks are skipped silently (`--dangerously-bypass-hook-trust` is for
-tests only). To check it, run one turn with `CLAUDE_USAGE_HANDOFF_PCT=1` in the
-environment: codex prints `hook: Stop Blocked` and runs a second turn on the
-preserve order, whose `Stop` arrives with `stop_hook_active:true` and ends it.
-Same one-shot `.done` as Claude Code, keyed by the codex session id.
+hook**. After `install.sh` / `install.ps1` refreshes Codex skills, F268 runs
+`practice/scripts/codex-trust-hooks.mjs` (wrappers `.sh` / `.ps1`): a short-lived
+`codex app-server` lists hooks and writes `trusted_hash` **only** for
+skillator-owned entries (plugin id or command matching skillator / usage-watch /
+session-owner / team-hook / self-update), using Codex's own `currentHash` — never
+a forged hash and never `--dangerously-bypass-hook-trust`. Older Codex without
+`hooks/list` prints approve-via-`/hooks` and leaves config alone. Live sessions
+keep stale in-memory trust until restarted. Manual path unchanged: interactive
+`codex` → `/hooks` (or Trust all). Untrusted hooks are skipped silently
+(`--dangerously-bypass-hook-trust` is for tests only). To check it, run one turn
+with `CLAUDE_USAGE_HANDOFF_PCT=1` in the environment: codex prints
+`hook: Stop Blocked` and runs a second turn on the preserve order, whose `Stop`
+arrives with `stop_hook_active:true` and ends it. Same one-shot `.done` as Claude
+Code, keyed by the codex session id.
 
 A `rate_limits` window with `window_minutes: 10080` is the 7-day one (A98): it
 gets the same weekly gate as the Claude path (90% hard stop, step-4 question),
