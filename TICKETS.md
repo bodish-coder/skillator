@@ -329,6 +329,8 @@ their section.
 
 - [%] F265 — Turn code review on and add a sequence page. The default verify sequence has code review on. A new repo confirms that sequence once, on its first run. `skills/tickets-zordon/verify-sequence.html` changes the steps and adds gates. Done when that default, the one confirm, and the page are committed. The edit is in the working tree. This repo's `.skillator/verify.md` still has code review off. [app: tickets-zordon, grayskull-power] [src: owner] [priority: P2] [priority-rule: owner-request] [working: cu-db09] [verified: PASS 2026-12-09] (verified PASS 2026-12-09: steps pre-check PASS, done-list PASS, gates PASS, tests PASS, code-review OFF, code-vader PASS, evidence PASS - a5b5c29, default sequence has code-review on, the sequence page is committed) (@cu-db09:-:direct)
 
+- [ ] F268 — Codex: re-trust skillator hooks after update. After skillator install/update, Codex reports "plugin contents changed; hook approval required" until interactive /hooks trust. Add a script that starts a short-lived `codex app-server`, calls `hooks/list`, and `config/batchWrite` trusted_hash only for skillator-owned hooks (plugin_id/command match skillator|usage-watch|session-owner|team-hook|self-update), using Codex currentHash never a local hash. Wire into install/update for Codex; print restart note for live sessions; older Codex without hooks/list falls back with approve-via-/hooks. Done when: offline selftest with a fake app-server grants only skillator keys and leaves others alone; docs/commands point at the script; default path never uses --dangerously-bypass-hook-trust. [app: skillator, watch-cortana] [src: owner] [owner: @sher] (@cu-g47b:sher:direct)
+
 ## Documentation
 
 ## Agent-found
