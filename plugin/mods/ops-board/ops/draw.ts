@@ -1483,7 +1483,9 @@ function gitBadgeRows(s: State, cols = s.cols): { core: Seg[][]; extra: Seg[][] 
   const age: Seg = { text: g.fetchAge, dim: true }
   const dirty: Seg = { text: g.dirty, dim: true }
   const meta = [age, { text: ' · ' }, dirty]
-  const extra: Seg[][] = cols >= 60 && width(meta) <= cols ? [meta] : [[age], [dirty]]
+  const extra: Seg[][] = [[{ text: 'Refresh git', color: 'suggestion', action: { kind: 'git-refresh' } }]]
+  if (cols >= 60 && width(meta) <= cols) extra.push(meta)
+  else { extra.push([age]); extra.push([dirty]) }
   if (g.error) extra.push([{ text: g.error, color: 'warning' }])
   if (g.stale) extra.push([{ text: 'Stale tracking data', color: 'warning' }])
   return { core, extra }
@@ -1536,6 +1538,12 @@ function placeGit(lines: Seg[][], at: number, git: { core: Seg[][]; extra: Seg[]
 }
 
 const HOLD_WIDE = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
+
+const dashForceRow = (cols: number): Seg[] =>
+  fitSegs([{ text: 'Force resume', color: 'suggestion', action: { kind: 'force-resume' } }], cols)
+
+const injectDashForce = (panel: Seg[][], cols: number): Seg[][] =>
+  panel.length ? [panel[0]!, dashForceRow(cols), ...panel.slice(1)] : panel
 
 function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[][] }, cols: number, half: number): { fullWidth: Seg[][]; split: Seg[][] } {
   const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
@@ -1604,14 +1612,16 @@ function overviewBody(s: State, room: number): Seg[][] {
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
   const short = source.map((panel, i) => [titleRow(panel, i), summaryRow(panel)])
+  const narrowPanels = panels.map((panel, i) => i === 0 ? injectDashForce(panel, s.cols) : panel)
+  const narrowShort = short.map((panel, i) => i === 0 ? injectDashForce(panel, s.cols) : panel)
   const git = gitBadgeRows(s)
   if (!wide) {
-    if (room < 8) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
-    const contentRows = panels.reduce((sum, panel) => sum + panel.length, 0)
-    const full = room < contentRows ? short.flat()
-      : room < contentRows + panels.length - 1 ? panels.flat()
-        : panels.flatMap((panel, i) => i ? [[], ...panel] : panel)
-    const healthLen = room < contentRows ? 2 : panels[0]!.length
+    if (room < 8) return placeGit(narrowShort.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
+    const contentRows = narrowPanels.reduce((sum, panel) => sum + panel.length, 0)
+    const full = room < contentRows ? narrowShort.flat()
+      : room < contentRows + narrowPanels.length - 1 ? narrowPanels.flat()
+        : narrowPanels.flatMap((panel, i) => i ? [[], ...panel] : panel)
+    const healthLen = room < contentRows ? 2 : narrowPanels[0]!.length
     return placeGit(full, healthLen, git, room, s.cols)
   }
   if (room < 4) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
@@ -1625,9 +1635,10 @@ function overviewBody(s: State, room: number): Seg[][] {
     const l = fitSegs(left[row] ?? [], half)
     return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
-  const contentRows = healthTitle.length + fullWidth.length + split.length + Math.max(left.length, right.length)
+  const forceRow = dashForceRow(s.cols)
+  const contentRows = healthTitle.length + 1 + fullWidth.length + split.length + Math.max(left.length, right.length)
   const gap = room > contentRows ? [[]] as Seg[][] : []
-  return trimWideOverview([...healthTitle, ...fullWidth], split, [...gap, ...pair], room, s.cols)
+  return trimWideOverview([...healthTitle, forceRow, ...fullWidth], split, [...gap, ...pair], room, s.cols)
 }
 
 // F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.

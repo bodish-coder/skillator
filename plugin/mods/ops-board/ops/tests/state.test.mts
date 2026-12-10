@@ -326,8 +326,15 @@ test('F87: F on Health releases whatever the reading - the mute written first, t
   assert.equal(done.state.toast, 'watchdog: released\nwatchdog muted (forced 09:00Z), mem 0.6 GB free - memory red does not hold until memory reads green once, or /ops watchdog on; disk red still holds\nran: sh x')
   assert.equal(done.state.watch.level, 'amber')
   assert.deepEqual(done.effects, [{ kind: 'poll', what: 'slow' }])
-  // F is Health's only; elsewhere it is not a force
+  // F270: F on Dashboard matches Health; other tabs still ignore it
+  assert.ok(reduce({ ...s0, tab: 'dashboard' }, key('F')).effects.some(e => e.kind === 'run' && e.call === 'pending-machine'))
   assert.ok(!reduce(s0, key('F')).effects.some(e => e.kind === 'run' && e.call === 'pending-machine'))
+})
+
+test('F270: Dashboard pointer force-resume uses the force path', () => {
+  const dash: State = { ...s0, tab: 'dashboard' }
+  const forced = point(dash, { kind: 'force-resume' })
+  assert.equal(forced.effects[0]?.kind === 'run' && (forced.effects[0] as { call: string }).call, 'pending-machine')
 })
 
 test('F87: muted, memory red does not hold, disk red does; memory green once unmutes; plain R unchanged', () => {

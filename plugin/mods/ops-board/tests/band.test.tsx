@@ -463,6 +463,22 @@ test('F87: memory green once unmutes - the next memory red holds again; /ops wat
   expect(holds(w)).toHaveLength(m + 1)                  // the reading it takes holds at once
 })
 
+test('F270: Dashboard pane Refresh git and dash:force; force releases like Health', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.machine = MEM_RED_KV
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 120, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  expect((await ui.find({ key: 'git:refresh' }))?.text).toBe('Refresh git')
+  expect((await ui.find({ key: 'dash:force' }))?.text).toBe('Force resume')
+  await ui.press({ key: 'dash:force' })
+  expect(releases(w)).toHaveLength(1)
+  expect(w.toasts.at(-1)).toContain('watchdog muted (forced ')
+  await ui.unmount()
+})
+
 test('F87: the Health tab says muted, and its f key forces the resume', WITH, async ($, on) => {
   const [w, clock] = world(on)
   w.machine = MEM_RED_KV

@@ -123,6 +123,7 @@ export type PointerAction =
   | { kind: 'git-refresh' }
   | { kind: 'git-action'; action: ActionKind }
   | { kind: 'git-auto' }
+  | { kind: 'force-resume' }
 
 export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview || s.rules?.confirm || s.decide || s.reconcile || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.runForm || s.help?.runPrompt != null || s.help?.filtering || s.codex?.panel)
 
@@ -186,6 +187,7 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'git-refresh') return pollGitActivity(s)
   if (a.kind === 'git-action') return openGitAction(s, a.action)
   if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : s.gitAutoAsk ? setAutoFetch(s, true) : { state: { ...s, gitAutoAsk: true }, effects: [] }
+  if (a.kind === 'force-resume') return forceResume(s)
   if (a.kind === 'person-field') return s.person ? { state: { ...s, personField: a.field }, effects: [] } : same
   if (a.kind === 'setup-field') {
     if (!s.setup || s.setup.confirmClear || s.setup.confirmLogin || s.setup.confirmCheck || s.setup.confirmWalk) return same
@@ -3874,7 +3876,10 @@ export function reduce(s: State, k: Key): Step {
     else if (k.name === 't') return { state: { ...s, testerView: nextTesterView(testerViewOf(s)) }, effects: [] }   // F243: the Testers view
     if (k.name === 'i') return { state: { ...s, dashInsights: !s.dashInsights, recent: null }, effects: [] }   // F215
     if (s.dashInsights) { const step = insightKey(s, k); if (step) return step }
-    if (!s.recent && !s.dashInsights) { const git = dashboardGitKey(s, k); if (git) return git }
+    if (!s.recent && !s.dashInsights) {
+      if (k.name === 'f' || k.name === 'F') return forceResume(s)
+      const git = dashboardGitKey(s, k); if (git) return git
+    }
     const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]
     if (word && s.codex?.target) return sendCodexPrompt(s, s.codex.target, word)
     if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }

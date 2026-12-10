@@ -912,6 +912,11 @@ export const register: Register = on => {
     return { element: e.element }
   }))
 
+  on('ui.press', { plugin: 'ops-board', element: 'dash:force' }, ($, e, next) => honoured(next.signal, async () => {
+    say($, await forceResume($))
+    return { element: e.element }
+  }))
+
   on('ui.press', { plugin: 'ops-board', element: 'status:apply' }, ($, e, next) => honoured(next.signal, async () => {
     const before = await read($, statusA)
     const changed = await applyStatus($)

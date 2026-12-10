@@ -575,6 +575,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>Mark seen</Button>}
         <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{git.local}</Button>
         <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{git.incoming}</Button>
+        <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>Refresh git</Button>
         <Text key="git:age" dimColor>{git.fetchAge}</Text>
         <Text key="git:dirty" dimColor>{git.dirty}</Text>
         {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}
@@ -590,6 +591,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
             <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
+        {i === 0 && <Button key="dash:force" plain dimColor onPress={() => {}}>Force resume</Button>}
         {panel.lines
           ? panel.lines.map((l, j) => lineRow(l, room, j))
            : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
@@ -610,6 +612,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
               <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
             {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
           </Box>
+          <Button key="dash:force" plain dimColor onPress={() => {}}>Force resume</Button>
           {fullWidth.map((l, j) => lineRow(l, cols, j))}
           <Box key="health:split" flexDirection="row" gap={4}>
             <Box key="health:system" width={half} flexDirection="column">

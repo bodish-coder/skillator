@@ -732,6 +732,8 @@ test('/ops dashboard shows health, missing relay facts and unread summaries; F22
     const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
     expect((await ui.find({ key: 'tab:dashboard' }))?.props.variant).toBe('primary')
     expect(await ui.find({ key: 'git:health' })).toBeDefined() // nested inside Health, not a fourth panel
+    expect(await ui.find({ key: 'git:refresh' })).toBeDefined()
+    expect(await ui.find({ key: 'dash:force' })).toBeDefined()
     expect(await ui.find({ key: 'panel:git' })).toBeUndefined()
     expect((await ui.find({ key: 'git:local' }))?.text).toContain('Not checked')
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('Last fetch unknown')
