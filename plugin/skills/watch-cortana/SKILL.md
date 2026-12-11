@@ -127,10 +127,12 @@ array that sets each skillator hook's `trusted_hash` from Codex's own `currentHa
 (the full compound string when Codex returns `decl/content`) — **only** for
 skillator-owned entries (plugin id or command matching skillator / usage-watch /
 session-owner / team-hook / self-update); never a forged hash and never
-`--dangerously-bypass-hook-trust`. Set `CODEX_HOME` when you use a profile (e.g.
-`~/.codex-bodish`) so trust hits the config Codex loads. Foreign or other-marketplace
-hooks that still show "plugin contents changed" need interactive `/hooks`; skillator
-never blanket-trusts those. Older Codex without `hooks/list` prints approve-via-`/hooks`
+`--dangerously-bypass-hook-trust`. Install and `/skillator-update` /
+`/skillator-update-all` always run it with `--all-homes` afterward (every `.codex`,
+`.codex-*`, and `codex` line in `~/.skillator/profiles`) so "plugin contents
+changed; hook approval required" does not stick after a Skillator update. Foreign
+or other-marketplace hooks that still show that message need interactive `/hooks`;
+skillator never blanket-trusts those. Older Codex without `hooks/list` prints approve-via-`/hooks`
 and leaves config alone. **Restart** live Codex sessions after trust — they keep stale
 in-memory trust until then. Manual path unchanged: interactive `codex` → `/hooks`
 (or Trust all). Untrusted hooks are skipped silently

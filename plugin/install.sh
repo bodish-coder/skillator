@@ -1858,21 +1858,20 @@ if [ -n "$target_host" ]; then
     install_into pi "$_pi_sibling"
     write_commands pi "$_pi_sibling"
   fi
-  # F268: scoped codex update exits before the full-install ops summary.
-  if [ "$target_host" = codex ]; then
-    _trust="$root/practice/scripts/codex-trust-hooks.mjs"
-    if [ -f "$_trust" ]; then
-      if [ -n "$dry" ]; then
-        echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+  # F268 / A268: always re-trust Codex hooks after any scoped host update (plugin
+  # cache under .codex-bodish can change while install targeted another host).
+  _trust="$root/practice/scripts/codex-trust-hooks.mjs"
+  if [ -f "$_trust" ]; then
+    if [ -n "$dry" ]; then
+      echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs --all-homes (skillator hooks only)'
+    else
+      echo 'hooks Codex: trusting skillator hooks via app-server on all Codex homes (F268/A268)'
+      if command -v node >/dev/null 2>&1; then
+        node "$_trust" --all-homes 2>&1 | while IFS= read -r _line; do
+          [ -n "$_line" ] && echo "      $_line"
+        done || echo 'warn  Codex hook trust skipped; approve via /hooks'
       else
-        echo 'hooks Codex: trusting skillator hooks via app-server (F268)'
-        if command -v node >/dev/null 2>&1; then
-          node "$_trust" 2>&1 | while IFS= read -r _line; do
-            [ -n "$_line" ] && echo "      $_line"
-          done || echo 'warn  Codex hook trust skipped; approve via /hooks'
-        else
-          echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
-        fi
+        echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
       fi
     fi
   fi
@@ -1970,20 +1969,21 @@ while IFS= read -r d; do
 done < "$tmpdests"
 if grep -qxF "$codex_home/skills" "$tmpdests"; then
   echo 'ops   Codex: $skillator-ops opens the board'
-  # F268: re-trust skillator Codex hooks after skills refresh (Codex hashes only).
-  _trust="$root/practice/scripts/codex-trust-hooks.mjs"
-  if [ -f "$_trust" ]; then
-    if [ -n "$dry" ]; then
-      echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+fi
+# A268: always post-install — every Codex profile (.codex, .codex-*, profiles), not
+# only when this run wrote the default skills dest.
+_trust="$root/practice/scripts/codex-trust-hooks.mjs"
+if [ -f "$_trust" ]; then
+  if [ -n "$dry" ]; then
+    echo 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs --all-homes (skillator hooks only)'
+  else
+    echo 'hooks Codex: trusting skillator hooks via app-server on all Codex homes (F268/A268)'
+    if command -v node >/dev/null 2>&1; then
+      node "$_trust" --all-homes 2>&1 | while IFS= read -r _line; do
+        [ -n "$_line" ] && echo "      $_line"
+      done || echo 'warn  Codex hook trust skipped; approve via /hooks'
     else
-      echo 'hooks Codex: trusting skillator hooks via app-server (F268)'
-      if command -v node >/dev/null 2>&1; then
-        node "$_trust" 2>&1 | while IFS= read -r _line; do
-          [ -n "$_line" ] && echo "      $_line"
-        done || echo 'warn  Codex hook trust skipped; approve via /hooks'
-      else
-        echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
-      fi
+      echo 'warn  Codex hook trust skipped: node not on PATH; approve via /hooks'
     fi
   fi
 fi

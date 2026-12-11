@@ -546,8 +546,9 @@ per-repo file needs a trusted project. Both need hook trust. The historical prob
 verify the normal interactive trust onboarding path.
 Untrusted hooks are skipped silently. After a plugin/skills refresh Codex may
 print `plugin contents changed; hook approval required` until trust is rewritten:
-`practice/scripts/codex-trust-hooks.mjs` (F268; install runs it for the Codex
-dest) grants skillator-owned hooks only via `hooks/list` + `config/batchWrite`
+`practice/scripts/codex-trust-hooks.mjs` (F268/A268; install and skillator-update
+always run `--all-homes` afterward) grants skillator-owned hooks on every Codex
+profile (`.codex`, `.codex-*`, profiles file) via `hooks/list` + `config/batchWrite`
 using Codex's `currentHash`. Restart live Codex sessions after a grant. Stdin carries `stop_hook_active` and
 `last_assistant_message`. **Exit 2 + stderr does not continue the turn**
 (reported `Stop Failed`). **stdout `{"decision":"block","reason":…}` does:** the

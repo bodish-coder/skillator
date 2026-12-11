@@ -62,6 +62,10 @@ Never push, never edit any repo's TICKETS.md, never guess or search the disk for
    Antigravity IDE's ops board: on Windows
    `powershell -NoProfile -ExecutionPolicy Bypass -File "<src>/install.ps1" -Force`, elsewhere
    `sh "<src>/install.sh" --force`. A non-zero exit → show the last lines of its output and stop.
+   The installer **always** ends with Codex hook re-trust on every Codex profile
+   (`node <src>/practice/scripts/codex-trust-hooks.mjs --all-homes`) so "plugin contents changed;
+   hook approval required" does not stick after update. Confirm a `hooks Codex:` /
+   `codex-trust-hooks` line; if missing, run that command once and report. Restart live Codex sessions.
 4. **Muse** - handled by the installer in step 3; do not repeat installation afterward.
    The installer verifies the installed version against `<src>/.muse-plugin/plugin.json`.
    For enabled user-level native-local installs it also verifies the selected source path,

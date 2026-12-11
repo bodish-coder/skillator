@@ -69,6 +69,12 @@ Never push, never edit any repo's TICKETS.md, never guess or search the disk for
    Antigravity IDE's ops board: on Windows
    `powershell -NoProfile -ExecutionPolicy Bypass -File "<src>/install.ps1" -Force`, elsewhere
    `sh "<src>/install.sh" --force`. A non-zero exit → show the last lines of its output and stop.
+   The installer **always** ends with Codex hook re-trust on every Codex profile
+   (`node <src>/practice/scripts/codex-trust-hooks.mjs --all-homes`: `.codex`, `.codex-*`,
+   and `codex` lines in `~/.skillator/profiles`) so "plugin contents changed; hook approval
+   required" does not stick after update. Confirm the install log has a `hooks Codex:` /
+   `codex-trust-hooks` line; if missing, run that `node … --all-homes` command once yourself
+   and report its output. Restart live Codex sessions after trust rewrites.
 4. **Muse** - handled by the installer in step 3; do not repeat installation afterward.
    The installer verifies the installed version against `<src>/.muse-plugin/plugin.json`.
    For enabled user-level native-local installs it also verifies the selected source path,

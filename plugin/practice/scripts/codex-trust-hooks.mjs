@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // F268: persist Codex hook trust for skillator-owned hooks via app-server RPCs.
 // Codex remains the only hash authority (currentHash). Never forge trusted_hash.
+// A268: --all-homes trusts every Codex profile (.codex, .codex-*, profiles file), not only $CODEX_HOME.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
 
@@ -235,14 +236,75 @@ export async function runTrust({ bin = resolveCodexBinary(), env = process.env, 
   return withAppServer(bin, env, server => grantTrust(server, { cwd }), { timeoutMs, cwd })
 }
 
+/** Codex profile roots that may hold marketplace plugins / hooks.state (A268). */
+export function discoverCodexHomes(env = process.env, userHome = env.USERPROFILE || env.HOME || homedir()) {
+  const homes = []
+  const seen = new Set()
+  const add = (raw) => {
+    if (!raw || typeof raw !== 'string') return
+    const trimmed = raw.trim().replace(/^["']|["']$/g, '')
+    if (!trimmed || trimmed === '-') return
+    let abs
+    try { abs = resolve(trimmed) } catch { return }
+    const key = process.platform === 'win32' ? abs.toLowerCase() : abs
+    if (seen.has(key)) return
+    if (!existsSync(join(abs, 'config.toml')) && !existsSync(join(abs, 'plugins'))) return
+    seen.add(key)
+    homes.push(abs)
+  }
+  if (env.CODEX_HOME) add(env.CODEX_HOME)
+  add(join(userHome, '.codex'))
+  try {
+    for (const ent of readdirSync(userHome, { withFileTypes: true })) {
+      if (ent.isDirectory() && /^\.codex-/i.test(ent.name)) add(join(userHome, ent.name))
+    }
+  } catch { /* no home listing */ }
+  const profiles = join(userHome, '.skillator', 'profiles')
+  if (existsSync(profiles)) {
+    try {
+      for (const line of readFileSync(profiles, 'utf8').split(/\r?\n/)) {
+        const t = line.trim()
+        if (!t || t.startsWith('#')) continue
+        const parts = t.split(/\s+/)
+        // name cli path | - cli path
+        if (parts.length >= 3 && parts[1] === 'codex') add(parts[2])
+        else if (parts.length >= 2 && parts[0] === 'codex') add(parts[1])
+      }
+    } catch { /* ignore */ }
+  }
+  return homes
+}
+
+export async function runTrustAllHomes({ bin = resolveCodexBinary(), env = process.env, cwd = process.cwd(), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const homes = discoverCodexHomes(env)
+  if (!homes.length) {
+    return [{ status: 'none', message: 'no Codex homes found', selected: [], skipped: [], wrote: 0, home: null }]
+  }
+  const results = []
+  for (const home of homes) {
+    const homeEnv = { ...env, CODEX_HOME: home }
+    try {
+      const result = await runTrust({ bin, env: homeEnv, cwd, timeoutMs })
+      results.push({ ...result, home })
+    } catch (error) {
+      results.push({ status: 'error', message: error.message || String(error), selected: [], skipped: [], wrote: 0, home })
+    }
+  }
+  return results
+}
+
 function printResult(result) {
-  console.log(`codex-trust-hooks: ${result.message}`)
+  const prefix = result.home ? `codex-trust-hooks [${result.home}]:` : 'codex-trust-hooks:'
+  console.log(`${prefix} ${result.message}`)
   if (result.selected?.length) {
     for (const s of result.selected) console.log(`  + ${s.key}`)
   }
   if (result.skipped?.length) {
     console.log(`  (left ${result.skipped.length} non-skillator hook(s) alone)`)
   }
+}
+
+function printRestartNote() {
   console.log('note: restart any live Codex session so it loads the new trust (in-memory approvals stay stale).')
 }
 
@@ -347,6 +409,21 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   if (!isSkillatorHook({ handler: { command: 'usage-watch.ps1 -Mode gate' }, key: 'a', currentHash: 'h' })) throw new Error('command match')
   if (isSkillatorHook({ pluginId: 'loom@loom', handler: { command: 'echo hi' }, key: 'a', currentHash: 'h' })) throw new Error('foreign match')
 
+  // A268: discoverCodexHomes finds .codex, .codex-*, and profiles lines
+  const fakeHome = join(root, 'home')
+  mkdirSync(join(fakeHome, '.codex'), { recursive: true })
+  writeFileSync(join(fakeHome, '.codex', 'config.toml'), '# stub\n')
+  mkdirSync(join(fakeHome, '.codex-bodish', 'plugins'), { recursive: true })
+  mkdirSync(join(fakeHome, '.skillator'), { recursive: true })
+  writeFileSync(join(fakeHome, '.skillator', 'profiles'), 'work codex ' + join(fakeHome, '.codex-work') + '\n')
+  mkdirSync(join(fakeHome, '.codex-work'), { recursive: true })
+  writeFileSync(join(fakeHome, '.codex-work', 'config.toml'), '# stub\n')
+  const found = discoverCodexHomes({}, fakeHome)
+  if (found.length !== 3) throw new Error(`discoverCodexHomes expected 3, got ${found.length}: ${found.join('|')}`)
+  if (!found.some(h => /[\\/]\.codex$/i.test(h))) throw new Error('missing .codex')
+  if (!found.some(h => /[\\/]\.codex-bodish$/i.test(h))) throw new Error('missing .codex-bodish')
+  if (!found.some(h => /[\\/]\.codex-work$/i.test(h))) throw new Error('missing profiles .codex-work')
+
   console.log('ok')
 }
 
@@ -355,9 +432,21 @@ async function main(argv = process.argv.slice(2)) {
     await selftest()
     return 0
   }
+  const allHomes = argv.includes('--all-homes') || argv.includes('all-homes')
   try {
+    if (allHomes) {
+      const results = await runTrustAllHomes()
+      let worst = 0
+      for (const result of results) {
+        printResult(result)
+        if (result.status === 'verify-failed' || result.status === 'error') worst = 1
+      }
+      printRestartNote()
+      return worst
+    }
     const result = await runTrust()
     printResult(result)
+    printRestartNote()
     if (result.status === 'verify-failed') return 1
     return 0
   } catch (error) {

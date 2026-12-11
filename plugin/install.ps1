@@ -1,4 +1,4 @@
-# Install skillator skills into the global skills dir of every agent CLI found.
+﻿# Install skillator skills into the global skills dir of every agent CLI found.
 # Skips any skill a CLI already has (including Claude Code's plugin install).
 #   .\install.ps1            install what's missing
 #   .\install.ps1 -DryRun    show what it would do
@@ -1725,19 +1725,21 @@ foreach ($cli in $targets.Keys) {
   }
 }
 
-# F268: grant Codex trust for skillator hooks (Codex hashes only). Used by full install
-# summary and by scoped -TargetHost codex (that path exits before the summary).
+# F268 / A268: grant Codex trust for skillator hooks (Codex hashes only) on every
+# Codex profile (.codex, .codex-*, ~/.skillator/profiles). Always post-install —
+# not only when the default skills dest was written (marketplace plugin hooks can
+# change under .codex-bodish while install used a different CODEX_HOME).
 function Invoke-CodexHookTrust {
   param([switch]$Would)
   $trustScript = Join-Path $PSScriptRoot 'practice\scripts\codex-trust-hooks.mjs'
   if (-not (Test-Path -LiteralPath $trustScript -PathType Leaf)) { return }
   if ($Would) {
-    Write-Host 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs (skillator hooks only)'
+    Write-Host 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs --all-homes (skillator hooks only)'
     return
   }
-  Write-Host 'hooks Codex: trusting skillator hooks via app-server (F268)'
+  Write-Host 'hooks Codex: trusting skillator hooks via app-server on all Codex homes (F268/A268)'
   try {
-    $trustOut = & node $trustScript 2>&1 | Out-String
+    $trustOut = & node $trustScript --all-homes 2>&1 | Out-String
     foreach ($line in ($trustOut -split "`r?`n")) {
       if ($line.Trim().Length -gt 0) { Write-Host "      $line" }
     }
@@ -1747,8 +1749,9 @@ function Invoke-CodexHookTrust {
 }
 
 # Scoped updates keep the profile's board copy current without changing shared launchers.
+# A268: always re-trust Codex hooks after any host update — plugin cache changes need it.
 if ($TargetHost) {
-  if ($TargetHost -eq 'codex') { Invoke-CodexHookTrust -Would:$DryRun }
+  Invoke-CodexHookTrust -Would:$DryRun
   exit 0
 }
 
@@ -1812,8 +1815,9 @@ foreach ($d in $writtenDests) {
 }
 if ($writtenDests -contains "$codexHome\skills") {
   Write-Host 'ops   Codex: $skillator-ops opens the board'
-  Invoke-CodexHookTrust -Would:$DryRun
 }
+# A268: always post-install — every Codex profile, even if this run skipped writing skills
+Invoke-CodexHookTrust -Would:$DryRun
 # B9: the default profile follows the Documents folder, not HOME - with no -Profile and a
 # USERPROFILE that is not the real user profile dir (a scratch install) it is skipped. Only
 # USERPROFILE: every dest is under $HOME, which PowerShell takes from it - a HOME of the
