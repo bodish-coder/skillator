@@ -248,10 +248,18 @@ test('F207 Mine to test: my [%] tester rows and my [^] live-tester rows; not dra
   expect(m.items.slice(0, 5)).toEqual(['head:assigned', 'head:decide', 'head:test', 'test:F1', 'test:F2'])
   expect(buildModel(view({ board: b, me: '@asha', open: ['unfold:test'], selected: 'test:F2' })).ticket).toBe('F2')
 })
+test('F271 both mode: open priority groups nest state subkeys', () => {
+  const b = parseBoard('- [~] F1 — a [priority: P1]\n- [ ] F2 — b [priority: P1]\n- [^] F3 — c [priority: P2]\n', 'T', 0, 0)
+  const m = buildModel(view({ board: b, groupMode: 'both', open: ['P1'] }))
+  expect(m.groups.map(g => groupKey(g))).toEqual(['P1', 'P1:~', 'P1: ', 'P2'])
+  expect(m.items).toContain('head:P1:~')
+  expect(m.rows.map(t => t.id).sort()).toEqual(['F1', 'F2'])
+})
+
 test('F207 groups and counts: Live testing after Testing; an open state by priority; the band subtracts it from pending', () => {
   const b = parseBoard('- [^] F2 — b [priority: P1]\n- [ ] F6 — p\n- [>] F5 — later\n', 'T', 0, 0)
   expect(buildModel(view({ board: b })).groups.map(g => g.title)).toEqual(['LIVE TESTING', 'PENDING', 'DEFERRED'])
-  expect(buildModel(view({ board: b, byPriority: true })).groups.map(g => groupKey(g))).toEqual(['P1', 'unranked', '>'])
+  expect(buildModel(view({ board: b, groupMode: 'priority' })).groups.map(g => groupKey(g))).toEqual(['P1', 'unranked', '>'])
   expect(buildModel(view({ board: b })).count.dots.map(d => d.box)).toEqual(['^', ' ', '>'])
   expect(countsOf(b)).toMatchObject({ open: 2, live: 1 })
   expect(statusText(countsOf(b), null, 0, null).startsWith('ops 1 pending | 0 in progress | 2 total')).toBe(true)

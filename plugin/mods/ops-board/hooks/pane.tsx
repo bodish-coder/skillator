@@ -3,8 +3,8 @@ import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker, Ticket } from '../types'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR } from './lib/board'
-import { buildModel, chipsOf, groupKey, headKey, isDecidable, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs } from './lib/ticketsmodel'
-import type { Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
+import { buildModel, chipsOf, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode } from './lib/ticketsmodel'
+import type { GroupMode, Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
 export type { View, Model } from './lib/ticketsmodel'
 import { clearForm, openAssign, openAutoPriority, openPriority, renderAutoPriority, renderForm, runDecided } from './assign'
@@ -75,7 +75,7 @@ const teamViewA = atom({ plugin: 'ops-board', key: 'teamView' } as const, null)
 // F61: the boxes of the open groups, this session; empty = every group collapsed. Only
 // the set is held, never rows: the board's own value stays within $.state's cap (B4).
 const openA = atom({ plugin: 'ops-board', key: 'openGroups' } as const, [])
-const byPriorityA = atom({ plugin: 'ops-board', key: 'ticketsByPriority' } as const, false)   // F201
+const groupModeA = atom({ plugin: 'ops-board', key: 'ticketsGroupMode' } as const, 'state' as GroupMode)   // F271
 const recentA = atom({ plugin: 'ops-board', key: 'recentClosed' } as const, null as number | null)   // F234: the Recently closed list's window in days; null - not up
 const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])   // F235: register.tsx reads TICKETS-archive.md into it
 const RECENT_PANE_MAX = 40   // F234: Recently closed rows the pane draws when its height is unknown; the rest are "… n more"
@@ -134,7 +134,7 @@ export async function arrowRecent($: EngineInterface, by: number): Promise<void>
 export async function resetView($: EngineInterface) {
   await update($, filterA, () => ({ app: null, who: null, mine: false, showDone: false }))
   await update($, filterOpenA, () => false)
-  await update($, byPriorityA, () => false)
+  await update($, groupModeA, () => 'state')
   await collapseTickets($)
 }
 
@@ -182,13 +182,22 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
   const hasTeam = v.team.length > 0
   const setFilter = (fn: (f: Filter) => Filter) => { void update($, ticketOffsetA, () => null); void update($, filterA, fn) }
 
-  // F201: g switches between state and priority groups. Move it to the shortcut
-  // row while the selectors occupy the filter row.
-  const byPriority = (
-    <Button key="key:by-priority" plain dimColor hotkey="g" onPress={() => {
-      void update($, byPriorityA, x => !x)
-      void collapseTickets($, true)
-    }}>{v.byPriority ? 'by state' : 'by priority'}</Button>
+  // F271: peer grouping buttons; g cycles state → priority → both.
+  const mode = v.groupMode ?? 'state'
+  const setGroupMode = (next: GroupMode) => {
+    void update($, groupModeA, () => next)
+    void collapseTickets($, true)
+  }
+  const cycleGroupMode = () => setGroupMode(nextGroupMode(mode))
+  const groupButtons = (
+    <>
+      <Button key="key:group-state" plain dimColor={mode !== 'state'} variant={mode === 'state' ? 'primary' : undefined}
+        onPress={() => setGroupMode('state')}>by state</Button>
+      <Button key="key:group-priority" plain dimColor={mode !== 'priority'} variant={mode === 'priority' ? 'primary' : undefined}
+        onPress={() => setGroupMode('priority')}>by priority</Button>
+      <Button key="key:group-both" hotkey="g" plain dimColor={mode !== 'both'} variant={mode === 'both' ? 'primary' : undefined}
+        onPress={() => cycleGroupMode()}>both</Button>
+    </>
   )
   const choices = {
     app: ['all', ...[...new Set((v.board?.tickets ?? []).flatMap(t => t.apps))].sort()],
@@ -240,9 +249,12 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     // F215: the insight row the list is cut to, as a button that clears it; its width comes off the
     // text. It is cut to what the g button, the two hotkey prefixes and the gaps leave, so the row
     // stays the one row chromeRows budgets.
-    const groupingRoom = v.filterOpen ? 0 : (v.byPriority ? 8 : 11) + 3 + 2
-    const onlyRoom = Math.max(4, v.cols - groupingRoom - 3 - 2)
-    const only = f.only ? cutTo('only ' + cutTo(insightLabel(f.only), 16, glyphs.cut), onlyRoom, glyphs.cut) : ''
+    const groupingRoom = v.filterOpen ? 0 : 'by state'.length + 2 + 'by priority'.length + 2 + 'both'.length + 3 + 2   // F271: three peers; g: on both
+    const onlyRoom = Math.max(4, v.cols - groupingRoom - 3 - 2)   // e: hotkey on only
+    const onlyPrefix = 'only '
+    const only = f.only ? (onlyRoom >= onlyPrefix.length
+      ? cutTo(onlyPrefix + cutTo(insightLabel(f.only), Math.min(16, onlyRoom - onlyPrefix.length), glyphs.cut), onlyRoom, glyphs.cut)
+      : cutTo('only', onlyRoom, glyphs.cut)) : ''
     const textRoom = v.cols - groupingRoom - (only ? only.length + 3 + 2 : 0)   // none left: no text, no gap
     // B57: each part a button - app and who open the filter (the picker where there is no Select), mine and done
     // toggle as m and x do. Parts are laid left to right while they fit textRoom (each after a 2-cell gap but the
@@ -269,7 +281,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       return true
     })
     out.push(
-      <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{v.filterOpen ? null : byPriority}
+      <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{v.filterOpen ? null : groupButtons}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{only}</Button> : null}
         {shown.map(p => <Button key={p.key} plain dimColor onPress={p.press}>{p.text}</Button>)}</Box>,
     )
@@ -370,9 +382,11 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       </Button>,
     )
     if (!g.open) continue
+    const skipTickets = (v.groupMode ?? 'state') === 'both' && isPriorityOuterKey(groupKey(g)) && !isPrioritySubgroup(g)
+    if (skipTickets) continue
     for (const t of g.tickets) {
       const nested = !!t.parent && shownIds.has(t.parent) && g.tickets.some(p => p.id === t.parent)
-      pushTicketEntry(t, t.id, nested)
+      pushTicketEntry(t, t.id, nested || isPrioritySubgroup(g))
     }
   }
 
@@ -401,7 +415,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       {m.ticket && <Button key="key:priority" plain dimColor hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>priority</Button>}
       <Button key="key:decide" plain dimColor hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>decide</Button>
       <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>filter</Button>
-      {v.filterOpen && byPriority}
+      {v.filterOpen && groupButtons}
       <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>done</Button>
       {reset}
@@ -430,7 +444,7 @@ export async function readView($: EngineInterface, cols: number, rows: number | 
     board: await read($, boardA), team: await read($, teamA), me: await read($, meA),
     filter: await read($, filterA), filterOpen: await read($, filterOpenA), filterPicker: await read($, filterPickerA),
     selected: await read($, selectedA), expanded: await read($, expandedA), open: await read($, openA),
-    session: await read($, sessionA), byPriority: await read($, byPriorityA),
+    session: await read($, sessionA), groupMode: await read($, groupModeA),
     cols, ascii: await read($, asciiA), rows, unread, logCount, offset: await read($, ticketOffsetA),
   }
 }
@@ -646,11 +660,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const columns = insightCols(cols), colWidth = insightWidth(cols)
     const recentDays = await read($, recentA)
     const openInsight = async (key: string) => {
-      const keepPriority = key.startsWith('app:') && await read($, byPriorityA)
+      const curMode = await read($, groupModeA)
+      const keepPriority = key.startsWith('app:') && curMode !== 'state'
       await collapseTickets($).catch(() => {})
       await update($, filterOpenA, () => false)
       await update($, teamViewA, () => null)   // a Team view left open on Tickets would hide the list
-      await update($, byPriorityA, () => keepPriority)
+      await update($, groupModeA, () => (keepPriority ? curMode : 'state'))
       await update($, filterA, () => insightFilter(key))
       await update($, openA, () => keepPriority ? [...INSIGHT_OPEN, ...Object.keys(PRIORITIES), 'unranked'] : INSIGHT_OPEN)
       await update($, tabA, () => 'tickets')
@@ -735,7 +750,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       await collapseTickets($).catch(() => {})
       await update($, filterOpenA, () => false)
       await update($, teamViewA, () => null)
-      await update($, byPriorityA, () => false)
+      await update($, groupModeA, () => 'state')
       await update($, filterA, () => insightFilter('id:' + id))
       await update($, openA, () => INSIGHT_OPEN)
       await update($, selectedA, () => id)

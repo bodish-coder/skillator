@@ -71,8 +71,16 @@ export function userHeadText(g: UserGroup, glyphs: Glyphs, _ascii = false): stri
 const OPEN_STATES: State[] = ['~', 'c', '%', '^', '!', '?', ' ', '>']
 
 // F201: a priority group carries its own key (P1..P5, unranked) and colour; a state group neither
+// F271: `both` nests state subgroups under each open priority (`P1:~`, …).
+export type GroupMode = 'state' | 'priority' | 'both'
+export const GROUP_MODE_CYCLE: GroupMode[] = ['state', 'priority', 'both']
+export const nextGroupMode = (mode: GroupMode): GroupMode =>
+  GROUP_MODE_CYCLE[(GROUP_MODE_CYCLE.indexOf(mode) + 1) % GROUP_MODE_CYCLE.length]!
+const PRIORITY_OUTER = new Set([...(Object.keys(PRIORITIES) as (keyof typeof PRIORITIES)[]), 'unranked'])
+export const isPriorityOuterKey = (key: string) => PRIORITY_OUTER.has(key)
 export type Group = { box: State; title: string; tickets: Ticket[]; open: boolean; key?: string; color?: Color }
 export const groupKey = (g: Group): string => g.key ?? g.box
+export const isPrioritySubgroup = (g: Group) => !!g.key?.includes(':')
 export type Model = {
   userGroups: UserGroup[]             // F128 / A199: Assigned and Decide when me is set; F178: This session with a session code
   groups: Group[]                     // tickets: every one the filter shows, open or not (the count)
@@ -92,7 +100,7 @@ export type View = {
   personalUser?: string | null
   session?: string | null             // F178: the board's own session code (cc-1ir0), none null
   ascii?: boolean; rows?: number | null // omitted by the standalone ops app
-  byPriority?: boolean                // F201: group by P1..P5 then Unranked (the pane's g)
+  groupMode?: GroupMode               // F271: state | priority | both (default state)
   offset?: number | null              // list rows; null follows the selection
   unread?: number
   logCount?: number
@@ -160,7 +168,8 @@ export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean,
 // F248: grouping, filters and the filter picker all at their defaults - v (reset view) has nothing to put back
 export function viewIsDefault(v: View): boolean {
   const f = v.filter
-  return !(f.app || f.who || f.mine || f.showDone || f.only || v.byPriority || v.filterOpen)
+  const mode = v.groupMode ?? 'state'
+  return !(f.app || f.who || f.mine || f.showDone || f.only || mode !== 'state' || v.filterOpen)
 }
 
 export function chromeRows(v: View, m: Model, g: Glyphs) {
@@ -174,8 +183,10 @@ export function chromeRows(v: View, m: Model, g: Glyphs) {
     ...(c.closed.length ? v.filter.showDone ? [g.sep.length, ...c.closed.map(d => (g.dot + d.n).length), 6]
       : [`${g.sep} ${c.closed.reduce((s, d) => s + d.n, 0)} done hidden`.length] : [])]
   const count = packRows(countItems, v.cols, 1)
+  const mode = v.groupMode ?? 'state'
+  const gCycle = mode === 'state' ? 'g by priority' : mode === 'priority' ? 'g both' : 'g by state'
   const labels = [...KEY_LABELS.slice(1, 2), ...(m.ticket ? ['p priority'] : []), ...KEY_LABELS.slice(2, 4),
-    ...(v.filterOpen ? [v.byPriority ? 'g by state' : 'g by priority'] : []), KEY_LABELS[4]!,
+    ...(v.filterOpen ? [gCycle] : []), KEY_LABELS[4]!,
     ...(viewIsDefault(v) ? [] : ['v reset view']), ...KEY_LABELS.slice(5)]
   const keys = packRows([g.move.length + 5, ...labels.map(l => l.length + 1), ...(v.me ? [v.me.length] : [])], v.cols, v.cols <= 40 ? 0 : 1)
   return { tabs, count, keys, total: tabs + 3 + count + keys }
@@ -241,10 +252,35 @@ export function buildModel(v: View): Model {
     { box: ' ' as State, key: 'unranked', title: 'UNRANKED', tickets: ranked.filter(t => isOpen(t) && !t.priority), open: open.includes('unranked') },
     ...stateGroups.filter(g => g.box === '>' || g.box === 'x' || g.box === '-'),   // deferred, done, cancelled keep their state groups
   ]
-  const groups = (v.byPriority ? priorityGroups : stateGroups).filter(g => g.tickets.length > 0)
-  const rows = groups.flatMap(g => (g.open ? g.tickets : []))
+  const groupMode = v.groupMode ?? 'state'
+  const openStateGroups = stateGroups.filter(g => v.filter.showDone || (g.box !== 'x' && g.box !== '-'))
+  let groups: Group[]
+  if (groupMode === 'both') {
+    groups = []
+    for (const g of priorityGroups.filter(pg => pg.tickets.length > 0)) {
+      groups.push(g)
+      const pk = groupKey(g)
+      if (isPriorityOuterKey(pk) && g.open) {
+        for (const sg of openStateGroups) {
+          const subTickets = g.tickets.filter(t => t.box === sg.box)
+          if (!subTickets.length) continue
+          const subKey = `${pk}:${sg.box}`
+          const subOpen = open.includes(subKey) || !open.some(k => k.startsWith(pk + ':'))
+          groups.push({ box: sg.box, key: subKey, title: sg.title, tickets: subTickets, open: subOpen })
+        }
+      }
+    }
+  } else {
+    groups = (groupMode === 'priority' ? priorityGroups : stateGroups).filter(g => g.tickets.length > 0)
+  }
+  const skipGroupTickets = (g: Group) =>
+    groupMode === 'both' && isPriorityOuterKey(groupKey(g)) && !isPrioritySubgroup(g) && g.open
+  const rows = groups.flatMap(g => (g.open && !skipGroupTickets(g) ? g.tickets : []))
   const userItems = userGroups.flatMap(ug => [headKey(ug.id), ...(ug.open ? ug.tickets.map(t => `${ug.id}:${t.id}`) : [])])
-  const statusItems = groups.flatMap(g => [headKey(groupKey(g)), ...(g.open ? g.tickets.map(t => t.id) : [])])
+  const statusItems = groups.flatMap(g => [
+    headKey(groupKey(g)),
+    ...(g.open && !skipGroupTickets(g) ? g.tickets.map(t => t.id) : []),
+  ])
   const items = [...userItems, ...statusItems]
   // A ticket whose group is collapsed shows as its header selected; it is still the one
   // stored, so opening the group lands back on it.
@@ -278,7 +314,7 @@ export function buildModel(v: View): Model {
   }
   for (const g of groups) {
     lines.push({ key: headKey(groupKey(g)), rows: 1 })
-    if (!g.open) continue
+    if (!g.open || skipGroupTickets(g)) continue
     for (const t of g.tickets) {
       lines.push({ key: 'row:' + t.id, rows: 1 })
       if (chipsOf(t)) lines.push({ key: 'chips:' + t.id, rows: 1 })

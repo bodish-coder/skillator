@@ -252,7 +252,7 @@ declare module 'claude-code' {
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean
       ticketOffset: number | null    // pinned Tickets list; null follows selection
-      ticketsByPriority: boolean   // F201: the Tickets tab groups by P1..P5 instead of by state
+      ticketsGroupMode: 'state' | 'priority' | 'both'   // F271: Tickets grouping (F201: state vs priority)
       recentClosed: number | null   // F234: the Dashboard's Recently closed window in days; null - not up
       recentSel: number             // B56: that list's selected row
       testerView: 'p12' | 'total' | '30d'   // F243: the Dashboard Testers grid's view; t cycles it
