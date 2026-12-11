@@ -22,7 +22,7 @@ import { hostingProfileName } from './lib/healthlines'
 import { DiagnoseView, EngageConfirm, openRuns, pollRuns, readDiagnose, readRuns, RunsTab } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
-import { workflowStatus } from './lib/agents'
+import { treeLines, workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
 import { enterMessages, MessagesTab, readArm, refreshArm, renderSetup, unreadOf } from './messagestab'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
@@ -457,11 +457,12 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number): Pro
   const open = await read($, runsOpenA)
   const runs = await readRuns($, cols)
   const agents = await readAgents($, cols)
-  const active = openRuns(runs.runs)   // F99: finished runs count and draw (RunsTab); the agents tree matches active ones only
+  const active = openRuns(runs.runs)   // agents tree matches active runs only
   const out: RenderElement[] = []
-  for (const sec of [...RUNS_SECTIONS, 'agents', 'commits'] as RunsSection[]) {
+  for (const sec of [...RUNS_SECTIONS, 'norun', 'agents', 'commits'] as RunsSection[]) {
     const on = open.includes(sec)
-    const n = sec === 'runs' ? runs.runs.length : sec === 'workflows' ? agents.workflows.length : sec === 'agents' ? agents.agents.length : null
+    const looseN = treeLines(null, runs.runs, agents.agents, agents.workflows, runs.board).length
+    const n = sec === 'runs' ? runs.runs.length : sec === 'workflows' ? agents.workflows.length : sec === 'norun' ? (looseN || null) : sec === 'agents' ? agents.agents.length : null
     // F76: the header in the colour of the most pressing status under it, as a ticket group's
     // (F93: Agents uncoloured - each agent row carries its own status colour)
     const st = sec === 'agents' || sec === 'commits' ? null
@@ -473,6 +474,8 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number): Pro
       </Button>,
     )
     if (on) out.push(...(sec === 'runs' ? await RunsTab($, els, runs, agents) : sec === 'workflows' ? WorkflowsTab(els, agents)
+      : sec === 'norun' ? treeLines(null, runs.runs, agents.agents, agents.workflows, runs.board).map(l =>
+        <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>)
       : sec === 'agents' ? AgentsTab(els, { ...agents, runs: active, board: runs.board }) : await CommitsTab($, els, cols)))
   }
   return out

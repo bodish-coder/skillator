@@ -6,12 +6,12 @@ import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
 import { parseRuns, scriptPathOf } from './lib/runs'
-import { continuePrompt, eligibleRunTickets, engageOf, finishedLine, isFinished, parseFollowupOut, runDetails, runLines, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
+import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryLine, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
 import { treeLines } from './lib/agents'
 import { diagnose } from './lib/diagnose'
 import type { ShaState } from './lib/diagnose'
-export { continuePrompt, eligibleRunTickets, parseFollowupOut, runLines, startRunCmd, waves } from './lib/runlines'
+export { continuePrompt, eligibleRunTickets, parseFollowupOut, runLines, stageModelLabel, startRunCmd, waves } from './lib/runlines'
 import { say } from './logtab'
 
 // F50, design §8: the Runs tab (mock m-plan). relay-morpheus list, then resume (F85: the
@@ -30,7 +30,9 @@ const engageA = atom({ plugin: 'ops-board', key: 'engage' } as const, null)
 const diagnoseA = atom({ plugin: 'ops-board', key: 'diagnose' } as const, null)   // F99
 export const startRunA = atom({ plugin: 'ops-board', key: 'startRun' } as const, null as StartRunDraft | null) // A196
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'] as ('runs' | 'workflows' | 'agents' | 'commits')[])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'] as ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[])
+const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
+const stageDetailA = atom({ plugin: 'ops-board', key: 'stageDetail' } as const, null as { id: string; n: number } | null)
 
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
@@ -327,8 +329,16 @@ export async function readDiagnose($: EngineInterface): Promise<Diagnose | null>
 
 export type RunsView = { runs: RunView[]; loaded?: boolean; board: Board | null; cols: number; engage: Engage | null; startRun?: StartRunDraft | null }
 
-// The runs the tab draws in full: those not all done (F99: the finished ones get one dim row after them).
-export const openRuns = (runs: RunView[]) => runs.filter(r => !isFinished(r))   // F99: the one definition
+// Active runs (for agents tree attachment); finished runs draw in Runs with active ones (F273).
+export const openRuns = (runs: RunView[]) => runs.filter(r => !isFinished(r))
+
+async function toggleRunOpen($: EngineInterface, id: string) {
+  await update($, openRunIdsA, xs => xs.includes(id) ? xs.filter(x => x !== id) : [...xs, id])
+}
+
+async function toggleStageDetail($: EngineInterface, id: string, n: number) {
+  await update($, stageDetailA, d => d?.id === id && d.n === n ? null : { id, n })
+}
 
 export async function readRuns($: EngineInterface, cols: number): Promise<RunsView> {
   const runs = await read($, runsA)
@@ -447,6 +457,11 @@ export async function runsKey($: EngineInterface, key: string | { name?: string;
   }
   if (k === 's' || k === 'n') { await openStartRun($); return true }
   if (k === 'p') { await pushPendingRunNative($); return true }
+  if (k === 'i') {
+    const focus = await read($, actionFocusA)
+    const m = /^stage:(RUN-\S+):(\d+)$/.exec(focus ?? '')
+    if (m) { await toggleStageDetail($, m[1]!, Number(m[2])); return true }
+  }
   return false
 }
 
@@ -549,49 +564,59 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
   const out: RenderElement[] = []
   const draw = (l: RunLine) =>
     <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>
-  const focus = await read($, actionFocusA)
+  const [focus, openRunIds, stageDetail] = await Promise.all([read($, actionFocusA), read($, openRunIdsA), read($, stageDetailA)])
   const current = v.runs.find(r => focus === 'run:' + r.id || focus === 'engage:' + r.id || focus === 'diagnose:' + r.id || focus === 'push-pending:' + r.id)?.id
-  const open = openRuns(v.runs)
+  const runs = orderRuns(v.runs)
+  const active = openRuns(runs)
   const now = await $.clock.now()
   out.push(
     <Box key="runs:bar" flexDirection="row" flexWrap="wrap" gap={3}>
       <Button key="runs:start" plain hotkey={'s'} onPress={() => { void openStartRun($) }}>Start Run</Button>
     </Box>,
   )
-  if (!open.length) out.push(<Box key="none"><Text dimColor>{'No runs · /skillator:plan-runs <tickets> plans one'}</Text></Box>)
-  open.forEach((run, i) => {
-    if (i) out.push(<Text> </Text>)
-    out.push(...runLines(run, v.board).map(draw))
-    out.push(...treeLines(run, open, a.agents, a.workflows, v.board).map(draw))
+  if (!runs.length) out.push(<Box key="none"><Text dimColor>{v.loaded ? 'No runs · /skillator:plan-runs <tickets> plans one' : 'reading runs…'}</Text></Box>)
+  for (const run of runs) {
+    const open = openRunIds.includes(run.id)
+    const head = runCollapseHead(run, open)
+    out.push(
+      <Button key={head.key} plain onPress={() => { void toggleRunOpen($, run.id) }}>
+        <Text wrap="truncate-end">{head.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
+      </Button>,
+    )
+    if (!open) continue
+    for (const st of run.stages) {
+      const sk = `stage:${run.id}:${st.n}`
+      const sum = stageSummaryLine(run, st, v.board)
+      const detailOpen = stageDetail?.id === run.id && stageDetail.n === st.n
+      out.push(
+        <Button key={sk} plain hotkey={focus === sk ? 'i' : undefined} onPress={async () => {
+          if (focus === sk) await toggleStageDetail($, run.id, st.n)
+          else void $.ui.focus({ requestId: PANE, key: sk }).catch(() => {})
+        }}>
+          <Text wrap="truncate-end">{sum.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
+        </Button>,
+      )
+      if (detailOpen) {
+        out.push(...stageDetailLines(run, st).map(draw))
+        out.push(...treeLines(run, active, a.agents, a.workflows, v.board)
+          .filter(l => l.segs.some(seg => seg.text.includes(`s${st.n} `)))
+          .map(draw))
+      }
+    }
     const ids = [...new Set(run.stages.flatMap(ticketsOf))]
     const hasPending = run.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
     const eligible = engageOf(run, now)
+    const fin = isFinished(run)
     out.push(
       <Box key={'run:actions:' + run.id} flexDirection="column">
-        <Text dimColor>{run.id}</Text>
-        {'refused' in eligible ? <Text color="warning" wrap="truncate-end">{eligible.refused}</Text>
-          : <Button key={'engage:' + run.id} plain hotkey={run.id === current ? 'e' : undefined} variant="primary" onPress={() => { void openEngage($, run.id) }}>Engage</Button>}
+        {!fin && ('refused' in eligible
+          ? <Text color="warning" wrap="truncate-end">{eligible.refused}</Text>
+          : <Button key={'engage:' + run.id} plain hotkey={run.id === current ? 'e' : undefined} variant="primary" onPress={() => { void openEngage($, run.id) }}>Engage</Button>)}
         <Button key={'diagnose:' + run.id} plain hotkey={run.id === current ? 'd' : undefined} onPress={() => { void openDiagnose($, run.id) }}>Diagnose</Button>
-        {hasPending && <Button key={'push-pending:' + run.id} plain hotkey={run.id === current ? 'p' : undefined} onPress={() => { void pushPendingRunNative($, run.id) }}>Push Pending</Button>}
+        {!fin && hasPending && <Button key={'push-pending:' + run.id} plain hotkey={run.id === current ? 'p' : undefined} onPress={() => { void pushPendingRunNative($, run.id) }}>Push Pending</Button>}
         {run.planned && <Box key={'edit:' + run.id}><Text dimColor>{`Edit in chat: /skillator:plan-runs ${ids.join(' ')}`}</Text></Box>}
       </Box>,
     )
-  })
-  const loose = treeLines(null, open, a.agents, a.workflows, v.board)
-  if (loose.length) {
-    out.push(<Text> </Text>, <Box key="norun"><Text bold>no run</Text></Box>, ...loose.map(draw))
   }
-  // F99: finished runs after the active ones - one dim row each, Diagnose only, never Engage
-  v.runs.filter(isFinished).forEach(run => {
-    out.push(<Text> </Text>)                                // after a run, the no-run tree or 'no relay run open'
-    const l = finishedLine(run)
-    out.push(
-      <Box key={l.key} flexDirection="row" flexWrap="wrap" gap={2}>
-        <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
-        <Button key={'diagnose:' + run.id} hotkey={run.id === current ? 'd' : undefined} plain dimColor onPress={() => { void openDiagnose($, run.id) }}>diagnose</Button>
-      </Box>,
-      ...runDetails(run).map(draw),
-    )
-  })
   return out
 }

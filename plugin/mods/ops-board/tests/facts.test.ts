@@ -212,14 +212,14 @@ test('parseRuns: list rows, owners, chain stages', () => {
     ['RUN-0011', 'parallel runs, marathon, one build, holo and a title past forty-two', 16, 16, null, false],
   ])
   expect(runs[1]!.stages).toEqual([
-    { n: 101, code: 'AB12', ticket: 'F46', title: 'F46 tickets pane', after: '-', files: 'mods/ops-board/hooks/tickets.tsx', state: 'pending' },
-    { n: 102, code: 'AB13', ticket: 'F47', title: 'F47 assign from the pane', after: '101', files: 'mods/ops-board/hooks/tickets.tsx', state: 'pending' },
-    { n: 103, code: 'AB14', ticket: 'F48 F48b', title: 'F48 watchdog band', after: '-', files: 'mods/ops-board/hooks/band.tsx', state: 'pending' },
+    { n: 101, code: 'AB12', ticket: 'F46', title: 'F46 tickets pane', after: '-', files: 'mods/ops-board/hooks/tickets.tsx', state: 'pending', model: 'build/sonnet' },
+    { n: 102, code: 'AB13', ticket: 'F47', title: 'F47 assign from the pane', after: '101', files: 'mods/ops-board/hooks/tickets.tsx', state: 'pending', model: 'build/sonnet' },
+    { n: 103, code: 'AB14', ticket: 'F48 F48b', title: 'F48 watchdog band', after: '-', files: 'mods/ops-board/hooks/band.tsx', state: 'pending', model: 'deep/build' },
   ])
   // a dispatched run: the open stage is known from the list row, the code prefix is not part of the title
-  expect(runs[0]!.stages.map(s => [s.n, s.title, s.files, s.state])).toEqual([
-    [89, 'B2 cart', '-', '-'],
-    [90, 'F3 drawer', 'web/drawer.tsx', 'open'],
+  expect(runs[0]!.stages.map(s => [s.n, s.title, s.files, s.state, s.model])).toEqual([
+    [89, 'B2 cart', '-', '-', 'build/sonnet'],
+    [90, 'F3 drawer', 'web/drawer.tsx', 'open', 'build/sonnet'],
   ])
   expect(runs[2]!.stages).toEqual([])
 })

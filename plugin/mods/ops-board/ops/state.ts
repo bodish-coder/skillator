@@ -241,7 +241,9 @@ export type State = {
   profile: string | null                   // F172: the env-named CLI profile (app.ts, via status.ts ownProfile); null = none detected
   relay: string | null                     // band: "RUN-0012 2/4", the first relay run not all done
   versions: string | null                  // F220: `skillator <v> · ops-board <v>`, read once at start (app.ts)
-  runs: RunView[]; runsSelected: string | null; runsExpanded: string | null   // runsSelected: a run id or 'head:<section>'
+  runs: RunView[]; runsSelected: string | null   // runsSelected: a run id, stage:RUN:n, or 'head:<section>'
+  openRunIds: string[]                     // F273: expanded run headers; empty = all collapsed
+  stageDetail: { id: string; n: number } | null   // F273: which stage shows detail lines
   runsOpen: RunsSection[]                  // F76: the Workflows tab's open sections (Runs, Workflows); both start open
   runsRead: boolean                        // false until relay's list was first read: 'reading runs…'
   runMode?: 'parallel' | 'sequential'      // F122: execution mode toggle
@@ -337,7 +339,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   filter: { app: null, who: null, mine: false, showDone: false }, filterField: null,
   selected: null, expanded: null, showTeam: false, open: [],
   machine: null, usage: null, watch: { level: 'green', reasons: [] }, profile: null, relay: null, versions: null,
-  runs: [], runsSelected: null, runsExpanded: null, runsOpen: ['runs', 'workflows'], runsRead: false, runMode: 'parallel', engage: null, startRun: null,
+  runs: [], runsSelected: null, openRunIds: [], stageDetail: null, runsOpen: ['runs', 'workflows'], runsRead: false, runMode: 'parallel', engage: null, startRun: null,
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
@@ -1226,8 +1228,19 @@ export function onUsage(s: State, levelOut: string, now: number): Step {
 export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}): State {
   const runs = orderRuns(parseRuns(list, chains, scripts))   // F99: finished runs after the active ones
   const first = runs.find(x => x.done < x.total)
-  const runsSelected = runs.some(r => r.id === s.runsSelected) || isHead(s.runsSelected) ? s.runsSelected : runs[0]?.id ?? null
-  return { ...s, runs, runsSelected, runsRead: true, relay: first ? `${first.id} ${first.done}/${first.total}` : null }
+  const openRunIds = s.openRunIds.filter(id => runs.some(r => r.id === id))
+  const stageDetail = s.stageDetail && runs.some(r => r.id === s.stageDetail.id)
+    && runs.find(r => r.id === s.stageDetail!.id)?.stages.some(st => st.n === s.stageDetail!.n)
+    ? s.stageDetail : null
+  const runsSelOk = (sel: string | null) => {
+    if (!sel) return false
+    if (isHead(sel)) return true
+    if (runs.some(r => r.id === sel)) return true
+    const m = /^stage:(RUN-\S+):(\d+)$/.exec(sel)
+    return !!m && runs.some(r => r.id === m[1] && r.stages.some(st => st.n === Number(m[2])))
+  }
+  const runsSelected = runsSelOk(s.runsSelected) ? s.runsSelected : runs[0]?.id ?? null
+  return { ...s, runs, runsSelected, openRunIds, stageDetail, runsRead: true, relay: first ? `${first.id} ${first.done}/${first.total}` : null }
 }
 
 // F76: the Workflows tab's cursor walks each section's header and the runs of an open Runs
@@ -1235,8 +1248,13 @@ export function onRuns(s: State, list: string, chains: Record<string, string>, s
 // host that runs it). A run hidden in a closed section shows as its header selected, and
 // stays the one stored, so opening the section lands back on it - as F61's groups.
 export function runsItems(s: State): string[] {
-  return [...RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' && s.runsOpen.includes('runs') ? s.runs.map(r => r.id) : [])]),
-    headKey('commits'), ...commitCursorItems(s)]
+  const runRows = s.runsOpen.includes('runs') ? s.runs.flatMap(r => {
+    const rows = [r.id]
+    if (s.openRunIds.includes(r.id)) rows.push(...r.stages.map(st => `stage:${r.id}:${st.n}`))
+    return rows
+  }) : []
+  return [...RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' ? runRows : [])]),
+    headKey('norun'), headKey('agents'), headKey('commits'), ...commitCursorItems(s)]
 }
 export function runsCursor(s: State): string {
   const items = runsItems(s)
@@ -1245,11 +1263,18 @@ export function runsCursor(s: State): string {
   return items[0]!                          // a hidden run (or none): the Runs header
 }
 
+const runIdAtCursor = (s: State) => {
+  const cur = runsCursor(s)
+  if (cur.startsWith('stage:')) return /^stage:(RUN-\S+):/.exec(cur)?.[1] ?? null
+  return isHead(cur) ? null : cur
+}
+
 // F85: e engages the run under the cursor - refused (a toast naming the driver) while another
 // driver is live, else the confirm box. No session to submit into: Enter shows the exact
 // command to paste - after relay-morpheus queue-run add for a run with no script.
 function openEngage(s: State): Step {
-  const r0 = s.runs.find(r => r.id === runsCursor(s))
+  const id = runIdAtCursor(s)
+  const r0 = id ? s.runs.find(r => r.id === id) : undefined
   if (!r0) return { state: toast(s, 'e engages the run under the cursor'), effects: [] }
   const e = engageOf(r0, s.now)
   if ('refused' in e) return { state: toast(s, e.refused), effects: [] }
@@ -1278,8 +1303,8 @@ function engageKey(s: State, k: Key): Step {
 }
 
 function rerunRun(s: State): Step {
-  const cur = runsCursor(s)
-  const r0 = s.runs.find(r => r.id === cur)
+  const cur = runIdAtCursor(s)
+  const r0 = cur ? s.runs.find(r => r.id === cur) : undefined
   if (!r0) return { state: toast(s, 'r reruns the run under the cursor'), effects: [{ kind: 'poll', what: 'runs' }] }
   const then: Then = r => x => {
     if (r.code !== 0) return toast(x, `■ ${r0.id} rerun failed: ${r.err.trim() || r.out.trim() || `exit ${r.code}`}`)
@@ -1289,8 +1314,8 @@ function rerunRun(s: State): Step {
 }
 
 function pushPendingRun(s: State): Step {
-  const cur = runsCursor(s)
-  const r0 = s.runs.find(r => r.id === cur)
+  const cur = runIdAtCursor(s)
+  const r0 = cur ? s.runs.find(r => r.id === cur) : undefined
   if (!r0) return { state: toast(s, 'p pushes pending stages of the run under cursor to a follow-up run'), effects: [] }
   const pend = r0.stages.filter(st => st.state === 'pending' || st.state === ' ')
   if (!pend.length) return { state: toast(s, `No pending stages left in ${r0.id} to push`), effects: [] }
@@ -1452,7 +1477,29 @@ function runsKey(s: State, k: Key): Step {
         const keep = sec === 'runs' && s.runs.some(r => r.id === s.runsSelected)
         return { state: { ...s, runsSelected: keep ? s.runsSelected : cur, runsOpen: toggleGroup(s.runsOpen, sec) }, effects: [] }
       }
-      return { state: { ...s, runsExpanded: s.runsExpanded !== cur ? cur : null }, effects: [] }
+      if (cur.startsWith('stage:')) {
+        const m = /^stage:(RUN-\S+):(\d+)$/.exec(cur)
+        if (!m) return { state: s, effects: [] }
+        const id = m[1]!, n = Number(m[2])
+        const open = s.stageDetail?.id === id && s.stageDetail.n === n
+        return { state: { ...s, stageDetail: open ? null : { id, n } }, effects: [] }
+      }
+      const open = s.openRunIds.includes(cur)
+      return {
+        state: {
+          ...s,
+          openRunIds: open ? s.openRunIds.filter(x => x !== cur) : [...s.openRunIds, cur],
+          stageDetail: open && s.stageDetail?.id === cur ? null : s.stageDetail,
+        },
+        effects: [],
+      }
+    }
+    case 'i': {
+      const m = /^stage:(RUN-\S+):(\d+)$/.exec(cur)
+      if (!m) return { state: s, effects: [] }
+      const id = m[1]!, n = Number(m[2])
+      const open = s.stageDetail?.id === id && s.stageDetail.n === n
+      return { state: { ...s, stageDetail: open ? null : { id, n } }, effects: [] }
     }
     case 'e': return openEngage(s)
     case 'r': return rerunRun(s)

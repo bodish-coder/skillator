@@ -14,9 +14,9 @@ export type RunLine = Line
 // tool's runs), each a header with its count that opens and closes as F61's groups.
 // Both start open, so the merged tab first shows every row the two old tabs did.
 // F93: the pane adds Agents (the old Agents tab); the ops app has no agent source.
-export type RunsSection = 'runs' | 'workflows' | 'agents' | 'commits'
+export type RunsSection = 'runs' | 'workflows' | 'norun' | 'agents' | 'commits'
 export const RUNS_SECTIONS: RunsSection[] = ['runs', 'workflows']
-const SECTION_WORD: Record<RunsSection, string> = { runs: 'Runs', workflows: 'Workflows', agents: 'Agents', commits: 'Commits' }
+const SECTION_WORD: Record<RunsSection, string> = { runs: 'Runs', workflows: 'Workflows', norun: 'no run', agents: 'Agents', commits: 'Commits' }
 // '▾ Runs (2)' / '▸ Workflows (1)'; n null: no count is known (none read yet, or not observable).
 export const sectionHead = (sec: RunsSection, open: boolean, n: number | null) =>
   `${open ? '▾' : '▸'} ${SECTION_WORD[sec]}${n === null ? '' : ` (${n})`}`
@@ -82,9 +82,79 @@ export function engageOf(r: RunView, now: number): EngageCheck {
 
 // F85: a short title - up to the first '. ' or ' (', as /pending cuts one, at most 40 wide.
 export const shortTitle = (s: string) => cut(s.split(/\. | \(/)[0]!.trim(), 40)
+export const stageModelLabel = (s: Stage) => (s.model?.trim() ? s.model.trim() : '—')
+
+export function runCollapseHead(run: RunView, open: boolean): Line {
+  const fin = isFinished(run)
+  const tail = run.planned
+    ? `planned · ${run.stages.length} stage${run.stages.length === 1 ? '' : 's'}`
+    : `${run.done}/${run.total} done`
+  const owner = run.owner ? `  owner ${run.owner}` : ''
+  return {
+    key: 'run:' + run.id,
+    segs: [
+      { text: (open ? '▾' : '▸') + ' ', dim: true },
+      { text: '●', color: statusColor(runStatus(run)) },
+      { text: ` ${run.id}  ${run.title}${owner}  ${tail}`, dim: fin },
+    ],
+  }
+}
+
+export function stageSummaryLine(run: RunView, s: Stage, board: Board | null): Line {
+  const ids = ticketsOf(s)
+  const title = shortTitle(workOf(s))
+  const ticket = ids.join(' ') || '-'
+  return {
+    key: `stage:${run.id}:${s.n}`,
+    segs: [
+      { text: '  ●', color: statusColor(stageStatus(s, run.planned)) },
+      { text: ` s${s.n} ` },
+      ...(ticket !== '-' ? [{ text: ticket + ' ', color: 'suggestion' as Color }] : []),
+      { text: title + (s.state === 'rejected' ? '  rejected' : '') + '  ' },
+      { text: stageModelLabel(s), color: 'warning' as Color },
+    ],
+  }
+}
+
+// F273: stage detail — files, state, usage, triage; tree agents for this stage sit under it in the pane.
+export function stageDetailLines(run: RunView, s: Stage): Line[] {
+  const lines: Line[] = []
+  const word = run.planned ? '' : STATE_WORD[s.state] ?? ''
+  if (word) {
+    lines.push({
+      key: `det:state:${run.id}:${s.n}`,
+      segs: [{ text: 'state ' + word, dim: s.state === 'pending', color: (s.state === '!' ? 'error' : s.state === 'x' ? 'success' : undefined) as Color | undefined }],
+    })
+  }
+  if (s.files && s.files !== '-') lines.push({ key: `det:files:${run.id}:${s.n}`, segs: [{ text: 'files ' + s.files, dim: true }] })
+  if (s.after && s.after !== '-') lines.push({ key: `det:after:${run.id}:${s.n}`, segs: [{ text: 'after ' + s.after, dim: true }] })
+  if (s.seats?.length) lines.push({ key: `det:seats:${run.id}:${s.n}`, segs: [{ text: usageText(s.seats), dim: true }] })
+  if (s.triage) {
+    lines.push({
+      key: `det:triage:${run.id}:${s.n}`,
+      segs: [
+        { text: s.triage },
+        { text: [s.triageScope, s.triageWhy].filter(Boolean).map(t => ' · ' + t).join(''), dim: true },
+      ],
+    })
+  }
+  if (s.landed) lines.push({ key: `det:landed:${run.id}:${s.n}`, segs: [{ text: 'landed ' + s.landed, dim: true }] })
+  run.phases?.forEach((ph, k) => {
+    if (!ph.some(it => it.n === s.n)) return
+    const next = nextPhase(run)
+    lines.push({
+      key: `phase:${run.id}:${k + 1}`,
+      segs: [{ text: `phase ${k + 1}`, dim: k !== next },
+        { text: '  ' + ph.map(it => `s${it.n} ${it.ticket}`).join(' · ') },
+        ...(k === next ? [{ text: '  ← next', color: 'suggestion' as Color }] : [])],
+    })
+  })
+  return lines
+}
+
 // Finished runs use a dim header and no Engage.
 export const finishedLine = (r: RunView): Line =>
-  ({ key: 'run:' + r.id, segs: [{ text: '●', color: statusColor('completed') }, { text: ` ${r.id}  ${r.title}  ${r.done}/${r.total} done`, dim: true }] })
+  ({ key: 'run:' + r.id, segs: [{ text: '▸ ', dim: true }, { text: '●', color: statusColor('completed') }, { text: ` ${r.id}  ${r.title}  ${r.done}/${r.total} done`, dim: true }] })
 // The lead of a row serving stage n of a run: `s137 B10 Muse marketplace add installs nothing`.
 export function stageLead(r: RunView, n: number, board: Board | null): string {
   const st = r.stages.find(s => s.n === n)

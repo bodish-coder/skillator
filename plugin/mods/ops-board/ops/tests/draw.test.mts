@@ -229,7 +229,7 @@ test('the keys line as the mock; D decided only on a decidable row', () => {
   assert.match(keys(f3), / · \[D decided\] · /)
   // F76: no run yet, the cursor is on the Runs header (Enter closes it); on a run, Enter shows its stages
   assert.match(text(reduce(s, { name: '8' }).state), /\[↑↓ move\] · \[enter close\] · \[s Start\] · \[Engage\]/)
-  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter stages\] · \[s Start\] · \[Engage\]/)
+  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter expand\] · \[s Start\] · \[Engage\]/)
   assert.match(text(reduce(s, { name: '3' }).state), /\[r refresh\] · \[R resume\](?:\n| · )\[c resume CLI\](?:\n| · )\[F force resume\](?:\n| · )\[p re-read status\](?:\n| · )\[q quit\]/)
 })
 test('the selection scrolls into view in a short terminal; a cut list says so', () => {
@@ -346,12 +346,13 @@ test('no board yet; team view; runs as the mock with stages on Enter', () => {
   const tv = reduce({ ...s, team: [{ handle: '@asha', emails: ['a@x'], name: 'Asha Rao' }] }, { name: 't' }).state
   assert.match(text(tv), /@asha\s+Asha Rao\s+a@x/)
   const list = 'RUN-0012  board sweep  2/4 done  (stage 3 open)\nRUN-0011  older run  3/3 done\n'
-  const r = reduce(onRuns(s, list, {}), { name: '8' }).state
+  const chain12 = '## Chain\n### S1 - stage 1 - F1 one\ntickets: F1\n### S3 - stage 3 - F3 three\ntickets: F3\n'
+  const r = reduce(onRuns(s, list, { 'RUN-0012': chain12 }), { name: '8' }).state
   assert.equal(r.runs.length, 2)
   const f = sized(r)
-  assert.ok(f.some(l => /^› ● RUN-0012  board sweep +agents · 2\/4 done$/.test(l)), f.join('\n'))
-  assert.ok(f.some(l => /^  ● RUN-0011  older run +agents · 3\/3 done$/.test(l)), f.join('\n'))
-  assert.match(text(reduce(r, { name: 'return' }).state), /  RUN-0012 stages\n/)
+  assert.ok(f.some(l => /^› ▸ ● RUN-0012  board sweep.*2\/4 done$/.test(l)), f.join('\n'))
+  assert.ok(f.some(l => /^  ▸ ● RUN-0011  older run.*3\/3 done$/.test(l)), f.join('\n'))
+  assert.match(text(reduce(r, { name: 'return' }).state), /s1 F1|s3 F3/)
 })
 // F76: the Runs tab draws a Runs section and a Workflows section, headers with counts
 // that open and close; the Workflow tool is not observable outside the host that runs it.
@@ -400,10 +401,10 @@ test('F76: a status dot on every run and stage row, coloured as the Tickets tab'
   assert.equal(dot(/RUN-0012  board sweep/), HEX.yellow)     // dispatched, not all landed: in progress
   assert.equal(dot(/RUN-0011  older run/), HEX.green)       // all landed: completed
   assert.equal(dot(/RUN-0014  planned one/), HEX.orange)      // planned: not started, pending orange
-  assert.equal(dot(/^    ●  1  F1 /), HEX.green)
-  assert.equal(dot(/^    ●  2  F2 /), HEX.red)                // failed keeps its red
-  assert.equal(dot(/^    ●  3  F3 /), HEX.yellow)
-  assert.equal(dot(/^    ●  4  B2 /), HEX.orange)
+  assert.equal(dot(/s1 F1/), HEX.green)
+  assert.equal(dot(/s2 F2/), HEX.red)                // failed keeps its red
+  assert.equal(dot(/s3 F3/), HEX.yellow)
+  assert.equal(dot(/s4 B2/), HEX.orange)
   assert.equal(line(/▾ Runs \(3\)/)?.find(x => /Runs/.test(x.text))?.color, HEX.yellow)
 })
 // F99: a finished run sorts after the active ones and draws dim whole, its done dot kept.
@@ -620,19 +621,19 @@ test('F76: with colour off or --ascii a stage row keeps its state glyph', () => 
     '### S3 - stage 3 - F3 three', 'tickets: F3', '### S4 - stage 4 - B2 four', 'tickets: B2', ''].join('\n')
   const r = { ...reduce(reduce(onRuns(s, list, { 'RUN-0012': chain }), { name: '8' }).state, { name: 'return' }).state, rows: 40 }
   const mono = frame(r, P).join('\n')
-  assert.match(mono, /^    ✓  1  F1 /m)
-  assert.match(mono, /^    ✗  2  F2 /m)
-  assert.match(mono, /^    ●  3  F3 /m)
-  assert.match(mono, /^    ·  4  B2 /m)
+  assert.match(mono, /✓.*s1 F1/)
+  assert.match(mono, /✗.*s2 F2/)
+  assert.match(mono, /●.*s3 F3/)
+  assert.match(mono, /·.*s4 B2/)
   const ascii = frame(r, { color: true, ascii: true }).map(l => l.replace(/\x1b\[[0-9;]*m/g, '')).join('\n')
-  assert.match(ascii, /^    \+  1  F1 /m)
-  assert.match(ascii, /^    x  2  F2 /m)
-  assert.match(ascii, /^    \*  3  F3 /m)
-  assert.match(ascii, /^    \.  4  B2 /m)
+  assert.match(ascii, /\+.*s1 F1/)
+  assert.match(ascii, /x.*s2 F2/)
+  assert.match(ascii, /\*.*s3 F3/)
+  assert.match(ascii, /\..*s4 B2/)
   // colour on: the owner's dots, each in its status colour
   const col = frame(r, { color: true, ascii: false }).join('\n')
-  assert.match(col, new RegExp(`^    \\x1b\\[${rgb(HEX.green)}m●\\x1b\\[0m  1  `, 'm'))
-  assert.match(col, new RegExp(`^    \\x1b\\[${rgb(HEX.red)}m●\\x1b\\[0m  2  `, 'm'))
+  assert.match(col, new RegExp(`\\x1b\\[${rgb(HEX.green)}m●\\x1b\\[0m s1 `, 'm'))
+  assert.match(col, new RegExp(`\\x1b\\[${rgb(HEX.red)}m●\\x1b\\[0m s2 `, 'm'))
 })
 
 // F128: Ops board Tickets: collapsible Assigned and Decide sections draw

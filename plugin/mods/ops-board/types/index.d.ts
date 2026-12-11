@@ -44,6 +44,7 @@ export type Level = 'green' | 'amber' | 'red'
 export type Watch = { level: Level; reasons: string[] }
 export type SeatUsage = { id: string; seat: string; elapsedMs: number | null; usd?: number; tokens?: number }
 export type Stage = { n: number; code: string; ticket: string; title: string; after: string; files: string; state: string
+                      model?: string | null   // F273: seat/model tokens after the ticket id on the `tickets:` line
                       landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string }   // F99: the run file's landed cell (a sha), when it has one
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched
@@ -257,7 +258,7 @@ declare module 'claude-code' {
       recentSel: number             // B56: that list's selected row
       testerView: 'p12' | 'total' | '30d'   // F243: the Dashboard Testers grid's view; t cycles it
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
-       runsOpen: ('runs' | 'workflows' | 'agents' | 'commits')[]   // F76: the Workflows tab's open sections this session
+       runsOpen: ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[]   // F76/F273: Workflows tab sections; norun starts collapsed
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null
       updateScope: 'profile' | 'all'

@@ -84,7 +84,7 @@ function parseChain(text: string): Parsed {
       const code = b[1]!
       let title = b[3]!.trim()
       if (title.startsWith(code + ' ')) title = title.slice(code.length + 1)
-      cur = { n: Number(b[2]), code, ticket: '', title, after: '-', files: '-', state: '' }
+      cur = { n: Number(b[2]), code, ticket: '', title, after: '-', files: '-', state: '', model: null }
       stages.push(cur)
       continue
     }
@@ -93,7 +93,16 @@ function parseChain(text: string): Parsed {
     const f = /^(tickets|files|after|seat|triage|triage-scope|triage-why): (.*)$/.exec(line)
     if (!f) continue
     const val = f[2]!.trim()
-    if (f[1] === 'tickets') cur.ticket = val.split(' . ').map(p => p.trim().split(/\s+/)[0]!).filter(Boolean).join(' ')
+    if (f[1] === 'tickets') {
+      const parts = val.split(' . ').map(p => p.trim()).filter(Boolean)
+      const parsed = parts.map(p => {
+        const tok = p.split(/\s+/).filter(Boolean)
+        return { id: tok[0] ?? '', model: tok.slice(1).join(' ') || null }
+      }).filter(p => p.id)
+      cur.ticket = parsed.map(p => p.id).join(' ')
+      const withModel = parsed.find(p => p.model)
+      cur.model = withModel?.model ?? parsed[0]?.model ?? null
+    }
     else if (f[1] === 'files') cur.files = val || '-'
     else if (f[1] === 'after') cur.after = val || '-'
     else if (f[1] === 'triage') cur.triage = val

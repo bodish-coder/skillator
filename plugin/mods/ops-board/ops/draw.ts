@@ -19,7 +19,8 @@ import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { isFinished, modeOf, runDetails, runLines, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageStatus, stageTickets, statusColor } from '../hooks/lib/runlines'
+import { isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageModelLabel, stageStatus, stageSummaryLine, statusColor } from '../hooks/lib/runlines'
+import { treeLines } from '../hooks/lib/agents'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
@@ -309,8 +310,10 @@ function keysOf(s: State, m: Model): Seg[][] {
   }
   if (s.tab === 'runs') {
     const cur = runsCursor(s)
-    const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open') : 'enter stages'
-    return [move, h(enter, 'return'), h('s Start', 's'), h('Engage', 'e'), h('Rerun', 'r'), h('Push Pending', 'p'), h('Mode: ||/seq', 'm'), quit]
+    const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open')
+      : cur.startsWith('stage:') ? 'enter detail' : (s.openRunIds.includes(cur) ? 'enter collapse' : 'enter expand')
+    const stageKeys = cur.startsWith('stage:') ? [h('i detail', 'i')] : []
+    return [move, h(enter, 'return'), ...stageKeys, h('s Start', 's'), h('Engage', 'e'), h('Rerun', 'r'), h('Push Pending', 'p'), h('Mode: ||/seq', 'm'), quit]
   }
   if (s.tab === 'health') return [[hot('r refresh', 'r')], [hot('R resume', 'R', true)], [hot('c resume CLI', 'c')], [hot('F force resume', 'F', true)], [hot('p re-read status', 'p')], quit]
   if (s.tab === 'priorities') {
@@ -655,18 +658,8 @@ function ticketsBody(s: State, m: Model, h: number): Seg[][] {
 
 // --- the Runs tab, as the mock ---
 
-// F76: a stage's mark is a `●` in its status colour, as the Tickets tab colours a ticket;
-// with colour off or --ascii, the state's own glyph (review #6).
 const STAGE_MONO: Record<string, string> = { x: '✓', '~': '●', open: '●', '!': '✗', '?': '?' }
-function stageLine(st: Stage, planned: boolean): Seg[] {
-  const ids = new Set(stageTickets(st))
-  const words = st.title.split(' ')
-  while (words.length > 1 && ids.has(words[0]!)) words.shift()
-  const t = [...ids].join(' ')
-  const dot: Mono = { text: '●', color: statusColor(stageStatus(st, planned)), mono: STAGE_MONO[st.state] ?? '·' }
-  return [{ text: '    ' }, dot, { text: ` ${String(st.n).padStart(2)}  ` },
-    ...(t ? [{ text: t + ' ', color: 'suggestion' as Color }] : []), { text: words.join(' ') + (st.state === 'rejected' ? '  rejected' : '') }]
-}
+
 
 // F76: the Workflows tab (id 'runs') - a Runs section (relay runs) and a Workflows section, each a header
 // with its count that Enter opens and closes, as F61's groups. The Workflow tool's runs
@@ -686,40 +679,49 @@ function runsBody(s: State, h: number): Seg[][] {
     if (sec === 'workflows') out.push({ key: 'wf:none', segs: [dim('    not observable here - only the host that runs a workflow sees it')] })
     else out.push(...runRows(s, sel))
   }
+  const hkNorun = headKey('norun')
+  const norunN = treeLines(null, s.runs, [], [], s.board).length || null
+  out.push({ key: hkNorun, segs: [{ text: hkNorun === sel ? '› ' : '  ' },
+    { text: sectionHead('norun', s.runsOpen.includes('norun'), norunN), bold: true, inverse: hkNorun === sel }] })
+  out.push(...norunRows(s))
   out.push(...commitBlock(s, sel))
   return windowOf(out, sel, h, 'runs')
 }
 
 function runRows(s: State, sel: string): Keyed[] {
   if (!s.runs.length) return [{ key: 'none', segs: [dim('    ' + (s.runsRead ? 'no open runs - plan one with relay-morpheus (plan-runs)' : 'reading runs…'))] }]
-  const idW = Math.max(...s.runs.map(r => r.id.length)) + 2
-  const out: Keyed[] = s.runs.flatMap((run: RunView): Keyed[] => {
-    const rCol = statusColor(runStatus(run))
-    const dot: Seg = { text: '●', color: rCol }   // F76: the Tickets tab's colours
-    const right = modeOf(run) + ' · ' + (run.planned ? `planned · ${run.stages.length} stage${run.stages.length === 1 ? '' : 's'}` : `${run.done}/${run.total} done`)
-    const isSel = run.id === sel
-    const avail = s.cols - 3
-    const idStr = ` ${run.id.padEnd(idW)}`
-    const titleStr = cut(clean(run.title), Math.max(4, avail - idW - 1 - right.length - 2))
-    const body = idStr + titleStr
-    const text = body + ' '.repeat(Math.max(2, avail - cells(body) - right.length)) + right
+  const out: Keyed[] = [{ key: 'start-bar', segs: [dim('    Start Run  [s]')] }]
+  const open = s.openRunIds
+  for (const run of s.runs) {
+    const head = runCollapseHead(run, open.includes(run.id))
     const fin = isFinished(run)
-    const row: Keyed = { key: 'row:' + run.id, segs: isSel
-      ? [{ text: '› ' }, dot, { text: text.padEnd(avail), inverse: true }]
-      : [{ text: '  ' }, dot, { text: idStr, color: fin ? undefined : 'suggestion', bold: !fin, dim: fin }, { text: titleStr, dim: fin }, { text: text.slice(body.length), color: fin ? undefined : rCol, dim: fin }] }   // F99: a finished run dim whole
-    return fin ? [row, ...runDetails(run).map(l => ({ ...l, segs: [{ text: '    ' }, ...l.segs] }))] : [row]
-  })
-  const ex = s.runs.find(r => r.id === s.runsExpanded)
-  if (ex) {
-    out.push({ key: 'gap', segs: [] }, { key: 'stages', segs: [{ text: `  ${ex.id} stages`, color: 'suggestion', bold: true }] })
-    if (!ex.stages.length) out.push({ key: 'none', segs: [dim('    no stages read yet')] })
-    ex.stages.forEach(st => out.push({ key: 'st:' + st.n, segs: stageLine(st, ex.planned) }))
-    for (const l of runLines(ex, s.board)) {
-      if (/^(par|dec|phase):/.test(l.key) || (!isFinished(ex) && /^(triage|usage):/.test(l.key))) out.push({ key: l.key, segs: [{ text: '    ' }, ...l.segs] })
+    const runSel = run.id === sel || sel.startsWith(`stage:${run.id}:`)
+    out.push({ key: 'row:' + run.id, segs: [{ text: runSel && run.id === sel ? '› ' : '  ' }, ...head.segs] })
+    if (!open.includes(run.id)) continue
+    if (!run.stages.length) out.push({ key: 'none:' + run.id, segs: [dim('      no stages read yet')] })
+    for (const st of run.stages) {
+      const sk = `stage:${run.id}:${st.n}`
+      const sum = stageSummaryLine(run, st, s.board)
+      const stSel = sk === sel
+      const segs = sum.segs.map((seg, i) => i === 0 && seg.text.trimStart() === '●'
+        ? { ...seg, text: '●', mono: STAGE_MONO[st.state] ?? '·', color: statusColor(stageStatus(st, run.planned)) }
+        : seg)
+      out.push({ key: sk, segs: [{ text: stSel ? '›' : ' ', inverse: stSel }, ...segs] })
+      if (s.stageDetail?.id === run.id && s.stageDetail.n === st.n) {
+        for (const l of stageDetailLines(run, st)) out.push({ ...l, segs: [{ text: '      ' }, ...l.segs] })
+      }
     }
-    if (!isFinished(ex)) out.push({ key: 'start', segs: [{ text: '    ' }, hot('e engage', 'e'), dim('; the command is then shown to paste into your CLI')] })
+    const engageHint = fin ? [hot('d diagnose', 'd')] : [hot('e engage', 'e'), hot('d diagnose', 'd'), hot('p push pending', 'p')]
+    out.push({ key: 'actions:' + run.id, segs: [{ text: '    ' }, ...engageHint] })
   }
   return out
+}
+
+function norunRows(s: State): Keyed[] {
+  if (!s.runsOpen.includes('norun')) return []
+  const lines = treeLines(null, s.runs, [], [], s.board)
+  if (!lines.length) return [{ key: 'norun:none', segs: [dim('    no agents or workflows without a run')] }]
+  return lines.map(l => ({ key: l.key, segs: [{ text: '    ' }, ...l.segs] }))
 }
 
 // --- the Health tab, as the mock: Usage and Machine, a label column ---

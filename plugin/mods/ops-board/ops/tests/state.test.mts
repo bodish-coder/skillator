@@ -393,7 +393,7 @@ test('runs: onRuns sets the runs and the relay text; up/down move; Enter expands
   assert.equal(s.runs.length, 2); assert.equal(s.relay, 'RUN-0012 0/2'); assert.equal(s.runsSelected, 'RUN-0012')
   assert.equal(reduce(s, key('down')).state.runsSelected, 'RUN-0013')
   assert.equal(reduce(press(s, 'down'), key('up')).state.runsSelected, 'RUN-0012')
-  assert.equal(reduce(s, key('return')).state.runsExpanded, 'RUN-0012')
+  assert.deepEqual(reduce(s, key('return')).state.openRunIds, ['RUN-0012'])
   const asked = reduce(s, key('e'))
   assert.deepEqual(asked.effects, [])                              // F85: the confirm first
   assert.deepEqual(asked.state.engage, { id: 'RUN-0012', text: continuePrompt('RUN-0012'), queue: true })
@@ -425,8 +425,9 @@ test('F76: runs and workflows sections - both start open, Enter on a header clos
   assert.equal(runsCursor(press(s, 'up')), 'head:runs')
   assert.equal(runsCursor(press(s, 'up', 'up')), 'head:runs')
   assert.equal(runsCursor(press(s, 'down', 'down')), 'head:workflows')
-  assert.equal(runsCursor(press(s, 'down', 'down', 'down')), 'head:commits')
-  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down')), 'head:commits')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down')), 'head:norun')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down')), 'head:agents')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down', 'down')), 'head:commits')
   // Enter on the Runs header closes it; the cursor stays on the header; down goes to Workflows
   const shut = press(s, 'up', 'return')
   assert.deepEqual(shut.runsOpen, ['workflows'])
@@ -919,9 +920,10 @@ test('F85: a workflow run - mode, phases, next phase; e then Enter prints /skill
   const s = onRuns(reduce(s0, key('8')).state, list, { 'RUN-0020': run20('-') }, { 'RUN-0020': script })
   assert.deepEqual(s.runs[0]!.phases, [[{ n: 136, ticket: 'A155' }], [{ n: 137, ticket: 'B10' }]])
   const open = reduce(s, key('return')).state
-  const txt = frameSegs({ ...open, rows: 40 }).map(l => l.map(x => x.text).join(''))
-  assert.ok(txt.some(l => /RUN-0020  marathon +workflow · 1\/2 done/.test(l)), txt.join('\n'))
-  assert.ok(txt.some(l => l === '    phase 2  s137 B10  ← next'), txt.join('\n'))
+  const staged = reduce({ ...open, runsSelected: 'stage:RUN-0020:137' }, key('return')).state
+  const txt = frameSegs({ ...staged, rows: 40 }).map(l => l.map(x => x.text).join(''))
+  assert.ok(txt.some(l => /RUN-0020  marathon.*1\/2 done/.test(l)), txt.join('\n'))
+  assert.ok(txt.some(l => l.includes('phase 2') && l.includes('← next')), txt.join('\n'))
   const asked = reduce(open, key('e')).state
   assert.deepEqual(engageLines(asked), ['Engage RUN-0020?', 'Paste    /skillator:gauntlet-run RUN-0020'])
   assert.ok(frameSegs({ ...asked, rows: 40 }).some(l => l.map(x => x.text).join('').includes('Engage RUN-0020?')))
