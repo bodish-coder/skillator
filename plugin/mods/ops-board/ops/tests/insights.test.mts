@@ -259,13 +259,13 @@ test('F215 TUI: esc out of the insights view clears a toast too', () => {
 
 // --- F223: every state, sum lines, Owner priority ---
 
-test('F223 model: Status lists all ten states under Open / Parked / Closed; each column ends in a sum', () => {
+test('F272 model: Status lists all eleven box states flat — no Open / Parked / Closed notes', () => {
   const one = parseBoard('- [%] F1 — a [owner: @asha] P1;\n- [>] F2 — b\n- [x] F3 — c\n', 'T', 1, 1)
   assert.deepEqual(ticketInsights(one, NOW)!.sections[0]!.rows.map(r => [r.label, r.count, !!r.note]), [
-    ['Open', 1, true], ['Pending', 0, false], ['In progress', 0, false], ['Coded', 0, false], ['Dev testing', 1, false], ['Bench testing', 0, false], ['Live testing', 0, false],
+    ['Pending', 0, false], ['In progress', 0, false], ['Coded', 0, false], ['Dev testing', 1, false], ['Bench testing', 0, false], ['Live testing', 0, false],
     ['Blocked', 0, false], ['Decide', 0, false],
-    ['Parked', 1, true], ['Deferred', 1, false], ['Closed', 1, true], ['Done', 1, false], ['Cancelled', 0, false]])
-  assert.deepEqual(notesOf('status'), [['Open', 10], ['Parked', 1], ['Closed', 3]])
+    ['Deferred', 1, false], ['Done', 1, false], ['Cancelled', 0, false]])
+  assert.deepEqual(notesOf('status'), [])
   // F224: Blocked and Decide keep their state colours, as on the Tickets tab (F232: hex red, pink)
   const status = ticketInsights(board, NOW)!.sections[0]!.rows
   assert.deepEqual(status.filter(r => r.key === 'box:!' || r.key === 'box:?').map(r => r.color), [HEX.red, HEX.pink])
@@ -489,7 +489,7 @@ test('F235 model: the archive counts in Status, the totals, the grid and Recentl
   const m = ticketInsights(WITH_ARCHIVE, TODAY)!
   assert.deepEqual(m.totals.map(r => [r.key, r.count, r.archived ?? 0]), [['open', 1, 0], ['deferred', 0, 0], ['closed', 9, 3], ['total', 10, 3]])
   const status = Object.fromEntries(m.sections[0]!.rows.map(r => [r.label, r.count]))
-  assert.deepEqual([status.Closed, status.Done, status.Cancelled], [9, 7, 2])
+  assert.deepEqual([status.Done, status.Cancelled], [7, 2])   // F272: no Closed umbrella; totals.closed still 9
   assert.equal(m.grid.since, '2026-09-15')
   assert.deepEqual(m.grid.lines.map(l => [l.owner.label, l.closed.count, l.recent.count]),
     [['@asha', 4, 3], ['@ben', 1, 0], ['@cara', 1, 0], ['Unowned', 1, 1]])

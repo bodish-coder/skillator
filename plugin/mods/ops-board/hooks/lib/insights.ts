@@ -111,7 +111,7 @@ export function insightLabel(key: string): string {
 }
 
 // `now` dates the grid's Last 7d column (the pane's $.clock.now(), the TUI's s.now).
-// F235: the board's archive (TICKETS-archive.md, its closed rows) counts too - in Status's Closed, Done and
+// F235: the board's archive (TICKETS-archive.md, its closed rows) counts too - in Status's Done and
 // Cancelled, the totals' Closed and Total, and the grid's Closed and Last 7d.
 export function ticketInsights(board: Board | null, now: number, view: TesterView = 'total'): Insights | null {
   if (!board || board.error) return null
@@ -133,13 +133,11 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
   const note = (key: string, label: string, count: number): InsightRow => ({ key: 'note:' + key, label, count, note: true })
   const strong = (r: InsightRow): InsightRow => ({ ...r, strong: true })
   const sum = (id: string, rows: InsightRow[]) => strong(note('sum:' + id, 'Sum', rows.reduce((n, r) => n + r.count, 0)))
-  // F223: every state, zeros too, under the heading of the total it adds to; Open is board.ts's own
-  // OPEN set (what isOpen counts), so a new open state lands under its heading by itself.
-  // F224: in OPEN's order, the order work moves (pending .. live testing, then blocked, decide).
-  // Each row keeps its state colour (blocked red, decide pink, as on Tickets); a zero row is drawn dim,
+  // F223 / F272: every box state as its own row — no Open / Parked / Closed umbrella notes.
+  // F224: OPEN's order (pending .. live testing, then blocked, decide), then Deferred, Done, Cancelled.
+  // Each row keeps its state colour (blocked red, decide pink, as on Tickets); a zero open row is drawn dim,
   // so a blocked or decide count above 0 stands out by itself
-  const state = (title: string, total: string, boxes: readonly Box[]) =>
-    [note('status:' + total, title, row(total).count), ...boxes.map(b => row('box:' + b, paint(b)))]
+  const statusBoxes: readonly Box[] = [...OPEN, '>', 'x', '-']
   const pris = [...(Object.keys(PRIORITIES) as string[]), '']
   const priority = pris.map(p => row('priority:' + p, p ? PRIORITIES[p as Priority].color : undefined))
   const owner = ranked('owner', tickets.flatMap(t => (t.owner ? [t.owner] : [])))
@@ -183,7 +181,7 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
     totals: [row('open'), row('deferred'), row('closed'), row('total')],   // open + deferred + closed = total
     sections: [
       { id: 'status', title: 'Status', color: HEADING, more: 0,
-        rows: [...state('Open', 'open', OPEN), ...state('Parked', 'deferred', ['>']), ...state('Closed', 'closed', ['x', '-'])] },
+        rows: statusBoxes.map(b => row('box:' + b, paint(b))) },
       // a ticket can carry several apps, so this sum can pass Open
       { id: 'app', title: 'App (open)', color: HEADING, more: 0, rows: [...app.rows, sum('app', app.all)] },
     ],
