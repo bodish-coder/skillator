@@ -66,6 +66,20 @@ test('ANTIGRAVITY_CONVERSATION_ID: after CODEX_THREAD_ID, before the anchor walk
   assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: '' } }, { anchor: ag }).source, 'anchor')
 })
 
+test('OPENCODE_SESSION_ID: after ANTIGRAVITY_CONVERSATION_ID, before the anchor walk (no walk run)', () => {
+  const sid = 'ses_1f2e3d4c5b6aABCDEFGHIJ'
+  let walked = 0
+  const oc = () => { walked++; return { prefix: 'oc', pid: 4242, start: '20261213T101500Z' } }
+  const w = P.whoAmI({ env: { OPENCODE_SESSION_ID: sid } }, { anchor: oc })
+  assert.deepEqual(w, { code: 'oc-' + P.sessionCode(sid), sid, host: 'opencode', source: 'opencode' })
+  assert.equal(walked, 0)
+  assert.equal(P.whoAmI({ env: { OPENCODE_SESSION_ID: sid, ANTIGRAVITY_CONVERSATION_ID: 'x-ffffff' } }, { anchor: oc }).code, 'ag-5qtl')
+  assert.equal(P.whoAmI({ env: { OPENCODE_SESSION_ID: sid, CODEX_THREAD_ID: 'x-ffffff' } }, { anchor: oc }).code, 'cx-5qtl')
+  assert.equal(P.whoAmI({ env: { OPENCODE_SESSION_ID: sid, CLAUDE_CODE_SESSION_ID: 'x-ffffff' } }, { anchor: oc }).code, 'cc-5qtl')
+  assert.equal(P.whoAmI({ env: { OPENCODE_SESSION_ID: sid, SKILLATOR_SESSION: '@oc-ab12' } }, { anchor: oc }).code, 'oc-ab12')
+  assert.equal(P.whoAmI({ env: { OPENCODE_SESSION_ID: '' } }, { anchor: oc }).source, 'anchor')
+})
+
 test('worktree and main resolve one peers dir', (t) => {
   const { d, r } = repo(t)
   git(r, 'worktree', 'add', '-q', join(d, 'wt'), '-b', 'wt')

@@ -205,7 +205,7 @@
       ],
       "skillDir": "teams-uhura"
     },
-    { "name": "peers", "hosts": ["antigravity"], "skillDir": "peers-uhura" }
+    { "name": "peers", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"], "skillDir": "peers-uhura" }
   ],
   "sections": {
     "skillator-pending.run": {

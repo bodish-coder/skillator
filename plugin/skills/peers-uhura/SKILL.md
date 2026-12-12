@@ -108,7 +108,8 @@ after the holder commits it, the warning is gone.
   `peers check <file>` before editing a file; or the `/peers` command (`$peers` in Codex).
 - **Session code off Claude**: Codex gives its thread id (`CODEX_THREAD_ID`, code
   `@cx-<4>`), Antigravity its conversation id (`ANTIGRAVITY_CONVERSATION_ID`, code
-  `@ag-<4>`); other hosts are found by walking the parent processes. A Git Bash `sh`
+  `@ag-<4>`), OpenCode its session id (`OPENCODE_SESSION_ID`, code `@oc-<4>`); other
+  hosts (Cursor, Pi, Gemini CLI) are found by walking the parent processes. A Git Bash `sh`
   breaks that walk on Windows, so call `node .../peers.mjs` directly; if `whoami` still
   exits 2, set `SKILLATOR_SESSION=@<prefix>-<id>` for the session.
 - **Codex sandbox**: workspace-write may refuse writes to the common git dir; the write

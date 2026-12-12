@@ -914,18 +914,16 @@ $_pcd/$_pn"
 }
 write_commands() {
   _c="$root/host-commands"
-  _cmds="skillator-pending list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run team code-vader skillator-sync message-uhura decision-matrix"
+  _cmds="skillator-pending list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run team code-vader skillator-sync message-uhura decision-matrix peers"
   _ops_cmds="skillator-ops"
-  # F276: $peers - skill hosts only (codex, agy) until the file hosts get it (T7)
-  _skill_cmds="peers"
   _file_cmds="$_cmds queue-jarvis"
   case "$1" in
     codex)
       # F90: skills (Codex runs them now), from Antigravity's skill-commands; the custom
       # prompts pre-F90 runs wrote are retired (A218), nothing else in prompts/. F105: $skillator-ops -
       # skill hosts only; pi and Claude Code have their own /ops
-      prep_cmd_dirs "$2" $_cmds $_ops_cmds $_skill_cmds
-      for _n in $_cmds $_ops_cmds $_skill_cmds; do
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds
+      for _n in $_cmds $_ops_cmds; do
         is_shipped "$_n" || put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
       done
       for _n in $retired_cmds upstream-sync ops; do retire_dir "$2/$_n"; done
@@ -948,11 +946,11 @@ write_commands() {
       # a full install also leaves the Antigravity command skills in Gemini's skills dir, and
       # Gemini loads them: a Gemini-only update refreshes the ones skillator wrote (never creates one)
       if [ "$target_host" = gemini ]; then
-        for _n in $_cmds $_ops_cmds $_skill_cmds; do refresh_cmd_dir "$_c/antigravity/$_n/SKILL.md" "$2" "$_n"; done
+        for _n in $_cmds $_ops_cmds; do refresh_cmd_dir "$_c/antigravity/$_n/SKILL.md" "$2" "$_n"; done
       fi ;;
     antigravity|agy)
-      prep_cmd_dirs "$2" $_cmds $_ops_cmds $_skill_cmds
-      for _n in $_cmds $_ops_cmds $_skill_cmds; do
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds
+      for _n in $_cmds $_ops_cmds; do
         is_shipped "$_n" && continue
         put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
         # an older run may have marked it owned - it is not a manifest skill
@@ -1263,6 +1261,8 @@ if [ -n "$selftest" ]; then
     [ -f "$root/$f" ] || { echo "FAIL: missing source $f"; exit 1; }
   done
   find "$root/commands" "$root/host-commands" -type f -name '*.md' | grep -c 'pending-sentinel' | grep -qx 5 || { echo "FAIL: B6 scan misses a pending-sentinel file"; exit 1; }
+  # F276: /peers - the same five markdown copies reach the B6 scan
+  find "$root/commands" "$root/host-commands" -type f -name '*.md' | grep -c '/peers[./]' | grep -qx 5 || { echo "FAIL: B6 scan misses a peers file"; exit 1; }
   find "$root/commands" -type f -name '*.md' | grep -q '/commands/verify-shifu\.md$' || { echo "FAIL: B6 scan misses commands/verify-shifu.md"; exit 1; }
   # F73: /gauntlet-plan and /gauntlet-run - Claude Code runs them with the Workflow tool, every
   # other host with its delegate (F101); descriptions quoted (B6)
@@ -1368,6 +1368,7 @@ if [ -n "$selftest" ]; then
            .gemini/config/skills/gauntlet-run/SKILL.md .gemini/skills/gauntlet-run/SKILL.md .gemini/antigravity-cli/skills/gauntlet-run/SKILL.md \
            .codex/skills/peers/SKILL.md .gemini/antigravity-cli/skills/peers/SKILL.md \
            .gemini/config/skills/peers/SKILL.md .gemini/skills/peers/SKILL.md \
+           .cursor/commands/peers.md .pi/agent/prompts/peers.md .config/opencode/commands/peers.md .gemini/commands/peers.toml \
            .codex/skills/ops-board/ops/app.ts .codex/skills/ops-board/commands/skillator-ops.txt .pi/agent/skills/ops-board/hooks/lib/board.ts \
            .pi/agent/skills/ops-board/ops/package.json .pi/agent/skills/ops-board/hooks/lib/package.json \
            .pi/agent/skills/ops-board/pi/index.ts .pi/agent/skills/ops-board/pi/ops.ts .pi/agent/skills/ops-board/ops/engine.ts \
@@ -1423,6 +1424,13 @@ if [ -n "$selftest" ]; then
     [ -f "$T/$_d/peers-uhura/scripts/peers.mjs" ] || { echo "FAIL: missing $_d/peers-uhura/scripts/peers.mjs"; exit 1; }
     has "$T/$_d/grayskull-power/SKILL.md" '**Peers (F276).**' || { echo "FAIL: no peers rule in $_d/grayskull-power/SKILL.md"; exit 1; }
     has "$T/$_d/grayskull-power/SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox' || { echo "FAIL: peers rule in $_d/grayskull-power/SKILL.md does not run peers.mjs inbox"; exit 1; }
+  done
+  # F276 P4: /peers on the file hosts, each pointing at its own dest's peers.mjs
+  for f in .cursor/commands/peers.md:.cursor/skills .pi/agent/prompts/peers.md:.pi/agent/skills \
+           .config/opencode/commands/peers.md:.config/opencode/skills .gemini/commands/peers.toml:.gemini/skills; do
+    has "$T/${f%%:*}" "node $N/${f#*:}/peers-uhura/scripts/peers.mjs inbox" || { echo "FAIL: peers not substituted in ${f%%:*}"; exit 1; }
+    [ -f "$T/${f#*:}/peers-uhura/scripts/peers.mjs" ] || { echo "FAIL: missing ${f#*:}/peers-uhura/scripts/peers.mjs"; exit 1; }
+    has "$T/${f%%:*}" '{{SKILLS}}' && { echo "FAIL: placeholder left in ${f%%:*}"; exit 1; }
   done
   has "$root/skills/grayskull-power/references/arming.md" '| `GEMINI.md` | Antigravity | `@.skillator/grayskull.md` |' || { echo "FAIL: arming.md has no GEMINI.md pointer for Antigravity"; exit 1; }
   has "$root/skills/grayskull-power/references/arming.md" 'Antigravity: `/grayskull-power`' || { echo "FAIL: grayskull.md template does not route Antigravity to /grayskull-power"; exit 1; }

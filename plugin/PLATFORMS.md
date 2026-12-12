@@ -78,6 +78,10 @@ unlisted commands in a tested host are **implemented, live unverified**.
 | Codex / project-local engage and pending skills | verified live | 0.164.0; 2026-10-26 | [A149 c2/c3/c5](practice/baselines/green-agy-engage-skills.txt), `.agents/skills` only; not installed `$CODEX_HOME/skills`. Historical sandbox writes occurred despite read-only mode. |
 | Codex / installed command discovery and loading protocol | tested with stubs | unknown (stub executable); 2026-10-31 | [F139 harness](practice/scripts/codex-isolation.mjs), [tests](practice/scripts/codex-isolation.test.mjs): isolated install/native-protocol checks, not actual Codex. F90 and A149 live owner checks remain. |
 | agy / `/peers` and peer checkpoint rule (F276) | implemented | unknown; 2026-12-13 | Installer selftests pin `peers/SKILL.md` in all three Antigravity skill dirs and the rule's route (`GEMINI.md` -> `.skillator/grayskull.md` -> grayskull-power). No agy hook: turn-end peer injection is an unverified gap, as for usage below. Session code from `ANTIGRAVITY_CONVERSATION_ID` is inferred from the agy binary, not observed in a run. No live `/peers who` run yet. |
+| Cursor / `/peers` (F276) | implemented | unknown; 2026-12-13 | Installer selftests pin `~/.cursor/commands/peers.md`, substituted to `~/.cursor/skills/peers-uhura/scripts/peers.mjs`. No hook; the checkpoint rule reaches it only where grayskull-power loads. Session code by the parent-process walk (`cursor-agent`) or `SKILLATOR_SESSION`: no Cursor session-id env var known (cursor-agent not installed here, not probed). No live `/peers who` run yet. |
+| Pi / `/peers` (F276) | implemented | unknown; 2026-12-13 | Installer selftests pin `~/.pi/agent/prompts/peers.md`, substituted to `~/.pi/agent/skills/peers-uhura/scripts/peers.mjs`. No hook. Session code by the parent-process walk or `SKILLATOR_SESSION`: pi 0.74.2's bash tool passes `process.env` plus `PATH` and sets only `PI_CODING_AGENT=true` (package read, no session id). No live `/peers who` run yet. |
+| OpenCode / `/peers` (F276) | implemented | 2.4.5 binary read; 2026-12-13 | Installer selftests pin `~/.config/opencode/commands/peers.md`, substituted to `~/.config/opencode/skills/peers-uhura/scripts/peers.mjs`. No hook. Session code `@oc-<4>` from `OPENCODE_SESSION_ID`, which the 2.4.5 binary's bash tool sets per command (read from the binary, not observed in a run). No live `/peers who` run yet. |
+| Gemini CLI / `/peers` (F276) | implemented | unknown; 2026-12-13 | Installer selftests pin `~/.gemini/commands/peers.toml`, substituted to `~/.gemini/skills/peers-uhura/scripts/peers.mjs`. No hook in v1. Session code by the parent-process walk or `SKILLATOR_SESSION`: Gemini CLI 0.57.0 sets `GEMINI_SESSION_ID` for hook commands only, not for its shell tool (bundle read). No live `/peers who` run yet. |
 | Gemini CLI / generated TOML expansion | implemented | 0.57.0 attempted; 2026-10-22 | [host-command record](practice/baselines/green-host-commands-f54-f58-f59.txt): authentication blocked execution; syntax/help inspection is not live expansion. |
 | OpenCode / generated Markdown commands | implemented | 1.19.4 reported; 2026-10-24 | [templates](host-commands/opencode/); debug-config inventory described below, no model execution or picker evidence. |
 | Muse / commands | not implemented | unknown; 2026-10-31 | [manifest](.muse-plugin/plugin.json) has no commands; use skills, with loading gap above. |
@@ -389,7 +393,7 @@ install skills and the shared docs only.
 
 ## Commands - what is verified
 
-`/skillator-pending`, `/list-ticket-zordon` (F54), `/engage-picard` (F58), `/archive-zordon` (F59), `/sync-zordon` (F63), `/skillator-update` (F204), `/skillator-update-all` (F65), `/team-messages` (F66), `/pending-sentinel` (F71), `/verify-shifu` (F72), `/gauntlet-plan` and `/gauntlet-run` (F73) are written by the installers at user level
+`/skillator-pending`, `/list-ticket-zordon` (F54), `/engage-picard` (F58), `/archive-zordon` (F59), `/sync-zordon` (F63), `/skillator-update` (F204), `/skillator-update-all` (F65), `/team-messages` (F66), `/pending-sentinel` (F71), `/verify-shifu` (F72), `/gauntlet-plan` and `/gauntlet-run` (F73), `/peers` (F276) are written by the installers at user level
 only, rewritten every run; per-host shapes are in the session design's D7 table.
 Evidence tags: **verified** = read from the host's docs/binary or exercised here;
 **inferred** = from docs only, until the owner's picker check
@@ -418,6 +422,14 @@ The checkpoint rule reaches agy through `GEMINI.md` -> `.skillator/grayskull.md`
 grayskull-power. Its session code is `@ag-<4>` from `ANTIGRAVITY_CONVERSATION_ID` (agy's own
 conversations skill names it; not yet seen in a live run), else the parent-process walk.
 There is no agy hook in v1: turn-end peer injection on agy is an unverified gap.
+
+Cursor (`~/.cursor/commands/peers.md`), Pi (`~/.pi/agent/prompts/peers.md`), OpenCode
+(`~/.config/opencode/commands/peers.md`) and Gemini CLI (`~/.gemini/commands/peers.toml`)
+run `/peers`, each pointing at its own dest's `peers-uhura/scripts/peers.mjs`. OpenCode's
+session code is `@oc-<4>` from `OPENCODE_SESSION_ID` (its bash tool sets it; read from the
+2.4.5 binary, not yet seen in a live run); Cursor, Pi and Gemini CLI give a shell command no
+session id, so their code comes from the parent-process walk or `SKILLATOR_SESSION`. No hooks
+on these hosts in v1.
 
 `/pending-sentinel [N|max] [IDs]` (F71, `relay-morpheus` with `tickets-zordon` and
 `tasks-sentinels`) works the open tickets, or the IDs given, as one relay run: a stage

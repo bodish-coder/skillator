@@ -157,6 +157,10 @@ export function whoAmI({ env = {}, event = null, cwd = process.cwd(), host = nul
   // conversations skill says so; the agy binary sets it). Same reasoning as Codex.
   const cid = env.ANTIGRAVITY_CONVERSATION_ID
   if (typeof cid === 'string' && cid) return pick('ag-' + sessionCode(cid), cid, 'agy')
+  // OpenCode's bash tool sets OPENCODE_SESSION_ID for each command (opencode 2.4.5 binary,
+  // and its tool description tells the model so). Same reasoning as Codex.
+  const oid = env.OPENCODE_SESSION_ID
+  if (typeof oid === 'string' && oid) return pick('oc-' + sessionCode(oid), oid, 'opencode')
   let a = null
   try { a = anchor() } catch { a = null }
   if (a && HOSTS.some(h => h.prefix === a.prefix)) {

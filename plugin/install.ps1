@@ -726,10 +726,8 @@ function Test-CmdWrapper([string]$file, [string]$name) {
 function Write-Commands([string]$cli, [string]$dest) {
   $c = Join-Path $PSScriptRoot 'host-commands'
   $names = 'skillator-pending', 'list-ticket-zordon', 'engage-picard', 'archive-zordon', 'sync-zordon', 'skillator-update', 'skillator-update-all', 'team-messages', 'pending-sentinel', 'verify-shifu', 'analyse-shifu', 'gauntlet-plan', 'gauntlet-run', 'team',
-           'code-vader', 'skillator-sync', 'message-uhura', 'decision-matrix'
+           'code-vader', 'skillator-sync', 'message-uhura', 'decision-matrix', 'peers'
   $opsNames = @('skillator-ops')
-  # F276: $peers - skill hosts only (codex, agy) until the file hosts get it (T7)
-  $skillNames = @('peers')
   $fileNames = $names + 'queue-jarvis'
   switch ($cli) {
     # F90: skills (Codex runs them now), from Antigravity's skill-commands; the custom
@@ -737,7 +735,7 @@ function Write-Commands([string]$cli, [string]$dest) {
     'codex' {
       # F105: $skillator-ops - skill hosts only; pi and Claude Code have their own /ops
       # a shipped skill of the same name (code-vader, skillator-sync) is never overwritten by its wrapper
-      foreach ($n in $names + $opsNames + $skillNames) { if ($shipped -cnotcontains $n) { Write-Cmd ([IO.Path]::Combine($c, 'antigravity', $n, 'SKILL.md')) $dest ([IO.Path]::Combine($dest, $n, 'SKILL.md')) } }
+      foreach ($n in $names + $opsNames) { if ($shipped -cnotcontains $n) { Write-Cmd ([IO.Path]::Combine($c, 'antigravity', $n, 'SKILL.md')) $dest ([IO.Path]::Combine($dest, $n, 'SKILL.md')) } }
       foreach ($n in $retired + @('upstream-sync', 'ops')) { Remove-RetiredDir (Join-Path $dest $n) }
       foreach ($n in $retired + @('skillator-update', 'team-messages')) { Rename-Retired ([IO.Path]::Combine($codexHome, 'prompts', "$n.md")) }
     }
@@ -761,10 +759,10 @@ function Write-Commands([string]$cli, [string]$dest) {
       foreach ($n in $retired + @('upstream-sync')) { Rename-Retired ([IO.Path]::Combine($geminiConfig, 'commands', "$n.toml")) }
       # a full install also leaves the Antigravity command skills in Gemini's skills dir, and
       # Gemini loads them: a Gemini-only update refreshes the ones skillator wrote (never creates one)
-      if ($TargetHost -eq 'gemini') { foreach ($n in $names + $opsNames + $skillNames) { Update-CmdDir ([IO.Path]::Combine($c, 'antigravity', $n, 'SKILL.md')) $dest $n } }
+      if ($TargetHost -eq 'gemini') { foreach ($n in $names + $opsNames) { Update-CmdDir ([IO.Path]::Combine($c, 'antigravity', $n, 'SKILL.md')) $dest $n } }
     }
     { $_ -in 'antigravity','agy' } {
-      foreach ($n in $names + $opsNames + $skillNames) {
+      foreach ($n in $names + $opsNames) {
         if ($shipped -ccontains $n) { continue }   # as codex: the shipped skill stays
         Write-Cmd ([IO.Path]::Combine($c, 'antigravity', $n, 'SKILL.md')) $dest ([IO.Path]::Combine($dest, $n, 'SKILL.md'))
         # an older run may have marked it owned - it is not a manifest skill
@@ -1100,7 +1098,8 @@ function Invoke-SelfTest([string]$T) {
             '.codex\skills\message-uhura\SKILL.md', '.gemini\commands\message-uhura.toml', '.cursor\commands\message-uhura.md', '.pi\agent\prompts\message-uhura.md',
             '.config\opencode\commands\message-uhura.md', '.gemini\config\skills\message-uhura\SKILL.md',
             '.codex\skills\skillator-ops\SKILL.md', '.gemini\config\skills\skillator-ops\SKILL.md', '.gemini\skills\skillator-ops\SKILL.md', '.gemini\antigravity-cli\skills\skillator-ops\SKILL.md',
-            '.codex\skills\peers\SKILL.md', '.gemini\antigravity-cli\skills\peers\SKILL.md', '.gemini\config\skills\peers\SKILL.md', '.gemini\skills\peers\SKILL.md')
+            '.codex\skills\peers\SKILL.md', '.gemini\antigravity-cli\skills\peers\SKILL.md', '.gemini\config\skills\peers\SKILL.md', '.gemini\skills\peers\SKILL.md',
+            '.cursor\commands\peers.md', '.pi\agent\prompts\peers.md', '.config\opencode\commands\peers.md', '.gemini\commands\peers.toml')
   foreach ($f in $cmds + @('.gemini\antigravity-cli\skills\tickets-zordon\SKILL.md', '.codex\skills\ops-board\ops\app.ts', '.codex\skills\ops-board\commands\skillator-ops.txt', '.pi\agent\skills\ops-board\hooks\lib\board.ts',
                            '.pi\agent\skills\ops-board\ops\package.json', '.pi\agent\skills\ops-board\hooks\lib\package.json',
                            '.pi\agent\skills\ops-board\pi\index.ts', '.pi\agent\skills\ops-board\pi\ops.ts', '.pi\agent\skills\ops-board\ops\engine.ts',
@@ -1157,6 +1156,13 @@ function Invoke-SelfTest([string]$T) {
     if (-not (Test-Path -LiteralPath (Join-Path $T "$d\peers-uhura\scripts\peers.mjs") -PathType Leaf)) { return "missing $d\peers-uhura\scripts\peers.mjs" }
     if (-not (& $has "$d\grayskull-power\SKILL.md" '**Peers (F276).**')) { return "no peers rule in $d\grayskull-power\SKILL.md" }
     if (-not (& $has "$d\grayskull-power\SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox')) { return "peers rule in $d\grayskull-power\SKILL.md does not run peers.mjs inbox" }
+  }
+  # F276 P4: /peers on the file hosts, each pointing at its own dest's peers.mjs
+  foreach ($p in @(@('.cursor\commands\peers.md', '.cursor\skills'), @('.pi\agent\prompts\peers.md', '.pi\agent\skills'),
+                   @('.config\opencode\commands\peers.md', '.config\opencode\skills'), @('.gemini\commands\peers.toml', '.gemini\skills'))) {
+    if (-not (& $has $p[0] "node $T\$($p[1])/peers-uhura/scripts/peers.mjs inbox")) { return "peers not substituted in $($p[0])" }
+    if (-not (Test-Path -LiteralPath (Join-Path $T "$($p[1])\peers-uhura\scripts\peers.mjs") -PathType Leaf)) { return "missing $($p[1])\peers-uhura\scripts\peers.mjs" }
+    if (& $has $p[0] '{{SKILLS}}') { return "placeholder left in $($p[0])" }
   }
   $arm = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'skills\grayskull-power\references\arming.md'))
   if (-not $arm.Contains('| `GEMINI.md` | Antigravity | `@.skillator/grayskull.md` |')) { return 'arming.md has no GEMINI.md pointer for Antigravity' }
