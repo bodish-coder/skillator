@@ -188,6 +188,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
   on('command.run', { command: 'gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })   // A196 Start Run
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
+  on('ui.focus', { plugin: '*' }, () => ({}))            // F275: focusing a run aims the key row
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   return [w, clock]
@@ -204,6 +205,15 @@ async function runsTab($: Engine, surface: (typeof SURFACES)[number]) {
   const ui = await $.ui.mount({ plugin: 'ops-board', surface, component: 'Pane', requestId: 'ops-board', props: PANE })
   await ui.press({ key: 'tab:runs' })
   return ui
+}
+// F275: the Workflows tab's run actions are one dim lowercase key row under the runs, acting on the
+// focused run - as the Log and Messages tabs' key rows. Focus a run (or one of its stages) to aim it.
+const focusOn = ($: Engine, element: string | undefined) =>
+  $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element, origin: { kind: 'person' } })
+async function act(ui: UI, $: Engine, id: string, key: 'key:engage' | 'key:diagnose' | 'key:push-pending') {
+  await focusOn($, 'run:' + id)
+  await ui.redraw()
+  await ui.press({ key })
 }
 // m-plan's columns: stage 7, ticket 8, work 26, after 8, files.
 const cols = (s: string, t: string, wk: string, af: string, f: string) => s.padEnd(7) + t.padEnd(8) + wk.padEnd(26) + af.padEnd(8) + f
@@ -234,17 +244,19 @@ for (const surface of SURFACES) {
     // a dispatched run: no Start, its stage open
     expect(await text('run:RUN-0012')).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
     expect(await text('stage:RUN-0012:3')).toContain('open')
-    expect(await ui.find({ key: 'engage:RUN-0012' })).toBeUndefined() // stage 3 has a live driver
+    await focusOn($, 'run:RUN-0012'); await ui.redraw()
+    expect(await ui.find({ key: 'key:engage' })).toBeUndefined() // stage 3 has a live driver
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('RUN-0012 not engaged')
     // F99: a finished run is drawn after the active ones, dim, with Diagnose and no Engage
     expect(await text('run:RUN-0011')).toContain('● RUN-0011  done before  3/3 done')
-    expect(await ui.find({ key: 'engage:RUN-0011' })).toBeUndefined()
-    expect(await ui.find({ key: 'diagnose:RUN-0011' })).toBeDefined()
+    await focusOn($, 'run:RUN-0011'); await ui.redraw()
+    expect(await ui.find({ key: 'key:engage' })).toBeUndefined()
+    expect(await ui.find({ key: 'key:diagnose' })).toBeDefined()
     expect(await ui.find({ key: 'finished' })).toBeUndefined()
     const order = (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k && /^run:RUN-/.test(k))
     expect(order).toEqual(['run:RUN-0012', 'run:RUN-0014', 'run:RUN-0011'])
 
-    await ui.press({ key: 'engage:RUN-0014' })
+    await act(ui, $, 'RUN-0014', 'key:engage')
     expect(w.submits).toEqual([])                                  // F85: the confirm first
     expect((await ui.find({ key: 'engage:submits' }))?.text).toBe('Submits  ' + 'continue RUN-0014: drive its chain with skillator:relay-morpheus (chain next / chain dispatch)')
     await ui.press({ key: 'engage:go' })
@@ -262,7 +274,7 @@ test('Engage: queue-run add refusing is said with its words and the command; no 
   w.queue = ran('', 2, 'REFUSED: RUN-0014 is already queued\n')
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  await ui.press({ key: 'engage:RUN-0014' })
+  await act(ui, $, 'RUN-0014', 'key:engage')
   await ui.press({ key: 'engage:go' })
   expect(w.submits).toEqual([])
   expect(w.toasts.at(-1)).toContain('■ RUN-0014 not queued: REFUSED: RUN-0014 is already queued')
@@ -374,7 +386,7 @@ test('no relay runs: the tab says how to plan one', async ($, on) => {
   const ui = await runsTab($, 'terminal')
   expect((await ui.find({ key: 'sect:runs' }))?.text).toBe('▾ Runs (0)')
   expect((await ui.find({ key: 'none' }))?.text).toBe('No runs · /skillator:plan-runs <tickets> plans one')
-  expect(await ui.find({ key: 'runs:start' })).toBeDefined()
+  expect(await ui.find({ key: 'key:start-run' })).toBeDefined()
   expect(await ui.find({ key: 'sect:commits' })).toBeDefined()
   await ui.press({ key: 'sect:runs' })
   expect((await ui.find({ key: 'sect:runs' }))?.text).toBe('▸ Runs (0)')
@@ -484,7 +496,7 @@ for (const surface of SURFACES) {
     expect(await text('run:RUN-0021')).toBe('● RUN-0021  agents  agents · planned · 2 tickets → 2 stages')
     expect(await ui.find({ key: 'phase:RUN-0021:1' })).toBeUndefined()
 
-    await ui.press({ key: 'engage:RUN-0020' })
+    await act(ui, $, 'RUN-0020', 'key:engage')
     expect(w.submits).toEqual([])                             // the confirm, in this pane
     expect(await text('engage:title')).toBe('Engage RUN-0020?  Esc cancels')
     expect(await text('engage:submits')).toBe('Submits  /skillator:gauntlet-run RUN-0020')
@@ -502,12 +514,12 @@ test('F85 an agents run: engage confirms, then queue-run add and its continue pr
   const [w, clock] = f85World(on, WF_RUN('-', ' '))
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  await ui.press({ key: 'engage:RUN-0021' })
+  await act(ui, $, 'RUN-0021', 'key:engage')
   expect((await ui.find({ key: 'engage:queue' }))?.text).toBe('First    relay-morpheus queue-run add RUN-0021')
   await ui.press({ key: 'engage:cancel' })
   expect(w.submits).toEqual([])
   expect(await ui.find({ key: 'engage:title' })).toBeUndefined()
-  await ui.press({ key: 'engage:RUN-0021' })
+  await act(ui, $, 'RUN-0021', 'key:engage')
   await ui.press({ key: 'engage:go' })
   expect(w.runs.filter(a => a[2] === 'queue-run')).toEqual([['/bin/sh', RELAY + '.sh', 'queue-run', 'add', 'RUN-0021']])
   expect(w.submits).toEqual(['continue RUN-0021: drive its chain with skillator:relay-morpheus (chain next / chain dispatch)'])
@@ -518,14 +530,16 @@ test('F85 never two drivers: a live stamp or in-flight stage names its driver an
   const [w, clock] = f85World(on, WF_RUN('@cc-live ' + stampAgo(5), ' '))
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  expect(await ui.find({ key: 'engage:RUN-0020' })).toBeUndefined()
+  await ui.press({ key: 'run:RUN-0020' })            // F273: the refusal is said under the open run
+  await focusOn($, 'run:RUN-0020'); await ui.redraw()
+  expect(await ui.find({ key: 'key:engage' })).toBeUndefined()
   expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join(' ')).toContain('driven by @cc-live')
   expect(await ui.find({ key: 'engage:title' })).toBeUndefined()
   expect(w.submits).toEqual([])
   // a stage in flight, its dispatcher named by the In-flight block
   w.resume['RUN-0020'] = WF_RUN('-', '~', ['### stage 137 - AAA9 B10 muse  (dispatched 2026-10-18T09:00Z, @cc-f9797c)', 'run: wf_r9', 'prompt: |', '  x'])
   await clock.advance(30_000)
-  expect(await ui.find({ key: 'engage:RUN-0020' })).toBeUndefined()
+  expect(await ui.find({ key: 'key:engage' })).toBeUndefined()
   expect((await ui.findAll({ type: 'Text' })).map(x => x.text).join(' ')).toContain('driven by @cc-f9797c')
   expect(w.submits).toEqual([])
   await ui.unmount()
@@ -543,7 +557,7 @@ test('F99 Diagnose: inconsistent - a stage in flight whose ticket is [x]; the by
   const ui = await runsTab($, 'terminal')
   await clock.settle()
   const before = w.runs.length
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:title' }))?.text).toBe('Diagnose RUN-0020: inconsistent  Esc back')
   expect((await ui.find({ key: 'diag:line:0' }))?.text).toBe('stage 137: in flight in the run file, but B10 is [x] on the board')
@@ -558,18 +572,18 @@ test('F99 Diagnose: inconsistent - a stage in flight whose ticket is [x]; the by
   const cell = WF_RUN(`@cc-gone ${stampAgo(183)}`, '~').replace('| 137 | AAA9 B10 muse | ~ | - | - | - |', '| 137 | AAA9 B10 muse | ~ | - | - | beef01 |')
   w.resume['RUN-0020'] = cell
   w.git = { abc1: 0, beef01: 0 }
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:byhand:0' }))?.text).toBe(`${BY_HAND} beef01`)
   await ui.press({ key: 'diag:back' })
   w.git.beef01 = 1
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:byhand:0' }))?.text).toBe(`${BY_HAND} <sha>`)
   await ui.press({ key: 'diag:back' })
   // a landed path (relay takes one) is the line's value, quoted - never asked of git
   w.resume['RUN-0020'] = cell.replace('| beef01 |', '| docs/out.md |')
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:byhand:0' }))?.text).toBe(`${BY_HAND} "docs/out.md"`)
   expect(w.runs.some(a => a[3] === 'stage' || a[1] === 'log')).toBe(false)   // nothing written, no run-branch reads
@@ -581,7 +595,7 @@ test('F99 Diagnose on Windows: the by-hand line is the ps1 form, no -Owner (the 
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:byhand:0' }))?.text)
     .toBe(`powershell -NoProfile -ExecutionPolicy Bypass -File "${RELAY}.ps1" -Mode stage -Id RUN-0020 -N 137 -State x -Landed <sha>`)
@@ -593,7 +607,7 @@ test('F99 Diagnose: finished and still running draw their verdict with no by-han
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:title' }))?.text).toBe('Diagnose RUN-0020: still running  Esc back')
   expect((await ui.find({ key: 'diag:agree' }))?.text).toBe('run file, board, git and the driver stamp agree')
@@ -609,7 +623,7 @@ test('F99 Diagnose: finished and still running draw their verdict with no by-han
   w.git = { abc1: 0 }
   await clock.advance(30_000)                                               // the poll re-reads the list
   await clock.settle()
-  await ui.press({ key: 'diagnose:RUN-0011' })
+  await act(ui, $, 'RUN-0011', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:title' }))?.text).toBe('Diagnose RUN-0011: finished  Esc back')
   expect(await ui.find({ key: 'diag:byhand:0' })).toBeUndefined()
@@ -622,7 +636,8 @@ test('F99 Diagnose: a tab switch while it reads leaves no stale view behind', as
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  const p = ui.press({ key: 'diagnose:RUN-0020' })
+  await focusOn($, 'run:RUN-0020'); await ui.redraw()
+  const p = ui.press({ key: 'key:diagnose' })
   await ui.press({ key: 'tab:tickets' })                                    // before the resume answers
   await p
   await clock.settle()
@@ -640,7 +655,7 @@ test('F99 Diagnose: git that cannot be asked is said - never "agree"', async ($,
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  await ui.press({ key: 'diagnose:RUN-0011' })
+  await act(ui, $, 'RUN-0011', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:title' }))?.text).toBe('Diagnose RUN-0011: finished  Esc back')
   expect(await ui.find({ key: 'diag:agree' })).toBeUndefined()
@@ -657,7 +672,7 @@ test('F99 Diagnose: the run read fresh - its list row with the open stage, not t
   const ui = await runsTab($, 'terminal')
   await clock.settle()
   w.list = [row('0020', 'marathon', 0, 1, '137'), ''].join('\n')          // dispatched since the poll
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   expect((await ui.find({ key: 'diag:line:0' }))?.text).toBe('stage 137: in flight in the run file, but B10 is [x] on the board')
   await ui.unmount()
@@ -695,13 +710,13 @@ async function diagnoseOpen($: Engine, clock: MockClock): Promise<UI> {
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
   return ui
 }
-const again = async (ui: UI, clock: MockClock) => {
+const again = async (ui: UI, clock: MockClock, $: Engine) => {
   await ui.press({ key: 'diag:back' })
-  await ui.press({ key: 'diagnose:RUN-0020' })
+  await act(ui, $, 'RUN-0020', 'key:diagnose')
   await clock.settle()
 }
 const closeKeys = async (ui: UI) => (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k && k.startsWith('diag:close:'))
@@ -747,14 +762,14 @@ test('F104 the sha from the run branch\'s own range, ticket id matched case-inse
   // no fork point in the reflog: the plain merge-base is the range's start
   w.fork = undefined
   w.base = 'b0b0'
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect(w.runs).toContainEqual(['git', 'merge-base', 'HEAD', BRANCH])
   expect(w.runs).toContainEqual(['git', 'log', '--no-merges', '--format=%H%x1f%s', 'b0b0..' + BRANCH])
   expect((await ui.find({ key: 'diag:close:137' }))?.text).toBe('Close stage 137 with c0ffee0')
   // merged into HEAD: merge-base answers the tip (an empty range); the branch's oldest reflog entry is its fork
   w.base = 'a7a7'
   w.reflog = 'a7a7\n5e5e\nf1f1\n'
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect(w.runs).toContainEqual(['git', 'reflog', 'exists', 'refs/heads/' + BRANCH])
   expect(w.runs).toContainEqual(['git', 'rev-list', '--walk-reflogs', 'refs/heads/' + BRANCH])
   expect(w.runs).toContainEqual(['git', 'log', '--no-merges', '--format=%H%x1f%s', 'f1f1..' + BRANCH])
@@ -800,7 +815,7 @@ test('F104 what a merge of main into the run brought (a side branch merged into 
   expect(await diagLines(ui)).toContain(`stage 137: c0ffee0 "B10: muse pane" is on ${BRANCH} but not on HEAD - land the run first - close by hand`)
   // the run landed (merged into main, or main fast-forwarded to it, or HEAD on the run branch): every sha on HEAD
   w.git = { ...w.git, [SHA_C]: 0, [SHA_D]: 0 }
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect((await ui.find({ key: 'diag:close:137' }))?.text).toBe('Close stage 137 with c0ffee0')
   expect((await ui.find({ key: 'diag:close:why:137' }))?.text).toBe(`c0ffee0 "B10: muse pane" on ${BRANCH}`)
   await ui.unmount()
@@ -886,11 +901,11 @@ test('F104 a matching commit not on HEAD, or none in the range, or the branch go
   expect(await diagLines(ui)).toContain(`stage 137: c0ffee0 "B10 muse" is on ${BRANCH} but not on HEAD - land the run first - close by hand`)
   expect((await ui.find({ key: 'diag:byhand:0' }))?.text).toBe(`${BY_HAND} <sha>`)
   w.log = `${SHA_D}\x1fF81 reconcile\n`
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect(await closeKeys(ui)).toEqual([])
   expect(await diagLines(ui)).toContain(`stage 137: no commit for B10 between f0f0..${BRANCH} - close by hand`)
   w.branches = {}
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect(await closeKeys(ui)).toEqual([])
   expect(await diagLines(ui)).toContain(`stage 137: ${BRANCH} is gone (landed and removed?) and no landed sha on HEAD - close by hand`)
   expect(w.stageWrites).toEqual([])
@@ -906,7 +921,7 @@ test('F104 git that cannot be asked says not checked, never missing', async ($, 
   expect((await diagLines(ui)).some(l => /missing|is gone|no commit/.test(l ?? ''))).toBe(false)
   w.gitDown = undefined
   w.git.beef01 = 128
-  await again(ui, clock)
+  await again(ui, clock, $)
   expect(await closeKeys(ui)).toEqual([])
   expect(await diagLines(ui)).toContain('stage 137: close not checked - git merge-base exit 128')
   expect(w.stageWrites).toEqual([])
@@ -932,7 +947,7 @@ test('F104 the confirm re-checks: a driver alive since, or a stage no longer ope
   expect(w.stageWrites).toEqual([])
   // its ticket moved [x] -> [~] on the board since the last poll: TICKETS.md is read again, refused
   w.resume['RUN-0020'] = WITH_CELL('~', 'beef01')
-  await again(ui, clock)
+  await again(ui, clock, $)
   await ui.press({ key: 'diag:close:137' })
   w.files['/r/TICKETS.md'] = B10_BUILT.replace('- [x] B10 — muse', '- [~] B10 — muse')
   await ui.press({ key: 'diag:close:go' })
@@ -946,7 +961,7 @@ test('F104 the confirm re-checks: a driver alive since, or a stage no longer ope
   w.fork = 'f0f0'
   w.log = `${SHA_C}\x1fB10 muse\n`
   w.git[SHA_C] = 0
-  await again(ui, clock)
+  await again(ui, clock, $)
   await ui.press({ key: 'diag:close:137' })
   w.log = `${SHA_D}\x1fB10 muse again\n${SHA_C}\x1fB10 muse\n`
   w.git[SHA_D] = 0
@@ -1039,11 +1054,11 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   const ui = await runsTab($, 'terminal')
   const text = async (key: string) => (await ui.find({ key }))?.text
 
-  // 1. Start Run button is rendered in RunsTab
-  expect(await text('runs:start')).toBe('Start Run')
+  // 1. start run is on the key row (F275)
+  expect(await text('key:start-run')).toBe('start run')
 
-  // 2. Pressing runs:start opens StartRunForm initialized with gauntlet-run + sequential + eligible open tickets
-  await ui.press({ key: 'runs:start' })
+  // 2. Pressing key:start-run opens StartRunForm initialized with gauntlet-run + sequential + eligible open tickets
+  await ui.press({ key: 'key:start-run' })
   await ui.redraw()
   expect(await text('start:runner')).toBe('Runner: gauntlet-run')
   expect(await text('start:mode')).toBe('Mode: sequential')
@@ -1083,8 +1098,8 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   expect(await ui.find({ key: 'start:title' })).toBeUndefined()
   expect(w.submits).toEqual([])
 
-  // 7. Re-open via runs:start (s), toggle runner/mode, and Confirm -> dispatches exact command to $.prompt.submit
-  await ui.press({ key: 'runs:start' })
+  // 7. Re-open via key:start-run (s), toggle runner/mode, and Confirm -> dispatches exact command to $.prompt.submit
+  await ui.press({ key: 'key:start-run' })
   await ui.press({ key: 'start:mode' })
   await ui.redraw()
   const fullCmd = startRunCmd('gauntlet-run', 'parallel', ['F46', 'F47', 'F48', 'F49', 'B2'])
@@ -1104,13 +1119,13 @@ test('A197: native RunsTab Push Pending invokes relay-push-pending and derives t
   await start($, clock)
   const ui = await runsTab($, 'terminal')
 
-  await ui.press({ key: 'push-pending:RUN-0014' })
+  await act(ui, $, 'RUN-0014', 'key:push-pending')
   expect(w.runs.some(a => a[2] === 'queue-run' && a[3] === 'push-pending' && a[4] === 'RUN-0014')).toBe(true)
   expect(w.toasts.at(-1)).toBe('✓ pushed 2 pending stage(s) from RUN-0013 → RUN-0015 (sequential)')
 
   // Refusal / non-FOLLOWUP output makes no false claim
   w.queue = ran('queued: RUN-0014\n')
-  await ui.press({ key: 'push-pending:RUN-0014' })
+  await act(ui, $, 'RUN-0014', 'key:push-pending')
   expect(w.toasts.at(-1)).toBe('■ push pending failed: queued: RUN-0014')
   await ui.unmount()
 })
@@ -1130,5 +1145,114 @@ test('F189: the native Workflows pane shows finished run and ticket usage', asyn
   expect((await ui.find({ key: 'usage:RUN-0011' }))?.text).toContain('1.00 min seat time')
   expect((await ui.find({ key: 'usage:RUN-0011:F1' }))?.text).toContain('34 tokens')
   expect((await ui.find({ key: 'triage:RUN-0011:1' }))?.text).toContain('REJECT low')
+  await ui.unmount()
+})
+
+// F275 (owner): "functions/buttons should match other panels" - no Start Run bar on top and no
+// Title-case button column under each run; one dim lowercase key row under the runs, as the Log
+// and Messages tabs, acting on the focused run. A label that does not apply is not drawn.
+test('F275: one dim lowercase key row - start run, engage, diagnose, push pending - acting on the focused run', async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  const keys = async () => (await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('key:') && ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending'].includes(b.key!))
+  const shown = async () => (await keys()).map(b => [b.key, b.props.hotkey, b.text, b.props.plain, b.props.dimColor])
+  // the old controls are gone: no top bar, no per-run Title-case buttons
+  expect(await ui.find({ key: 'runs:bar' })).toBeUndefined()
+  expect(await ui.find({ key: 'runs:start' })).toBeUndefined()
+  for (const b of await ui.findAll({ type: 'Button' })) {
+    expect(b.key ?? '', 'no per-run action button').not.toMatch(/^(engage|diagnose|push-pending):RUN-/)
+    expect(b.text, 'no Title-case action label').not.toMatch(/^(Start Run|Engage|Diagnose|Push Pending)$/)
+  }
+  // one row, keyed runs:keys, the last thing in the Runs section (before the Workflows header)
+  const order = (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k)
+  expect(order.indexOf('runs:keys')).toBeGreaterThan(order.indexOf('run:RUN-0011'))
+  expect(order.indexOf('runs:keys')).toBeLessThan(order.indexOf('sect:workflows'))
+  expect((await ui.find({ key: 'runs:keys' }))?.props.flexWrap).toBe('wrap')
+  // nothing focused: no run is targeted - start run alone (F275 review: p never pushes a run nobody picked)
+  expect(await shown()).toEqual([['key:start-run', 's', 'start run', true, true]])
+  // RUN-0012, driven live: no engage
+  await focusOn($, 'run:RUN-0012'); await ui.redraw()
+  expect(await shown()).toEqual([
+    ['key:start-run', 's', 'start run', true, true],
+    ['key:diagnose', 'd', 'diagnose', true, true],
+    ['key:push-pending', 'p', 'push pending', true, true],
+  ])
+  // a planned run with nothing started: every action applies
+  await focusOn($, 'run:RUN-0014'); await ui.redraw()
+  expect(await shown()).toEqual([
+    ['key:start-run', 's', 'start run', true, true],
+    ['key:engage', 'e', 'engage', true, true],
+    ['key:diagnose', 'd', 'diagnose', true, true],
+    ['key:push-pending', 'p', 'push pending', true, true],
+  ])
+  // a finished run: diagnose only (and start run)
+  await focusOn($, 'run:RUN-0011'); await ui.redraw()
+  expect(await shown()).toEqual([
+    ['key:start-run', 's', 'start run', true, true],
+    ['key:diagnose', 'd', 'diagnose', true, true],
+  ])
+  // the refusal is said under the open run, never as a button
+  await ui.press({ key: 'run:RUN-0012' })
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('RUN-0012 not engaged')
+  // a stage row aims at its run; the Edit in chat hint stays under the open planned run
+  await ui.press({ key: 'run:RUN-0014' })
+  expect((await ui.find({ key: 'edit:RUN-0014' }))?.text).toBe('Edit in chat: /skillator:plan-runs F46 F47 F48')
+  await focusOn($, 'stage:RUN-0014:2'); await ui.redraw()
+  expect((await keys()).map(b => b.key)).toContain('key:engage')
+  // Tab onto the key row keeps the aim: e acts on that run, not the first active one
+  await focusOn($, 'key:engage'); await ui.redraw()
+  expect((await keys()).map(b => b.key)).toContain('key:engage')
+  await ui.press({ key: 'key:engage' })
+  expect((await ui.find({ key: 'engage:title' }))?.text).toBe('Engage RUN-0014?  Esc cancels')
+  await ui.press({ key: 'engage:cancel' })
+  // s opens the Start Run form
+  await ui.press({ key: 'key:start-run' })
+  expect((await ui.find({ key: 'start:runner' }))?.text).toBe('Runner: gauntlet-run')
+  expect(w.submits).toEqual([])
+  await ui.unmount()
+})
+
+// F275 review: e/d/p act only on a run the owner targeted, and the key row names it. Focus off
+// every run (a section header, Commits) draws start run alone - p never pushes a run nobody picked.
+test('F275 review: with no run targeted the key row is start run alone', async ($, on) => {
+  const [, clock] = world(on)
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  const RUN_KEYS = ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending']
+  const keyKeys = async () => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => RUN_KEYS.includes(k))
+  for (const el of [undefined, 'sect:commits', 'sect:workflows']) {
+    await focusOn($, el); await ui.redraw()
+    expect(await keyKeys(), String(el)).toEqual(['key:start-run'])
+    expect((await ui.find({ key: 'runs:keys' }))?.text, String(el)).not.toContain('RUN-')
+  }
+  await ui.unmount()
+})
+
+test('F275 review: the key row starts with the targeted run id', async ($, on) => {
+  const [, clock] = world(on)
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  await focusOn($, 'run:RUN-0014'); await ui.redraw()
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toStartWith('RUN-0014 ›')
+  await focusOn($, 'run:RUN-0011'); await ui.redraw()
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toStartWith('RUN-0011 ›')
+  await ui.unmount()
+})
+
+// Tab from run A to the key row passes run B's row: the aim is the run the owner opened (Enter /
+// click on its row), not every row focus crossed on the way.
+test('F275 review: the aim set by opening run A survives focus passing over run B', async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  await ui.press({ key: 'run:RUN-0014' })                    // A, opened: aimed
+  await focusOn($, 'run:RUN-0011'); await ui.redraw()        // Tab crosses B (finished)
+  await focusOn($, 'key:start-run'); await ui.redraw()       // ...and lands on the key row
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toStartWith('RUN-0014 ›')
+  await ui.press({ key: 'key:engage' })
+  expect((await ui.find({ key: 'engage:title' }))?.text).toBe('Engage RUN-0014?  Esc cancels')
+  await ui.press({ key: 'engage:cancel' })
+  expect(w.submits).toEqual([])
   await ui.unmount()
 })

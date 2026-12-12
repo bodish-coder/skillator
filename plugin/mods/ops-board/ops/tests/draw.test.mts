@@ -228,8 +228,9 @@ test('the keys line as the mock; D decided only on a decidable row', () => {
   }
   assert.match(keys(f3), / · \[D decided\] · /)
   // F76: no run yet, the cursor is on the Runs header (Enter closes it); on a run, Enter shows its stages
-  assert.match(text(reduce(s, { name: '8' }).state), /\[↑↓ move\] · \[enter close\] · \[s Start\] · \[Engage\]/)
-  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter expand\] · \[s Start\] · \[Engage\]/)
+  // F275: lowercase "k label" badges as the other tabs; on a header no run, so no e / r
+  assert.match(text(reduce(s, { name: '8' }).state), /\[↑↓ move\] · \[enter close\] · \[s start run\] · \[m mode: \|\|\/seq\]/)
+  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter expand\] · \[s start run\](?: · |\n)\[e engage\] · \[r rerun\]/)
   assert.match(text(reduce(s, { name: '3' }).state), /\[r refresh\] · \[R resume\](?:\n| · )\[c resume CLI\](?:\n| · )\[F force resume\](?:\n| · )\[p re-read status\](?:\n| · )\[q quit\]/)
 })
 test('the selection scrolls into view in a short terminal; a cut list says so', () => {
@@ -723,7 +724,7 @@ test('F123: button badges [Key Label] across all tabs and click hitboxes match b
 
   // 2. Workflows (runs) tab
   const scRuns = screen({ ...reduce(s, { name: '8' }).state, cols: 120 }, P)
-  assert.match(scRuns.lines.join('\n'), /\[↑↓ move\] · \[enter close\] · \[s Start\] · \[Engage\] · \[Rerun\] · \[Push Pending\] · \[Mode: \|\|\/seq\] · \[q quit\]/)
+  assert.match(scRuns.lines.join('\n'), /\[↑↓ move\] · \[enter close\] · \[s start run\] · \[m mode: \|\|\/seq\] · \[q quit\]/)   // F275: header, no run
 
   // 3. Health tab
   const scHealth = screen({ ...reduce(s, { name: '3' }).state, cols: 120 }, P)
@@ -744,14 +745,16 @@ test('F123: button badges [Key Label] across all tabs and click hitboxes match b
 })
 
 test('F122: Workflows tab action bar with compact action buttons and responsive width handling', () => {
-  const rState = reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state
+  // F275: a run with a pending stage under the cursor, so every run key applies
+  const pending = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 3 | S3 F48 | pending | - | - | |\n## Chain\n### S3 - stage 3 - F48 band\ntickets: F48\n'
+  const rState = reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', { 'RUN-0012': pending }), { name: '8' }).state
   for (const cols of [120, 80, 60, 40]) {
     const sc = screen({ ...rState, cols }, P)
     const full = sc.lines.join('\n')
-    assert.match(full, /\[Engage\]/, `Engage present at ${cols}`)
-    assert.match(full, /\[Rerun\]/, `Rerun present at ${cols}`)
-    assert.match(full, /\[Push Pending\]/, `Push Pending present at ${cols}`)
-    assert.match(full, /\[Mode: \|\|\/seq\]/, `Mode present at ${cols}`)
+    assert.match(full, /\[e engage\]/, `engage present at ${cols}`)
+    assert.match(full, /\[r rerun\]/, `rerun present at ${cols}`)
+    assert.match(full, /\[p push pending\]/, `push pending present at ${cols}`)
+    assert.match(full, /\[m mode: \|\|\/seq\]/, `mode present at ${cols}`)
     for (const l of sc.lines) {
       assert.ok(cells(l) <= cols, `Line exceeded ${cols}: ${l}`)
     }
@@ -852,14 +855,14 @@ test('F127: Mouse hitboxes in Help modal for skill rows', () => {
   assert.ok(skillHits.some(h => (h.action as any).id === hState.help!.selected))
 })
 
-test('F113: Workflows tab draws [s Start] button and hitbox', () => {
+test('F113: Workflows tab draws [s start run] button and hitbox', () => {
   const rState = reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state
   const sc = screen({ ...rState, cols: 80 }, P)
   const full = sc.lines.join('\n')
-  assert.match(full, /\[s Start\]/)
+  assert.match(full, /\[s start run\]/)   // F275: the other tabs' lowercase badge
 
   const startHit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 's')
-  assert.ok(startHit, 'Hitbox found for key s ([s Start])')
+  assert.ok(startHit, 'Hitbox found for key s ([s start run])')
 })
 
 test('F113: Start run modal drawing and responsive layout across columns', () => {

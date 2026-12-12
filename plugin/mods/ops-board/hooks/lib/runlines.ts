@@ -83,6 +83,10 @@ export function engageOf(r: RunView, now: number): EngageCheck {
 // F85: a short title - up to the first '. ' or ' (', as /pending cuts one, at most 40 wide.
 export const shortTitle = (s: string) => cut(s.split(/\. | \(/)[0]!.trim(), 40)
 export const stageModelLabel = (s: Stage) => (s.model?.trim() ? s.model.trim() : '—')
+export const stageAfterLabel = (s: Stage) => (s.after && s.after !== '-' ? s.after : '—')
+// F273 follow-up: status / after / model stay on the stage row (mock right column); title truncates first
+export const stageStatusLabel = (s: Stage, planned: boolean) =>
+  planned ? 'pending' : (STATE_WORD[s.state] ?? (s.state || '—'))
 
 export function runCollapseHead(run: RunView, open: boolean): Line {
   const fin = isFinished(run)
@@ -100,20 +104,39 @@ export function runCollapseHead(run: RunView, open: boolean): Line {
   }
 }
 
-export function stageSummaryLine(run: RunView, s: Stage, board: Board | null): Line {
+export type StageSummaryParts = { key: string; left: Seg[]; right: Seg[] }
+
+export function stageSummaryParts(run: RunView, s: Stage, _board: Board | null): StageSummaryParts {
   const ids = ticketsOf(s)
   const title = shortTitle(workOf(s))
   const ticket = ids.join(' ') || '-'
+  const st = stageStatus(s, run.planned)
+  const status = stageStatusLabel(s, run.planned)
+  const after = stageAfterLabel(s)
+  const model = stageModelLabel(s)
   return {
     key: `stage:${run.id}:${s.n}`,
-    segs: [
-      { text: '  ●', color: statusColor(stageStatus(s, run.planned)) },
+    left: [
+      { text: '  ●', color: statusColor(st) },
       { text: ` s${s.n} ` },
       ...(ticket !== '-' ? [{ text: ticket + ' ', color: 'suggestion' as Color }] : []),
-      { text: title + (s.state === 'rejected' ? '  rejected' : '') + '  ' },
-      { text: stageModelLabel(s), color: 'warning' as Color },
+      { text: title },
+    ],
+    right: [
+      { text: status, color: (s.state === '!' ? 'error' : s.state === 'x' ? 'success' : undefined) as Color | undefined, dim: status === 'pending' },
+      { text: ' · after ' + after, dim: after === '—' },
+      { text: ' · ' },
+      { text: model, color: 'warning' as Color, dim: model === '—' },
     ],
   }
+}
+
+// Flat line for tests / callers that only need text: meta before title so truncate-end keeps it
+export function stageSummaryLine(run: RunView, s: Stage, board: Board | null): Line {
+  const p = stageSummaryParts(run, s, board)
+  const title = p.left[p.left.length - 1]
+  const lead = p.left.slice(0, -1)
+  return { key: p.key, segs: [...lead, ...p.right, { text: '  ' }, ...(title ? [title] : [])] }
 }
 
 // F273: stage detail — files, state, usage, triage; tree agents for this stage sit under it in the pane.

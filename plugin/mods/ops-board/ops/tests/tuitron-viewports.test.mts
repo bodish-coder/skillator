@@ -246,29 +246,30 @@ test('A165: Modals layout and hitbox validation across 40, 60, 80, 100, 120 colu
 
 test('A165: Bracketed button badges and focus highlight verification', () => {
   for (const cols of [60, 80, 100, 120]) {
-    const rState = { ...withRuns, tab: 'runs' as const, cols, rows: 24 }
+    // F275: the cursor on a run, so its keys apply (a header has no run to engage)
+    const rState = { ...withRuns, tab: 'runs' as const, cols, rows: 24, runsSelected: 'RUN-0012' }
     const sc = screen(rState, P)
 
-    // Check button badges [s Start], [Engage], [Rerun], [Push Pending], [Mode: ...]
+    // F275: the other tabs' lowercase "k label" badges
     const fullText = sc.lines.join('\n')
-    assert.match(fullText, /\[s Start\]/)
-    assert.match(fullText, /\[Engage\]/)
-    assert.match(fullText, /\[Rerun\]/)
-    assert.match(fullText, /\[Push Pending\]/)
-    assert.match(fullText, /\[Mode:/)
+    assert.match(fullText, /\[s start run\]/)
+    assert.match(fullText, /\[e engage\]/)
+    assert.match(fullText, /\[r rerun\]/)
+    assert.match(fullText, /\[m mode:/)
+    assert.doesNotMatch(fullText, /\[(s Start|Engage|Rerun|Push Pending|Mode:[^\]]*)\]/)
 
     // Verify badges match hit targets exactly
     const startHit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 's')
     assert.ok(startHit, `Start run hitbox found at ${cols} cols`)
     const line = sc.lines[startHit.y - 1]!
     const slice = line.slice(startHit.x - 1, startHit.x - 1 + startHit.width)
-    assert.equal(slice, '[s Start]', `Hitbox text matches badge exactly at ${cols} cols`)
+    assert.equal(slice, '[s start run]', `Hitbox text matches badge exactly at ${cols} cols`)
 
     const engageHit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 'e')
     assert.ok(engageHit, `Engage hitbox found at ${cols} cols`)
     const engageLine = sc.lines[engageHit.y - 1]!
     const engageSlice = engageLine.slice(engageHit.x - 1, engageHit.x - 1 + engageHit.width)
-    assert.equal(engageSlice, '[Engage]', `Hitbox text matches badge exactly at ${cols} cols`)
+    assert.equal(engageSlice, '[e engage]', `Hitbox text matches badge exactly at ${cols} cols`)
   }
 })
 

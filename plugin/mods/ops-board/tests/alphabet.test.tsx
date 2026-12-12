@@ -173,9 +173,10 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await seed($,ui,{tab:'runs',runs:[run('RUN-1'),run('RUN-2'),run('RUN-3',true)]})
   await bindings(ui, {'sect:runs':'r','sect:workflows':'w','sect:agents':'g'}, cols,'Workflows')
   expect(await ui.find({key:'sect:commits'})).toBeDefined()
-  await focus($,'diagnose:RUN-1'); await bindings(ui, {'engage:RUN-1':'e','diagnose:RUN-1':'d'},cols,'Workflows first')
-  await focus($,'diagnose:RUN-2'); await bindings(ui, {'engage:RUN-2':'e','diagnose:RUN-2':'d'},cols,'Workflows second')
-  await focus($,'diagnose:RUN-3'); await bindings(ui, {'diagnose:RUN-3':'d'},cols,'Finished run')
+  // F275: one key row acting on the focused run, as Log and Messages
+  await focus($,'run:RUN-1'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows first')
+  await focus($,'run:RUN-2'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows second')
+  await focus($,'run:RUN-3'); await bindings(ui, {'key:start-run':'s','key:diagnose':'d'},cols,'Finished run')
   expect((await ui.findAll({type:'Button'})).some(b=>b.props.hotkey==='e')).toBe(false)
   await seed($,ui,{engage:{id:'RUN-1',queue:false,text:'/skillator:gauntlet-run demo'}})
   await bindings(ui, {'engage:go':'e','engage:cancel':'c'},cols,'Engage'); await ui.press({key:'engage:cancel'})

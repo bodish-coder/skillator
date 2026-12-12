@@ -6,7 +6,7 @@ import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
 import { parseRuns, scriptPathOf } from './lib/runs'
-import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryLine, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
+import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryParts, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
 import { treeLines } from './lib/agents'
 import { diagnose } from './lib/diagnose'
@@ -40,6 +40,11 @@ const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
 export const RUNS_POLL_MS = 30_000
 const CHAIN_STATUS_AT_ONCE = 2
 let polling = false
+// F275: the run the owner last chose (Enter / click on its row or a stage) - what the key row acts
+// on while focus sits on the key row itself. Set only by that choice, never by focus passing a row,
+// so Tab from run A over run B to "engage" still engages A. Module state, as `polling`.
+let aimed: string | null = null
+const RUN_KEYS = ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending']
 
 // One read of relay: the list, then open and metered runs' files and scripts. A failed list keeps what was shown.
 export async function pollRuns($: EngineInterface): Promise<void> {
@@ -333,10 +338,12 @@ export type RunsView = { runs: RunView[]; loaded?: boolean; board: Board | null;
 export const openRuns = (runs: RunView[]) => runs.filter(r => !isFinished(r))
 
 async function toggleRunOpen($: EngineInterface, id: string) {
+  aimed = id
   await update($, openRunIdsA, xs => xs.includes(id) ? xs.filter(x => x !== id) : [...xs, id])
 }
 
 async function toggleStageDetail($: EngineInterface, id: string, n: number) {
+  aimed = id
   await update($, stageDetailA, d => d?.id === id && d.n === n ? null : { id, n })
 }
 
@@ -565,15 +572,14 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
   const draw = (l: RunLine) =>
     <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>
   const [focus, openRunIds, stageDetail] = await Promise.all([read($, actionFocusA), read($, openRunIdsA), read($, stageDetailA)])
-  const current = v.runs.find(r => focus === 'run:' + r.id || focus === 'engage:' + r.id || focus === 'diagnose:' + r.id || focus === 'push-pending:' + r.id)?.id
   const runs = orderRuns(v.runs)
   const active = openRuns(runs)
   const now = await $.clock.now()
-  out.push(
-    <Box key="runs:bar" flexDirection="row" flexWrap="wrap" gap={3}>
-      <Button key="runs:start" plain hotkey={'s'} onPress={() => { void openStartRun($) }}>Start Run</Button>
-    </Box>,
-  )
+  // F275: the key row acts on one run, and only one the owner targeted - the focused run or stage
+  // row; with focus on the key row itself, the run last chosen (aimed). Else none: start run alone.
+  const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
+  const onKeys = !!focus && RUN_KEYS.includes(focus)
+  const current = focusRun ? runs.find(r => r.id === focusRun) : onKeys ? runs.find(r => r.id === aimed) : undefined
   if (!runs.length) out.push(<Box key="none"><Text dimColor>{v.loaded ? 'No runs · /skillator:plan-runs <tickets> plans one' : 'reading runs…'}</Text></Box>)
   for (const run of runs) {
     const open = openRunIds.includes(run.id)
@@ -586,14 +592,19 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
     if (!open) continue
     for (const st of run.stages) {
       const sk = `stage:${run.id}:${st.n}`
-      const sum = stageSummaryLine(run, st, v.board)
+      const sum = stageSummaryParts(run, st, v.board)
       const detailOpen = stageDetail?.id === run.id && stageDetail.n === st.n
       out.push(
         <Button key={sk} plain hotkey={focus === sk ? 'i' : undefined} onPress={async () => {
           if (focus === sk) await toggleStageDetail($, run.id, st.n)
           else void $.ui.focus({ requestId: PANE, key: sk }).catch(() => {})
         }}>
-          <Text wrap="truncate-end">{sum.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
+          <Box flexDirection="row" gap={1} width="100%">
+            <Box flexGrow={1}>
+              <Text wrap="truncate-end">{sum.left.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
+            </Box>
+            <Text>{sum.right.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
+          </Box>
         </Button>,
       )
       if (detailOpen) {
@@ -603,20 +614,25 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
           .map(draw))
       }
     }
-    const ids = [...new Set(run.stages.flatMap(ticketsOf))]
-    const hasPending = run.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
+    // F275: under the open run only what it says - why it cannot be engaged, how to edit a plan
     const eligible = engageOf(run, now)
-    const fin = isFinished(run)
-    out.push(
-      <Box key={'run:actions:' + run.id} flexDirection="column">
-        {!fin && ('refused' in eligible
-          ? <Text color="warning" wrap="truncate-end">{eligible.refused}</Text>
-          : <Button key={'engage:' + run.id} plain hotkey={run.id === current ? 'e' : undefined} variant="primary" onPress={() => { void openEngage($, run.id) }}>Engage</Button>)}
-        <Button key={'diagnose:' + run.id} plain hotkey={run.id === current ? 'd' : undefined} onPress={() => { void openDiagnose($, run.id) }}>Diagnose</Button>
-        {!fin && hasPending && <Button key={'push-pending:' + run.id} plain hotkey={run.id === current ? 'p' : undefined} onPress={() => { void pushPendingRunNative($, run.id) }}>Push Pending</Button>}
-        {run.planned && <Box key={'edit:' + run.id}><Text dimColor>{`Edit in chat: /skillator:plan-runs ${ids.join(' ')}`}</Text></Box>}
-      </Box>,
-    )
+    if (!isFinished(run) && 'refused' in eligible) out.push(<Box key={'refused:' + run.id}><Text color="warning" wrap="truncate-end">{eligible.refused}</Text></Box>)
+    if (run.planned) out.push(<Box key={'edit:' + run.id}><Text dimColor>{`Edit in chat: /skillator:plan-runs ${[...new Set(run.stages.flatMap(ticketsOf))].join(' ')}`}</Text></Box>)
   }
+  // F275: one dim lowercase key row, as the Log and Messages tabs; a key that does not apply to
+  // the aimed run is not drawn.
+  const fin = current ? isFinished(current) : true
+  const canEngage = !!current && !fin && !('refused' in engageOf(current, now))
+  const hasPending = !!current && !fin && current.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
+  out.push(<Text> </Text>)
+  out.push(
+    <Box key="runs:keys" flexDirection="row" flexWrap="wrap" gap={2}>
+      {current && <Text key="key:target" dimColor>{`${current.id} ›`}</Text>}
+      <Button key="key:start-run" plain dimColor hotkey="s" onPress={() => { void openStartRun($) }}>start run</Button>
+      {canEngage && <Button key="key:engage" plain dimColor hotkey="e" onPress={() => { void openEngage($, current!.id) }}>engage</Button>}
+      {current && <Button key="key:diagnose" plain dimColor hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>diagnose</Button>}
+      {hasPending && <Button key="key:push-pending" plain dimColor hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>push pending</Button>}
+    </Box>,
+  )
   return out
 }

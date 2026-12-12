@@ -19,7 +19,7 @@ import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageModelLabel, stageStatus, stageSummaryLine, statusColor } from '../hooks/lib/runlines'
+import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
 import { treeLines } from '../hooks/lib/agents'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
@@ -312,8 +312,15 @@ function keysOf(s: State, m: Model): Seg[][] {
     const cur = runsCursor(s)
     const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open')
       : cur.startsWith('stage:') ? 'enter detail' : (s.openRunIds.includes(cur) ? 'enter collapse' : 'enter expand')
-    const stageKeys = cur.startsWith('stage:') ? [h('i detail', 'i')] : []
-    return [move, h(enter, 'return'), ...stageKeys, h('s Start', 's'), h('Engage', 'e'), h('Rerun', 'r'), h('Push Pending', 'p'), h('Mode: ||/seq', 'm'), quit]
+    // F275: the other tabs' "k label" badges; a key that does nothing for the row under the
+    // cursor is not drawn (state.ts acts on the run at the cursor; m is the global run mode).
+    // On a stage, i is the same toggle as Enter ("enter detail"): still a key, no second badge.
+    const run = runAtCursor(s, cur)
+    const live = !!run && !isFinished(run)
+    const engage = live && !('refused' in engageOf(run, s.now)) ? [h('e engage', 'e')] : []
+    const rerun = run ? [h('r rerun', 'r')] : []
+    const push = live && run.stages.some(st => st.state === 'pending' || st.state === ' ') ? [h('p push pending', 'p')] : []
+    return [move, h(enter, 'return'), h('s start run', 's'), ...engage, ...rerun, ...push, h('m mode: ||/seq', 'm'), quit]
   }
   if (s.tab === 'health') return [[hot('r refresh', 'r')], [hot('R resume', 'R', true)], [hot('c resume CLI', 'c')], [hot('F force resume', 'F', true)], [hot('p re-read status', 'p')], quit]
   if (s.tab === 'priorities') {
@@ -353,6 +360,12 @@ function keysOf(s: State, m: Model): Seg[][] {
   const priority = sel && (s.rows > 12 || s.cols > 40) ? [h('p priority', 'p')] : []
   const complete = sel && canCompleteDocumentation(sel) ? [h('X mark documented', 'X')] : []
   return [move, h(enter, 'return'), ...complete, h('a assign', 'a'), h('d decide', 'd'), ...(sel && isDecidable(sel) ? [h('D decided', 'D')] : []), h('t team', 't'), h('c reconcile', 'c'), ...intake, h('u ask', 'u'), h('r reload', 'r'), ...priority, ...(s.filter.only ? [h('e clear only', 'e')] : []), ...(viewIsDefault(s) ? [] : [h('v reset view', 'v')]), quit]
+}
+
+// F275: the run the Workflows keys act on - the run row, or a stage row's run (state.ts runIdAtCursor)
+function runAtCursor(s: State, cur: string): RunView | undefined {
+  const id = cur.startsWith('stage:') ? /^stage:(RUN-\S+):/.exec(cur)?.[1] : cur
+  return id ? s.runs.find(r => r.id === id) : undefined
 }
 
 export function keysLines(s: State, m: Model): Seg[][] {
@@ -690,7 +703,7 @@ function runsBody(s: State, h: number): Seg[][] {
 
 function runRows(s: State, sel: string): Keyed[] {
   if (!s.runs.length) return [{ key: 'none', segs: [dim('    ' + (s.runsRead ? 'no open runs - plan one with relay-morpheus (plan-runs)' : 'reading runs…'))] }]
-  const out: Keyed[] = [{ key: 'start-bar', segs: [dim('    Start Run  [s]')] }]
+  const out: Keyed[] = []
   const open = s.openRunIds
   for (const run of s.runs) {
     const head = runCollapseHead(run, open.includes(run.id))
@@ -701,18 +714,22 @@ function runRows(s: State, sel: string): Keyed[] {
     if (!run.stages.length) out.push({ key: 'none:' + run.id, segs: [dim('      no stages read yet')] })
     for (const st of run.stages) {
       const sk = `stage:${run.id}:${st.n}`
-      const sum = stageSummaryLine(run, st, s.board)
+      const sum = stageSummaryParts(run, st, s.board)
       const stSel = sk === sel
-      const segs = sum.segs.map((seg, i) => i === 0 && seg.text.trimStart() === '●'
+      const left = sum.left.map((seg, i) => i === 0 && seg.text.trimStart() === '●'
         ? { ...seg, text: '●', mono: STAGE_MONO[st.state] ?? '·', color: statusColor(stageStatus(st, run.planned)) }
         : seg)
-      out.push({ key: sk, segs: [{ text: stSel ? '›' : ' ', inverse: stSel }, ...segs] })
+      const lead = [{ text: stSel ? '›' : ' ', inverse: stSel }, ...left]
+      const rightW = width(sum.right)
+      const leftFit = fitSegs(lead, Math.max(0, s.cols - rightW - 2))
+      out.push({ key: sk, segs: spread(leftFit, sum.right, s.cols) })
       if (s.stageDetail?.id === run.id && s.stageDetail.n === st.n) {
         for (const l of stageDetailLines(run, st)) out.push({ ...l, segs: [{ text: '      ' }, ...l.segs] })
       }
     }
-    const engageHint = fin ? [hot('d diagnose', 'd')] : [hot('e engage', 'e'), hot('d diagnose', 'd'), hot('p push pending', 'p')]
-    out.push({ key: 'actions:' + run.id, segs: [{ text: '    ' }, ...engageHint] })
+    // F275: the actions are the footer's key row; under the open run only why e would refuse
+    const eligible = engageOf(run, s.now)
+    if (!fin && 'refused' in eligible) out.push({ key: 'refused:' + run.id, segs: [{ text: '    ' }, { text: eligible.refused, color: 'warning' }] })
   }
   return out
 }
