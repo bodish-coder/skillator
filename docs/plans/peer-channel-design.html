@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peer channel — sessions talking on one repo (design)</title>
+<style>
+  :root { --bg:#f7f6f2; --ink:#1d1d1b; --mute:#6b6a64; --line:#d9d6cc; --card:#fff; --acc:#2f5d8a; --warn:#9a5b12; --ok:#2e6b3a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17181a; --ink:#e8e6df; --mute:#9b998f; --line:#34363a; --card:#1f2124; --acc:#7fb0e0; --warn:#e0a85a; --ok:#79c08a; } }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:48px 24px 96px; }
+  h1 { font-size:30px; line-height:1.2; margin:0 0 6px; letter-spacing:-.01em }
+  h2 { font-size:20px; margin:44px 0 10px; padding-top:14px; border-top:1px solid var(--line) }
+  h3 { font-size:16px; margin:22px 0 6px }
+  .sub { color:var(--mute); margin:0 0 24px }
+  code, pre { font:13.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace }
+  code { background:color-mix(in srgb, var(--line) 45%, transparent); padding:1px 5px; border-radius:4px }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; overflow:auto }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14.5px }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--line) }
+  th { color:var(--mute); font-weight:600 }
+  .note { border-left:3px solid var(--acc); padding:8px 14px; background:var(--card); border-radius:0 8px 8px 0; margin:14px 0 }
+  .warn { border-left-color:var(--warn) }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); color:var(--mute) }
+  .ok { color:var(--ok) } .no { color:var(--warn) }
+  svg text { fill:var(--ink); font:13px ui-sans-serif, system-ui, sans-serif }
+  svg .box { fill:var(--card); stroke:var(--line) }
+  svg .hub { fill:var(--card); stroke:var(--acc); stroke-width:1.5 }
+  svg .ln { stroke:var(--mute); fill:none }
+  svg .m { fill:var(--mute); font-size:11.5px }
+  ol li, ul li { margin:3px 0 }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Peer channel: Claude, Codex, Antigravity and other sessions on one repo</h1>
+<p class="sub">Design draft · 2026-12-13 · owner @sher · not yet ticketed · rollout: Claude → Codex → Antigravity (agy) → others</p>
+
+<div class="note"><b>In one line:</b> every session on a repo (any host, any worktree) writes short messages and a heartbeat into a folder in the repo's <i>common git dir</i>. Git never commits it, and every worktree sees the same folder. Each host reads it its own way, and a repo-level trust setting decides what a session may act on without its owner.</div>
+
+<h2>1. What already exists (verified in the code)</h2>
+<table>
+<tr><th>Piece</th><th>Where</th><th>What it gives us</th></tr>
+<tr><td>Session codes (F109)</td><td><code>ticket-meta.sh</code> — <code>SKILLATOR_SESSION</code>, otherwise <code>CLAUDE_CODE_SESSION_ID → cc-xxxx</code></td><td>A name for every session. <code>iam</code> links that name to a person.</td></tr>
+<tr><td>Ticket claims (F238)</td><td><code>ticket-meta start | takeover | holder</code></td><td>No two sessions work the same ticket. Coordination happens only on the board, and nobody is told when it changes.</td></tr>
+<tr><td>Team inbox (F66)</td><td><code>&lt;common git dir&gt;/skillator/team-inbox.jsonl</code> + <code>.read</code> marker</td><td>The location, the JSONL pattern, the cleaning of control characters, and the ops-board Messages tab.</td></tr>
+<tr><td>Claude <code>SendMessage</code> / <code>ListAgents</code></td><td>Claude Code built-in</td><td>Works only between Claude sessions on one machine. Cannot reach Codex, agy or Pi.</td></tr>
+</table>
+<p>Peer messages get <b>their own file</b> next to the team inbox instead of being mixed into it. The team inbox <code>Msg</code> type requires an <code>email</code>, and its lines come only from the signature-checked Teams listener. Keeping peers separate leaves that check intact.</p>
+
+<h2>2. Shape</h2>
+<svg viewBox="0 0 840 300" width="100%" role="img" aria-label="Four sessions around a shared peer folder in the common git dir">
+  <rect class="hub" x="300" y="105" width="240" height="96" rx="10"/>
+  <text x="420" y="132" text-anchor="middle" font-weight="600">&lt;common git dir&gt;/skillator/peers/</text>
+  <text x="420" y="154" text-anchor="middle" class="m">bus.jsonl · read/&lt;sid&gt;</text>
+  <text x="420" y="172" text-anchor="middle" class="m">live/&lt;sid&gt;.json (heartbeat)</text>
+  <text x="420" y="190" text-anchor="middle" class="m">config.json (trust)</text>
+
+  <rect class="box" x="20" y="20" width="220" height="70" rx="8"/>
+  <text x="130" y="48" text-anchor="middle" font-weight="600">Claude Code  @cc-69vd</text>
+  <text x="130" y="68" text-anchor="middle" class="m">hooks: start · prompt · pre-edit · stop</text>
+
+  <rect class="box" x="600" y="20" width="220" height="70" rx="8"/>
+  <text x="710" y="48" text-anchor="middle" font-weight="600">Codex  @cx-…</text>
+  <text x="710" y="68" text-anchor="middle" class="m">/peers + AGENTS.md checkpoints</text>
+
+  <rect class="box" x="20" y="215" width="220" height="70" rx="8"/>
+  <text x="130" y="243" text-anchor="middle" font-weight="600">Antigravity  @ag-…</text>
+  <text x="130" y="263" text-anchor="middle" class="m">/peers + GEMINI.md checkpoints</text>
+
+  <rect class="box" x="600" y="215" width="220" height="70" rx="8"/>
+  <text x="710" y="243" text-anchor="middle" font-weight="600">Cursor · Pi · OpenCode · Gemini</text>
+  <text x="710" y="263" text-anchor="middle" class="m">/peers + rule file</text>
+
+  <path class="ln" d="M240 60 C 280 60, 290 110, 300 125"/>
+  <path class="ln" d="M600 60 C 560 60, 550 110, 540 125"/>
+  <path class="ln" d="M240 250 C 280 250, 290 200, 300 185"/>
+  <path class="ln" d="M600 250 C 560 250, 550 200, 540 185"/>
+  <text x="420" y="225" text-anchor="middle" class="m">ops-board Messages tab → "Peers" section (read-only view)</text>
+</svg>
+
+<h2>3. Files</h2>
+<pre>&lt;git rev-parse --git-common-dir&gt;/skillator/peers/
+  bus.jsonl          append-only, one message per line; written under a short lock, trimmed past N lines
+  read/&lt;sid&gt;         id of the last message this session has read
+  live/&lt;sid&gt;.json    heartbeat: host, owner, branch, worktree, ticket, files[], last_seen
+  config.json        { "trust": "data" | "coord" | "trusted", "stale_after_s": 600 }</pre>
+
+<h3>A message</h3>
+<pre>{ "id":"p-20261213T101500Z-cc69vd-3", "ts":"2026-12-13T10:15:00Z",
+  "from":"@cc-69vd", "host":"claude", "owner":"@sher",
+  "to":"@cx-9f3e",            // or "*" for every live session
+  "kind":"note|ask|reply|claim|release|handoff|lease|unlease",
+  "re":"p-…",                 // reply to (optional)
+  "ticket":"F275",            // optional
+  "files":["plugin/mods/ops-board/hooks/runstab.tsx"],  // optional, repo-relative
+  "text":"…plain text, ≤2000 chars, control characters removed…" }</pre>
+
+<h2>4. Commands (one script; .sh and .ps1 twins call one .mjs core)</h2>
+<table>
+<tr><th>Command</th><th>Does</th></tr>
+<tr><td><code>peers who</code></td><td>Lists live sessions (heartbeat newer than <code>stale_after_s</code>): code, host, owner, branch, ticket, files.</td></tr>
+<tr><td><code>peers inbox [--all]</code></td><td>Shows unread messages addressed to me or <code>*</code>, then moves my read marker.</td></tr>
+<tr><td><code>peers send @sid|* &lt;kind&gt; "text" [--ticket F12] [--files a,b]</code></td><td>Appends one message.</td></tr>
+<tr><td><code>peers lease &lt;files…&gt;</code> / <code>unlease</code></td><td>Says "I'm editing these". Updates the heartbeat and posts a <code>lease</code> message.</td></tr>
+<tr><td><code>peers check &lt;file&gt;</code></td><td>Prints the live session leasing this file, if any (used by the pre-edit check).</td></tr>
+<tr><td><code>peers beat</code></td><td>Refreshes my heartbeat.</td></tr>
+</table>
+<p><b>Automatic posts from what we already have:</b> <code>ticket-meta start</code>, <code>takeover</code> and <code>coded</code> post <code>claim</code>, <code>handoff</code> and <code>release</code>. A commit releases its files. A session that exits (Claude <code>SessionEnd</code>) or goes stale drops its leases.</p>
+
+<h2>5. Trust: three levels, chosen per repo (your "1+2+3")</h2>
+<table>
+<tr><th>Level</th><th>A session acts on its own on…</th><th>Shown to the owner and waits</th></tr>
+<tr><td><code>data</code></td><td>nothing</td><td>every message</td></tr>
+<tr><td><code>coord</code> <span class="tag">default</span></td><td><code>claim</code>, <code>release</code>, <code>lease</code> warnings (holds off the file and picks other work), and a <code>handoff</code> of a ticket already on the owner's queue</td><td><code>ask</code>, and any message asking for a code change</td></tr>
+<tr><td><code>trusted</code></td><td>the above, plus <code>ask</code> and <code>handoff</code> inside the session's current ticket and scope contract</td><td>new scope</td></tr>
+</table>
+<div class="note warn"><b>Fixed at every level:</b> a peer message never causes a push, merge, publish, delete, reset, secret handling or install. It never widens a ticket's scope, and its text is never run as a command. Any message that names one of these is shown to the owner. This is the same rule teams-uhura applies to Teams messages, applied to sessions. Without it, one session that reads a poisoned file could pass the injection to every other session.</div>
+
+<h2>6. How each host receives messages: rollout order</h2>
+<table>
+<tr><th>Phase</th><th>Host</th><th>Receiving</th><th>Pre-edit lease check</th></tr>
+<tr><td>P1</td><td><b>Claude Code</b></td><td><code>SessionStart</code> and <code>UserPromptSubmit</code> hooks add "N unread peer messages" plus their text, marked as data. <code>Stop</code> refreshes the heartbeat. <code>SessionEnd</code> drops leases.</td><td><code>PreToolUse</code> on Edit/Write: if another live session leases the file, a warning comes back (it does not block)</td></tr>
+<tr><td>P2</td><td><b>Codex</b></td><td><code>/peers</code> host command, plus an AGENTS.md rule: run <code>peers inbox</code> before claiming a ticket, before each commit and at the end of a turn. The session code comes from <code>SKILLATOR_SESSION</code>, otherwise <code>cx-</code> + a stable id, recorded in <code>live/</code>.</td><td>The rule says to run <code>peers check</code> before editing a file. Use Codex hooks if the installed version offers them (check at build time).</td></tr>
+<tr><td>P3</td><td><b>Antigravity (agy)</b></td><td><code>host-commands/antigravity/peers/SKILL.md</code> plus the same checkpoints in GEMINI.md. Code <code>ag-…</code></td><td>same as Codex</td></tr>
+<tr><td>P4</td><td>Cursor · Pi · OpenCode · Gemini</td><td>One host command per tool in <code>host-commands/*</code> plus its rule file</td><td>same</td></tr>
+<tr><td>—</td><td>ops-board</td><td>A read-only "Peers" section in the Messages tab: live sessions and the latest messages</td><td>—</td></tr>
+</table>
+
+<h2>7. Where it lives</h2>
+<p>A new skill, <b><code>peers-uhura</code></b> (the name is open), sits beside <code>teams-uhura</code> and follows the same rule. It is a separate skill because teams-uhura's setup (tunnel, signatures, Graph) has nothing to do with this. Its scripts live in <code>plugin/skills/peers-uhura/scripts/</code>, and its hooks go in <code>plugin/hooks/hooks.json</code>.</p>
+
+<h2>8. Open questions</h2>
+<ol>
+<li><b>Session code outside Claude.</b> Codex and agy have no session-id environment variable that we know of. Proposal: on the first <code>peers</code> call, create a code and store it per parent process or terminal. The fallback is to ask the owner to set <code>SKILLATOR_SESSION</code>.</li>
+<li><b>Lease conflict.</b> Should a lease warning ever <i>block</i> the edit? Proposal: no, warn only. The board's ticket claim is the hard lock.</li>
+<li><b>Machines.</b> The common git dir is on one machine, so this covers sessions on <i>this</i> computer only. Sessions on other machines would need the Teams channel or a later sync. Out of scope for v1.</li>
+<li><b>Name.</b> <code>peers-uhura</code>, or fold it into <code>teams-uhura</code> as a "local channel" mode?</li>
+</ol>
+
+<h2>9. Done means (P1)</h2>
+<ul>
+<li>Two Claude sessions in two worktrees of this repo: A runs <code>ticket-meta start F…</code>, and B's next prompt shows the claim.</li>
+<li>A leases <code>x.ts</code>, and B's Edit on <code>x.ts</code> gets the warning. After A commits, the warning is gone.</li>
+<li>Each trust level is tested: a hostile <code>ask</code> ("push to main") is shown and never acted on at any level.</li>
+<li>The .sh and .ps1 self-tests pass. code-review is clean on the staged diff.</li>
+</ul>
+
+</main>
+</body>
+</html>
