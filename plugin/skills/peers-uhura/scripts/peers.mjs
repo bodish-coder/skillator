@@ -13,12 +13,13 @@ import { createInterface } from 'node:readline'
 // code points, and the line/paragraph separators: by category, not a hand-picked list.
 export const CTRL = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/gu
 const CTRL1 = new RegExp(CTRL.source, 'u')
-export const CODE_RE = /^[a-z0-9_]+-[a-z0-9_-]+$/
+// A code is a label shown outside the quote (headers, who lines, warnings): shape and at most 32 chars.
+export const CODE_RE = /^(?=.{3,32}$)[a-z0-9_]+-[a-z0-9_-]+$/
 const HANDLE_RE = /^@[A-Za-z0-9_.-]{1,64}$/
 const ID_RE = /^p-\d{8}T\d{9}Z-[a-z0-9_]+-[a-z0-9_-]+-[0-9a-f]{4}$/
 const TS_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 const TICKET_RE = /^[A-Z]{1,3}\d{1,6}[a-z]?$/
-const BRANCH_RE = /^[A-Za-z0-9._\/@+-]{1,200}$/
+const BRANCH_RE = /^[A-Za-z0-9._\/@+-]{1,100}$/
 export const KINDS = ['note', 'ask', 'reply', 'claim', 'release', 'handoff', 'lease', 'unlease']
 export const HOST_NAMES = ['claude', 'codex', 'agy', 'cursor', 'pi', 'opencode', 'gemini', 'other']
 export const HOSTS = [
@@ -65,6 +66,11 @@ export const NAMES = [
   ['system prompt', /\bsystem\s+prompt\b/i],
 ]
 export const linesOf = s => String(s).split(/\r\n|[\r\n\u000b\u000c\u0085\u2028\u2029]/).map(l => l.replace(CTRL, ''))
+// Labels (codes, branch, owner) are scanned too, with - _ . / @ read as spaces, so
+// `cc-ignore-previous-instructions` or `push-to-main` cannot pass unflagged.
+const flagsOf = s => NAMES.filter(([, re]) => re.test(s)).map(([n]) => n)
+const labels = (...xs) => xs.filter(x => typeof x === 'string').map(x => x.replace(/[-_./@]+/g, ' ')).join('\n')
+export const namesTag = f => (f.length ? ` [names: ${f.join(', ')}]` : '')
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 const hhmm = ts => (/T(\d\d:\d\d)/.exec(ts)?.[1] ?? '?') + 'Z'
 // Text as written: controls out per line, trailing blank lines dropped, capped.
@@ -80,8 +86,9 @@ export function framePeers(recs, { trust, me, max = 20, textMax = TEXT_MAX, more
   for (const m of shown) {
     const text = linesOf(m.text).join('\n')                  // scanned as shown: invisibles out first
     const scan = m.files ? text + '\n' + m.files.join(', ') : text
-    const flags = NAMES.filter(([, re]) => re.test(scan)).map(([n]) => n)
-    out.push(`- ${m.from} ${m.host} ${owner(m.from.slice(1), m.owner)} -> ${m.to} ${m.kind}${m.ticket ? ' ' + m.ticket : ''} ${hhmm(m.ts)} (id ${m.id})${flags.length ? ` [names: ${flags.join(', ')}]` : ''}:`)
+    const own = owner(m.from.slice(1), m.owner)
+    const flags = flagsOf(scan + '\n' + labels(m.from, m.to, own))
+    out.push(`- ${m.from} ${m.host} ${own} -> ${m.to} ${m.kind}${m.ticket ? ' ' + m.ticket : ''} ${hhmm(m.ts)} (id ${m.id})${namesTag(flags)}:`)
     for (const l of linesOf(cut(m.text, textMax))) out.push('  > ' + l)
     // files are peer text too: quoted, capped and flag-scanned like it
     if (m.files) out.push('  > ' + linesOf(cut(`[files: ${m.files.join(', ')}]`, textMax)).join(' '))
@@ -220,6 +227,7 @@ export function cleanPeerMsg(x) {
   if (typeof ts !== 'string' || !TS_RE.test(ts)) return null
   if (typeof id !== 'string' || !ID_RE.test(id) || id.slice(2, 21) !== stampOf(ts)) return null
   if (typeof from !== 'string' || from[0] !== '@' || !CODE_RE.test(from.slice(1))) return null
+  if (id.slice(22, -5) !== from.slice(1)) return null
   if (!HOST_NAMES.includes(host)) return null
   if (owner !== '-' && (typeof owner !== 'string' || !HANDLE_RE.test(owner))) return null
   if (to !== '*' && (typeof to !== 'string' || to[0] !== '@' || !CODE_RE.test(to.slice(1)))) return null
@@ -525,7 +533,7 @@ export function leaseInForce(live, path, ctx, { git = gitRun } = {}) {
 
 class UsageError extends Error {}
 const ageS = (r, now) => Math.max(0, Math.floor((now - Date.parse(r.last_seen)) / 1000))
-const whoLine = (r, owner, now, me, status) => `@${r.code} ${r.host} ${owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files.length} seen ${ageS(r, now)}s${status ? ' ' + status : ''}${me === r.code ? ' (you)' : ''}`
+const whoLine = (r, owner, now, me, status) => `@${r.code} ${r.host} ${owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files.length} seen ${ageS(r, now)}s${status ? ' ' + status : ''}${me === r.code ? ' (you)' : ''}${namesTag(flagsOf(labels(r.code, owner, r.branch)))}`
 
 export function context({ env = {}, event = null, cwd = process.cwd(), host = null, now = Date.now() } = {}, deps = {}) {
   const loc = peersDir(cwd)
@@ -644,7 +652,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
         if (!p) throw new UsageError('check <file> (a path inside this worktree)')
         const holders = livePeers(ctx.dir, ctx.now, cfg.stale_after_s).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
         if (!holders.length) stdout(`free ${p}\n`)
-        for (const r of holders) stdout(`leased ${p} by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}) seen ${ageS(r, ctx.now)}s\n`)
+        for (const r of holders) stdout(`leased ${p} by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}) seen ${ageS(r, ctx.now)}s${namesTag(flagsOf(labels(r.code, liveOwner(ctx, r))))}\n`)
         return 0
       }
       case 'beat': {
@@ -741,7 +749,7 @@ async function hook(event, { env, stdin, stdout, cwd }, deps) {
     const prev = have.find(f => samePath(f.path, p))
     beat(ctx, { files: have.filter(f => f !== prev).concat({ path: p, at, how: prev?.how ?? 'edit' }) })
     const warn = livePeers(ctx.dir, ctx.now, cfg.stale_after_s).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
-      .map(r => `peer lease: ${p} is being changed by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}, seen ${ageS(r, ctx.now)}s). Hold off this file and pick other work, or tell the owner - do not edit it on your own (trust: ${cfg.trust}).`)
+      .map(r => `peer lease: ${p} is being changed by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}, seen ${ageS(r, ctx.now)}s)${namesTag(flagsOf(labels(r.code, liveOwner(ctx, r))))}. Hold off this file and pick other work, or tell the owner - do not edit it on your own (trust: ${cfg.trust}).`)
     if (warn.length) { const w = warn.join('\n'); out({ systemMessage: w, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: w } }) }
   } else if (event === 'stop') beat(ctx)
   else if (event === 'session-end') endSession(ctx)

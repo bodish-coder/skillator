@@ -1,5 +1,5 @@
 {
-  "description": "skillator: F66 teams-uhura - unread Teams channel messages into the next turn as context, framed as data (a shell pre-check: node starts only when the repo has a Teams inbox); F92 - at session start, the team list and the ask who drives this session; F181 - self-update: when the last check is 24 h old, a detached check-and-update of skillator, its result one line on the next prompt (off: SKILLATOR_AUTO_UPDATE=0)",
+  "description": "skillator: F66 teams-uhura - unread Teams channel messages into the next turn as context, framed as data (a shell pre-check: node starts only when the repo has a Teams inbox); F92 - at session start, the team list and the ask who drives this session; F181 - self-update: when the last check is 24 h old, a detached check-and-update of skillator, its result one line on the next prompt (off: SKILLATOR_AUTO_UPDATE=0); F276 peers-uhura - peer sessions' messages as data, presence, edit lease warnings (off: SKILLATOR_PEERS=off)",
   "hooks": {
     "SessionStart": [
       {
@@ -20,6 +20,15 @@
             "timeout": 60
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/peers-hook.sh\" session-start",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -34,6 +43,45 @@
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/self-update.sh\" due-run",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/peers-hook.sh\" prompt",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/peers-hook.sh\" pre-edit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/peers-hook.sh\" stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/peers-hook.sh\" session-end",
+            "timeout": 10
           }
         ]
       }

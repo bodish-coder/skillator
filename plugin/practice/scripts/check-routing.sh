@@ -42,6 +42,7 @@ clone-odo|is anything of the original left
 launch-hermes|Google Play listing images
 tutorial-merlin|onboarding practice lesson
 skill-prometheus|a skill isn't triggering
+peers-uhura|who else is working here
 EOF
 grep -q 'relay-morpheus' "$root/commands/marathon.md" 2>/dev/null || { echo "FAIL: commands/marathon.md missing or does not load relay-morpheus" >&2; fails=$((fails + 1)); }
 [ "$fails" = 0 ] || exit 1

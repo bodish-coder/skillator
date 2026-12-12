@@ -36,6 +36,7 @@ if ($own) { $tops += Get-Prefix $own }
 $node = $null
 foreach ($p in ($env:Path -split ';')) {
   if ($p -notmatch '^([A-Za-z]:[\\/]|\\\\)') { continue }
+  if ($p -match '(^|[\\/])\.{1,2}([\\/]|$)') { continue }   # a `.`/`..` segment: untrusted, like a relative entry
   try { $d = [IO.Path]::GetFullPath($p).TrimEnd('\', '/') + '\' } catch { continue }
   if (@($tops | Where-Object { $d.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
   $c = Join-Path $d 'node.exe'
@@ -64,7 +65,10 @@ if ($first -eq 'selftest') {
   # - even when run from a subfolder holding a planted nested .git (an empty file)
   $t = Join-Path (Get-RepoTop $here) ".peers-selftest-$PID"
   $s = Join-Path (Get-RepoTop $here) ".peers-selftest-nest-$PID"
-  $run = { Invoke-WithEnv 'Path' "$t;$env:Path" { Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' {
+  # ... nor through a `..` / `.` segment entry that resolves into the repo
+  $tt = Get-RepoTop $here; $pp = Split-Path $tt -Parent
+  $dots = "$pp\..\$(Split-Path $pp -Leaf)\$(Split-Path $tt -Leaf)\$(Split-Path $t -Leaf);$tt\.\$(Split-Path $t -Leaf)"
+  $run = { Invoke-WithEnv 'Path' "$dots;$t;$env:Path" { Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' {
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath whoami --cwd $here 2>&1 } } }
   try {
     New-Item -ItemType Directory -Force -Path $t, $s | Out-Null

@@ -1,6 +1,6 @@
 # RUN-0055 - F276 peer channel
 plan: docs/sessions/session-2026-12-13-f276-peer-channel.md
-started: 2026-12-12T18:57Z   updated: 2026-12-12T20:26Z
+started: 2026-12-12T18:57Z   updated: 2026-12-12T20:36Z
 owner: @sher
 
 ## Stages
@@ -9,7 +9,7 @@ owner: @sher
 | 385 | T1 core peers.mjs | x | @cc-69vd | 2026-12-12T19:31Z | 0d118fc |
 | 386 | T2 sh/ps1 launchers | x | @cc-69vd | 2026-12-12T19:38Z | 50bb641 |
 | 387 | T3 ticket-meta posts | x | @cc-69vd | 2026-12-12T20:26Z | 7e30066 |
-| 388 | T4 P1 Claude hooks + skill |   | - | - | - |
+| 388 | T4 P1 Claude hooks + skill | ~ | @cc-69vd | 2026-12-12T20:36Z | - |
 | 389 | T5 P2 Codex |   | - | - | - |
 | 390 | T6 P3 Antigravity |   | - | - | - |
 | 391 | T7 P4 other hosts |   | - | - | - |
@@ -17,7 +17,7 @@ owner: @sher
 | 393 | T9 ops-board terminal Peers |   | - | - | - |
 | 394 | T1b security follow-up (CTRL, owner, trust) | x | @cc-69vd | 2026-12-12T19:42Z | a1a253c |
 | 395 | T2b launchers: no unfiltered git | x | @cc-69vd | 2026-12-12T19:48Z | ac977f8 |
-| 396 | T2c launchers: outermost .git boundary | ~ | @cc-69vd | 2026-12-12T20:26Z | - |
+| 396 | T2c launchers: outermost .git boundary | x | @cc-69vd | 2026-12-12T20:36Z | b9ffde7 |
 
 ## In flight
 
@@ -40,3 +40,4 @@ Ruling: T2c (after T3) - post-commit security review on ac977f8: a planted neste
 Ruling: T3 full selftests run by orchestrator after the agent run was OOM-killed: ticket-meta.sh selftest ok, ticket-meta.ps1 selftest ok (B42 included) - no before/after needed with no failures - cost if wrong: none
 Ruling: peers.test.mjs concurrency 40->16 processes - one OOM-ish failure at 1.7GB free while another agent ran; 16 still proves whole records under the lock - cost if wrong: a rarer interleaving untested
 Ruling: T2c boundary = outermost .git strictly below HOME when cwd is under HOME (a dotfiles repo at ~ would exclude nvm node; writing ~/.git already owns the account) - cost if wrong: none beyond account compromise
+Ruling: T4 review round - (1) cap codes at 32, branch at 100, NAMES-scan header/who/lease fields so the SKILL honest-limit claim holds; (2) A151 lookup in peers-hook.sh + peers.sh skips PATH entries with . or .. segments and folds case once on MSYS/Darwin (absorbs A271) - symlinked PATH entries a residual - cost if wrong: injection via labels / repo-planted node
