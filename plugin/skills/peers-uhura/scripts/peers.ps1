@@ -5,25 +5,39 @@
 $here = $PSScriptRoot
 $first = $(if ($args.Count -ge 1) { [string]$args[0] } else { '' })
 if ($env:SKILLATOR_PEERS -eq 'off' -and $first -ne 'selftest') { [Console]::Out.Write("peers: off`n"); exit 0 }
-# the repo top: the nearest directory up from $start holding a .git entry (dir or file), else
-# $start. A filesystem walk, not git: a git found by an unfiltered PATH lookup could be repo-planted.
+# the repo top: the OUTERMOST directory up from $start holding a .git entry (dir or file), else
+# $null - so a planted nested .git cannot shrink the tree. From inside the user profile the
+# walk stops below it: a profile .git (dotfiles) is no boundary - who can write it owns the
+# account anyway. A filesystem walk, not git: a git found by an unfiltered PATH lookup could
+# be repo-planted.
+function Get-Prefix([string]$d) { [IO.Path]::GetFullPath($d).TrimEnd('\', '/') + '\' }
 function Get-RepoTop([string]$start) {
-  $d = $start
+  $h = $env:USERPROFILE
+  if (-not $h) { $h = [Environment]::GetFolderPath('UserProfile') }
+  if ($h) { $h = Get-Prefix $h }
+  if ($h -and ($h -ieq (Get-Prefix ([IO.Path]::GetPathRoot($h))) -or
+      -not (Get-Prefix $start).StartsWith($h, [StringComparison]::OrdinalIgnoreCase))) { $h = $null }
+  $r = $null; $d = $start
   while ($d) {
-    if (Test-Path -LiteralPath (Join-Path $d '.git')) { return $d }
+    if ($h -and (Get-Prefix $d) -ieq $h) { break }
+    if (Test-Path -LiteralPath (Join-Path $d '.git')) { $r = $d }
     $d = [IO.Path]::GetDirectoryName($d)
   }
-  return $start
+  return $r
 }
-$top = Get-RepoTop (Get-Location).ProviderPath
-$top = [IO.Path]::GetFullPath($top).TrimEnd('\', '/') + '\'
-# A151: the first node.exe in an absolute PATH entry outside the repo - a '.' or relative
-# entry, or one inside the repo (a node_modules\.bin), could start a node the repo supplies.
+$cwd = (Get-Location).ProviderPath
+$top = Get-RepoTop $cwd
+if (-not $top) { $top = $cwd }
+$tops = @(Get-Prefix $top)
+$own = Get-RepoTop $here   # the launcher's own repo, if any
+if ($own) { $tops += Get-Prefix $own }
+# A151: the first node.exe in an absolute PATH entry outside both trees - a '.' or relative
+# entry, or one inside a repo (a node_modules\.bin), could start a node the repo supplies.
 $node = $null
 foreach ($p in ($env:Path -split ';')) {
   if ($p -notmatch '^([A-Za-z]:[\\/]|\\\\)') { continue }
   try { $d = [IO.Path]::GetFullPath($p).TrimEnd('\', '/') + '\' } catch { continue }
-  if ($d.StartsWith($top, [StringComparison]::OrdinalIgnoreCase)) { continue }
+  if (@($tops | Where-Object { $d.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
   $c = Join-Path $d 'node.exe'
   if (Test-Path -LiteralPath $c -PathType Leaf) { $node = $c; break }
 }
@@ -47,15 +61,31 @@ if ($first -eq 'selftest') {
   $c = $LASTEXITCODE
   if ($c -ne 2) { Fail "exit code not passed through: $c" }
   # A151: a node in a PATH entry inside the repo is never chosen
+  # - even when run from a subfolder holding a planted nested .git (an empty file)
   $t = Join-Path (Get-RepoTop $here) ".peers-selftest-$PID"
-  New-Item -ItemType Directory -Force -Path $t | Out-Null
-  [IO.File]::WriteAllText((Join-Path $t 'node.exe'), 'planted')
-  Push-Location -LiteralPath $here
+  $s = Join-Path (Get-RepoTop $here) ".peers-selftest-nest-$PID"
+  $run = { Invoke-WithEnv 'Path' "$t;$env:Path" { Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' {
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath whoami --cwd $here 2>&1 } } }
   try {
-    $w = (Invoke-WithEnv 'Path' "$t;$env:Path" { Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' {
-      & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath whoami --cwd $here 2>&1 } }) -join "`n"
-  } finally { Pop-Location; Remove-Item -LiteralPath $t -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $t, $s | Out-Null
+    [IO.File]::WriteAllText((Join-Path $t 'node.exe'), 'planted')
+    [IO.File]::WriteAllText((Join-Path $s '.git'), '')
+    Push-Location -LiteralPath $here
+    try { $w = (& $run) -join "`n" } finally { Pop-Location }
+    Push-Location -LiteralPath $s
+    try { $v = (& $run) -join "`n" } finally { Pop-Location }
+  } finally { Remove-Item -LiteralPath $t, $s -Recurse -Force -ErrorAction SilentlyContinue }
   if ($w -cne '@cx-test1 codex env') { Fail "repo-planted node chosen: $w" }
+  if ($v -cne '@cx-test1 codex env') { Fail "repo-planted node chosen below a nested .git: $v" }
+  # a .git in the user profile (dotfiles) is no boundary: from a repo under it, the top is that repo
+  $f = Join-Path (Get-RepoTop $here) ".peers-selftest-home-$PID"
+  try {
+    New-Item -ItemType Directory -Force -Path (Join-Path $f 'inner\sub') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $f '.git'), '')
+    [IO.File]::WriteAllText((Join-Path $f 'inner\.git'), '')
+    $v = Invoke-WithEnv 'USERPROFILE' $f { Get-RepoTop (Join-Path $f 'inner\sub') }
+  } finally { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($v -cne (Join-Path $f 'inner')) { Fail "home .git taken as the repo top: $v" }
   [Console]::Out.Write("ok`n"); exit 0
 }
 & $node $mjs @args

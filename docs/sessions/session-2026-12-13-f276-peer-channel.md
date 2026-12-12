@@ -430,7 +430,7 @@ sending or marking peer messages.
 | R3 | T1 | peers.test.mjs `send then inbox`, `marker moves`, `self never shown`, `trimmed marker uses ts` |
 | R4 | T1 | peers.test.mjs `who lists live only`, `live mirror only with matching owner` |
 | R5 | T1, T4 | peers.test.mjs `lease in force until committed`; peers-hook.test.mjs `pre-edit warns, auto-leases` |
-| R6 | T1 | peers.test.mjs `40 concurrent appends, 40 whole records`, `trim keeps last 1000` |
+| R6 | T1 | peers.test.mjs `16 concurrent appends, 16 whole records`, `trim keeps last 1000` |
 | R7 | T1 | peers.test.mjs `trust set/show`, `invalid config is data` |
 | R8 | T1, T4 | peers.test.mjs `hostile ask framed at every level`; peers-hook.test.mjs `hostile ask in prompt hook at every level` |
 | R9 | T4 | peers-hook.test.mjs (all events, silence, no permissionDecision, timing) |

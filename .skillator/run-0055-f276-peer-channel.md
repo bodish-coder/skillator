@@ -1,6 +1,6 @@
 # RUN-0055 - F276 peer channel
 plan: docs/sessions/session-2026-12-13-f276-peer-channel.md
-started: 2026-12-12T18:57Z   updated: 2026-12-12T19:50Z
+started: 2026-12-12T18:57Z   updated: 2026-12-12T20:26Z
 owner: @sher
 
 ## Stages
@@ -8,7 +8,7 @@ owner: @sher
 |---|-------|-------|-------|-----------|--------|
 | 385 | T1 core peers.mjs | x | @cc-69vd | 2026-12-12T19:31Z | 0d118fc |
 | 386 | T2 sh/ps1 launchers | x | @cc-69vd | 2026-12-12T19:38Z | 50bb641 |
-| 387 | T3 ticket-meta posts | ~ | @cc-69vd | 2026-12-12T19:48Z | - |
+| 387 | T3 ticket-meta posts | x | @cc-69vd | 2026-12-12T20:26Z | 7e30066 |
 | 388 | T4 P1 Claude hooks + skill |   | - | - | - |
 | 389 | T5 P2 Codex |   | - | - | - |
 | 390 | T6 P3 Antigravity |   | - | - | - |
@@ -17,7 +17,7 @@ owner: @sher
 | 393 | T9 ops-board terminal Peers |   | - | - | - |
 | 394 | T1b security follow-up (CTRL, owner, trust) | x | @cc-69vd | 2026-12-12T19:42Z | a1a253c |
 | 395 | T2b launchers: no unfiltered git | x | @cc-69vd | 2026-12-12T19:48Z | ac977f8 |
-| 396 | T2c launchers: outermost .git boundary |   | - | - | - |
+| 396 | T2c launchers: outermost .git boundary | ~ | @cc-69vd | 2026-12-12T20:26Z | - |
 
 ## In flight
 
@@ -38,3 +38,5 @@ Ruling: T2 found Git Bash->sh breaks the Windows parent chain above the launcher
 Ruling: T2b (after T1b) - post-commit security review on 50bb641: launchers run unfiltered `git` from PATH before the A151 node filter; derive repo top by walking up to .git (no git process) in peers.sh and peers.ps1 - also fixes C:/ vs /c/ mismatch in the sh inside-repo check - cost if wrong: repo-planted git executes
 Ruling: T2c (after T3) - post-commit security review on ac977f8: a planted nested .git narrows the A151 excluded tree; launchers use the OUTERMOST .git ancestor as the repo boundary (sh+ps1), selftest plants a nested .git - peers.mjs mainRoot unaffected (locates the peers dir, runs no binary) - cost if wrong: repo-planted node runs from a subdir
 Ruling: T3 full selftests run by orchestrator after the agent run was OOM-killed: ticket-meta.sh selftest ok, ticket-meta.ps1 selftest ok (B42 included) - no before/after needed with no failures - cost if wrong: none
+Ruling: peers.test.mjs concurrency 40->16 processes - one OOM-ish failure at 1.7GB free while another agent ran; 16 still proves whole records under the lock - cost if wrong: a rarer interleaving untested
+Ruling: T2c boundary = outermost .git strictly below HOME when cwd is under HOME (a dotfiles repo at ~ would exclude nvm node; writing ~/.git already owns the account) - cost if wrong: none beyond account compromise

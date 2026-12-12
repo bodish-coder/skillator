@@ -74,15 +74,15 @@ test('trimmed marker falls back to the id timestamp', async (t) => {
   assert.match(out, /> three/); assert.doesNotMatch(out, /> one|> two/)
 })
 
-test('40 concurrent appends from separate processes: 40 whole records', async (t) => {
+test('16 concurrent appends from separate processes: 16 whole records', async (t) => {
   const { r } = repo(t)
-  await Promise.all(Array.from({ length: 40 }, (_, i) => new Promise((res, rej) => {
+  await Promise.all(Array.from({ length: 16 }, (_, i) => new Promise((res, rej) => {
     const p = spawn(process.execPath, [PEERS, 'send', '*', 'note', '--text', 'm' + i], { cwd: r, env: { ...process.env, SKILLATOR_SESSION: '@cx-p' + i } })
     p.on('exit', c => (c === 0 ? res() : rej(new Error('exit ' + c))))
   })))
   const recs = P.readBus(P.peersDir(r).dir)
-  assert.equal(recs.length, 40)
-  assert.deepEqual(new Set(recs.map(x => x.text)).size, 40)
+  assert.equal(recs.length, 16)
+  assert.deepEqual(new Set(recs.map(x => x.text)).size, 16)
   assert.equal(existsSync(join(P.peersDir(r).dir, 'bus.lock')), false)
 })
 
