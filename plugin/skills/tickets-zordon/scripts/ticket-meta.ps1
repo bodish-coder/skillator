@@ -15,6 +15,8 @@
 #   F217: unblock and status <ID> pending then run queue-jarvis `auto pending <ID>`; its ASK lines follow the row
 #   F221: start then runs queue-jarvis `auto start <ID>` the same way (an unranked ticket gets P3 default)
 #   ticket-meta.ps1 coded <ID> | flow   (F216: [~] -> [c]; the allowed moves, key TAB [from] TAB [to], no repo needed)
+#   ticket-meta.ps1 takeover <ID> --from <code>   (F238: [working:] to this session)
+#   F276: start, takeover and coded then post a claim / handoff / release to the peer bus (peers-uhura), best-effort
 #   ticket-meta.ps1 migrate-verified   (F218: legacy [v] rows -> [%] + [verified: PASS <date>]; untagged verified notes tagged)
 #   F218: no [v] box - verify writes [verified: PASS|FAIL|OWNER <date>]; a legacy [v] row reads as [%]
 #
@@ -2013,7 +2015,7 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'assign-session' { return (Do-AssignSession $a) }
     'decide' { return (Do-Decide $a) }
     'decided' { return (Do-Decided $a) }
-    'coded' { return (Do-Coded $a) }
+    'coded' { $row = Do-Coded $a; $null = Invoke-PeersPost @('coded', (Get-NormId $a[0])); return $row }
     'testing' { return (Do-Testing $a) }
     'tested' { return (Do-Tested $a) }
     'bench' { return (Do-Bench $a) }
@@ -2035,9 +2037,9 @@ function Invoke-Cmd([string]$c, [string[]]$a) {
     'reconcile' { return (Do-Reconcile $a) }
     'status' { $row = Do-Status $a; if ($a[1] -ceq 'pending') { return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }; return $row }
     'unblock' { $row = Do-Unblock $a; return (@($row) + @(Invoke-AutoPriority pending (Get-NormId $a[0]))) }
-    'start' { $script:ClaimedOnly = $false; $row = Do-Start $a; if ($script:ClaimedOnly) { return $row }; return (@($row) + @(Invoke-AutoPriority start (Get-NormId $a[0]))) }   # F238: a claim of a [~] row is no start
+    'start' { $script:ClaimedOnly = $false; $row = Do-Start $a; if (-not $script:ClaimedOnly) { $row = @($row) + @(Invoke-AutoPriority start (Get-NormId $a[0])) }; $null = Invoke-PeersPost @('start', (Get-NormId $a[0])); return $row }   # F238: a claim of a [~] row is no start
     'handoff' { return (Do-Handoff $a) }
-    'takeover' { return (Do-Takeover $a) }
+    'takeover' { $row = Do-Takeover $a; $null = Invoke-PeersPost @('takeover', (Get-NormId $a[0]), '--from', $a[2]); return $row }   # F276: each then posts to the peer bus
     'progress' { return (Do-Progress $a) }
     'holder' { return (Do-Holder $a) }
     'migrate-verified' { return (Do-MigrateVerified $a) }
@@ -2084,6 +2086,27 @@ function Invoke-TeamsPost([string]$c, [string[]]$a) {
   }
 }
 
+# F276: the peer bus (peers-uhura) hears start / takeover / coded - best-effort, after the
+# board write: off (SKILLATOR_PEERS=off), no peers.mjs or no node: nothing. A failed post is
+# one stderr line; the edit, stdout and exit code stand. Same as ticket-meta.sh peers_post.
+function Invoke-PeersPost([string[]]$a) {
+  try {
+    if ($env:SKILLATOR_PEERS -ceq 'off') { return }
+    $js = Join-Path $PSScriptRoot '../../peers-uhura/scripts/peers.mjs'
+    if (-not (Test-Path -LiteralPath $js -PathType Leaf)) { return }
+    $node = Find-TicketNode
+    if (-not $node) { return }
+    $ErrorActionPreference = 'Continue'
+    $e = & $node $js post @a 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }
+    if ($LASTEXITCODE -ne 0) {
+      $why = ((($e -join ' ') -replace '[\r\n]+', ' ') -replace '^peers: ', '').TrimEnd()
+      [Console]::Error.WriteLine("ticket-meta: peer post failed (the edit stands): $why")
+    }
+  } catch {
+    [Console]::Error.WriteLine("ticket-meta: peer post failed (the edit stands): $($_.Exception.Message)")
+  }
+}
+
 function Invoke-Selftest {
   # Native calls below (git, sh) write stderr on purpose; under 'Stop' PS 5.1
   # would turn that into a throw. A Fail is a throw either way.
@@ -2105,6 +2128,8 @@ function Invoke-Selftest {
   Remove-Item Env:\SKILLATOR_SESSION -ErrorAction SilentlyContinue
   Remove-Item Env:\SKILLATOR_MODE -ErrorAction SilentlyContinue
   Remove-Item Env:\CLAUDE_CODE_SESSION_ID -ErrorAction SilentlyContinue
+  # F276: no peer posts unless a check turns them on - never onto this machine's real bus
+  $savedPeers = $env:SKILLATOR_PEERS; $env:SKILLATOR_PEERS = 'off'
   function Eq([string]$name, $got, [string]$want) {
     $g = [string]::Join(' ', @($got))
     if ($g -cne $want) { Write-Output "FAIL: ${name}: expected [$want] got [$g]"; $script:fail = 1 }
@@ -2965,6 +2990,41 @@ function Invoke-Selftest {
     # Ruling (F238 #5): leaving [~] keeps [working:] as the last worker (A143) - the board labels it last
     Eq 'F238 coded keeps the last worker' (AsSess '' '@cx-bbbb' { Run coded F261 }) "- [c] F261 $dash Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-bbbb:asha:direct)"
     if (-not (AsSess '' '@cx-bbbb' { Refused progress F261 'late' })) { Write-Output 'FAIL: progress off [~]'; $script:fail = 1 }
+    # F276: start / takeover / coded post to the peer bus; off = nothing; the returned rows unchanged
+    W $board ([System.IO.File]::ReadAllText($board, $Utf8) + "- [ ] F276a $dash Peer post`n- [ ] F276b $dash Peer post`n- [ ] F276c $dash Peer post`n")
+    Commit 'asha@x.com' 'board: f276 rows'
+    $pm = Join-Path $PSScriptRoot '../../peers-uhura/scripts/peers.mjs'
+    if ((Test-Path -LiteralPath $pm -PathType Leaf) -and (Find-TicketNode)) {
+      $bus = @(& git rev-parse --path-format=absolute --git-common-dir)[0] + '/skillator/peers/bus.jsonl'
+      Remove-Item -LiteralPath $bus -Force -ErrorAction SilentlyContinue
+      function BusCount([string]$s) { if (-not (Test-Path -LiteralPath $bus)) { return 0 }; return @([IO.File]::ReadAllLines($bus) | Where-Object { $_.Contains($s) }).Count }
+      function AsPeers([string]$v, [scriptblock]$b) { $p = $env:SKILLATOR_PEERS; $env:SKILLATOR_PEERS = $v; try { return (& $b) } finally { $env:SKILLATOR_PEERS = $p } }
+      $o1 = [string]::Join(' ', @(AsSess '' '@cc-o0kb' { Run start F276a }))
+      $o2 = [string]::Join(' ', @(AsPeers 'on' { AsSess '' '@cc-o0kb' { Run start F276b } }))
+      Eq 'F276 start stdout unchanged by peers' ($o2 -creplace 'F276b', 'F276a') ($o1 -creplace 'F276b', 'F276a')
+      Eq 'F276 start posts a claim' (BusCount '"kind":"claim","ticket":"F276b","text":"claimed F276b"') 1
+      AsPeers 'on' { AsSess '' '@cx-next' { Run takeover F276b --from cc-o0kb } } | Out-Null
+      Eq 'F276 takeover posts a handoff' (BusCount '"to":"@cc-o0kb","kind":"handoff","ticket":"F276b"') 1
+      AsPeers 'on' { AsSess '' '@cx-next' { Run coded F276b } } | Out-Null
+      Eq 'F276 coded posts a release' (BusCount '"kind":"release","ticket":"F276b","text":"F276b coded - released"') 1
+      Eq 'F276 off posts nothing' (BusCount 'F276a') 0
+      # a failed post is one stderr line; the row and the exit stand (a node that fails, first on PATH)
+      W "$T/badnode/node.cmd" "@echo peers: boom>&2`r`n@exit /b 1`r`n"
+      $winPS = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+      $pp = @($env:PATH, $env:SKILLATOR_PEERS, $env:SKILLATOR_SESSION, $env:TEAMS_STATUS_POSTS)
+      $env:PATH = "$T/badnode;$env:PATH"; $env:SKILLATOR_PEERS = 'on'; $env:SKILLATOR_SESSION = '@cc-o0kb'; $env:TEAMS_STATUS_POSTS = 'off'
+      try { $res = @(& $winPS -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath coded F276a 2>&1); $code = $LASTEXITCODE } finally { $env:PATH = $pp[0]; $env:SKILLATOR_PEERS = $pp[1]; $env:SKILLATOR_SESSION = $pp[2]; $env:TEAMS_STATUS_POSTS = $pp[3] }
+      Eq 'F276 failed post: exit 0' $code 0
+      Eq 'F276 failed post: the edit stands' ([IO.File]::ReadAllText($board, $Utf8).Contains("- [c] F276a $dash Peer post [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)")) $true
+      Eq 'F276 failed post: one stderr line' (@($res | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }) -join '|') 'ticket-meta: peer post failed (the edit stands): boom'
+      # no peers.mjs beside it (a lone copy): nothing posted, nothing said
+      W "$T/f276-lone/ticket-meta.ps1" ([IO.File]::ReadAllText($PSCommandPath, $Utf8))
+      $pp = @($env:SKILLATOR_PEERS, $env:SKILLATOR_SESSION, $env:TEAMS_STATUS_POSTS); $env:SKILLATOR_PEERS = 'on'; $env:SKILLATOR_SESSION = '@cc-o0kb'; $env:TEAMS_STATUS_POSTS = 'off'
+      try { $res = @(& $winPS -NoProfile -ExecutionPolicy Bypass -File "$T/f276-lone/ticket-meta.ps1" start F276c 2>&1); $code = $LASTEXITCODE } finally { $env:SKILLATOR_PEERS = $pp[0]; $env:SKILLATOR_SESSION = $pp[1]; $env:TEAMS_STATUS_POSTS = $pp[2] }
+      Eq 'F276 no peers.mjs: exit 0' $code 0
+      Eq 'F276 no peers.mjs: stderr empty' (@($res | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }) -join '|') ''
+      Eq 'F276 no peers.mjs posts nothing' (BusCount 'F276c') 0
+    }
     # F216: [~] -> [c] (coded) is the working session's own next step - stamped, no "was in progress"
     Eq 'stamp replaces, mode run' (AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'run' { Run coded F14 } }) "- [c] F14 $dash Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:run)"
     Eq 'stamp replaces an old-shape tag' @(AsSess '0a1b-4c5d-AB12CD' '' { AsMode 'agent' { Run tag F7 } })[0] "- [~] F7 $dash Working [owner: @asha] (@cc-o0kb:asha:agent)"
@@ -3439,6 +3499,7 @@ function Invoke-Selftest {
     Set-Location -LiteralPath $here
     $env:GIT_CONFIG_GLOBAL = $savedMe[0]; $env:SKILLATOR_ME = $savedMe[1]; $env:EMAIL = $savedMe[2]
     $env:SKILLATOR_SESSION = $savedMe[3]; $env:CLAUDE_CODE_SESSION_ID = $savedMe[4]; $env:SKILLATOR_MODE = $savedMe[5]
+    $env:SKILLATOR_PEERS = $savedPeers
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
   }
   if ($script:fail -ne 0) { exit 1 }

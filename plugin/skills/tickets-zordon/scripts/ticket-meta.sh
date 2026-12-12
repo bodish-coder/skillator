@@ -35,7 +35,8 @@
 #                                       ` **Done <date>: <evidence>**`; on [x] it adds or replaces the Done note
 #   ticket-meta.sh block <ID> <on what> [ ] or [~] -> [!], the line says ` (blocked: <on what>)`; on [!] replaces it
 #   ticket-meta.sh defer <ID> <until>   [ ] or [~] -> [>] (O2), the line says ` (deferred: <until>)`; on [>] replaces it
-#   ticket-meta.sh coded <ID>           F216: [~] -> [c] coded - the work has landed, verify-shifu next
+#   ticket-meta.sh coded <ID>           F216: [~] -> [c] coded - the work has landed, verify-shifu next;
+#                                       F276: then a release on the peer bus (peers-uhura), best-effort
 #   ticket-meta.sh flow                 F216: the allowed moves, key TAB [from] TAB [to] (no repo needed)
 #                                       - every status command above moves only along these rows
 #   ticket-meta.sh tag [--force-app] <ID>  fill [app: ..] and refresh [by: ..]
@@ -57,7 +58,9 @@
 #                                       `auto pending <ID>` (as `status <ID> pending` does), its ASK lines after the row
 #   ticket-meta.sh start <ID>           F81: [ ] -> [~]; F221: then queue-jarvis `auto start <ID>`, its lines after the row;
 #                                       F238: on a [~] row with no [working:], claims it for this session (another holder: refused, takeover)
-#   ticket-meta.sh takeover <ID> --from <code>   [working:] to this session, the old one into [work-history:]
+#                                       F276: then a claim on the peer bus (peers-uhura), best-effort
+#   ticket-meta.sh takeover <ID> --from <code>   [working:] to this session, the old one into [work-history:];
+#                                       F276: then a handoff to @<code> on the peer bus (peers-uhura), best-effort
 #   ticket-meta.sh progress <ID> <text>  F238: [progress: <text>] on a [~] row - last commit or stage, what is left
 #   ticket-meta.sh holder <ID>          F238: `<code> <active|stale|ended|unknown>` of its [working:], `- none` without
 #   ticket-meta.sh hook install|uninstall|status   F247: the pre-commit priority hook (priority-hook.sh) - ranks rows a commit adds without [priority:]
@@ -1774,6 +1777,8 @@ selftest() {
   trap 'rm -rf "$T"' EXIT
   # F80: who "me" is comes from git's user.email - never this machine's global one
   : > "$T/gitconfig"; GIT_CONFIG_GLOBAL="$T/gitconfig"; export GIT_CONFIG_GLOBAL; unset SKILLATOR_ME SKILLATOR_SESSION CLAUDE_CODE_SESSION_ID SKILLATOR_MODE
+  # F276: no peer posts unless a check turns them on - never onto this machine's real bus
+  SKILLATOR_PEERS=off; export SKILLATOR_PEERS
   # F82: board writes commit; EMAIL is git's last fallback, so user.email (whoami) stays unset
   printf '[user]\n\tname = t\n[safe]\n\tdirectory = *\n' > "$T/gitconfig"; EMAIL=board@selftest.invalid; export EMAIL
   fail=0
@@ -2695,6 +2700,33 @@ selftest() {
   # Ruling (F238 #5): leaving [~] keeps [working:] as the last worker (A143) - the board labels it last
   eq 'F238 coded keeps the last worker' "$(SKILLATOR_SESSION=@cx-bbbb run coded F261)" "- [c] F261 $D Two sessions [owner: @asha] [working: cx-bbbb] [work-history: cx-aaaa] [progress: def5678 done - review left] (@cx-bbbb:asha:direct)"
   SKILLATOR_SESSION=@cx-bbbb sh "$self" progress F261 'late' > /dev/null 2>&1 && { echo 'FAIL: progress off [~]'; fail=1; }
+  # F276: start / takeover / coded post to the peer bus; off = nothing; stdout unchanged
+  printf -- '- [ ] F276a %s Peer post\n- [ ] F276b %s Peer post\n- [ ] F276c %s Peer post\n' "$D" "$D" "$D" >> TICKETS.md
+  commit asha@x.com "board: f276 rows"
+  pm=$(dirname -- "$self")/../../peers-uhura/scripts/peers.mjs
+  if [ -f "$pm" ] && command -v node > /dev/null 2>&1; then
+    bus=$(git rev-parse --path-format=absolute --git-common-dir)/skillator/peers/bus.jsonl
+    rm -f "$bus"
+    o1=$(SKILLATOR_SESSION=@cc-o0kb run start F276a)
+    o2=$(SKILLATOR_PEERS=on SKILLATOR_SESSION=@cc-o0kb run start F276b)
+    eq 'F276 start stdout unchanged by peers' "$(printf '%s' "$o2" | sed 's/F276b/F276a/')" "$(printf '%s' "$o1" | sed 's/F276b/F276a/')"
+    eq 'F276 start posts a claim' "$(grep -c '"kind":"claim","ticket":"F276b","text":"claimed F276b"' "$bus")" 1
+    SKILLATOR_PEERS=on SKILLATOR_SESSION=@cx-next run takeover F276b --from cc-o0kb > /dev/null
+    eq 'F276 takeover posts a handoff' "$(grep -c '"to":"@cc-o0kb","kind":"handoff","ticket":"F276b"' "$bus")" 1
+    TEAMS_STATUS_POSTS=off SKILLATOR_PEERS=on SKILLATOR_SESSION=@cx-next run coded F276b > /dev/null
+    eq 'F276 coded posts a release' "$(grep -c '"kind":"release","ticket":"F276b","text":"F276b coded - released"' "$bus")" 1
+    eq 'F276 off posts nothing' "$(grep -c F276a "$bus")" 0
+    # a failed post is one stderr line; the row and the exit stand
+    mkdir -p "$T/badnode"; printf '#!/bin/sh\necho "peers: boom" >&2; exit 1\n' > "$T/badnode/node"; chmod +x "$T/badnode/node"
+    PATH="$T/badnode:$PATH" TEAMS_STATUS_POSTS=off SKILLATOR_PEERS=on SKILLATOR_SESSION=@cc-o0kb sh "$self" coded F276a > "$T/out" 2> "$T/err" || { echo 'FAIL: F276 a failed post failed the command'; fail=1; }
+    eq 'F276 failed post: stdout is the row' "$(tr -d '\r' < "$T/out")" "- [c] F276a $D Peer post [owner: @asha] [working: cc-o0kb] (@cc-o0kb:asha:direct)"
+    eq 'F276 failed post: one stderr line' "$(tr -d '\r' < "$T/err")" 'ticket-meta: peer post failed (the edit stands): boom'
+    # no peers.mjs beside it (a lone copy): nothing posted, nothing said
+    mkdir -p "$T/lone"; cp "$self" "$T/lone/ticket-meta.sh"
+    SKILLATOR_PEERS=on SKILLATOR_SESSION=@cc-o0kb sh "$T/lone/ticket-meta.sh" start F276c > "$T/out" 2> "$T/err" || { echo 'FAIL: F276 no peers.mjs failed the start'; fail=1; }
+    eq 'F276 no peers.mjs: stderr empty' "$(cat "$T/err")" ''
+    eq 'F276 no peers.mjs posts nothing' "$(grep -c F276c "$bus")" 0
+  fi
   # F216: [~] -> [c] (coded) is the working session's own next step - stamped, no "was in progress"
   eq "stamp replaces, mode run" "$(CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_MODE=run sh "$self" coded F14 2>&1 | tr -d '\r')" "- [c] F14 $D Fresh two [owner: @asha] [working: cc-o0kb] [work-history: cc-o0kb, cx-next] (@cc-o0kb:asha:run)"
   eq "stamp replaces an old-shape tag" "$(CLAUDE_CODE_SESSION_ID=0a1b-4c5d-AB12CD SKILLATOR_MODE=agent sh "$self" tag F7 2>/dev/null | head -n 1 | tr -d '\r')" "- [~] F7 $D Working [owner: @asha] (@cc-o0kb:asha:agent)"
@@ -3189,6 +3221,20 @@ teams_post() {
   return 0
 }
 
+# F276: the peer bus (peers-uhura) hears start / takeover / coded - best-effort, after the
+# board write: off (SKILLATOR_PEERS=off), no peers.mjs or no node: nothing. A failed post is
+# one stderr line; the edit, stdout and exit code stand.
+peers_post() {
+  [ "${SKILLATOR_PEERS:-}" = off ] && return 0
+  _pj="$(dirname -- "$0")/../../peers-uhura/scripts/peers.mjs"
+  [ -f "$_pj" ] || return 0
+  find_ticket_node
+  [ -n "$_n" ] || return 0
+  _pe=$("$_n" "$_pj" post "$@" 2>&1 > /dev/null) ||
+    echo "ticket-meta: peer post failed (the edit stands): $(printf '%s' "$_pe" | tr '\r\n' '  ' | sed 's/^peers: //; s/ *$//')" >&2
+  return 0
+}
+
 # F218: the one-time move off the [v] box, under the board lock: a [v] row -> [%] with
 # [verified: PASS <date>] (date from its (verified PASS <date>: ..) note, else today); any other row
 # with a dated (verified V <date>: ..) note and no [verified:] tag gets [verified: V <date>].
@@ -3334,7 +3380,7 @@ case $c in
   assign-session) cmd_assign_session "$@" ;;
   decide) cmd_decide "$@" ;;
   decided) cmd_decided "$@" ;;
-  coded) cmd_coded "$@" && teams_post coded "$@" ;;
+  coded) cmd_coded "$@" && teams_post coded "$@" && peers_post coded "$ID" ;;
   testing) cmd_testing "$@" && teams_post testing "$@" ;;
   tested) cmd_tested "$@" && teams_post tested "$@" ;;
   bench) cmd_bench "$@" && teams_post bench "$@" ;;
@@ -3356,9 +3402,9 @@ case $c in
   reconcile) cmd_reconcile "$@" ;;
   status) cmd_status "$@" && { [ "${2:-}" != pending ] || auto_priority pending "$ID"; } ;;
   unblock) cmd_unblock "$@" && auto_priority pending "$ID" ;;
-  start) cmd_start "$@" && { [ -n "$CLAIMED_ONLY" ] || auto_priority start "$ID"; } ;;   # F238: a claim of a [~] row is no start
+  start) cmd_start "$@" && { [ -n "$CLAIMED_ONLY" ] || auto_priority start "$ID"; } && peers_post start "$ID" ;;   # F238: a claim of a [~] row is no start
   handoff) cmd_handoff "$@" ;;
-  takeover) cmd_takeover "$@" ;;
+  takeover) cmd_takeover "$@" && peers_post takeover "$ID" --from "$3" ;;
   progress) cmd_progress "$@" ;;
   holder) cmd_holder "$@" ;;
   migrate-verified) cmd_migrate_verified "$@" ;;
