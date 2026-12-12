@@ -59,7 +59,8 @@ One skill at a time; chaining "to be safe" is the failure.
 | A decision, no code behind it | PRACTICE §1 in-session, record project decisions as D tickets |
 | Log, list or close a ticket · a stated rule | `tickets-zordon` · `rules-orko` |
 | Whole-app audit · a staged diff | `audit-sherlock` · `code-review:code-review` |
-| Over-engineering · repo bloat · the shortcut ledger | `code-yoda` (review · audit · debt) |
+| Over-engineering, code bloat · the shortcut ledger | `code-yoda` (review · audit · debt) |
+| Disk bloat (worktrees, branches, scratch) | `snap-thanos` |
 | UI-only polish · TUI rendering · watch it live | `design-arwen` (never `frontend-design`) · `tui-tron` · `live-friday` |
 | A mock UI to make real · a spec only in chat · clone an app | `designui-galadriel` · `spec-watson` · `clone-odo` |
 | Screenshots · auth/secrets · a skill | `screenshot-argus` · `security-review` · `skill-prometheus` |

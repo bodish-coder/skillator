@@ -427,6 +427,15 @@ Deactivating is deleting `.skillator/grayskull.md`.
   external ponytail plugin is still installed, code-yoda detects its banner and
   loads only the modes. Invoke with `/code-yoda`.
 
+- **snap-thanos** — disk bloat, not code bloat: a read-only scan of the repo for
+  stale or merged worktrees, merged local branches, untracked scratch and test
+  output, build output and the largest untracked paths, each rated `safe`,
+  `review` or `keep`, then one question and a removal of exactly the approved ids.
+  Every deletion goes through its script (`snap.sh`, `snap.ps1` on Windows), which
+  re-checks each item first, never forces a worktree removal or `branch -D`, and
+  never lists tracked files, the ticket board, run files, handoffs or `.env*`.
+  Invoke with `/snap-thanos`.
+
 - **clone-odo** — clean-room app cloning, absorbed from the MIT-licensed
   replica-skill (`skills/clone-odo/UPSTREAM.md` records what came from where): it
   rebuilds what an app does, never what it owns. A recon map from public sources

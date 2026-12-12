@@ -17,3 +17,6 @@ __pycache__/
 .skillator/prompts/
 .skillator/reports/
 .skillator/*.log
+
+# snap-thanos: last scan, resolved by apply
+.skillator/snap-last.tsv
