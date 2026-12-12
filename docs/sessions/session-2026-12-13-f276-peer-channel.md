@@ -278,6 +278,13 @@ peer cannot change `config.json` (only a local process run by an owner-driven se
 can, and it lives outside the tree); no peer path triggers a tool call by itself; the
 pre-edit hook never denies or allows a tool (no `permissionDecision`).
 
+T1b (post-commit security review): invisible characters are stripped by category
+(`\p{Cc}\p{Cf}\p{Co}\p{Cn}`, the tag block included) before the NAMES scan; a peer's owner is
+shown only when the receiver's own read of `<main>/.skillator/sessions/<code>.owner` matches,
+else `(unverified)`; raising trust to `trusted` needs the owner to type `trusted` at a real
+terminal (lowering never does). Still not authenticated: `from` itself - a forger naming the
+real owner's live session code reads as verified. The channel has no sender authentication.
+
 ### 7. Claude Code hooks (P1)
 
 One launcher `plugin/hooks/peers-hook.sh <event>`, wired in `plugin/hooks/hooks.json`

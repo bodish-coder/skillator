@@ -1,13 +1,13 @@
 # RUN-0055 - F276 peer channel
 plan: docs/sessions/session-2026-12-13-f276-peer-channel.md
-started: 2026-12-12T18:57Z   updated: 2026-12-12T19:33Z
+started: 2026-12-12T18:57Z   updated: 2026-12-12T19:39Z
 owner: @sher
 
 ## Stages
 | # | stage | state | owner | heartbeat | landed |
 |---|-------|-------|-------|-----------|--------|
 | 385 | T1 core peers.mjs | x | @cc-69vd | 2026-12-12T19:31Z | 0d118fc |
-| 386 | T2 sh/ps1 launchers | ~ | @cc-69vd | 2026-12-12T19:31Z | - |
+| 386 | T2 sh/ps1 launchers | x | @cc-69vd | 2026-12-12T19:38Z | 50bb641 |
 | 387 | T3 ticket-meta posts |   | - | - | - |
 | 388 | T4 P1 Claude hooks + skill |   | - | - | - |
 | 389 | T5 P2 Codex |   | - | - | - |
@@ -15,7 +15,8 @@ owner: @sher
 | 391 | T7 P4 other hosts |   | - | - | - |
 | 392 | T8 ops-board pane Peers |   | - | - | - |
 | 393 | T9 ops-board terminal Peers |   | - | - | - |
-| 394 | T1b security follow-up (CTRL, owner, trust) |   | - | - | - |
+| 394 | T1b security follow-up (CTRL, owner, trust) | ~ | @cc-69vd | 2026-12-12T19:38Z | - |
+| 395 | T2b launchers: no unfiltered git |   | - | - | - |
 
 ## In flight
 
@@ -33,3 +34,4 @@ Ruling: known limit - with --separate-git-dir or a common dir not named .git, li
 Ruling: lock budget 50->250 tries (1s->5s) - one bus busy under 40-process load on this machine - cost if wrong: a send waits up to 5s, under hook timeout 10s
 Ruling: T1b (after T2, before T3) - post-commit security review on 0d118fc: widen CTRL to \p{Cc}\p{Cf}\p{Co}\p{Cn} incl. tag chars (u flag) in text/paths/NAMES; frame owner shown only when it matches <main>/.skillator/sessions/<code>.owner else (unverified); trust may be lowered anytime but raising to trusted needs an interactive TTY confirmation - cost if wrong: ASCII-smuggled injection, owner spoofing, self-escalated trust
 Ruling: T2 found Git Bash->sh breaks the Windows parent chain above the launcher (exec is fine); non-Claude hosts whose shell is Git Bash get no anchor via peers.sh - folded into T5: host session env var rung, else MSYS-orphan handling in rung 4, else SKILLATOR_SESSION guidance - cost if wrong: Codex on Windows/Git Bash has no peer identity
+Ruling: T2b (after T1b) - post-commit security review on 50bb641: launchers run unfiltered `git` from PATH before the A151 node filter; derive repo top by walking up to .git (no git process) in peers.sh and peers.ps1 - also fixes C:/ vs /c/ mismatch in the sh inside-repo check - cost if wrong: repo-planted git executes
