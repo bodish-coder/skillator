@@ -153,6 +153,10 @@ export function whoAmI({ env = {}, event = null, cwd = process.cwd(), host = nul
   // Git Bash `sh` that breaks the Windows parent chain.
   const tid = env.CODEX_THREAD_ID
   if (typeof tid === 'string' && tid) return pick('cx-' + sessionCode(tid), tid, 'codex')
+  // Antigravity names the calling conversation in ANTIGRAVITY_CONVERSATION_ID (its own
+  // conversations skill says so; the agy binary sets it). Same reasoning as Codex.
+  const cid = env.ANTIGRAVITY_CONVERSATION_ID
+  if (typeof cid === 'string' && cid) return pick('ag-' + sessionCode(cid), cid, 'agy')
   let a = null
   try { a = anchor() } catch { a = null }
   if (a && HOSTS.some(h => h.prefix === a.prefix)) {

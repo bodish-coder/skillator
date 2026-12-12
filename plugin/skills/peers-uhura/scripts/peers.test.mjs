@@ -53,6 +53,19 @@ test('CODEX_THREAD_ID: after CLAUDE_CODE_SESSION_ID, before the anchor walk (no 
   assert.equal(P.whoAmI({ env: { CODEX_THREAD_ID: '' } }, { anchor: cx }).source, 'anchor')
 })
 
+test('ANTIGRAVITY_CONVERSATION_ID: after CODEX_THREAD_ID, before the anchor walk (no walk run)', () => {
+  const cid = '7c3e9a12-5b4d-4f60-9e21-0a8b7c6d5e4f'
+  let walked = 0
+  const ag = () => { walked++; return { prefix: 'ag', pid: 4242, start: '20261213T101500Z' } }
+  const w = P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: cid } }, { anchor: ag })
+  assert.deepEqual(w, { code: 'ag-' + P.sessionCode(cid), sid: cid, host: 'agy', source: 'agy' })
+  assert.equal(walked, 0)
+  assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: cid, CODEX_THREAD_ID: 'x-ffffff' } }, { anchor: ag }).code, 'cx-5qtl')
+  assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: cid, CLAUDE_CODE_SESSION_ID: 'x-ffffff' } }, { anchor: ag }).code, 'cc-5qtl')
+  assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: cid, SKILLATOR_SESSION: '@ag-ab12' } }, { anchor: ag }).code, 'ag-ab12')
+  assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: '' } }, { anchor: ag }).source, 'anchor')
+})
+
 test('worktree and main resolve one peers dir', (t) => {
   const { d, r } = repo(t)
   git(r, 'worktree', 'add', '-q', join(d, 'wt'), '-b', 'wt')

@@ -77,6 +77,7 @@ unlisted commands in a tested host are **implemented, live unverified**.
 | agy / engage, bare engage and routing | verified live | 1.4.7; 2026-10-26 | [A149 r6-r10](practice/baselines/green-agy-engage-skills.txt); pending required sandbox bypass, later local fix not re-run inside agy; polluted r12/r13 excluded. A149 remains testing. |
 | Codex / project-local engage and pending skills | verified live | 0.164.0; 2026-10-26 | [A149 c2/c3/c5](practice/baselines/green-agy-engage-skills.txt), `.agents/skills` only; not installed `$CODEX_HOME/skills`. Historical sandbox writes occurred despite read-only mode. |
 | Codex / installed command discovery and loading protocol | tested with stubs | unknown (stub executable); 2026-10-31 | [F139 harness](practice/scripts/codex-isolation.mjs), [tests](practice/scripts/codex-isolation.test.mjs): isolated install/native-protocol checks, not actual Codex. F90 and A149 live owner checks remain. |
+| agy / `/peers` and peer checkpoint rule (F276) | implemented | unknown; 2026-12-13 | Installer selftests pin `peers/SKILL.md` in all three Antigravity skill dirs and the rule's route (`GEMINI.md` -> `.skillator/grayskull.md` -> grayskull-power). No agy hook: turn-end peer injection is an unverified gap, as for usage below. Session code from `ANTIGRAVITY_CONVERSATION_ID` is inferred from the agy binary, not observed in a run. No live `/peers who` run yet. |
 | Gemini CLI / generated TOML expansion | implemented | 0.57.0 attempted; 2026-10-22 | [host-command record](practice/baselines/green-host-commands-f54-f58-f59.txt): authentication blocked execution; syntax/help inspection is not live expansion. |
 | OpenCode / generated Markdown commands | implemented | 1.19.4 reported; 2026-10-24 | [templates](host-commands/opencode/); debug-config inventory described below, no model execution or picker evidence. |
 | Muse / commands | not implemented | unknown; 2026-10-31 | [manifest](.muse-plugin/plugin.json) has no commands; use skills, with loading gap above. |
@@ -409,6 +410,14 @@ an edit). Codex runs `$peers` (`$CODEX_HOME/skills/peers/SKILL.md`, from
 (F276)`: inbox at session start, before a claim, before each commit, at turn end; `check`
 before an edit); its session code comes from `CODEX_THREAD_ID`. Codex hooks are not
 used in v1.
+
+Antigravity (`agy`) runs `/peers` from `~/.gemini/antigravity-cli/skills/peers/SKILL.md`
+(the IDE gets the same skill in `~/.gemini/config/skills/peers/`, Gemini CLI in
+`~/.gemini/skills/peers/`), each pointing at its own dest's `peers-uhura/scripts/peers.mjs`.
+The checkpoint rule reaches agy through `GEMINI.md` -> `.skillator/grayskull.md` ->
+grayskull-power. Its session code is `@ag-<4>` from `ANTIGRAVITY_CONVERSATION_ID` (agy's own
+conversations skill names it; not yet seen in a live run), else the parent-process walk.
+There is no agy hook in v1: turn-end peer injection on agy is an unverified gap.
 
 `/pending-sentinel [N|max] [IDs]` (F71, `relay-morpheus` with `tickets-zordon` and
 `tasks-sentinels`) works the open tickets, or the IDs given, as one relay run: a stage

@@ -1100,7 +1100,7 @@ function Invoke-SelfTest([string]$T) {
             '.codex\skills\message-uhura\SKILL.md', '.gemini\commands\message-uhura.toml', '.cursor\commands\message-uhura.md', '.pi\agent\prompts\message-uhura.md',
             '.config\opencode\commands\message-uhura.md', '.gemini\config\skills\message-uhura\SKILL.md',
             '.codex\skills\skillator-ops\SKILL.md', '.gemini\config\skills\skillator-ops\SKILL.md', '.gemini\skills\skillator-ops\SKILL.md', '.gemini\antigravity-cli\skills\skillator-ops\SKILL.md',
-            '.codex\skills\peers\SKILL.md')
+            '.codex\skills\peers\SKILL.md', '.gemini\antigravity-cli\skills\peers\SKILL.md', '.gemini\config\skills\peers\SKILL.md', '.gemini\skills\peers\SKILL.md')
   foreach ($f in $cmds + @('.gemini\antigravity-cli\skills\tickets-zordon\SKILL.md', '.codex\skills\ops-board\ops\app.ts', '.codex\skills\ops-board\commands\skillator-ops.txt', '.pi\agent\skills\ops-board\hooks\lib\board.ts',
                            '.pi\agent\skills\ops-board\ops\package.json', '.pi\agent\skills\ops-board\hooks\lib\package.json',
                            '.pi\agent\skills\ops-board\pi\index.ts', '.pi\agent\skills\ops-board\pi\ops.ts', '.pi\agent\skills\ops-board\ops\engine.ts',
@@ -1149,6 +1149,18 @@ function Invoke-SelfTest([string]$T) {
   if (-not (& $has '.gemini\skills\list-ticket-zordon\SKILL.md' "$T\.gemini\skills/tickets-zordon/SKILL.md")) { return 'agy skill not substituted with its own dest' }
   # B8: agy 1.4.5 reads ~/.gemini/antigravity-cli/skills - its commands point at that dest
   if (-not (& $has '.gemini\antigravity-cli\skills\skillator-pending\SKILL.md' "$T\.gemini\antigravity-cli\skills/tickets-zordon/SKILL.md")) { return 'agy-cli skill not substituted with its own dest' }
+  # F276 P3: /peers in every Antigravity dest (agy's antigravity-cli, the IDE's config, Gemini's
+  # skills), each pointing at its own peers.mjs; and the checkpoint rule reaches agy:
+  # GEMINI.md -> .skillator/grayskull.md -> /grayskull-power -> PEERS_RULE, in the installed copy
+  foreach ($d in '.gemini\antigravity-cli\skills', '.gemini\config\skills', '.gemini\skills') {
+    if (-not (& $has "$d\peers\SKILL.md" "node $T\$d/peers-uhura/scripts/peers.mjs inbox")) { return "agy peers skill not substituted in $d" }
+    if (-not (Test-Path -LiteralPath (Join-Path $T "$d\peers-uhura\scripts\peers.mjs") -PathType Leaf)) { return "missing $d\peers-uhura\scripts\peers.mjs" }
+    if (-not (& $has "$d\grayskull-power\SKILL.md" '**Peers (F276).**')) { return "no peers rule in $d\grayskull-power\SKILL.md" }
+    if (-not (& $has "$d\grayskull-power\SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox')) { return "peers rule in $d\grayskull-power\SKILL.md does not run peers.mjs inbox" }
+  }
+  $arm = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'skills\grayskull-power\references\arming.md'))
+  if (-not $arm.Contains('| `GEMINI.md` | Antigravity | `@.skillator/grayskull.md` |')) { return 'arming.md has no GEMINI.md pointer for Antigravity' }
+  if (-not $arm.Contains('Antigravity: `/grayskull-power`')) { return 'grayskull.md template does not route Antigravity to /grayskull-power' }
   $gp = '.gemini\commands\skillator-pending.toml'
   if ((& $read $gp) -notmatch '(?m)^!\{powershell ') { return "gemini shell injection in $gp" }
   if (-not (& $has $gp "!{powershell -NoProfile -ExecutionPolicy Bypass -File `"$T\.gemini\skills\tickets-zordon\scripts\pending.ps1`"}")) { return "gemini pending path in $gp" }

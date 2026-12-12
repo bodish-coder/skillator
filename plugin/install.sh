@@ -1366,7 +1366,8 @@ if [ -n "$selftest" ]; then
            .gemini/config/skills/gauntlet-plan/SKILL.md .gemini/skills/gauntlet-plan/SKILL.md .gemini/antigravity-cli/skills/gauntlet-plan/SKILL.md \
            .codex/skills/gauntlet-run/SKILL.md .gemini/commands/gauntlet-run.toml .cursor/commands/gauntlet-run.md .pi/agent/prompts/gauntlet-run.md \
            .gemini/config/skills/gauntlet-run/SKILL.md .gemini/skills/gauntlet-run/SKILL.md .gemini/antigravity-cli/skills/gauntlet-run/SKILL.md \
-           .codex/skills/peers/SKILL.md \
+           .codex/skills/peers/SKILL.md .gemini/antigravity-cli/skills/peers/SKILL.md \
+           .gemini/config/skills/peers/SKILL.md .gemini/skills/peers/SKILL.md \
            .codex/skills/ops-board/ops/app.ts .codex/skills/ops-board/commands/skillator-ops.txt .pi/agent/skills/ops-board/hooks/lib/board.ts \
            .pi/agent/skills/ops-board/ops/package.json .pi/agent/skills/ops-board/hooks/lib/package.json \
            .pi/agent/skills/ops-board/pi/index.ts .pi/agent/skills/ops-board/pi/ops.ts .pi/agent/skills/ops-board/ops/engine.ts \
@@ -1414,6 +1415,17 @@ if [ -n "$selftest" ]; then
   has "$T/.gemini/skills/list-ticket-zordon/SKILL.md" "$N/.gemini/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
   # B8: agy 1.4.5 reads ~/.gemini/antigravity-cli/skills - its commands point at that dest
   has "$T/.gemini/antigravity-cli/skills/skillator-pending/SKILL.md" "$N/.gemini/antigravity-cli/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy-cli skill not substituted with its own dest"; exit 1; }
+  # F276 P3: /peers in every Antigravity dest (agy's antigravity-cli, the IDE's config, Gemini's
+  # skills), each pointing at its own peers.mjs; and the checkpoint rule reaches agy:
+  # GEMINI.md -> .skillator/grayskull.md -> /grayskull-power -> PEERS_RULE, in the installed copy
+  for _d in .gemini/antigravity-cli/skills .gemini/config/skills .gemini/skills; do
+    has "$T/$_d/peers/SKILL.md" "node $N/$_d/peers-uhura/scripts/peers.mjs inbox" || { echo "FAIL: agy peers skill not substituted in $_d"; exit 1; }
+    [ -f "$T/$_d/peers-uhura/scripts/peers.mjs" ] || { echo "FAIL: missing $_d/peers-uhura/scripts/peers.mjs"; exit 1; }
+    has "$T/$_d/grayskull-power/SKILL.md" '**Peers (F276).**' || { echo "FAIL: no peers rule in $_d/grayskull-power/SKILL.md"; exit 1; }
+    has "$T/$_d/grayskull-power/SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox' || { echo "FAIL: peers rule in $_d/grayskull-power/SKILL.md does not run peers.mjs inbox"; exit 1; }
+  done
+  has "$root/skills/grayskull-power/references/arming.md" '| `GEMINI.md` | Antigravity | `@.skillator/grayskull.md` |' || { echo "FAIL: arming.md has no GEMINI.md pointer for Antigravity"; exit 1; }
+  has "$root/skills/grayskull-power/references/arming.md" 'Antigravity: `/grayskull-power`' || { echo "FAIL: grayskull.md template does not route Antigravity to /grayskull-power"; exit 1; }
   # the path is quoted (a HOME with a space); under Git Bash (cygpath) it is install.ps1's
   # powershell form with the Windows path - Gemini CLI on Windows runs !{} without sh
   if command -v cygpath >/dev/null 2>&1; then
