@@ -81,7 +81,8 @@ const CHAIN_13 = [
 function dotColor(n: unknown): string | undefined {
   const node = n as { children?: unknown[]; props?: { color?: string } } | null
   if (!node || typeof node !== 'object') return undefined
-  if (node.children?.[0] === '●') return node.props?.color ?? 'none'
+  const first = node.children?.[0]
+  if (typeof first === 'string' && first.trim() === '●') return node.props?.color ?? 'none'   // F273: a stage row's dot is '  ●'
   for (const c of node.children ?? []) { const x = dotColor(c); if (x) return x }
   return undefined
 }
@@ -215,8 +216,13 @@ async function act(ui: UI, $: Engine, id: string, key: 'key:engage' | 'key:diagn
   await ui.redraw()
   await ui.press({ key })
 }
-// m-plan's columns: stage 7, ticket 8, work 26, after 8, files.
-const cols = (s: string, t: string, wk: string, af: string, f: string) => s.padEnd(7) + t.padEnd(8) + wk.padEnd(26) + af.padEnd(8) + f
+// F273: every run starts collapsed - its header opens it to its stage rows; a stage's details show
+// only when that stage is toggled (focus it, then press it again or i).
+const openRun = (ui: UI, id: string) => ui.press({ key: 'run:' + id })
+async function openStage(ui: UI, $: Engine, id: string, n: number) {
+  await focusOn($, `stage:${id}:${n}`); await ui.redraw()
+  await ui.press({ key: `stage:${id}:${n}` })
+}
 const statuses = (w: World) => w.runs.filter(a => a[2] === 'resume').map(a => ['', '', a[3]!])
 
 for (const surface of SURFACES) {
@@ -229,26 +235,37 @@ for (const surface of SURFACES) {
     expect(statuses(w).map(a => a[2]).sort()).toEqual(['RUN-0012', 'RUN-0014'])
     // F85 review: the poll reads read-only - it never recreates a removed run worktree
     expect(w.runs.filter(a => a[2] === 'resume').every(a => a[4] === '--read-only')).toBe(true)
-    expect(await text('run:RUN-0014')).toBe('● RUN-0014  plan from /plan-runs  owner @vidul  workflow · planned · 3 tickets → 3 stages')
-    expect(await text('cols:RUN-0014')).toBe(cols('stage', 'ticket', 'work', 'after', 'files'))
-    expect(await text('stage:RUN-0014:1')).toBe(cols('● 1', '● F46', 'tickets pane', '-', 'mods/ops-board/hooks/tickets.tsx'))
-    expect(await text('stage:RUN-0014:2')).toBe(cols('● 2', '● F47', 'assign from the pane', '1', 'same file as 1, so after 1'))
-    expect(await text('stage:RUN-0014:3')).toBe(cols('● 3', '● F48', 'watchdog band', '-', 'mods/ops-board/hooks/band.tsx'))
-    expect(await text('par:RUN-0014')).toBe('runs in parallel: 1 and 3 · then 2')
-    expect(await text('dec:RUN-0014:0')).toBe('parked  Q1 ● F49 credit source? - planning waits on it')
+    // F273: collapsed, a planned run is one header - its status, owner and stage count; no stage rows
+    expect(await text('run:RUN-0014')).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  planned · 3 stages')
+    expect(await ui.find({ key: 'stage:RUN-0014:1' })).toBeUndefined()
+    await openRun(ui, 'RUN-0014')
+    expect(await text('run:RUN-0014')).toBe('▾ ● RUN-0014  plan from /plan-runs  owner @vidul  planned · 3 stages')
+    // F273: one row per stage - ticket, work, status, what it waits on (m-plan's after column; F273 dropped
+    // the parallel-waves line and the cols table for this), and the stage's model from its tickets: line
+    expect(await text('stage:RUN-0014:1')).toBe('  ● s1 F46 tickets pane pending · after — · build/sonnet')
+    expect(await text('stage:RUN-0014:2')).toBe('  ● s2 F47 assign from the pane pending · after 1 · build/sonnet')
+    expect(await text('stage:RUN-0014:3')).toBe('  ● s3 F48 watchdog band pending · after — · deep/build')
+    // F273: files are a stage detail, shown only once the stage is toggled open
+    expect(await ui.find({ key: 'det:files:RUN-0014:2' })).toBeUndefined()
+    await openStage(ui, $, 'RUN-0014', 2)
+    expect(await text('det:files:RUN-0014:2')).toBe('files mods/ops-board/hooks/tickets.tsx')
+    expect(await text('det:after:RUN-0014:2')).toBe('after 1')
+    expect(await ui.find({ key: 'det:files:RUN-0014:1' })).toBeUndefined()   // one stage's details, not all
+    // F273 removed the parked-decisions rows from this tab (the mock has none) - the decisions stay on the run file
+    expect(await ui.find({ key: 'dec:RUN-0014:0' })).toBeUndefined()
     expect(await text('edit:RUN-0014')).toBe('Edit in chat: /skillator:plan-runs F46 F47 F48')
-    // Ticket state is colour, never a bracket code: F48 in progress is amber, F49 pink.
-    expect(JSON.stringify(await ui.find({ key: 'stage:RUN-0014:3' }))).toContain(`"color":"${HEX.yellow}"`)
-    expect(JSON.stringify(await ui.find({ key: 'dec:RUN-0014:0' }))).toContain(`"color":"${HEX.pink}"`)
-    expect(await text('stage:RUN-0014:3')).not.toContain('[~]')
+    // A stage's state is its dot's colour and word, never a bracket code: a planned stage is pending
+    expect(dotColor(await ui.find({ key: 'stage:RUN-0014:3' }))).toBe(HEX.orange)
+    expect(await text('stage:RUN-0014:3')).not.toContain('[')
     // a dispatched run: no Start, its stage open
-    expect(await text('run:RUN-0012')).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
-    expect(await text('stage:RUN-0012:3')).toContain('open')
+    expect(await text('run:RUN-0012')).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 done')
+    await openRun(ui, 'RUN-0012')
+    expect(await text('stage:RUN-0012:3')).toContain(' open · ')
     await focusOn($, 'run:RUN-0012'); await ui.redraw()
     expect(await ui.find({ key: 'key:engage' })).toBeUndefined() // stage 3 has a live driver
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')).toContain('RUN-0012 not engaged')
     // F99: a finished run is drawn after the active ones, dim, with Diagnose and no Engage
-    expect(await text('run:RUN-0011')).toContain('● RUN-0011  done before  3/3 done')
+    expect(await text('run:RUN-0011')).toBe('▸ ● RUN-0011  done before  3/3 done')
     await focusOn($, 'run:RUN-0011'); await ui.redraw()
     expect(await ui.find({ key: 'key:engage' })).toBeUndefined()
     expect(await ui.find({ key: 'key:diagnose' })).toBeDefined()
@@ -300,7 +317,7 @@ test('the runs poll: every 30 s on the Runs tab, never on another tab', async ($
   w.list = LIST.replace(row('0014', 'plan from /plan-runs', 0, 3), row('0014', 'plan from /plan-runs', 1, 3, '1'))
   await clock.advance(30_000)
   expect(statuses(w).length).toBeGreaterThan(n)
-  expect((await ui.find({ key: 'run:RUN-0014' }))?.text).toBe('● RUN-0014  plan from /plan-runs  owner @vidul  workflow · 1/3 done')
+  expect((await ui.find({ key: 'run:RUN-0014' }))?.text).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  1/3 done')   // F273: no mode word
   await ui.press({ key: 'tab:tickets' })
   const m = statuses(w).length
   await clock.advance(30_000)
@@ -320,7 +337,7 @@ for (const surface of SURFACES) {
     expect(await text('tab:runs')).toBe('● Workflows')            // owner: the merged tab is labelled Workflows
     expect(await text('sect:runs')).toBe('▾ Runs (3)')   // F99: the finished run counts
     expect(await text('sect:workflows')).toBe('▾ Workflows (0)')
-    expect(await text('run:RUN-0014')).toBe('● RUN-0014  plan from /plan-runs  owner @vidul  workflow · planned · 3 tickets → 3 stages')
+    expect(await text('run:RUN-0014')).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  planned · 3 stages')
     expect(await text('wf:none')).toBe('no workflow run in this session yet')
     await ui.press({ key: 'sect:runs' })
     expect(await text('sect:runs')).toBe('▸ Runs (3)')   // F99: the finished run counts
@@ -336,7 +353,7 @@ for (const surface of SURFACES) {
     expect(await text('sect:runs')).toBe('▸ Runs (3)')   // F99: the finished run counts
     expect(await text('sect:workflows')).toBe('▸ Workflows (0)')
     await ui.press({ key: 'sect:runs' })
-    expect(await text('run:RUN-0014')).toBe('● RUN-0014  plan from /plan-runs  owner @vidul  workflow · planned · 3 tickets → 3 stages')
+    expect(await text('run:RUN-0014')).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  planned · 3 stages')
     expect(await text('run:RUN-0011')).toContain('3/3 done')
     await ui.unmount()
   })
@@ -353,7 +370,8 @@ for (const surface of SURFACES) {
     await start($, clock)
     const ui = await runsTab($, surface)
     const dot = async (key: string) => dotColor(await ui.find({ key }))
-    expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('● RUN-0012  the ops board  owner @asha  workflow · 2/4 done')
+    expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 done')
+    await openRun(ui, 'RUN-0013'); await openRun(ui, 'RUN-0014')   // F273: stage rows show under an open run
     expect(await dot('run:RUN-0012')).toBe(HEX.yellow)          // dispatched, not all landed: in progress
     expect(await dot('run:RUN-0014')).toBe(HEX.orange)           // planned, not started: pending
     expect(await dot('stage:RUN-0013:1')).toBe(HEX.green)      // landed
@@ -361,7 +379,7 @@ for (const surface of SURFACES) {
     expect(await dot('stage:RUN-0013:3')).toBe(HEX.yellow)      // in flight
     expect(await dot('stage:RUN-0013:4')).toBe(HEX.orange)       // not started
     expect(await dot('stage:RUN-0014:1')).toBe(HEX.orange)       // a planned run's stage
-    expect((await ui.find({ key: 'stage:RUN-0013:1' }))?.text).toStartWith('● 1    ')
+    expect((await ui.find({ key: 'stage:RUN-0013:1' }))?.text).toBe('  ● s1 F46 tickets pane landed · after — · —')   // no model on its tickets: line
     expect(await headColor(ui, 'sect:runs')).toBe(HEX.yellow)   // a run under way: the header is amber
     await ui.unmount()
   })
@@ -489,11 +507,19 @@ for (const surface of SURFACES) {
     await start($, clock)
     const ui = await runsTab($, surface)
     const text = async (key: string) => (await ui.find({ key }))?.text
-    expect(await text('run:RUN-0020')).toBe('● RUN-0020  marathon  workflow · 1/3 done')
+    // F273: the header carries no mode word; a stage's phase (from the run's script) is one of its details
+    expect(await text('run:RUN-0020')).toBe('▸ ● RUN-0020  marathon  1/3 done')
+    await openRun(ui, 'RUN-0020')
+    expect(await ui.find({ key: 'phase:RUN-0020:1' })).toBeUndefined()   // details only on toggle
+    await openStage(ui, $, 'RUN-0020', 136)
     expect(await text('phase:RUN-0020:1')).toBe('phase 1  s136 A155')
+    await openStage(ui, $, 'RUN-0020', 137)
+    expect(await ui.find({ key: 'phase:RUN-0020:1' })).toBeUndefined()   // one stage's details at a time
     expect(await text('phase:RUN-0020:2')).toBe('phase 2  s137 B10 · s138 F81  ← next')
-    // an agents run planned, nothing started: listed planned, no phases
-    expect(await text('run:RUN-0021')).toBe('● RUN-0021  agents  agents · planned · 2 tickets → 2 stages')
+    // an agents run planned, nothing started: listed planned, no phases (it has no script)
+    expect(await text('run:RUN-0021')).toBe('▸ ● RUN-0021  agents  planned · 2 stages')
+    await openRun(ui, 'RUN-0021')
+    await openStage(ui, $, 'RUN-0021', 1)
     expect(await ui.find({ key: 'phase:RUN-0021:1' })).toBeUndefined()
 
     await act(ui, $, 'RUN-0020', 'key:engage')
@@ -505,7 +531,7 @@ for (const surface of SURFACES) {
     await ui.press({ key: 'engage:go' })
     expect(w.submits).toEqual(['/skillator:gauntlet-run RUN-0020'])
     expect(w.runs.filter(a => a[2] === 'queue-run')).toEqual([])
-    expect(await text('run:RUN-0020')).toBe('● RUN-0020  marathon  workflow · 1/3 done')   // the tab back
+    expect(await text('run:RUN-0020')).toBe('▾ ● RUN-0020  marathon  1/3 done')   // the tab back, the run still open
     await ui.unmount()
   })
 }
@@ -677,14 +703,20 @@ test('F99 Diagnose: the run read fresh - its list row with the open stage, not t
   expect((await ui.find({ key: 'diag:line:0' }))?.text).toBe('stage 137: in flight in the run file, but B10 is [x] on the board')
   await ui.unmount()
 })
+// F273: finished runs sit in the Runs list with the active ones, so a finished run alone is not "no runs" -
+// no empty-state line above it; its header is drawn dim, then the key row after a blank row.
 test('F99: only finished runs - a blank row between "no relay run open" and the first', async ($, on) => {
   const [w, clock] = world(on)
   w.list = [row('0011', 'done before', 3, 3), ''].join('\n')
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
+  expect(await ui.find({ key: 'none' })).toBeUndefined()
+  const head = await ui.find({ key: 'run:RUN-0011' })
+  expect(head?.text).toBe('▸ ● RUN-0011  done before  3/3 done')
+  expect(JSON.stringify(head)).toContain('"props":{"dimColor":true},"children":[" RUN-0011  done before  3/3 done"]')
   const nodes = await ui.findAll({})
-  const [i, j] = [nodes.findIndex(x => x.key === 'none'), nodes.findIndex(x => x.key === 'run:RUN-0011')]
+  const [i, j] = [nodes.findIndex(x => x.key === 'run:RUN-0011'), nodes.findIndex(x => x.key === 'runs:keys')]
   expect(i >= 0 && j > i).toBe(true)
   expect(nodes.slice(i + 1, j).some(x => !x.key && x.text === ' ')).toBe(true)
   await ui.unmount()
@@ -1032,17 +1064,25 @@ test('F104 a relay failure is shown with what ran', async ($, on) => {
 })
 
 // F99: a finished run (done >= total) sorts after the active ones, draws dim and never engages.
-import { eligibleRunTickets, engageOf, finishedLine, isFinished, orderRuns, parseFollowupOut, stampAge, startRunCmd } from '../hooks/lib/runlines'
+import { eligibleRunTickets, engageOf, finishedLine, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stampAge, startRunCmd } from '../hooks/lib/runlines'
 test('F99 pure: isFinished, orderRuns, finishedLine, stampAge, engageOf refuses a finished run', () => {
   const mk = (id: string, done: number, total: number) => ({ id, title: 't ' + id, done, total, owner: null, stages: [], planned: false, decisions: [], mode: null, driver: null, flights: [], phases: null })
   const [a, b, c] = [mk('RUN-0011', 3, 3), mk('RUN-0012', 2, 4), mk('RUN-0013', 0, 0)]
   expect([a, b, c].map(isFinished)).toEqual([true, false, false])
   expect(orderRuns([a, b, c]).map(r => r.id)).toEqual(['RUN-0012', 'RUN-0013', 'RUN-0011'])
+  // F273: a finished run's header leads with its dim fold caret, then the green dot, then dim text
   const l = finishedLine(a)
   expect(l.key).toBe('run:RUN-0011')
-  expect(l.segs[0]).toEqual({ text: '●', color: HEX.green })
-  expect(l.segs.slice(1).every(s => s.dim)).toBe(true)
-  expect(l.segs.map(s => s.text).join('')).toBe('● RUN-0011  t RUN-0011  3/3 done')
+  expect(l.segs[0]).toEqual({ text: '▸ ', dim: true })
+  expect(l.segs[1]).toEqual({ text: '●', color: HEX.green })
+  expect(l.segs[2]!.dim).toBe(true)
+  expect(l.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
+  // the header the pane draws: dim only when finished; the caret says open or closed
+  const h = runCollapseHead(a, false)
+  expect(h.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
+  expect([h.segs[1]!.color, h.segs[2]!.dim]).toEqual([HEX.green, true])
+  expect(runCollapseHead(b, true).segs.map(s => s.text).join('')).toBe('▾ ● RUN-0012  t RUN-0012  2/4 done')
+  expect(runCollapseHead(b, true).segs[2]!.dim).toBe(false)
   expect(stampAge(stampAgo(5), NOW)).toBe(5)
   expect(Number.isNaN(stampAge('yesterday', NOW))).toBe(true)
   expect(engageOf(a, NOW)).toEqual({ refused: '■ RUN-0011 not engaged: all 3 stages landed - nothing left to drive' })
@@ -1142,9 +1182,13 @@ test('F189: the native Workflows pane shows finished run and ticket usage', asyn
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   await clock.settle()
-  expect((await ui.find({ key: 'usage:RUN-0011' }))?.text).toContain('1.00 min seat time')
-  expect((await ui.find({ key: 'usage:RUN-0011:F1' }))?.text).toContain('34 tokens')
-  expect((await ui.find({ key: 'triage:RUN-0011:1' }))?.text).toContain('REJECT low')
+  // F273: usage and triage are the stage's details - shown once the run is open and the stage toggled.
+  // The run-total and per-ticket usage rows went with the always-on run details; a stage's seats carry it.
+  expect(await ui.find({ key: 'det:seats:RUN-0011:1' })).toBeUndefined()
+  await openRun(ui, 'RUN-0011')
+  await openStage(ui, $, 'RUN-0011', 1)
+  expect((await ui.find({ key: 'det:seats:RUN-0011:1' }))?.text).toBe('1.00 min seat time · 34 tokens')
+  expect((await ui.find({ key: 'det:triage:RUN-0011:1' }))?.text).toBe('REJECT low · Already covered')
   await ui.unmount()
 })
 

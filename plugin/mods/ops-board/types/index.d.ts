@@ -258,6 +258,8 @@ declare module 'claude-code' {
       recentSel: number             // B56: that list's selected row
       testerView: 'p12' | 'total' | '30d'   // F243: the Dashboard Testers grid's view; t cycles it
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
+      openRunIds: string[]   // F273: Runs tab - ids of runs unfolded to their stages
+      stageDetail: { id: string; n: number } | null   // F273: the one stage whose details are toggled open (run id, stage n)
        runsOpen: ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[]   // F76/F273: Workflows tab sections; norun starts collapsed
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null
