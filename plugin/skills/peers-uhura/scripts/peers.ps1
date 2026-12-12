@@ -5,9 +5,17 @@
 $here = $PSScriptRoot
 $first = $(if ($args.Count -ge 1) { [string]$args[0] } else { '' })
 if ($env:SKILLATOR_PEERS -eq 'off' -and $first -ne 'selftest') { [Console]::Out.Write("peers: off`n"); exit 0 }
-$top = $null
-try { $t = (& git rev-parse --show-toplevel 2>$null); if ($LASTEXITCODE -eq 0 -and $t) { $top = [string]$t } } catch {}
-if (-not $top) { $top = (Get-Location).ProviderPath }
+# the repo top: the nearest directory up from $start holding a .git entry (dir or file), else
+# $start. A filesystem walk, not git: a git found by an unfiltered PATH lookup could be repo-planted.
+function Get-RepoTop([string]$start) {
+  $d = $start
+  while ($d) {
+    if (Test-Path -LiteralPath (Join-Path $d '.git')) { return $d }
+    $d = [IO.Path]::GetDirectoryName($d)
+  }
+  return $start
+}
+$top = Get-RepoTop (Get-Location).ProviderPath
 $top = [IO.Path]::GetFullPath($top).TrimEnd('\', '/') + '\'
 # A151: the first node.exe in an absolute PATH entry outside the repo - a '.' or relative
 # entry, or one inside the repo (a node_modules\.bin), could start a node the repo supplies.
@@ -38,6 +46,16 @@ if ($first -eq 'selftest') {
   Invoke-WithEnv 'SKILLATOR_SESSION' 'nodash' { & $node $mjs whoami --cwd $here 2>$null | Out-Null }
   $c = $LASTEXITCODE
   if ($c -ne 2) { Fail "exit code not passed through: $c" }
+  # A151: a node in a PATH entry inside the repo is never chosen
+  $t = Join-Path (Get-RepoTop $here) ".peers-selftest-$PID"
+  New-Item -ItemType Directory -Force -Path $t | Out-Null
+  [IO.File]::WriteAllText((Join-Path $t 'node.exe'), 'planted')
+  Push-Location -LiteralPath $here
+  try {
+    $w = (Invoke-WithEnv 'Path' "$t;$env:Path" { Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' {
+      & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath whoami --cwd $here 2>&1 } }) -join "`n"
+  } finally { Pop-Location; Remove-Item -LiteralPath $t -Recurse -Force }
+  if ($w -cne '@cx-test1 codex env') { Fail "repo-planted node chosen: $w" }
   [Console]::Out.Write("ok`n"); exit 0
 }
 & $node $mjs @args
