@@ -1,6 +1,6 @@
 # RUN-0055 - F276 peer channel
 plan: docs/sessions/session-2026-12-13-f276-peer-channel.md
-started: 2026-12-12T18:57Z   updated: 2026-12-12T21:49Z
+started: 2026-12-12T18:57Z   updated: 2026-12-12T22:13Z
 owner: @sher
 
 ## Stages
@@ -13,8 +13,8 @@ owner: @sher
 | 389 | T5 P2 Codex | x | @cc-69vd | 2026-12-12T21:18Z | fe1fcdf |
 | 390 | T6 P3 Antigravity | x | @cc-69vd | 2026-12-12T21:32Z | 79738d5 |
 | 391 | T7 P4 other hosts | x | @cc-69vd | 2026-12-12T21:49Z | 958145d |
-| 392 | T8 ops-board pane Peers | ~ | @cc-69vd | 2026-12-12T21:49Z | - |
-| 393 | T9 ops-board terminal Peers |   | - | - | - |
+| 392 | T8 ops-board pane Peers | x | @cc-69vd | 2026-12-12T22:13Z | 8fb38b1 |
+| 393 | T9 ops-board terminal Peers | x | @cc-69vd | 2026-12-12T22:13Z | 8fb38b1 |
 | 394 | T1b security follow-up (CTRL, owner, trust) | x | @cc-69vd | 2026-12-12T19:42Z | a1a253c |
 | 395 | T2b launchers: no unfiltered git | x | @cc-69vd | 2026-12-12T19:48Z | ac977f8 |
 | 396 | T2c launchers: outermost .git boundary | x | @cc-69vd | 2026-12-12T20:36Z | b9ffde7 |
@@ -46,3 +46,4 @@ Ruling: T6 - agy code from ANTIGRAVITY_CONVERSATION_ID (inferred: in agy.exe env
 Ruling: T7 - peers in the normal install lists for all hosts (skill-host list removed); OPENCODE_SESSION_ID rung (verified in opencode 2.4.5 shell-tool env + its own tool text; live presence inferred); no rung for Gemini (GEMINI_SESSION_ID reaches hooks only, verified), Pi (none, verified), Cursor (not installed, unprobed); install.ps1 selftest run by orchestrator after the agent run was OOM-killed: ok - cost if wrong: hosts fall back to the anchor walk
 Ruling: T8+T9 one build agent (shared hooks/lib/peers.ts), UI spec = DESIGN §10 under tui-tron render rules, no separate tui-tron design pass - 7-day usage 85% of 96% with 3 steps left; render proof = pane frame tests + terminal-app width captures - cost if wrong: a less-polished Peers block, fixable later
 Ruling: T8+T9 - pre-existing failures proven against a HEAD git-archive copy: mod suite 2 fail (F237, F243 testers grid) same at HEAD; ops npm test 14 fail vs 15 at HEAD, same names; tsc 9 errors same at HEAD - none in new files; pane red run not recorded (memory) - cost if wrong: pane tests never seen failing
+Ruling: final verify (fable, held) VERDICT OWNER - 13/14 VERIFICATION pass, ticket-meta.ps1 selftest memory-killed (ok at T3, unchanged since); A272 logged for the untested anchor walk; owner owes live checks 1-6
