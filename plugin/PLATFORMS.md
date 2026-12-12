@@ -252,7 +252,7 @@ Where a historical summary differs, the capability ledger takes precedence.
 | **Usage % readable** | `statusLine` `rate_limits.*.used_percentage` | no | yes — `$CODEX_HOME/sessions/**/rollout-*.jsonl` (default `~/.codex`), last `token_count`; the `Stop` stdin's `transcript_path` names the session's own | no | no | no |
 | **Turn-end hook that can inject** | `Stop` → `{"decision":"block"}` | `stop` in `~/.cursor/hooks.json` (`command`/`prompt`) | `Stop` in `hooks.json` → `{"decision":"block","reason":…}` on stdout (0.155.1, verified under `codex exec`; needs hook trust). Exit 2 + stderr does not inject. `watch-cortana` `usage-watch.* gate` wired and verified here, 0.156.1 (A83). See the codex note | `AfterAgent` / `PreCompress` in `~/.gemini/settings.json` | no | no |
 | **Durable memory** | `CLAUDE.md` + files on disk | files on disk | `AGENTS.md` + files | `AGENTS.md` + files | `AGENTS.md` (`~/.pi/agent/`, parents, cwd) + files | Continual Harness + `AGENTS.md` + files |
-| **Slash command file** (`/skillator-pending`, `/list-ticket-zordon`, `/engage-picard`, `/archive-zordon`, `/sync-zordon`, `/skillator-update`, `/skillator-update-all`, `/team-messages`, `/pending-sentinel`, `/verify-shifu`, `/gauntlet-plan`, `/gauntlet-run`; F54, F58, F59, F63, F65, F66, F71, F72, F73, texts in `host-commands/<host>/`, tags in "Commands - what is verified") | the ops-board mod's own commands / `commands/*.md`; the installer writes none | `~/.cursor/commands/<n>.md`, `.cursor/commands/<n>.md` | a skill (F90): `$CODEX_HOME/skills/<n>/SKILL.md`, from `host-commands/antigravity/` → `$<n>` (or pick it in `/skills`) | none of its own: a skill is the command, `<ws>/.agents/skills/<n>/SKILL.md` → `/<n>` (workflows deprecated); Gemini CLI: `~/.gemini/commands/<n>.toml` | `~/.pi/agent/prompts/<n>.md`, `.pi/prompts/<n>.md` → `/<n>` | **none — the skill route** (no command mechanism) |
+| **Slash command file** (`/skillator-pending`, `/list-ticket-zordon`, `/engage-picard`, `/archive-zordon`, `/sync-zordon`, `/skillator-update`, `/skillator-update-all`, `/team-messages`, `/pending-sentinel`, `/verify-shifu`, `/gauntlet-plan`, `/gauntlet-run`, `/peers` (F276); F54, F58, F59, F63, F65, F66, F71, F72, F73, texts in `host-commands/<host>/`, tags in "Commands - what is verified") | the ops-board mod's own commands / `commands/*.md`; the installer writes none | `~/.cursor/commands/<n>.md`, `.cursor/commands/<n>.md` | a skill (F90): `$CODEX_HOME/skills/<n>/SKILL.md`, from `host-commands/antigravity/` → `$<n>` (or pick it in `/skills`) | none of its own: a skill is the command, `<ws>/.agents/skills/<n>/SKILL.md` → `/<n>` (workflows deprecated); Gemini CLI: `~/.gemini/commands/<n>.toml` | `~/.pi/agent/prompts/<n>.md`, `.pi/prompts/<n>.md` → `/<n>` | **none — the skill route** (no command mechanism) |
 | **Remote drive** (from a phone, `remote-cerebro`; matrix and evidence tags in [`skills/remote-cerebro/references/hosts.md`](skills/remote-cerebro/references/hosts.md)) | not this skill — Claude Code's own Remote Control | native: cloud agent via `agent worker start` (runs here, not the local TUI); bridge via `agent acp` arms only after an ACP proof | native: `codex remote-control` + ChatGPT app (Windows pairing unproven); bridge: `codex app-server` | gemini: **no native remote** — bridge via `--acp` (after an ACP proof); attach hook v2, approvals not answerable from the phone. agy: native `--remote-control` | bridge: `--mode rpc` (own) or `--mode attach` on a pi cerebro launched; no native remote | not possible (not installed, not probed) |
 
 **Frontmatter:** only `name` + `description` are portable. Everything else
@@ -401,6 +401,14 @@ Code also gets them at the next turn from the plugin's own `hooks/hooks.json`
 (`UserPromptSubmit`, `node .../team-hook.mjs`: silent with no inbox); the other hosts
 have no plugin hook here, so they read them on the ops board's 4 Messages tab and with
 `/team-messages`.
+
+`/peers` (F276, `peers-uhura`) is the peer channel between sessions on one repo. Claude
+Code gets peer messages by hook (`hooks/peers-hook.sh`: session start, each prompt, before
+an edit). Codex runs `$peers` (`$CODEX_HOME/skills/peers/SKILL.md`, from
+`host-commands/antigravity/peers/`) and the grayskull-power checkpoint rule (`Peers
+(F276)`: inbox at session start, before a claim, before each commit, at turn end; `check`
+before an edit); its session code comes from `CODEX_THREAD_ID`. Codex hooks are not
+used in v1.
 
 `/pending-sentinel [N|max] [IDs]` (F71, `relay-morpheus` with `tickets-zordon` and
 `tasks-sentinels`) works the open tickets, or the IDs given, as one relay run: a stage

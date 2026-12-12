@@ -1,6 +1,6 @@
 # RUN-0055 - F276 peer channel
 plan: docs/sessions/session-2026-12-13-f276-peer-channel.md
-started: 2026-12-12T18:57Z   updated: 2026-12-12T20:36Z
+started: 2026-12-12T18:57Z   updated: 2026-12-12T20:57Z
 owner: @sher
 
 ## Stages
@@ -9,8 +9,8 @@ owner: @sher
 | 385 | T1 core peers.mjs | x | @cc-69vd | 2026-12-12T19:31Z | 0d118fc |
 | 386 | T2 sh/ps1 launchers | x | @cc-69vd | 2026-12-12T19:38Z | 50bb641 |
 | 387 | T3 ticket-meta posts | x | @cc-69vd | 2026-12-12T20:26Z | 7e30066 |
-| 388 | T4 P1 Claude hooks + skill | ~ | @cc-69vd | 2026-12-12T20:36Z | - |
-| 389 | T5 P2 Codex |   | - | - | - |
+| 388 | T4 P1 Claude hooks + skill | x | @cc-69vd | 2026-12-12T20:57Z | 75abf60 |
+| 389 | T5 P2 Codex | ~ | @cc-69vd | 2026-12-12T20:57Z | - |
 | 390 | T6 P3 Antigravity |   | - | - | - |
 | 391 | T7 P4 other hosts |   | - | - | - |
 | 392 | T8 ops-board pane Peers |   | - | - | - |
@@ -41,3 +41,4 @@ Ruling: T3 full selftests run by orchestrator after the agent run was OOM-killed
 Ruling: peers.test.mjs concurrency 40->16 processes - one OOM-ish failure at 1.7GB free while another agent ran; 16 still proves whole records under the lock - cost if wrong: a rarer interleaving untested
 Ruling: T2c boundary = outermost .git strictly below HOME when cwd is under HOME (a dotfiles repo at ~ would exclude nvm node; writing ~/.git already owns the account) - cost if wrong: none beyond account compromise
 Ruling: T4 review round - (1) cap codes at 32, branch at 100, NAMES-scan header/who/lease fields so the SKILL honest-limit claim holds; (2) A151 lookup in peers-hook.sh + peers.sh skips PATH entries with . or .. segments and folds case once on MSYS/Darwin (absorbs A271) - symlinked PATH entries a residual - cost if wrong: injection via labels / repo-planted node
+Ruling: T5 - Codex code from CODEX_THREAD_ID (verified present in Codex shell env; per-thread stability inferred), before the anchor walk - fixes Git Bash orphan for Codex; peers in a skill-hosts-only install list until T7; ANTIGRAVITY_CONVERSATION_ID found for T6 (verified in binary + vendor docs, not runtime); 15 pre-existing stale generated commands regenerated in 32a1767; grayskull SKILL.md 909 words (budget 800, was 828) - cost if wrong: Codex falls back to the walk

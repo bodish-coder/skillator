@@ -916,14 +916,16 @@ write_commands() {
   _c="$root/host-commands"
   _cmds="skillator-pending list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run team code-vader skillator-sync message-uhura decision-matrix"
   _ops_cmds="skillator-ops"
+  # F276: $peers - skill hosts only (codex, agy) until the file hosts get it (T7)
+  _skill_cmds="peers"
   _file_cmds="$_cmds queue-jarvis"
   case "$1" in
     codex)
       # F90: skills (Codex runs them now), from Antigravity's skill-commands; the custom
       # prompts pre-F90 runs wrote are retired (A218), nothing else in prompts/. F105: $skillator-ops -
       # skill hosts only; pi and Claude Code have their own /ops
-      prep_cmd_dirs "$2" $_cmds $_ops_cmds
-      for _n in $_cmds $_ops_cmds; do
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds $_skill_cmds
+      for _n in $_cmds $_ops_cmds $_skill_cmds; do
         is_shipped "$_n" || put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
       done
       for _n in $retired_cmds upstream-sync ops; do retire_dir "$2/$_n"; done
@@ -946,11 +948,11 @@ write_commands() {
       # a full install also leaves the Antigravity command skills in Gemini's skills dir, and
       # Gemini loads them: a Gemini-only update refreshes the ones skillator wrote (never creates one)
       if [ "$target_host" = gemini ]; then
-        for _n in $_cmds $_ops_cmds; do refresh_cmd_dir "$_c/antigravity/$_n/SKILL.md" "$2" "$_n"; done
+        for _n in $_cmds $_ops_cmds $_skill_cmds; do refresh_cmd_dir "$_c/antigravity/$_n/SKILL.md" "$2" "$_n"; done
       fi ;;
     antigravity|agy)
-      prep_cmd_dirs "$2" $_cmds $_ops_cmds
-      for _n in $_cmds $_ops_cmds; do
+      prep_cmd_dirs "$2" $_cmds $_ops_cmds $_skill_cmds
+      for _n in $_cmds $_ops_cmds $_skill_cmds; do
         is_shipped "$_n" && continue
         put_cmd "$_c/antigravity/$_n/SKILL.md" "$2" "$2/$_n/SKILL.md"
         # an older run may have marked it owned - it is not a manifest skill
@@ -1364,6 +1366,7 @@ if [ -n "$selftest" ]; then
            .gemini/config/skills/gauntlet-plan/SKILL.md .gemini/skills/gauntlet-plan/SKILL.md .gemini/antigravity-cli/skills/gauntlet-plan/SKILL.md \
            .codex/skills/gauntlet-run/SKILL.md .gemini/commands/gauntlet-run.toml .cursor/commands/gauntlet-run.md .pi/agent/prompts/gauntlet-run.md \
            .gemini/config/skills/gauntlet-run/SKILL.md .gemini/skills/gauntlet-run/SKILL.md .gemini/antigravity-cli/skills/gauntlet-run/SKILL.md \
+           .codex/skills/peers/SKILL.md \
            .codex/skills/ops-board/ops/app.ts .codex/skills/ops-board/commands/skillator-ops.txt .pi/agent/skills/ops-board/hooks/lib/board.ts \
            .pi/agent/skills/ops-board/ops/package.json .pi/agent/skills/ops-board/hooks/lib/package.json \
            .pi/agent/skills/ops-board/pi/index.ts .pi/agent/skills/ops-board/pi/ops.ts .pi/agent/skills/ops-board/ops/engine.ts \
@@ -1406,6 +1409,7 @@ if [ -n "$selftest" ]; then
     done
   done
   has "$T/.codex/skills/skillator-pending/SKILL.md" "sh $N/.codex/skills/tickets-zordon/scripts/pending.sh" || { echo "FAIL: codex skill not substituted"; exit 1; }
+  has "$T/.codex/skills/peers/SKILL.md" "node $N/.codex/skills/peers-uhura/scripts/peers.mjs inbox" || { echo "FAIL: codex peers skill not substituted"; exit 1; }
   has "$T/.gemini/config/skills/skillator-pending/SKILL.md" "$N/.gemini/config/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
   has "$T/.gemini/skills/list-ticket-zordon/SKILL.md" "$N/.gemini/skills/tickets-zordon/SKILL.md" || { echo "FAIL: agy skill not substituted with its own dest"; exit 1; }
   # B8: agy 1.4.5 reads ~/.gemini/antigravity-cli/skills - its commands point at that dest

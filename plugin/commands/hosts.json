@@ -204,7 +204,8 @@
         "gemini"
       ],
       "skillDir": "teams-uhura"
-    }
+    },
+    { "name": "peers", "hosts": ["antigravity"], "skillDir": "peers-uhura" }
   ],
   "sections": {
     "skillator-pending.run": {

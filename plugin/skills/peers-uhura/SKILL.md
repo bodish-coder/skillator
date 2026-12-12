@@ -78,7 +78,7 @@ your presence. Global options: `--cwd <dir>`, `--host <name>`.
 
 | command | prints |
 |---|---|
-| `whoami` | `@<code> <host> <env\|claude\|anchor>` |
+| `whoami` | `@<code> <host> <env\|claude\|codex\|anchor>` |
 | `who [--all] [--json]` | one line per live session: `@<code> <host> <owner> <branch> <ticket or -> files:<n> seen <s>s`, yours marked ` (you)`; none: `no live peers` |
 | `inbox [--all] [--peek]` | the framed unread messages (max 20) and marks them read; none: `no unread peer messages` |
 | `send <@code\|*> <kind> --file <path> [--ticket <ID>] [--files a,b] [--re <id>]` | `sent <id>`; kind one of `note ask reply claim release handoff lease unlease` |
@@ -106,6 +106,10 @@ after the holder commits it, the warning is gone.
   The grayskull-power peers rule has the session run `peers inbox` at session start,
   before claiming a ticket, before each commit and at the end of each turn, and
   `peers check <file>` before editing a file; or the `/peers` command (`$peers` in Codex).
+- **Session code off Claude**: Codex gives its thread id (`CODEX_THREAD_ID`, code
+  `@cx-<4>`); other hosts are found by walking the parent processes. A Git Bash `sh`
+  breaks that walk on Windows, so call `node .../peers.mjs` directly; if `whoami` still
+  exits 2, set `SKILLATOR_SESSION=@<prefix>-<id>` for the session.
 - **Codex sandbox**: workspace-write may refuse writes to the common git dir; the write
   fails with `peers: cannot write <path>: <code> - this host's sandbox may block the git
   dir; approve the command or run it outside the sandbox` (exit 1). Reads still work.

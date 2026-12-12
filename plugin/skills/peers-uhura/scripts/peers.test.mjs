@@ -41,6 +41,18 @@ test('code order: env > event > CLAUDE_CODE_SESSION_ID > anchor', () => {
   assert.throws(() => P.whoAmI({ env: { SKILLATOR_SESSION: 'nodash' } }, { anchor: none }), /SKILLATOR_SESSION must be @<agent>-<id>/)
 })
 
+test('CODEX_THREAD_ID: after CLAUDE_CODE_SESSION_ID, before the anchor walk (no walk run)', () => {
+  const tid = '019f6760-0ec8-77e3-a579-d80f5fc8f4e7'
+  let walked = 0
+  const cx = () => { walked++; return { prefix: 'cx', pid: 4242, start: '20261213T101500Z' } }
+  const w = P.whoAmI({ env: { CODEX_THREAD_ID: tid } }, { anchor: cx })
+  assert.deepEqual(w, { code: 'cx-' + P.sessionCode(tid), sid: tid, host: 'codex', source: 'codex' })
+  assert.equal(walked, 0)
+  assert.equal(P.whoAmI({ env: { CODEX_THREAD_ID: tid, CLAUDE_CODE_SESSION_ID: 'x-ffffff' } }, { anchor: cx }).code, 'cc-5qtl')
+  assert.equal(P.whoAmI({ env: { CODEX_THREAD_ID: tid, SKILLATOR_SESSION: '@cx-ab12' } }, { anchor: cx }).code, 'cx-ab12')
+  assert.equal(P.whoAmI({ env: { CODEX_THREAD_ID: '' } }, { anchor: cx }).source, 'anchor')
+})
+
 test('worktree and main resolve one peers dir', (t) => {
   const { d, r } = repo(t)
   git(r, 'worktree', 'add', '-q', join(d, 'wt'), '-b', 'wt')

@@ -149,6 +149,10 @@ export function whoAmI({ env = {}, event = null, cwd = process.cwd(), host = nul
   const sid = typeof event?.session_id === 'string' && event.session_id ? event.session_id
     : typeof env.CLAUDE_CODE_SESSION_ID === 'string' && env.CLAUDE_CODE_SESSION_ID ? env.CLAUDE_CODE_SESSION_ID : null
   if (sid) return pick('cc-' + sessionCode(sid), sid, 'claude')
+  // Codex puts its thread id in every command's env: no process walk, and it survives a
+  // Git Bash `sh` that breaks the Windows parent chain.
+  const tid = env.CODEX_THREAD_ID
+  if (typeof tid === 'string' && tid) return pick('cx-' + sessionCode(tid), tid, 'codex')
   let a = null
   try { a = anchor() } catch { a = null }
   if (a && HOSTS.some(h => h.prefix === a.prefix)) {
