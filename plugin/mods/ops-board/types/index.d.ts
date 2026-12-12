@@ -129,6 +129,12 @@ export type WorkflowRow = {
 // F66: the Messages tab. Msg is one line of teams-uhura's inbox (<repo>/.git/skillator/
 // team-inbox.jsonl); TeamsCfgView is what `team.mjs config show` says - never a secret.
 export type Msg = { ts: string; from: string; to?: string; sent?: boolean; mention?: boolean; email: string; text: string; id: string }   // F245: mention = flagged at ingest
+// F276: the Messages tab's read-only Peers section (hooks/lib/peers.ts) - validated, stripped
+// peer-channel records; `first` is a message's first non-blank text line, `flags` its
+// [names: ...] labels; a PeerLive's owner is what is drawn (the claim or '(unverified)').
+export type PeerMsg = { id: string; ts: string; from: string; host: string; to: string; kind: string; ticket?: string; first: string; flags: string[] }
+export type PeerLive = { code: string; sid: string; host: string; owner: string; branch: string; ticket: string | null; files: number; lastSeen: string }
+export type PeersView = { trust: string; live: PeerLive[]; msgs: PeerMsg[]; now: number }
 export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean; tokenOptional: boolean }
 // F240: what `team.mjs graph show` says (hooks/lib/graphsetup.ts parseGraphView) - never the
 // client secret, only whether one is saved.
@@ -284,6 +290,7 @@ declare module 'claude-code' {
       msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
       teamsCfg: TeamsCfgView | null; setup: SetupView | null; teamsArm: ArmView | null   // F177: what setup --status last said
       graphCfg: GraphView | null   // F240: what graph show last said
+      peers: PeersView | null      // F276: the read-only Peers section; null = no peers/ dir
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)
       runFile: RunFile | null; runForm: RunForm | null; runJob: Job | null
       explorer: Explorer     // F75: what the Explorer tab draws, no more (B4)

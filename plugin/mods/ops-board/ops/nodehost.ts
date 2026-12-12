@@ -4,7 +4,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat as fsStat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat as fsStat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { argvFor, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from '../hooks/lib/calls'
@@ -30,6 +30,7 @@ export type Host = {
   run(call: Call, args: string[], stdin?: string): Promise<RunResult> // never rejects; 30 s / 15 s budgets; cwd = repoRoot; stdin (F66) written then closed
   stat(path: string): Promise<{ mtimeMs: number; size: number } | null>
   read(path: string): Promise<string>
+  list?(dir: string): Promise<string[]>              // F276: a folder's names; [] on any error
   write?(path: string, text: string): Promise<void>  // F87: the watchdog mute file; its folder made as needed
   gitEmail(): Promise<string | null>
   // F79: the Run tab - the programs an entry runs (absolute), and one job: its output as it
@@ -352,6 +353,7 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
       try { const s = await fsStat(abs(path)); return { mtimeMs: s.mtimeMs, size: s.size } } catch { return null }
     },
     read: path => readFile(abs(path), 'utf8'),
+    async list(dir) { try { return await readdir(abs(dir)) } catch { return [] } },
     async write(path, text) { await mkdir(dirname(abs(path)), { recursive: true }); await writeFile(abs(path), text, 'utf8') },
     gitEmail: () => git(['config', 'user.email'], repoRoot),
     bins: async () => {

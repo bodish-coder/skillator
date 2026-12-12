@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, RenderInput, TextProps } from 'claude-code'
-import type { GraphView, Msg, SetupView, TeamsCfgView } from '../types'
+import type { GraphView, Msg, PeerLive, PeerMsg, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
 import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, plainText, pullToast, READ_FILE, selectedOf, shownMsgs, unreadCount, windowLines } from './lib/inbox'
+import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peerLines, peersPaths, peersView, PEERS_READ_MAX } from './lib/peers'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
@@ -36,6 +37,7 @@ const setupA = atom({ plugin: 'ops-board', key: 'setup' } as const, null)
 const armA = atom({ plugin: 'ops-board', key: 'teamsArm' } as const, null)
 const graphCfgA = atom({ plugin: 'ops-board', key: 'graphCfg' } as const, null)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
+const peersA = atom({ plugin: 'ops-board', key: 'peers' } as const, null)   // F276
 
 const quote = (a: string) => (/[\s"]/.test(a) || a === '' ? '"' + a.replace(/"/g, '\\"') + '"' : a)
 const ran = (argv: string[]) => 'ran: ' + argv.map(quote).join(' ')
@@ -44,12 +46,14 @@ const why = (r: { code: number; out: string; err: string }) => (r.err.trim() || 
 // --- the inbox poll (register.tsx calls it on the board's 2 s poll) ---
 
 let inboxSig = ''
+let inboxDirSeen: string | null = null     // F276: the inbox dir pollInbox last resolved; pollPeers reads beside it
 const MAX_READ = 4 * 1024 * 1024
 
 async function unavailableInbox($: EngineInterface): Promise<void> {
   inboxSig = ''
   await update($, messagesA, () => [])
   await update($, msgReadA, () => null)
+  inboxDirSeen = null                        // F276: pollPeers then clears the Peers section
 }
 
 export async function pollInbox($: EngineInterface): Promise<void> {
@@ -63,6 +67,7 @@ export async function pollInbox($: EngineInterface): Promise<void> {
     if (r.exitCode !== 0 || !r.stdout.trim()) return unavailableInbox($)
     dir = inboxDirOfCommonGitDir(r.stdout.trim())
   } catch { return unavailableInbox($) }
+  inboxDirSeen = dir
   const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
   const ist = await stat(dir + '/' + INBOX_FILE)
   const rst = await stat(dir + '/' + READ_FILE)
@@ -86,6 +91,44 @@ export async function pollInbox($: EngineInterface): Promise<void> {
 
 export async function unreadOf($: EngineInterface): Promise<number> {
   return unreadCount(await read($, messagesA), await read($, msgReadA))
+}
+
+// --- F276: the peer channel (peers-uhura), read-only. The bus is re-read only when it
+// moved; the live records, config and owner files (a few small files) every poll, so a
+// session going stale drops off with no file change. Nothing here writes, marks or sends. ---
+
+let busSig = ''
+let busMsgs: PeerMsg[] = []
+// register.tsx calls it after pollInbox, on the same 2 s poll; no inbox dir -> no section.
+export async function pollPeers($: EngineInterface): Promise<void> {
+  if (!inboxDirSeen) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
+  const { dir, sessions } = peersPaths(inboxDirSeen)
+  const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
+  const readOr = async (p: string) => { try { return await $.fs.read(p) } catch { return null } }
+  let names: string[] | null = null
+  try { names = (await $.fs.list(dir + '/live')).filter(e => e.kind === 'file' && !e.isLink).map(e => e.name) } catch { names = null }
+  const bst = await stat(dir + '/bus.jsonl')
+  const cst = await stat(dir + '/config.json')
+  if (!names && !bst && !cst) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
+  const sig = `${dir}|${bst ? `${bst.mtimeMs}:${bst.size}` : 'none'}`
+  if (sig !== busSig) {
+    const text = bst && bst.size <= PEERS_READ_MAX ? await readOr(dir + '/bus.jsonl') : null
+    busMsgs = text === null ? [] : parsePeerBus(text)
+    busSig = sig
+  }
+  const cfg = parsePeerConfig(cst ? await readOr(dir + '/config.json') : null)
+  const now = await $.clock.now()
+  const live: PeerLive[] = []
+  for (const n of names ?? []) {
+    const code = liveFileCode(n)
+    const t = code ? await readOr(dir + '/live/' + n) : null
+    const r = t === null ? null : parsePeerLive(t, now, cfg.staleS)
+    if (!r || r.code !== code) continue
+    const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
+    live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
+  }
+  const view = peersView(cfg.trust, live, busMsgs, now)
+  await update($, peersA, () => view)
 }
 
 // --- the config view and the setup form ---
@@ -653,8 +696,11 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
   for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
     out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
   }
+  // F276: the Peers block - read-only text rows (no Button, no hotkey), already validated and stripped; the list gives up its rows
+  const peers = await read($, peersA)
+  const peerRows = peers ? peerLines(peers, cols - 3) : []
   const w = windowLines(messageLines({ ...view, cols: cols - 3, selected: sel, mentionsOnly }), sel ? 'row:' + sel : null,
-    bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME))
+    bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME - (peerRows.length ? peerRows.length + 1 : 0)))
   for (const l of w.lines) {
     const segs = l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{plainText(s.text)}</Text>)
     if (l.key.startsWith('row:')) {
@@ -670,6 +716,12 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
     if (l.key === 'head' && w.above > 0) out.push(<Box key="more:above"><Text dimColor>{`↑ ${w.above} more`}</Text></Box>)
   }
   if (w.below > 0) out.push(<Box key="more:below"><Text dimColor>{`↓ ${w.below} more`}</Text></Box>)
+  if (peerRows.length) {
+    out.push(<Box key="peersgap"><Text> </Text></Box>)
+    for (const l of peerRows) {
+      out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
+    }
+  }
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>connect</Button>

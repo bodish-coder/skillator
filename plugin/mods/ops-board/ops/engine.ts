@@ -7,8 +7,10 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
+import { onBoard, onInbox, onPeers, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
+import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from '../hooks/lib/peers'
+import type { PeerLive, PeerMsg } from '../types'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
 import { parseRuns, scriptPathOf } from '../hooks/lib/runs'
@@ -311,6 +313,7 @@ export function makeEngine(o: EngineOpts): Engine {
       if (!stopped && (moved || current !== board)) state = onBoard(state, current, team, meOf(team, email ?? '', o.envMe))
     }
     await pollInbox()
+    await pollPeers()
     draw()
   }
 
@@ -337,6 +340,48 @@ export function makeEngine(o: EngineOpts): Engine {
     if (rst) { try { readId = (await host.read(dir + '/' + READ_FILE)).trim() || null } catch { readId = null } }
     if (stopped) return
     state = onInbox(state, text, readId)
+  }
+
+  // F276: the peer channel (peers-uhura), read-only. The bus is re-read when it moved; the
+  // live records, config and owner files (a few small files) every poll, so a session going
+  // stale drops off with no file change. Nothing here writes, marks or sends.
+  let busSig = ''
+  let busMsgs: PeerMsg[] = []
+  const pollPeers = async () => {
+    if (stopped || !host.inboxDir) return
+    const { dir, sessions } = peersPaths(host.inboxDir)
+    const readOr = async (p: string) => { try { return await host.read(p) } catch { return null } }
+    // A176: after stop, no new read starts - each await is followed by the check
+    const names = host.list ? await host.list(dir + '/live') : []
+    if (stopped) return
+    const bst = await host.stat(dir + '/bus.jsonl')
+    if (stopped) return
+    const cst = await host.stat(dir + '/config.json')
+    if (stopped) return
+    if (!names.length && !bst && !cst) { busSig = ''; busMsgs = []; if (state.peers) state = onPeers(state, null); return }
+    const sig = bst ? `${bst.mtimeMs}:${bst.size}` : 'none'
+    if (sig !== busSig) {
+      const text = bst && bst.size <= PEERS_READ_MAX ? await readOr(dir + '/bus.jsonl') : null
+      if (stopped) return
+      busMsgs = text === null ? [] : parsePeerBus(text)
+      busSig = sig
+    }
+    const cfg = parsePeerConfig(cst ? await readOr(dir + '/config.json') : null)
+    if (stopped) return
+    const now = Date.now()
+    const live: PeerLive[] = []
+    for (const n of names) {
+      const code = liveFileCode(n)
+      const t = code ? await readOr(dir + '/live/' + n) : null
+      if (stopped) return
+      const r = t === null ? null : parsePeerLive(t, now, cfg.staleS)
+      if (!r || r.code !== code) continue
+      const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
+      if (stopped) return
+      live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
+    }
+    if (stopped) return
+    state = onPeers(state, peersView(cfg.trust, live, busMsgs, now))
   }
 
   let chains: Record<string, string> = {}

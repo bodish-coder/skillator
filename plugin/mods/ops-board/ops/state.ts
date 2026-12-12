@@ -3,7 +3,7 @@
 // one table, and its `then` folds the result back in. No process, terminal or fs here -
 // app.ts executes the effects, the tests drive reduce without any process, and F56 takes
 // it as is.
-import type { AssignDraft, Board, Box, Engage, Filter, Machine, Member, Msg, PersonDraft, Priority, Reconcile, RunView, TeamsCfgView, ArmView, Ticket, Usage, Watch } from '../types'
+import type { AssignDraft, Board, Box, Engage, Filter, Machine, Member, Msg, PeersView, PersonDraft, Priority, Reconcile, RunView, TeamsCfgView, ArmView, Ticket, Usage, Watch } from '../types'
 import type { Call } from '../hooks/lib/calls'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from '../hooks/lib/intake'
 import type { Draft, IntakePaths } from '../hooks/lib/intake'
@@ -267,6 +267,7 @@ export type State = {
   // values live only in this process; the token is drawn masked, never logged.
   messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
   msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
+  peers: PeersView | null   // F276: the read-only Peers section (hooks/lib/peers.ts); null = no peers/ dir
   teamsCfg: TeamsCfgView | null
   graphCfg: GraphView | null                   // F240: what `graph show` last said (never the secret)
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
@@ -343,7 +344,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, peers: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   gitActivity: { root: null, branch: null, head: null, lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false },
@@ -1854,6 +1855,11 @@ function docsKey(s: State, k: Key): Step {
 export function onInbox(s: State, text: string, readId: string | null): State {
   const messages = parseInbox(text)
   return { ...s, messages, msgRead: readId, msgSelected: selectedOf(messages, s.msgSelected) }
+}
+
+// F276: the peer channel as the engine read it (validated, stripped); null = no peers/ dir. Read-only.
+export function onPeers(s: State, view: PeersView | null): State {
+  return { ...s, peers: view }
 }
 
 const teamWhy = (r: RunResult, what: string) => (timedOut(r) ? `${what} did not finish in 30 s` : why(r, what).replace(/^team: /, ''))

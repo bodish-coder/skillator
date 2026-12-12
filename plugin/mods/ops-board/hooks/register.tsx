@@ -21,7 +21,7 @@ import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, unreadOf } from './messagestab'
+import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
@@ -226,6 +226,7 @@ async function poll($: EngineInterface, force = false) {
     await update($, meA, () => meOf(t, email ?? '', envMe, owner))
   }
   await pollInbox($).catch(() => {})       // F66: the Teams inbox, re-read when it moved
+  await pollPeers($).catch(() => {})       // F276: the read-only Peers section, beside the inbox
   await updateStatus($)
 }
 

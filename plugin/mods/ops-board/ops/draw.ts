@@ -17,6 +17,7 @@ import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
+import { peerLines } from '../hooks/lib/peers'
 import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
@@ -1073,7 +1074,13 @@ function messagesBody(s: State, h: number): Seg[][] {
     .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
   const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols, mentionsOnly: s.msgMentions })
   const sel = selectedOf(shownMsgs(s.messages, s.msgMentions), s.msgSelected)
-  return [...arm, ...windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length), 'messages')]
+  // F276: the read-only Peers block under the list (no action, no selection): a blank line, then
+  // its lines, capped so the list keeps at least 3 rows; the list windows in what is left
+  const peers = s.peers ? peerLines(s.peers, s.cols).map(l => l.segs.map(x => ({ ...x, text: clean(x.text) }))) : []
+  const peerRoom = Math.max(0, h - arm.length - 3)
+  const block = peers.length && peerRoom >= 2 ? [[] as Seg[], ...peers.slice(0, peerRoom - 1)] : []
+  const list = windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length - block.length), 'messages')
+  return [...arm, ...list, ...block]
 }
 
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
