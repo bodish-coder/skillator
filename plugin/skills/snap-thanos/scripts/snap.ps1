@@ -135,6 +135,24 @@ function Get-ScratchPattern([string]$e) {
   return $null
 }
 
+# Test-Token: $key appears in $line as a whole token (a key ending in / may be followed by anything)
+function Test-Token([string]$line, [string]$key) {
+  $rx = '(?<![A-Za-z0-9_./-])' + [Regex]::Escape($key)
+  if (-not $key.EndsWith('/')) { $rx += '(?![A-Za-z0-9_-])' }
+  return [Regex]::IsMatch($line, $rx)
+}
+
+# Get-RefBy: 'an open ticket' or 'a run file' when an open TICKETS.md row or a run file names a key
+function Get-RefBy([string[]]$keys) {
+  $keys = @($keys | Where-Object { $_ })
+  foreach ($l in $script:OpenRows) { foreach ($k in $keys) { if (Test-Token $l $k) { return 'an open ticket' } } }
+  foreach ($l in $script:RunRows) { foreach ($k in $keys) { if (Test-Token $l $k) { return 'a run file' } } }
+  return ''
+}
+
+function Get-RelOf([string]$p) { if ($p.StartsWith("$Root/", [StringComparison]::Ordinal)) { return $p.Substring($Root.Length + 1) }; return '' }
+function Get-Base([string]$p) { $p = $p.TrimEnd('/'); return $p.Substring($p.LastIndexOf('/') + 1) }
+
 function New-Item5($path, $rating, $size, $age, $reason) {
   return [pscustomobject]@{ Path = [string]$path; Rating = $rating; Size = [long]$size; Age = [long]$age; Reason = $reason }
 }
@@ -146,6 +164,15 @@ function Get-Collected([int]$days) {
           g = New-Object System.Collections.ArrayList }
   $big = New-Object System.Collections.ArrayList
   $def = Get-DefaultBranch
+  # open-ticket rows and run files: whatever they name is keep, in every category
+  $script:OpenRows = @()
+  if ([IO.File]::Exists("$Root/TICKETS.md")) { $script:OpenRows = @([IO.File]::ReadAllLines("$Root/TICKETS.md", $Utf8) | Where-Object { $_ -cmatch '^- \[[^x\-]\]' }) }
+  $script:RunRows = @()
+  if ([IO.Directory]::Exists("$Root/.skillator")) {
+    foreach ($rf in @([IO.Directory]::GetFiles("$Root/.skillator") | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^run.*\.md$' } | Sort-Object)) {
+      $script:RunRows += @([IO.File]::ReadAllLines($rf, $Utf8))
+    }
+  }
   $wts = New-Object System.Collections.ArrayList
   $cur = $null
   foreach ($l in @(Invoke-Git -C $Root worktree list --porcelain)) {
@@ -166,9 +193,15 @@ function Get-Collected([int]$days) {
     if ($GitRc -ne 0 -or -not $ct) { $ct = $Now }
     $age = [long][Math]::Truncate(($Now - [long]$ct) / 86400); if ($age -lt 0) { $age = 0 }
     $locked = $t.F -like '*locked*'
+    # a detached HEAD no branch contains: removing the worktree orphans its commits
+    $orphan = (-not $t.B) -and (@(Invoke-Git -C $Root for-each-ref --contains $t.H --format=x refs/heads | Where-Object { $_ }).Count -eq 0)
+    $wkeys = @($t.P, (Get-RelOf $t.P), $t.B)
     if ($t.F -like '*prunable*') {
-      if ($locked) { [void]$c.w.Add((New-Item5 $t.P 'keep' 0 $age 'prunable; locked')) }
-      else { [void]$c.w.Add((New-Item5 $t.P 'safe' 0 $age 'prunable')) }
+      $r = 'safe'; $why = 'prunable'
+      if ($orphan) { $why += '; detached with unmerged commits'; $r = 'review' }
+      if ($locked) { $why += '; locked'; $r = 'keep' }
+      $ref = Get-RefBy $wkeys; if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
+      [void]$c.w.Add((New-Item5 $t.P $r 0 $age $why))
       [void]$listedWt.Add($t.P); continue
     }
     $why = ''
@@ -179,6 +212,7 @@ function Get-Collected([int]$days) {
     if ($age -ge $days) { if ($why) { $why += '; ' }; $why += "no commit in ${age}d" }
     if (-not $why) { continue }
     $r = 'safe'
+    if ($orphan) { $why += '; detached with unmerged commits'; $r = 'review' }
     $m = Measure-Path $t.P
     if (@(Invoke-Git -C $t.P status --porcelain | Where-Object { $_ }).Count -gt 0) { $why += '; dirty'; $r = 'review' }
     # git worktree remove deletes ignored files without asking: an ignored .env* goes to the owner
@@ -187,6 +221,7 @@ function Get-Collected([int]$days) {
     }
     if ($m[1] -lt 1) { $why += '; changed in the last day'; $r = 'review' }
     if ($locked) { $why += '; locked'; $r = 'keep' }
+    $ref = Get-RefBy $wkeys; if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
     [void]$c.w.Add((New-Item5 $t.P $r $m[0] $age $why)); [void]$listedWt.Add($t.P)
   }
   if ($def) {
@@ -194,38 +229,41 @@ function Get-Collected([int]$days) {
       if (-not $b -or $b -ceq $def -or $checked.Contains($b)) { continue }
       if (-not (Test-Git -C $Root merge-base --is-ancestor "refs/heads/$b" "refs/heads/$def")) { continue }
       $ct = @(Invoke-Git -C $Root log -1 --format=%ct "refs/heads/$b") | Select-Object -First 1
+      if (-not $ct) { $ct = $Now }
       $age = [long][Math]::Truncate(($Now - [long]$ct) / 86400); if ($age -lt 0) { $age = 0 }
-      [void]$c.b.Add((New-Item5 $b 'safe' 0 $age "merged into $def"))
+      $r = 'safe'; $why = "merged into $def"
+      $ref = Get-RefBy @($b); if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
+      [void]$c.b.Add((New-Item5 $b $r 0 $age $why))
     }
   }
-  $open = @()
-  if ([IO.File]::Exists("$Root/TICKETS.md")) { $open = @([IO.File]::ReadAllLines("$Root/TICKETS.md", $Utf8) | Where-Object { $_ -cmatch '^- \[[^x\-]\]' }) }
-  $runs = @()
-  if ([IO.Directory]::Exists("$Root/.skillator")) {
-    $runs = @([IO.Directory]::GetFiles("$Root/.skillator") | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^run.*\.md$' } | Sort-Object)
-  }
+  $ign = @(Invoke-Git -C $Root -c core.quotepath=off ls-files --others --ignored --exclude-standard --directory | Where-Object { $_ })
   foreach ($e in (Get-Entries)) {
     $abs = "$Root/" + $e.TrimEnd('/')
     if (Test-Protected $e $abs) { continue }
     $m = Measure-Path $abs; $size = $m[0]; $age = $m[1]
+    $key = $e.TrimEnd('/'); $base = Get-Base $e
     $pat = Get-ScratchPattern $e
     if ($pat) {
-      $key = $e.TrimEnd('/'); $r = 'safe'; $why = "scratch $pat"
-      $inTicket = $false; foreach ($l in $open) { if ($l.Contains($key)) { $inTicket = $true; break } }
-      $inRun = $false
-      if (-not $inTicket) { foreach ($rf in $runs) { if ([IO.File]::ReadAllText($rf, $Utf8).Contains($key)) { $inRun = $true; break } } }
-      if ($inTicket) { $r = 'keep'; $why += '; referenced by an open ticket' }
-      elseif ($inRun) { $r = 'keep'; $why += '; referenced by a run file' }
+      $r = 'safe'; $why = "scratch $pat"
+      $ref = Get-RefBy @($key, $base)
+      if ($ref) { $r = 'keep'; $why += "; referenced by $ref" }
       elseif ($age -lt 1) { $r = 'review'; $why += '; younger than 1 day' }
       [void]$c.s.Add((New-Item5 $e $r $size $age $why)); continue
     }
-    $base = $e.TrimEnd('/'); $base = $base.Substring($base.LastIndexOf('/') + 1)
     if ($e.EndsWith('/') -and ($BuildNames -ccontains $base)) {
-      if ($base -ceq 'node_modules') { [void]$c.d.Add((New-Item5 $e 'review' $size $age 'node_modules in the main worktree')) }
-      else { [void]$c.d.Add((New-Item5 $e 'safe' $size $age 'build output (regenerable)')) }
+      $ignored = @($ign | Where-Object { $_ -ceq $e -or ($_.EndsWith('/') -and $e.StartsWith($_, [StringComparison]::Ordinal)) }).Count -gt 0
+      if ($base -ceq 'node_modules') { $r = 'review'; $why = 'node_modules in the main worktree' }
+      elseif ($ignored) { $r = 'safe'; $why = 'build output (regenerable)' }
+      else { $r = 'review'; $why = 'untracked, not ignored - may be hand-written' }
+      $ref = Get-RefBy @($e); if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
+      [void]$c.d.Add((New-Item5 $e $r $size $age $why))
       continue
     }
-    if ($size -gt 0) { [void]$big.Add((New-Item5 $e 'review' $size $age 'large untracked or ignored path')) }
+    if ($size -gt 0) {
+      $r = 'review'; $why = 'large untracked or ignored path'
+      $ref = Get-RefBy @($e); if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
+      [void]$big.Add((New-Item5 $e $r $size $age $why))
+    }
   }
   for ($i = 1; $i -lt $wts.Count; $i++) {
     $p = $wts[$i].P
@@ -237,7 +275,9 @@ function Get-Collected([int]$days) {
       $bp = "$p/" + $e.TrimEnd('/')
       if (Test-InnerProtected $bp) { continue }
       $m = Measure-Path $bp
-      [void]$c.d.Add((New-Item5 "$p/$e" 'safe' $m[0] $m[1] 'build output in a linked worktree (regenerable)'))
+      $r = 'safe'; $why = 'build output in a linked worktree (regenerable)'
+      $ref = Get-RefBy @("$p/$e", (Get-RelOf "$p/$e")); if ($ref) { $why += "; referenced by $ref"; $r = 'keep' }
+      [void]$c.d.Add((New-Item5 "$p/$e" $r $m[0] $m[1] $why))
     }
   }
   $bigArr = [object[]]$big.ToArray()
@@ -400,7 +440,7 @@ function Invoke-Selftest {
     Set-Location $repo
     & git init -q -b main . *> $null; & git config user.email t@t; & git config user.name t; & git config commit.gpgsign false
     [IO.File]::WriteAllText("$repo/.gitignore", "node_modules/`ndist/`nbuild/`n.env*`n*.log`n.skillator/snap-last.tsv`n")
-    [IO.File]::WriteAllText("$repo/TICKETS.md", "# Tickets`n- [ ] F1 - keep .skillator/kept-test.txt`n- [x] F2 - done .skillator/old-test.txt`n")
+    [IO.File]::WriteAllText("$repo/TICKETS.md", "# Tickets`n- [ ] F1 - keep .skillator/kept-test.txt`n- [x] F2 - done .skillator/old-test.txt`n- [ ] F3 - wip on tkt-br and .worktrees/tkt`n- [ ] F4 - check build/ by hand`n- [ ] F5 - see base-test.txt`n")
     Put "$repo/README.md" 'hi'
     & git add -A; & git commit -q -m init *> $null
     & git branch merged-br
@@ -416,11 +456,17 @@ function Invoke-Selftest {
     $env:GIT_AUTHOR_DATE = "$then +0000"; $env:GIT_COMMITTER_DATE = "$then +0000"
     & git -C "$wts/stale" commit -q -m stale *> $null
     Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE
+    & git worktree add -q -b wt-tkt .worktrees/tkt *> $null; & git branch tkt-br
+    & git worktree add -q --detach "$wts/detached" *> $null
+    Put "$wts/detached/dt.txt" 'dt'; & git -C "$wts/detached" add dt.txt
+    $env:GIT_AUTHOR_DATE = "$then +0000"; $env:GIT_COMMITTER_DATE = "$then +0000"
+    & git -C "$wts/detached" commit -q -m detached *> $null
+    Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE
     & git worktree add -q -b wt-locked-br "$wts/locked" *> $null; & git worktree lock "$wts/locked"
     & git worktree add -q -b wt-active-br "$wts/active" *> $null
     & git worktree add -q -b wt-env-br "$wts/envwt" *> $null; Put "$wts/envwt/.env.local" 'e'
     Put "$wts/fresh/build/.env.production" 'p'
-    foreach ($d in @("$repo/.worktrees/clean", "$wts/stale", "$wts/envwt")) {
+    foreach ($d in @("$repo/.worktrees/clean", "$repo/.worktrees/tkt", "$wts/stale", "$wts/envwt", "$wts/detached")) {
       Get-ChildItem -LiteralPath $d -Recurse -Force -File | ForEach-Object { $_.LastWriteTime = (Get-Date).AddDays(-3) }
     }
     & git checkout -q -b live-br *> $null; Put "$repo/l.txt" 'l'; & git add l.txt; & git commit -q -m live *> $null; & git checkout -q main *> $null
@@ -432,6 +478,8 @@ function Invoke-Selftest {
     Put "$repo/dist/app.js" 'd'; Put "$repo/node_modules/a/i.js" 'm'
     [IO.File]::WriteAllBytes("$repo/blob.bin", (New-Object byte[] 100000))
     Put "$repo/.skillator/y-test/sub/dist/o.js" 'y'; [IO.File]::WriteAllText("$repo/.skillator/y-test/.gitignore", "dist/`n")
+    Put "$repo/build/x.js" 'b'; Put "$repo/out/o.js" 'o'; Put "$repo/.skillator/base-test.txt" 'b'
+    Old @('build/x.js', 'out/o.js', '.skillator/base-test.txt')
     Old @('.skillator/old-test.txt', '.skillator/kept-test.txt', '.skillator/x-npm-cache/c.bin', 'notes.tmp', 'dist/app.js', '.skillator/y-test/sub/dist/o.js', '.skillator/y-test/.gitignore')
 
     $snapshot = { (@(& git status --porcelain) + @(Get-ChildItem -LiteralPath $repo -Recurse -Force -Name | Where-Object { $_ -notmatch '^\.git([\\/]|$)' -and $_ -notmatch 'snap-last\.tsv' } | Sort-Object)) -join "`n" }
@@ -465,6 +513,12 @@ function Invoke-Selftest {
     T 'main node_modules -> review' (Has $rows builds review 'node_modules/')
     T 'worktree node_modules -> safe' (Has $rows builds safe '/wts/fresh/node_modules/')
     T 'big untracked -> review' (Has $rows big review 'blob.bin')
+    T 'branch named in an open ticket -> keep' (Has $rows branches keep 'tkt-br' 'referenced by an open ticket')
+    T 'worktree named in an open ticket -> keep' (Has $rows worktrees keep '/.worktrees/tkt' 'referenced by an open ticket')
+    T 'build dir named in an open ticket -> keep' (Has $rows builds keep 'build/' 'referenced by an open ticket')
+    T 'scratch named by basename in an open ticket -> keep' (Has $rows scratch keep '.skillator/base-test.txt' 'referenced by an open ticket')
+    T 'detached worktree with unmerged commits -> review' (Has $rows worktrees review '/wts/detached' 'detached with unmerged commits')
+    T 'untracked non-ignored build dir -> review' (Has $rows builds review 'out/' 'untracked, not ignored - may be hand-written')
     foreach ($p in @('.env.local', '.skillator/run-9-x.md', '.skillator/sessions/', 'docs/handoffs/', 'docs/', 'TICKETS-archive.md', 'TICKETS.md',
                      'secretdir/', '.worktrees/', '.skillator/snap-last.tsv', '.skillator/', 'README.md', '.gitignore')) {
       T "protected never listed: $p" (Gone $rows $p)
@@ -509,6 +563,9 @@ function Invoke-Selftest {
     T 'big file kept (review)' ([IO.File]::Exists("$repo/blob.bin"))
     T 'worktree with ignored .env kept' ([IO.File]::Exists("$wts/envwt/.env.local"))
     T 'linked worktree build/.env.production survives apply safe' ([IO.File]::Exists("$wts/fresh/build/.env.production"))
+    T 'ticket-named branch, worktree and build survive apply safe' ((Test-Git show-ref --verify --quiet refs/heads/tkt-br) -and [IO.Directory]::Exists("$repo/.worktrees/tkt") -and [IO.File]::Exists("$repo/build/x.js"))
+    T 'detached worktree with unmerged commits survives apply safe' ([IO.File]::Exists("$wts/detached/dt.txt"))
+    T 'untracked non-ignored build dir survives apply safe' ([IO.File]::Exists("$repo/out/o.js"))
     $rows = Parse (Snap scan)
     [void](Snap apply (IdOf $rows '.skillator/fresh-test.txt'))
     T 'review item removed when named by id' (-not (Test-Path "$repo/.skillator/fresh-test.txt"))

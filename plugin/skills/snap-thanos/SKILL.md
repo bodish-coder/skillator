@@ -41,7 +41,13 @@ ID  category  rating  bytes  age  path  reason
 Categories: `worktrees` (w), `branches` (b), `scratch` (s), `builds` (d),
 `big` (g). Ratings: `safe` (regenerable or already merged), `review` (the
 owner decides item by item), `keep` (referenced by an open ticket or a run
-file, or locked — never removed). The scan also writes
+file, or locked — never removed). The `keep` rule covers every category: a
+worktree path, branch name, file or directory (as the scan prints it; scratch
+also by its bare file name) named as a whole word in an open `TICKETS.md` row
+or a `.skillator/run*.md` is `keep`.
+A detached worktree whose commits no branch holds, and a build-named directory
+(`dist/`, `out/` ...) that is untracked but not ignored, are `review`, never
+`safe`. The scan also writes
 `.skillator/snap-last.tsv`, which is what `apply` resolves ids against. It
 changes nothing else.
 

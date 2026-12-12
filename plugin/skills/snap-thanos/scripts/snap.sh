@@ -27,21 +27,29 @@ default_branch() {
   git -C "$root" symbolic-ref -q --short HEAD 2>/dev/null
 }
 
+# stat_kind: GNU stat (-c) or BSD stat (-f), decided once
+stat_kind() {
+  [ -n "${stk:-}" ] && return
+  if stat -c %Y / >/dev/null 2>&1; then stk=gnu; else stk=bsd; fi
+}
+
 # probe <abs path> -> "<bytes> <age days> <inner 0|1>": regular files only (symlinks not
 # followed), age from the newest file (or the path itself when it holds none); inner=1 when a
-# .env*, .git or ticket board sits anywhere below it outside node_modules. One find pass.
+# .env*, .git or ticket board sits anywhere below it outside node_modules. POSIX find + stat
+# (GNU or BSD); always prints three numbers.
 probe() {
-  find "$1" -printf '%d %y %s %T@ %P\n' 2>/dev/null | awk -v now="$now" -v start="${1##*/}" '
-    { t = int($4) }
-    $1 == 0 { own = t }
-    $2 == "f" { s += $3; n++; if (t > nw) nw = t }
-    $1 > 0 && start != "node_modules" && !inner {
-      rel = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "", rel)
-      if (("/" rel "/") !~ /\/node_modules\//) {
-        nm = rel; sub(/.*\//, "", nm)
-        if (nm ~ /^\.env/ || nm == ".git" || nm == "TICKETS.md" || nm == "TICKETS-archive.md") inner = 1
-      }
-    }
+  stat_kind
+  if [ "$stk" = gnu ]; then own=$(stat -c %Y "$1" 2>/dev/null); else own=$(stat -f %m "$1" 2>/dev/null); fi
+  {
+    if [ "$stk" = gnu ]; then find "$1" -type f -exec stat -c 'f %s %Y' {} + 2>/dev/null
+    else find "$1" -type f -exec stat -f 'f %z %m' {} + 2>/dev/null; fi
+    case "${1##*/}" in node_modules) ;; *)
+      find "$1" -name node_modules -prune -o \( -name '.env*' -o -name .git -o -name TICKETS.md -o -name TICKETS-archive.md \) -print 2>/dev/null |
+        awk -v s="$1" '$0 != s { print "i"; exit }' ;;
+    esac
+  } | awk -v now="$now" -v own="${own:-$now}" '
+    $1 == "f" { s += $2; n++; if ($3 > nw) nw = $3 }
+    $1 == "i" { inner = 1 }
     END {
       if (!n) nw = own; a = int((now - nw) / 86400); if (a < 0) a = 0
       printf "%d %d %d\n", s, a, inner + 0 }'
@@ -65,7 +73,7 @@ protected_name() {
 is_protected() {
   protected_name "$1" && return 0
   [ -d "$2" ] || return 1
-  set -- $(probe "$2")
+  set -- $(probe "$2") 0 0 0
   [ "$3" = 1 ]
 }
 
@@ -102,11 +110,38 @@ scratch_pattern() {
   esac
 }
 
+# ref_by <key>...: "an open ticket" or "a run file" when an open TICKETS.md row or a run file
+# names a key as a whole token (a key ending in / may be followed by anything)
+ref_by() {
+  printf '%s\n' "$@" > "$w/keys"
+  LC_ALL=C awk -v kf="$w/keys" -v of="$w/open" '
+    function tok(s, key,   o, p, l, r) {
+      o = 0
+      while ((p = index(substr(s, o + 1), key)) > 0) {
+        p += o; l = (p > 1) ? substr(s, p - 1, 1) : ""; r = substr(s, p + length(key), 1)
+        if (l !~ /[A-Za-z0-9_.\/-]/ && (key ~ /\/$/ || r !~ /[A-Za-z0-9_-]/)) return 1
+        o = p
+      }
+      return 0
+    }
+    FILENAME == kf { if ($0 != "") k[++n] = $0; next }
+    { for (i = 1; i <= n; i++) if (tok($0, k[i])) { print (FILENAME == of ? "an open ticket" : "a run file"); exit } }' "$w/keys" "$w/open" "$w/runs"
+}
+
+# rel_of <abs path>: the path relative to the main worktree, or empty when outside it
+rel_of() { case "$1" in "$root"/*) printf '%s' "${1#"$root"/}" ;; esac; }
+
+# is_ignored <rel path>: git ignores it, or a directory above it
+is_ignored() { awk -v e="$1" '$0 == e || (/\/$/ && index(e, $0) == 1) { f = 1; exit } END { exit !f }' "$w/ign"; }
+
 # collect <work dir> <days>: one file per category, lines path<TAB>rating<TAB>size<TAB>age<TAB>reason
 collect() {
   w=$1; days=$2
   : > "$w/w"; : > "$w/b"; : > "$w/s"; : > "$w/d"; : > "$w/g"; : > "$w/listedwt"; : > "$w/out"
   def=$(default_branch)
+  # open-ticket rows and run files: whatever they name is keep, in every category
+  if [ -f "$root/TICKETS.md" ]; then awk '/^- \[[^x-]\]/' "$root/TICKETS.md" > "$w/open"; else : > "$w/open"; fi
+  : > "$w/runs"; for rf in "$root"/.skillator/run*.md; do [ -f "$rf" ] && { cat "$rf"; echo; } >> "$w/runs"; done
   git -C "$root" worktree list --porcelain | awk '
     function flush() { if (p != "") printf "%s\t%s\t%s\t%s\n", p, h, (b == "" ? "-" : b), (f == "" ? "-" : f); p = h = b = f = "" }
     /^worktree / { flush(); p = substr($0, 10); next }
@@ -125,8 +160,14 @@ collect() {
     ct=$(git -C "$root" log -1 --format=%ct "$h" 2>/dev/null || echo "$now")
     age=$(( (now - ct) / 86400 )); [ "$age" -lt 0 ] && age=0
     locked=; case "$f" in *locked*) locked=1 ;; esac
+    # a detached HEAD no branch contains: removing the worktree orphans its commits
+    orphan=; [ "$b" = "-" ] && [ -z "$(git -C "$root" for-each-ref --contains "$h" --format=x refs/heads 2>/dev/null | head -n 1)" ] && orphan=1
+    wkeys() { ref_by "$p" "$(rel_of "$p")" "$([ "$b" != "-" ] && echo "$b")"; }
     case "$f" in *prunable*)
-      if [ -n "$locked" ]; then r=keep; why="prunable; locked"; else r=safe; why=prunable; fi
+      r=safe; why=prunable
+      if [ -n "$orphan" ]; then why="$why; detached with unmerged commits"; r=review; fi
+      if [ -n "$locked" ]; then why="$why; locked"; r=keep; fi
+      ref=$(wkeys); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
       printf '%s\t%s\t0\t%s\t%s\n' "$p" "$r" "$age" "$why" >> "$w/w"; echo "$p" >> "$w/listedwt"; continue ;;
     esac
     why=
@@ -139,7 +180,8 @@ collect() {
     if [ "$age" -ge "$days" ]; then why="${why:+$why; }no commit in ${age}d"; fi
     [ -n "$why" ] || continue
     r=safe
-    set -- $(probe "$p")
+    if [ -n "$orphan" ]; then why="$why; detached with unmerged commits"; r=review; fi
+    set -- $(probe "$p") 0 0 0
     if [ -n "$(git -C "$p" status --porcelain 2>/dev/null | head -n 1)" ]; then why="$why; dirty"; r=review; fi
     # git worktree remove deletes ignored files without asking: an ignored .env* goes to the owner
     if [ -n "$(git -C "$p" ls-files --others --ignored --exclude-standard -- ':(glob)**/.env*' 2>/dev/null | grep -Ev '(^|/)node_modules/' | head -n 1)" ]; then
@@ -147,6 +189,7 @@ collect() {
     fi
     if [ "$2" -lt 1 ]; then why="$why; changed in the last day"; r=review; fi
     if [ -n "$locked" ]; then why="$why; locked"; r=keep; fi
+    ref=$(wkeys); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$p" "$r" "$1" "$age" "$why" >> "$w/w"; echo "$p" >> "$w/listedwt"
   done < "$w/wt"
   # branches: merged into the default branch, checked out nowhere
@@ -155,37 +198,43 @@ collect() {
       [ "$b" = "$def" ] && continue
       case "$checked" in *" $b "*) continue ;; esac
       git -C "$root" merge-base --is-ancestor "refs/heads/$b" "refs/heads/$def" 2>/dev/null || continue
-      ct=$(git -C "$root" log -1 --format=%ct "refs/heads/$b"); age=$(( (now - ct) / 86400 )); [ "$age" -lt 0 ] && age=0
-      printf '%s\tsafe\t0\t%s\tmerged into %s\n' "$b" "$age" "$def" >> "$w/b"
+      ct=$(git -C "$root" log -1 --format=%ct "refs/heads/$b" 2>/dev/null); [ -n "$ct" ] || ct=$now
+      age=$(( (now - ct) / 86400 )); [ "$age" -lt 0 ] && age=0
+      r=safe; why="merged into $def"
+      ref=$(ref_by "$b"); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
+      printf '%s\t%s\t0\t%s\t%s\n' "$b" "$r" "$age" "$why" >> "$w/b"
     done
   fi
-  # open-ticket lines and run files, for the scratch keep rule
-  if [ -f "$root/TICKETS.md" ]; then awk '/^- \[[^x-]\]/' "$root/TICKETS.md" > "$w/open"; else : > "$w/open"; fi
-  : > "$w/runs"; for rf in "$root"/.skillator/run*.md; do [ -f "$rf" ] && cat "$rf" >> "$w/runs"; done
   # main worktree: scratch, builds, big
   entries > "$w/entries"
+  git -C "$root" -c core.quotepath=off ls-files --others --ignored --exclude-standard --directory > "$w/ign"
   while IFS= read -r e; do
     abs="$root/${e%/}"
     protected_name "$e" && continue
-    set -- $(probe "$abs"); size=$1; age=$2
+    set -- $(probe "$abs") 0 0 0; size=$1; age=$2
     [ "$3" = 1 ] && [ -d "$abs" ] && continue
+    key=${e%/}; base=${key##*/}
     if scratch_pattern "$e"; then
-      key=${e%/}; r=safe; why="scratch $pat"
-      if grep -qF -- "$key" "$w/open"; then r=keep; why="$why; referenced by an open ticket"
-      elif grep -qF -- "$key" "$w/runs"; then r=keep; why="$why; referenced by a run file"
+      r=safe; why="scratch $pat"
+      ref=$(ref_by "$key" "$base")
+      if [ -n "$ref" ]; then r=keep; why="$why; referenced by $ref"
       elif [ "$age" -lt 1 ]; then r=review; why="$why; younger than 1 day"
       fi
       printf '%s\t%s\t%s\t%s\t%s\n' "$e" "$r" "$size" "$age" "$why" >> "$w/s"; continue
     fi
-    base=${e%/}; base=${base##*/}
     case "$e" in */) case "$BUILD_NAMES" in *" $base "*)
-      if [ "$base" = node_modules ]; then
-        printf '%s\treview\t%s\t%s\tnode_modules in the main worktree\n' "$e" "$size" "$age" >> "$w/d"
-      else
-        printf '%s\tsafe\t%s\t%s\tbuild output (regenerable)\n' "$e" "$size" "$age" >> "$w/d"
+      if [ "$base" = node_modules ]; then r=review; why="node_modules in the main worktree"
+      elif is_ignored "$e"; then r=safe; why="build output (regenerable)"
+      else r=review; why="untracked, not ignored - may be hand-written"
       fi
+      ref=$(ref_by "$e"); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
+      printf '%s\t%s\t%s\t%s\t%s\n' "$e" "$r" "$size" "$age" "$why" >> "$w/d"
       continue ;; esac ;; esac
-    [ "$size" -gt 0 ] && printf '%s\treview\t%s\t%s\tlarge untracked or ignored path\n' "$e" "$size" "$age" >> "$w/out"
+    if [ "$size" -gt 0 ]; then
+      r=review; why="large untracked or ignored path"
+      ref=$(ref_by "$e"); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
+      printf '%s\t%s\t%s\t%s\t%s\n' "$e" "$r" "$size" "$age" "$why" >> "$w/out"
+    fi
   done < "$w/entries"
   # builds inside linked worktrees not already listed as a whole
   sed 1d "$w/wt" | while IFS="$TAB" read -r p h b f; do
@@ -195,9 +244,12 @@ collect() {
       case "$e" in */) ;; *) continue ;; esac
       base=${e%/}; base=${base##*/}
       case "$BUILD_NAMES" in *" $base "*) ;; *) continue ;; esac
-      set -- $(probe "$p/${e%/}")
+      set -- $(probe "$p/${e%/}") 0 0 0
       [ "$3" = 1 ] && continue
-      printf '%s\tsafe\t%s\t%s\tbuild output in a linked worktree (regenerable)\n' "$p/$e" "$1" "$2" >> "$w/d"
+      r=safe; why="build output in a linked worktree (regenerable)"
+      rl=$(rel_of "$p/$e")
+      ref=$(ref_by "$p/$e" "$rl"); if [ -n "$ref" ]; then why="$why; referenced by $ref"; r=keep; fi
+      printf '%s\t%s\t%s\t%s\t%s\n' "$p/$e" "$r" "$1" "$2" "$why" >> "$w/d"
     done
   done
   LC_ALL=C sort -t "$TAB" -k3,3nr -k1,1 "$w/out" | head -n 10 > "$w/g"
@@ -314,13 +366,15 @@ selftest() {
   pass=0; fail=0
   ok()  { pass=$((pass + 1)); echo "PASS $1"; }
   bad() { fail=$((fail + 1)); echo "FAIL $1"; }
-  old() { touch -d '3 days ago' "$@"; }
+  ago3=$(( $(date +%s) - 3 * 86400 ))
+  ts=$(date -d "@$ago3" +%Y%m%d%H%M 2>/dev/null || date -r "$ago3" +%Y%m%d%H%M)
+  old() { touch -t "$ts" "$@"; }
   repo=$tmp/repo; wts=$tmp/wts
   mkdir -p "$repo" "$wts"
   cd "$repo" || exit 2
   git init -q -b main . && git config user.email t@t && git config user.name t && git config commit.gpgsign false
   printf 'node_modules/\ndist/\nbuild/\n.env*\n*.log\n.skillator/snap-last.tsv\n' > .gitignore
-  printf '# Tickets\n- [ ] F1 - keep .skillator/kept-test.txt\n- [x] F2 - done .skillator/old-test.txt\n' > TICKETS.md
+  printf '# Tickets\n- [ ] F1 - keep .skillator/kept-test.txt\n- [x] F2 - done .skillator/old-test.txt\n- [ ] F3 - wip on tkt-br and .worktrees/tkt\n- [ ] F4 - check build/ by hand\n- [ ] F5 - see base-test.txt\n' > TICKETS.md
   echo hi > README.md
   git add -A && git commit -q -m init
   git branch merged-br
@@ -333,11 +387,14 @@ selftest() {
   git worktree add -q -b wt-stale-br "$wts/stale"
   then=$(( $(date +%s) - 20 * 86400 ))
   (cd "$wts/stale" && echo s > s.txt && git add s.txt && GIT_AUTHOR_DATE="$then +0000" GIT_COMMITTER_DATE="$then +0000" git commit -q -m stale)
+  git worktree add -q -b wt-tkt .worktrees/tkt; git branch tkt-br
+  git worktree add -q --detach "$wts/detached"
+  (cd "$wts/detached" && echo dt > dt.txt && git add dt.txt && GIT_AUTHOR_DATE="$then +0000" GIT_COMMITTER_DATE="$then +0000" git commit -q -m detached)
   git worktree add -q -b wt-locked-br "$wts/locked"; git worktree lock "$wts/locked"
   git worktree add -q -b wt-active-br "$wts/active"
   git worktree add -q -b wt-env-br "$wts/envwt"; echo e > "$wts/envwt/.env.local"
   mkdir -p "$wts/fresh/build"; echo p > "$wts/fresh/build/.env.production"
-  find .worktrees/clean "$wts/stale" "$wts/envwt" -exec touch -d '3 days ago' {} +
+  find .worktrees/clean .worktrees/tkt "$wts/stale" "$wts/envwt" "$wts/detached" -exec touch -t "$ts" {} +
   git checkout -q -b live-br && echo l > l.txt && git add l.txt && git commit -q -m live && git checkout -q main
   mkdir -p .skillator/x-npm-cache .skillator/sessions docs/handoffs dist node_modules/a secretdir
   mkdir -p .skillator/y-test/sub/dist; echo y > .skillator/y-test/sub/dist/o.js
@@ -349,6 +406,8 @@ selftest() {
   echo e > .env.local; echo a > TICKETS-archive.md; echo s > secretdir/.env
   echo d > dist/app.js; echo m > node_modules/a/i.js
   head -c 100000 /dev/zero > blob.bin
+  mkdir -p build out; echo b > build/x.js; echo o > out/o.js; echo b > .skillator/base-test.txt
+  old build/x.js out/o.js .skillator/base-test.txt
   old .skillator/old-test.txt .skillator/kept-test.txt .skillator/x-npm-cache/c.bin notes.tmp dist/app.js
 
   # has <category> <rating> <path-suffix> [reason-part]; gone <path-suffix> (no line at all)
@@ -391,6 +450,20 @@ selftest() {
   t "main node_modules -> review" has builds review node_modules/
   t "worktree node_modules -> safe" has builds safe /wts/fresh/node_modules/
   t "big untracked -> review" has big review blob.bin
+  t "branch named in an open ticket -> keep" has branches keep tkt-br "referenced by an open ticket"
+  t "worktree named in an open ticket -> keep" has worktrees keep /.worktrees/tkt "referenced by an open ticket"
+  t "build dir named in an open ticket -> keep" has builds keep build/ "referenced by an open ticket"
+  t "scratch named by basename in an open ticket -> keep" has scratch keep .skillator/base-test.txt "referenced by an open ticket"
+  t "detached worktree with unmerged commits -> review" has worktrees review /wts/detached "detached with unmerged commits"
+  t "untracked non-ignored build dir -> review" has builds review out/ "untracked, not ignored - may be hand-written"
+  # probe must not lean on GNU find/stat: shims reject -printf and stat -c, and play BSD stat -f
+  shim=$tmp/shim; mkdir -p "$shim"; rfind=$(command -v find); rstat=$(command -v stat)
+  printf '#!/bin/sh\nfor a in "$@"; do case "$a" in -printf|-mindepth|-maxdepth) echo "find: $a: unknown primary" >&2; exit 1 ;; esac; done\nexec "%s" "$@"\n' "$rfind" > "$shim/find"
+  printf '#!/bin/sh\ncase "$1" in -c) echo "stat: illegal option -- c" >&2; exit 1 ;; -f) f=$(printf %%s "$2" | sed "s/%%z/%%s/g; s/%%m/%%Y/g"); shift 2; exec "%s" -c "$f" "$@" ;; esac\nexec "%s" "$@"\n' "$rstat" "$rstat" > "$shim/stat"
+  chmod +x "$shim/find" "$shim/stat"
+  bsd=$(PATH="$shim:$PATH" sh "$self" scan 2>&1); rc=$?
+  t "scan with BSD-only find/stat exits 0" [ "$rc" = 0 ]
+  t "scan with BSD-only find/stat gives the same report" [ "$bsd" = "$out" ]
   for p in .env.local .skillator/run-9-x.md .skillator/sessions/ docs/handoffs/ docs/ TICKETS-archive.md TICKETS.md \
            secretdir/ .worktrees/ .skillator/snap-last.tsv .skillator/ README.md .gitignore; do
     t "protected never listed: $p" gone "$p"
@@ -448,6 +521,9 @@ selftest() {
   t "big file kept (review)" [ -f blob.bin ]
   t "worktree with ignored .env kept" [ -f "$wts/envwt/.env.local" ]
   t "linked worktree build/.env.production survives apply safe" [ -f "$wts/fresh/build/.env.production" ]
+  t "ticket-named branch, worktree and build survive apply safe" sh -c 'git show-ref --verify --quiet refs/heads/tkt-br && [ -d .worktrees/tkt ] && [ -f build/x.js ]'
+  t "detached worktree with unmerged commits survives apply safe" [ -f "$wts/detached/dt.txt" ]
+  t "untracked non-ignored build dir survives apply safe" [ -f out/o.js ]
   out=$(sh "$self" scan)
   sh "$self" apply "$(idof .skillator/fresh-test.txt)" >/dev/null 2>&1
   t "review item removed when named by id" [ ! -e .skillator/fresh-test.txt ]
