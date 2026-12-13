@@ -253,7 +253,7 @@ test('filter row, tags, expanded chips and raw line, count line, done shown', ()
   const exCol = frame(reduce({ ...s, selected: 'F3' }, { name: 'return' }).state, { color: true, ascii: false }).join('\n')
   assert.match(exCol, /\x1b\[95mdecide:\x1b\[0m/)
   assert.ok(!/\x1b\[35mdecide:/.test(exCol))
-  const done = text(reduce(s, { name: 'x' }).state)
+  const done = text({ ...reduce(s, { name: 'x' }).state, rows: 25 })   // F280: notice row - one more row keeps Done (8) in the window
   assert.match(done, /  ▾ Done \(8\)/)
   assert.match(done, /^7 open \(4 pending · 1 in progress · 1 blocked · 1 decide\) · 1 deferred$/m)
   assert.match(text({ ...reduce(s, { name: 'x' }).state, cols: 100 }), /· 1 deferred · 9 closed$/m)
@@ -705,8 +705,9 @@ test('F120: responsive footer actions and wrapping across 40, 60, 80, 100, 120 c
 
   // Body layout budget intact across narrow terminals
   // F277: 14 rows - Peers takes a 3rd tab row at 40 (Ruling U1), and at 13 rows the i/p keys return and take the row back
-  const narrow12 = frame({ ...s, cols: 40, rows: 14 }, P)
-  assert.equal(narrow12.length, 14)
+  // F280: notice row - 15 rows, the missing-tag notice takes the list's last row at 14
+  const narrow12 = frame({ ...s, cols: 40, rows: 15 }, P)
+  assert.equal(narrow12.length, 15)
   for (const l of narrow12) assert.ok(cells(l) <= 40, `${cells(l)} > 40: ${l}`)
   assert.ok(narrow12.some(l => l.includes('In progress') || l.includes('B2')))
 })

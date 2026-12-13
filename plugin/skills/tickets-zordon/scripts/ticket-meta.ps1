@@ -45,9 +45,11 @@ function Assert-BoardFresh([string]$root) {
 }
 # F82: a written board (or team file) is committed at once, `board: ..`, that path
 # only. git refusing leaves it written, said, and recorded in dirty.log.
+# SKILLATOR_BOARD_NO_COMMIT=1 - write, do not commit (a batch writer commits once: backfill-tags)
 function Commit-Board([string]$f, [string]$msg) {
   # exit codes, not Git-Out: a git that succeeds silently and one that fails both read $null there
   $ErrorActionPreference = 'Continue'
+  if ($env:SKILLATOR_BOARD_NO_COMMIT) { return }   # F280
   $d = Split-Path -Parent $f
   $null = & git -C $d ls-files --error-unmatch '--' $f 2>$null; if ($LASTEXITCODE -ne 0) { return }
   $null = & git -C $d diff --quiet HEAD '--' $f 2>$null; if ($LASTEXITCODE -eq 0) { return }

@@ -84,3 +84,17 @@ export const INSIGHT_BOARD = `# Tickets
 - [x] F7 — saved filters
 - [-] B5 — old report
 `
+
+// F280: open tickets missing app / owner / tester / priority tags - app 2 (F2, F3), owner 3 (F2, F3, F6),
+// tester 3 (F2, F3, F6), priority 1 (F3); F4 done and F5 deferred are out of every count.
+export const TAGS_BOARD = `# Tickets
+
+## Features
+
+- [ ] F1 — Tickets tab draws a row [app: ops-board] [priority: P2] [owner: @asha] [tester: @asha]
+- [~] F2 — ticket-meta flag [priority: P3]
+- [ ] F3 — Something vague
+- [ ] F6 — Dashboard panel [app: ops-board] [priority: P1]
+- [x] F4 — Done one
+- [>] F5 — Deferred one
+`

@@ -6,7 +6,7 @@ import type { Host } from '../engine'
 import { buildModel } from '../../hooks/lib/ticketsmodel'
 import { dayText, failNote, hueOf, insightCols, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightLabel, insightLinks, insightPriority, insightText, insightWidth, isoDay, nextTesterView, recentlyClosed, recentNote, sinceNote, TESTER_VIEW, ticketInsights } from '../../hooks/lib/insights'
 import type { TesterView } from '../../hooks/lib/insights'
-import { INSIGHT_BOARD } from '../../tests/fixtures'
+import { INSIGHT_BOARD, TAGS_BOARD } from '../../tests/fixtures'
 import { cells, screen } from '../draw'
 import { initial, onBoard, point, reduce, testerViewOf, viewOf } from '../state'
 import type { State } from '../state'
@@ -865,4 +865,25 @@ test('F243 TUI: every view fits every width - nine columns at 40, the cursor on 
   // below the floor the grid says so and the title still names the view
   const tiny = screen(s243(39, 80), P).lines.join('\n')
   assert.match(tiny, /^View - P1\+P2 {2}t: toggle view\nTesters( {2}verified since 1 Aug 2026)?\nneeds a wider terminal$/m)
+})
+
+// F280: a Tickets tab state on a given board, built the way dash() is
+const tickets = (text: string, cols: number, rows: number): State =>
+  ({ ...onBoard(initial(cols, rows, 0), parseBoard(text, 'T', 1, 1), [], null), tab: 'tickets' })
+
+test('F280 TUI: the notice line under the filter row; a count filters and toggles off', () => {
+  const s = tickets(TAGS_BOARD, 80, 30)
+  const sc = screen(s, P)
+  assert.ok(sc.lines.some(l => l.trimEnd() === '2 no app · 3 no owner · 3 no tester · 1 no priority'), sc.lines.join('\n'))
+  const hit = sc.hits.find(h => h.action.kind === 'insight' && h.action.key === 'missing:owner')
+  assert.ok(hit, 'each count is a target')
+  const on = point(s, hit!.action).state
+  assert.equal(on.tab, 'tickets'); assert.equal(on.filter.only, 'missing:owner')
+  assert.deepEqual(buildModel(viewOf(on)).rows.map(t => t.id).sort(), ['F2', 'F3', 'F6'])
+  assert.equal(point(on, hit!.action).state.filter.only, null)
+  const narrow = screen(tickets(TAGS_BOARD, 40, 30), P).lines
+  assert.ok(narrow.some(l => l.trimEnd() === 'no: 2 app · 3 own · 3 test · 1 prio'), narrow.join('\n'))
+  assert.ok(narrow.every(l => cells(l) <= 40))
+  const none = screen(tickets('# T\n\n## F\n\n- [ ] F1 — x [app: a] [priority: P1] [owner: @a] [tester: @a]\n', 80, 30), P).lines
+  assert.ok(!none.some(l => / no (app|owner|tester|priority)/.test(l)))
 })

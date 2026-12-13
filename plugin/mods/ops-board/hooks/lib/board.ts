@@ -290,6 +290,18 @@ export const testerInView = (t: Ticket, view: string): boolean => {
   return [...(t.line.match(/\d{4}-\d{2}-\d{2}/g) ?? []), ...(t.done ? [t.done] : [])].some(d => d >= from && d <= to)
 }
 
+// F280: the four tags every open ticket should carry, in the order the notice shows them. The one
+// predicate both the Tickets notice's counts (missingTags) and its filter (missing:<field>) use.
+// tester: a D ticket never enters testing, so it never lacks one. priority: the ranked tag only, not
+// insightPriority's prose fallback. backfill-tags.mjs (tickets-zordon) mirrors these rules.
+export type MissingField = 'app' | 'owner' | 'tester' | 'priority'
+export const MISSING_FIELDS: MissingField[] = ['app', 'owner', 'tester', 'priority']
+export const isMissing = (t: Ticket, f: MissingField): boolean => isOpen(t) && (
+  f === 'app' ? t.apps.length === 0
+    : f === 'owner' ? !t.owner
+    : f === 'tester' ? !isDocumentationId(t.id) && !t.tester
+    : !t.priority)
+
 // F215: the tickets one Dashboard insight row counts. The Dashboard counts with it and the Tickets
 // filter (Filter.only) shows with it, so the two cannot disagree. Keys: open, deferred, closed, total,
 // box:<b>, priority:<P1..P5>, owner:<handle>, app:<name>, op:<handle>/<Pn> (F223); an empty value is the unset row
@@ -298,6 +310,7 @@ export const testerInView = (t: Ticket, view: string): boolean => {
 // to <to> (YYYY-MM-DD, both kept; cl:<handle>/ is any date) - the Open + closed grid's Closed and Last 7d cells;
 // id:<ID> - one ticket. F237/F243: ts:<tester>/<column>[/<view>] and tcl:<tester>/<from>..<to>[/<view>] - the Testers grid's cells;
 // <view> is none (every ticket), p12, or <from>..<to> (testerInView).
+// F280: missing:<field> - an open ticket without that tag (isMissing): app, owner, tester, priority.
 export function insightMatch(t: Ticket, key: string): boolean {
   const at = key.indexOf(':')
   const kind = at < 0 ? key : key.slice(0, at), value = at < 0 ? '' : key.slice(at + 1)
@@ -321,6 +334,7 @@ export function insightMatch(t: Ticket, key: string): boolean {
     }
     case 'id': return t.id === value
     case 'type': return prefixOf(t.id) === value
+    case 'missing': return (MISSING_FIELDS as string[]).includes(value) && isMissing(t, value as MissingField)   // F280
     case 'ts': {   // F237/F243: ts:<tester>/<column>[/<view>] - a Testers cell; column '' is the line's Total (in testing)
       if (isDocumentationId(t.id) || !value.includes('/')) return false
       const [who = '', col = '', view = ''] = value.split('/'), in_ = testerCol(t)

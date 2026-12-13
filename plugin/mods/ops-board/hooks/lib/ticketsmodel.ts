@@ -1,7 +1,8 @@
 import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, Ticket } from '../../types'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
-import { canCompleteDocumentation, GROUPS, isDocumentationId, isOpen, PRIORITIES, STATE_NAME, visible } from './board'
+import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, MISSING_FIELDS, PRIORITIES, STATE_NAME, visible } from './board'
+import type { MissingField } from './board'
 import { documentationArtifacts } from './documents'
 import { sameHandle } from './team'
 import { insightNotOpen } from './insights'
@@ -91,6 +92,7 @@ export type Model = {
   lines: { key: string; rows: number }[]   // every drawn line in order, for keeping an item in view
   count: { open: number; dots: { box: State; n: number }[]; closed: { box: State; n: number }[]; text: string }
   filterActive: boolean
+  notice: Notice | null               // F280: the missing-tag line under the filter row; null: not drawn
 }
 
 export type View = {
@@ -173,6 +175,30 @@ export function viewIsDefault(v: View): boolean {
   return !(f.app || f.who || f.mine || f.showDone || f.only || mode !== 'state' || v.filterOpen)
 }
 
+// F280: how many open tickets of the whole board lack each tag - field order, zeros left out. Counted
+// with isMissing, the predicate the missing:<field> filter uses, so a count opens exactly its tickets.
+export type MissingCount = { field: MissingField; n: number; key: string }
+export function missingTags(tickets: readonly Ticket[]): MissingCount[] {
+  return MISSING_FIELDS.map(field => ({ field, n: tickets.filter(t => isMissing(t, field)).length, key: 'missing:' + field }))
+    .filter(c => c.n > 0)
+}
+// The notice line both surfaces draw: lead, then each part with ` <sep> ` between.
+export type Notice = { lead: string; sep: string; parts: { key: string; field: MissingField; n: number; text: string }[] }
+export const noticeWidth = (x: Notice) =>
+  x.lead.length + x.parts.reduce((s, p) => s + p.text.length, 0) + Math.max(0, x.parts.length - 1) * (x.sep.length + 2)
+const NOTICE_LONG: Record<MissingField, string> = { app: 'app', owner: 'owner', tester: 'tester', priority: 'priority' }
+const NOTICE_SHORT: Record<MissingField, string> = { app: 'app', owner: 'own', tester: 'test', priority: 'prio' }
+// Full labels when they fit `cols`; else `no: ` and short labels, dropping fields from the right
+// (the first always stays) until the line fits.
+export function missingNotice(counts: readonly MissingCount[], cols: number, sep = '·'): Notice | null {
+  if (!counts.length) return null
+  const full: Notice = { lead: '', sep, parts: counts.map(c => ({ key: c.key, field: c.field, n: c.n, text: `${c.n} no ${NOTICE_LONG[c.field]}` })) }
+  if (noticeWidth(full) <= cols) return full
+  const short: Notice = { lead: 'no: ', sep, parts: counts.map(c => ({ key: c.key, field: c.field, n: c.n, text: `${c.n} ${NOTICE_SHORT[c.field]}` })) }
+  while (short.parts.length > 1 && noticeWidth(short) > cols) short.parts.pop()
+  return short
+}
+
 export function chromeRows(v: View, m: Model, g: Glyphs) {
   const tabs = packRows(paneTabs(v.cols).map(({ id, label }) => {
     const badge = id === 'messages' ? v.unread : id === 'log' ? v.logCount : 0
@@ -190,7 +216,8 @@ export function chromeRows(v: View, m: Model, g: Glyphs) {
     ...(v.filterOpen ? [gCycle] : []), KEY_LABELS[4]!,
     ...(viewIsDefault(v) ? [] : ['v reset view']), ...KEY_LABELS.slice(5)]
   const keys = packRows([g.move.length + 5, ...labels.map(l => l.length + 1), ...(v.me ? [v.me.length] : [])], v.cols, v.cols <= 40 ? 0 : 1)
-  return { tabs, count, keys, total: tabs + 3 + count + keys }
+  const notice = m.notice ? 1 : 0   // F280
+  return { tabs, notice, count, keys, total: tabs + 3 + notice + count + keys }
 }
 
 export function windowOf(m: Model, avail: number | null, offset: number | null = null) {
@@ -300,7 +327,9 @@ export function buildModel(v: View): Model {
         : null) ?? fallback
   const ticket = selected && !isHead(selected) ? rawTicketId(selected) : null
 
-  const lines: Model['lines'] = [{ key: 'tabs', rows: 1 }, { key: 'filters', rows: 1 }, { key: 'gap', rows: 1 }]
+  // F280: counted over the whole board, so pressing a count leaves the numbers where they were
+  const notice = v.board && !v.board.error ? missingNotice(missingTags(v.board.tickets), v.cols, v.ascii ? ASCII.sep : UNI.sep) : null
+  const lines: Model['lines'] = [{ key: 'tabs', rows: 1 }, { key: 'filters', rows: 1 }, ...(notice ? [{ key: 'notice', rows: 1 }] : []), { key: 'gap', rows: 1 }]
   for (const ug of userGroups) {
     lines.push({ key: headKey(ug.id), rows: 1 })
     if (!ug.open) continue
@@ -344,7 +373,7 @@ export function buildModel(v: View): Model {
     : `${openT.length} open` + dots.map(d => ` ●${d.n}`).join('') +
       (v.filter.showDone ? (closedN ? ' ·' + closed.map(d => ` ●${d.n}`).join('') + ' closed' : '')
         : (closedN ? ` · ${closedN} done hidden` : ''))
-  const model = { userGroups, groups, rows, items, selected, ticket, lines, count: { open: openT.length, dots, closed, text }, filterActive }
+  const model = { userGroups, groups, rows, items, selected, ticket, lines, count: { open: openT.length, dots, closed, text }, filterActive, notice }
   if (v.ascii !== undefined) {
     const chrome = chromeRows(v, model, v.ascii ? ASCII : UNI)
     for (const key of ['tabs', 'count', 'keys'] as const) lines.find(l => l.key === key)!.rows = chrome[key]

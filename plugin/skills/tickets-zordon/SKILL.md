@@ -191,6 +191,8 @@ sh <skills>/tickets-zordon/scripts/ticket-meta.sh unblock F12     # F81: [!] -> 
 sh <skills>/tickets-zordon/scripts/ticket-meta.sh start F12       # F81: [ ] -> [~]; F106: claims an unowned ticket to me, says when another owns it; F221: then `auto start F12`
 ```
 
+`node scripts/backfill-tags.mjs [--tester <app>=@h]... [--apply]` (F280) fills missing app/owner/tester/priority on open tickets from evidence; dry-run by default.
+
 The team file is kept with `ticket-meta team add @h "Name" email[,email]`,
 `team remove @h` and `team list`. A member line is `- @handle: a@x, b@y`, with an
 optional indented `  name: Full Name` line directly under it, and (F207) an optional

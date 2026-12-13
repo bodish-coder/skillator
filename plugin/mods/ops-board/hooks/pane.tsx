@@ -288,6 +288,26 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         {shown.map(p => <Button key={p.key} plain dimColor onPress={p.press}>{p.text}</Button>)}</Box>,
     )
   }
+  // F280: how many open tickets lack each tag; a count filters to them (the groups opened, the mode kept),
+  // the active one again clears it. Drawn width is noticeWidth: gap 1 around each dim separator. It wraps
+  // as every row of buttons does (F115); missingNotice keeps it inside v.cols, so it stays one row.
+  if (m.notice) {
+    const { lead, sep, parts } = m.notice
+    const pressMissing = (key: string) => {
+      if (f.only === key) return setFilter(x => ({ ...x, only: null }))
+      void update($, openA, () => [...INSIGHT_OPEN, ...Object.keys(PRIORITIES), 'unranked'])
+      setFilter(() => insightFilter(key))
+    }
+    out.push(
+      <Box key="notice" flexDirection="row" flexWrap="wrap" gap={1}>
+        {lead ? <Text key="notice:lead" dimColor>{lead.trim()}</Text> : null}
+        {parts.flatMap((p, i) => [
+          i ? <Text key={'notice:sep:' + i} dimColor>{sep}</Text> : null,
+          <Button key={'notice:' + p.key} plain variant={f.only === p.key ? 'primary' : undefined} onPress={() => pressMissing(p.key)}>{p.text}</Button>,
+        ])}
+      </Box>,
+    )
+  }
   out.push(<Text key="gap"> </Text>)
 
   if (!v.board || v.board.error) {

@@ -89,6 +89,7 @@ export function insightLabel(key: string): string {
   if (kind === 'app') return value || 'No app'
   if (kind === 'id') return value
   if (kind === 'type' && value === 'D') return 'Documentation'
+  if (kind === 'missing') return 'missing ' + value   // F280: 'missing priority' fits the pane's 16-cell only button
   if (kind === 'cl') {   // F234
     const slash = value.lastIndexOf('/'), from = value.slice(slash + 1).split('..')[0]
     return `${value.slice(0, slash) || 'Unowned'} closed${from ? ' since ' + dayText(from) : ''}`

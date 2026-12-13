@@ -18,7 +18,7 @@ import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { peerTabLines, peersPanel } from '../hooks/lib/peers'
-import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
+import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
 import { treeLines } from '../hooks/lib/agents'
@@ -671,9 +671,25 @@ function teamLines(s: State): Seg[][] {
   return out
 }
 
+// F280: how many open tickets of the board lack each tag, under the filter row; each count is a
+// target that filters to them (the insight action, allowed on Tickets for missing: keys), the active one
+// in filterLine's active colours. No line when nothing is missing or there is no board.
+function noticeLine(s: State): Seg[] | null {
+  const n = s.board && !s.board.error ? missingNotice(missingTags(s.board.tickets), s.cols) : null
+  if (!n) return null
+  const out: Seg[] = n.lead ? [dim(n.lead)] : []
+  n.parts.forEach((p, i) => {
+    if (i) out.push(dim(' ' + n.sep + ' '))
+    const on = s.filter.only === p.key
+    out.push({ text: p.text, color: on ? 'warning' : 'suggestion', bold: on, action: { kind: 'insight', key: p.key } })
+  })
+  return out
+}
+
 function ticketsBody(s: State, m: Model, h: number): Seg[][] {
   if (s.showTeam) return teamLines(s)
-  return [filterLine(s), [], ...windowOf(ticketLines(s, m), s.selected ?? m.selected, Math.max(0, h - 2), 'tickets')]
+  const nl = noticeLine(s)
+  return [filterLine(s), ...(nl ? [nl] : []), [], ...windowOf(ticketLines(s, m), s.selected ?? m.selected, Math.max(0, h - 2 - (nl ? 1 : 0)), 'tickets')]
 }
 
 // --- the Runs tab, as the mock ---

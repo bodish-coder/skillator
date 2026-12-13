@@ -1,7 +1,7 @@
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
-import { INSIGHT_BOARD } from './fixtures'
+import { INSIGHT_BOARD, TAGS_BOARD } from './fixtures'
 import { HEADING, HEX } from '../hooks/lib/board'
 import { dayText, isoDay } from '../hooks/lib/insights'
 
@@ -102,6 +102,7 @@ const PEEK: Plugin = {
         : e.args === 'narrow' ? await $.state.get({ plugin: 'ops-board', key: 'narrow' })
         : e.args === 'tab' ? await $.state.get({ plugin: 'ops-board', key: 'tab' })
         : e.args === 'openGroups' ? await $.state.get({ plugin: 'ops-board', key: 'openGroups' })
+        : e.args === 'filter' ? await $.state.get({ plugin: 'ops-board', key: 'filter' })   // F280
         : await $.state.get({ plugin: 'ops-board', key: 'me' })
       return { text: JSON.stringify(v.value ?? null) }
     })
@@ -109,7 +110,7 @@ const PEEK: Plugin = {
 }
 const WITH = { plugins: [PEEK] }
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 120 } }
-const state = async ($: Engine, key: 'selected' | 'expanded' | 'narrow' | 'tab' | 'me' | 'openGroups') =>
+const state = async ($: Engine, key: 'selected' | 'expanded' | 'narrow' | 'tab' | 'me' | 'openGroups' | 'filter') =>
   JSON.parse((await $.command.run({ command: 'peek', args: key, ...RUN })).text ?? 'undefined') as unknown
 
 const SURFACES = ['terminal', 'desktop'] as const
@@ -156,7 +157,7 @@ for (const ascii of [false, true]) {
     await ui.press({ key: 'head: ' })
     await $.ui.focus({ component: 'Pane', requestId: PANE_ID, plugin: 'ops-board', element: 'row:F1', origin: { kind: 'person' } })
     const seen = new Set(await rowKeys(ui))
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {   // F280: notice row - one list row fewer per page, more pages to reach F30
       await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: ROWS, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
       for (const key of await rowKeys(ui)) seen.add(key)
       expect(await frameRows(ui, 40)).toBeLessThanOrEqual(ROWS)
@@ -229,7 +230,7 @@ for (const cols of [40, 60, 80, 120]) {
       const many = OPEN + Array.from({ length: 40 }, (_, i) => `- [ ] F${i + 10} — pending ticket number ${i + 10}`).join('\n') + CLOSED
       const [, clock] = world(on, { '/r/TICKETS.md': many, '/r/.skillator/team.md': TEAM }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
       await start($, clock)
-      const rows = cols === 40 ? ROWS : 14
+      const rows = cols === 40 ? ROWS : cols === 60 ? 15 : 14   // F280: notice row - the fixture's rows lack tags, one more chrome row at 60
       const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: cols, scroll: { offset: 0, bodyRows: rows } })
       await ui.press({ key: 'head:~' })
       for (const el of await everyText(ui)) {
@@ -1794,4 +1795,43 @@ test('F215: at 34 columns the only button fits the filter row', WITH, async ($, 
   expect(only.startsWith('only')).toBe(true)
   expect((await ui.find({ key: 'key:only' }))?.text.length).toBeLessThanOrEqual(16)   // F271: grouping uses more of the row; only is truncated
   await ui.unmount()
+})
+
+test('F280: the Tickets tab shows the missing-tag notice; a count filters, again clears', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': TAGS_BOARD })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 80 })
+  await ui.press({ key: 'tab:tickets' })
+  expect((await ui.find({ key: 'notice:missing:app' }))?.text).toBe('2 no app')
+  expect((await ui.find({ key: 'notice:missing:owner' }))?.text).toBe('3 no owner')
+  expect((await ui.find({ key: 'notice:missing:tester' }))?.text).toBe('3 no tester')
+  expect((await ui.find({ key: 'notice:missing:priority' }))?.text).toBe('1 no priority')
+  await ui.press({ key: 'notice:missing:tester' })
+  expect(((await state($, 'filter')) as { only: string | null }).only).toBe('missing:tester')
+  expect((await rowKeys(ui)).sort()).toEqual(['row:F2', 'row:F3', 'row:F6'])
+  expect((await ui.find({ key: 'count' }))?.text).toBe('3 open match · 1 hidden by filter')
+  expect((await ui.find({ key: 'notice:missing:tester' }))?.text).toBe('3 no tester')   // counts do not follow the filter
+  await ui.press({ key: 'notice:missing:tester' })
+  expect(((await state($, 'filter')) as { only: string | null }).only).toBe(null)
+  await ui.unmount()
+})
+
+test('F280: at 40 columns the notice is one short line', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': TAGS_BOARD })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40 })
+  await ui.press({ key: 'tab:tickets' })
+  expect((await ui.find({ key: 'notice:missing:owner' }))?.text).toBe('3 own')
+  expect(((await ui.find({ key: 'notice' }))?.text ?? '').length).toBeLessThanOrEqual(40)
+  await ui.unmount()
+})
+
+// one world per test (the kit registers hooks before the first $ call)
+test('F280: with nothing missing the notice is not drawn', WITH, async ($, on) => {
+  const [, clock2] = world(on, { '/r/TICKETS.md': '# T\n\n## F\n\n- [ ] F1 — x [app: a] [priority: P1] [owner: @a] [tester: @a]\n' })
+  await start($, clock2)
+  const ui2 = await mountPane($, 'terminal', { ...PANE, bodyColumns: 80 })
+  await ui2.press({ key: 'tab:tickets' })
+  expect(await ui2.find({ key: 'notice' })).toBeUndefined()
+  await ui2.unmount()
 })

@@ -73,6 +73,7 @@
 # board lock (a stale board it cannot fast-forward safely: its report, exit 2,
 # nothing written), and is committed at once - `board: <subcommand> <ID>`, that
 # file only (team writes too: `board: team ..`); `board:` commits are not a ticket's work.
+# SKILLATOR_BOARD_NO_COMMIT=1 - write, do not commit (a batch writer commits once: backfill-tags)
 #
 # Apps: folders under apps/*, packages/*, services/*, plus package.json
 # "workspaces" and pnpm-workspace.yaml globs; the folder name is the app.
@@ -131,6 +132,7 @@ board_fresh() {
 # path only, so it never sits dirty and unowned. git refusing (no identity, a
 # hook, a merge in progress) leaves it written, said, and recorded in dirty.log.
 board_commit() {
+  [ -n "${SKILLATOR_BOARD_NO_COMMIT:-}" ] && return 0   # F280: a batch writer commits once
   _d=$(dirname -- "$1")
   git -C "$_d" ls-files --error-unmatch -- "$1" > /dev/null 2>&1 || return 0
   git -C "$_d" diff --quiet HEAD -- "$1" 2> /dev/null && return 0
@@ -2796,6 +2798,13 @@ selftest() {
   sh "$self" assign-tester F6 @nobody > /dev/null 2>&1 && { echo "FAIL: assign-tester accepted an unknown handle"; fail=1; }
   printf -- "- [ ] F70 %s Tag order [app: web] [decide: @asha] [owner: @vidul] [by: @vidul]\n" "$D" > TICKETS.md
   eq "tester tag order" "$(run assign-tester F70 @neo)" "- [ ] F70 $D Tag order [app: web] [decide: @asha] [owner: @vidul] [tester: @neo] [by: @vidul]"
+  # --- F280: SKILLATOR_BOARD_NO_COMMIT=1 writes the tag and leaves HEAD where it was; unset, the write commits
+  _h0=$(git rev-parse HEAD)
+  SKILLATOR_BOARD_NO_COMMIT=1 sh "$self" assign-tester F70 @asha > /dev/null 2>&1
+  eq "F280 no-commit keeps HEAD" "$(git rev-parse HEAD)" "$_h0"
+  grep -q 'F70 .*\[tester: @asha\]' TICKETS.md || { echo "FAIL: F280 no-commit did not write the tag"; fail=1; }
+  sh "$self" assign-tester F70 @neo > /dev/null 2>&1
+  eq "F280 back, nothing to commit" "$(git status --porcelain -- TICKETS.md)" ""
   # --- F178: [session: <code>] beside [owner:], open to anyone, the box kept; again replaces, - clears
   eq "assign-session" "$(SKILLATOR_ME=@neo sh "$self" assign-session F70 cc-1ir0 2>&1)" "- [ ] F70 $D Tag order [app: web] [decide: @asha] [owner: @vidul] [session: cc-1ir0] [tester: @neo] [by: @vidul]"
   eq "assign-session replaces" "$(run assign-session F70 @CC-2abc)" "- [ ] F70 $D Tag order [app: web] [decide: @asha] [owner: @vidul] [session: cc-2abc] [tester: @neo] [by: @vidul]"

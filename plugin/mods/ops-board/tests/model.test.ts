@@ -1,5 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, benchTesters, liveTesters, STATE_WORD, canApply, applyOf } from '../hooks/lib/ticketsmodel'
+import { missingTags, missingNotice, noticeWidth } from '../hooks/lib/ticketsmodel'
 import type { View } from '../hooks/lib/ticketsmodel'
 import type { Box } from '../types'
 import { bandLines, countsOf, statusText, NARROW_COLUMNS } from '../hooks/lib/bandlines'
@@ -7,9 +8,9 @@ import { argvFor } from '../hooks/lib/calls'
 import { parseTeam } from '../hooks/lib/team'
 import { healthLines } from '../hooks/lib/healthlines'
 import { runLines, waves } from '../hooks/lib/runlines'
-import { assignRefusal, isOpen, parseBoard } from '../hooks/lib/board'
+import { assignRefusal, insightMatch, isOpen, parseBoard } from '../hooks/lib/board'
 import { ticketsOf } from '../hooks/lib/team'
-import { BOARD } from './fixtures'
+import { BOARD, TAGS_BOARD } from './fixtures'
 
 const board = parseBoard(BOARD, 'T', 0, 0)
 const ALL: Box[] = ['~', '%', '!', '?', ' ', '>', 'x', '-']
@@ -61,7 +62,7 @@ test('F111 weighted raw lines fit the window; chips never start without their ro
   const board = parseBoard(Array.from({ length: 12 }, (_, i) => `- [ ] F${i + 1} — ${'long title '.repeat(6)} [owner: @sher]`).join('\n'), '/r/T', 1, 1)
   for (const selected of ['F1', 'F3', 'F8', 'F12']) {
     const m = buildModel(view({ board, selected, expanded: 'F3', open: [' '], cols: 40 }))
-    const list = m.lines.slice(3, -3).flatMap(l => Array.from({ length: l.rows }, () => ({ key: l.key, rows: 1 })))
+    const list = m.lines.slice(4, -3).flatMap(l => Array.from({ length: l.rows }, () => ({ key: l.key, rows: 1 })))   // F280: notice row
     const w = windowOf(m, 6)
     const drawn = list.slice(w.start, w.end)
     expect(drawn.some(l => l.key === 'row:' + selected)).toBe(true)
@@ -74,7 +75,7 @@ test('F111 weighted raw lines fit the window; chips never start without their ro
 test('A161: physical-row windows include every slice of oversized raw text', () => {
   const board = parseBoard('- [ ] F1 — ' + 'long detail '.repeat(50), '/r/T', 1, 1)
   const m = buildModel(view({ board, selected: 'F1', expanded: 'F1', open: [' '], cols: 40, rows: 14 }))
-  const list = m.lines.slice(3, -3).flatMap(l => Array.from({ length: l.rows }, () => l.key))
+  const list = m.lines.slice(4, -3).flatMap(l => Array.from({ length: l.rows }, () => l.key))   // F280: notice row
   expect(list.filter(k => k === 'raw:F1').length).toBeGreaterThan(6)
   const seen = new Set<number>()
   for (let offset = 0; offset < list.length; offset++) {
@@ -147,7 +148,7 @@ test('F61: toggleGroup adds and removes one box; a filtered view keeps its group
 test('F61: offsetFor keeps a header in view too', () => {
   const m = buildModel(view({ open: ALL }))
   expect(offsetFor(m, 'head:>', 0, 5)).not.toBeNull()
-  expect(offsetFor(m, 'head:~', 0, 5)).toBeNull()
+  expect(offsetFor(m, 'head:~', 0, 6)).toBeNull()   // F280: notice row - head:~ sits one row lower
   expect(lineKey('head:~')).toBe('head:~')
   expect(lineKey('F1')).toBe('row:F1')
 })
@@ -319,4 +320,30 @@ test('F207 calls: meta-live and meta-tested pass their arguments through, both s
   expect(argvFor('meta-live', false, '/s/skills', ['F2', '@asha'], '/bin/sh')).toEqual(['/bin/sh', '/s/skills/tickets-zordon/scripts/ticket-meta.sh', 'live', 'F2', '@asha'])
   expect(argvFor('meta-tested', true, '/s/skills', ['F1', 'pass', '--no-live', 'system-test'], 'ps.exe'))
     .toEqual(['ps.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '/s/skills/tickets-zordon/scripts/ticket-meta.ps1', 'tested', 'F1', 'pass', '--no-live', 'system-test'])
+})
+
+test('F280: missingTags counts open tickets per missing tag, field order, zeros dropped', () => {
+  const b = parseBoard(TAGS_BOARD, '/r/TICKETS.md', 0, TAGS_BOARD.length)
+  expect(missingTags(b.tickets)).toEqual([
+    { field: 'app', n: 2, key: 'missing:app' }, { field: 'owner', n: 3, key: 'missing:owner' },
+    { field: 'tester', n: 3, key: 'missing:tester' }, { field: 'priority', n: 1, key: 'missing:priority' }])
+  for (const c of missingTags(b.tickets)) expect(b.tickets.filter(t => insightMatch(t, c.key)).length).toBe(c.n)
+  const full = parseBoard('# T\n\n## F\n\n- [ ] F1 — x [app: a] [priority: P1] [owner: @a] [tester: @a]\n- [ ] D1 — doc [app: a] [priority: P1] [owner: @a]\n', '/r/TICKETS.md', 0, 1)
+  expect(missingTags(full.tickets)).toEqual([])            // D1: no tester is not missing
+  expect(missingNotice(missingTags(full.tickets), 80)).toBeNull()
+})
+
+test('F280: missingNotice fits 40 cols - full, then short, then drops from the right', () => {
+  const c = [{ field: 'app', n: 148, key: 'missing:app' }, { field: 'owner', n: 86, key: 'missing:owner' },
+    { field: 'tester', n: 242, key: 'missing:tester' }, { field: 'priority', n: 1, key: 'missing:priority' }] as const
+  const w80 = missingNotice([...c], 80)!
+  expect([w80.lead, ...w80.parts.map(p => p.text)]).toEqual(['', '148 no app', '86 no owner', '242 no tester', '1 no priority'])
+  expect(noticeWidth(w80)).toBe(56)
+  expect(missingNotice([...c], 120)).toEqual(w80)
+  const w40 = missingNotice([...c], 40)!
+  expect([w40.lead, ...w40.parts.map(p => p.text)]).toEqual(['no: ', '148 app', '86 own', '242 test', '1 prio'])
+  expect(noticeWidth(w40)).toBe(40)
+  const w34 = missingNotice([...c], 34)!
+  expect(w34.parts.map(p => p.field)).toEqual(['app', 'owner', 'tester'])
+  expect(noticeWidth(w34)).toBeLessThanOrEqual(34)
 })

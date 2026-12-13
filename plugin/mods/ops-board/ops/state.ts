@@ -212,6 +212,9 @@ export function point(s: State, a: PointerAction): Step {
     ? reduce({ ...s, reconcile: { ...s.reconcile, index: a.index } }, { name: 'space' }) : same
   if (a.kind === 'filter-field') return !pointerModal(s) || s.filterField ? { state: { ...s, filterField: a.field }, effects: [] } : same
   if (pointerModal(s)) return same
+  // F280: a Tickets notice count filters to its tickets; the active one again clears it
+  if (a.kind === 'insight' && a.key.startsWith('missing:') && s.tab === 'tickets' && !s.showTeam)
+    return s.filter.only === a.key ? { state: { ...s, filter: { ...s.filter, only: null } }, effects: [] } : openInsight(s, a.key)
   if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board, s.now) ? openInsight(s, a.key) : same
   if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent && s.board?.tickets.some(t => t.id === a.id) ? openRecent(s, a.id) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
