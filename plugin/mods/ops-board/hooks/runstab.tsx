@@ -418,7 +418,8 @@ export async function startRunGo($: EngineInterface): Promise<void> {
   try {
     // A258: a slash command is run as one, as engageGo does - the host refuses it as a prompt
     const [command, ...args] = cmd.slice(1).split(' ')
-    await $.command.run({ command: command!, args: args.join(' ') })
+    // B60: the host registers plugin commands only as skillator:<name>; the bare /gauntlet-run is the paste form
+    await $.command.run({ command: command!.includes(':') ? command! : 'skillator:' + command!, args: args.join(' ') })
     await closeStartRun($)
     say($, `✓ Sent to session: ${cmd}`)
   } catch (err) {

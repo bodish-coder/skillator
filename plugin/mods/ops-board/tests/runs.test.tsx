@@ -187,7 +187,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   on('prompt.submit', ($, e) => { w.submits.push(e.text); return { text: e.text } })
   // F85: a slash command goes through command.run, the way a person's /command does
   on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
-  on('command.run', { command: 'gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })   // A196 Start Run
+  // B60: no bare 'gauntlet-run' here - the host registers plugin commands only as skillator:<name>, so Start Run must call that
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.focus', { plugin: '*' }, () => ({}))            // F275: focusing a run aims the key row
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
@@ -1147,7 +1147,7 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   await ui.press({ key: 'start:go' })
   await clock.settle()                     // the button's onPress submits without awaiting
   await ui.redraw()
-  expect(w.submits).toEqual([fullCmd])
+  expect(w.submits).toEqual(['/skillator:' + fullCmd.slice(1)])   // B60: run under the registered skillator: name
   expect(w.toasts.at(-1)).toBe(`✓ Sent to session: ${fullCmd}`)
   expect(await ui.find({ key: 'start:title' })).toBeUndefined()
   await ui.unmount()
