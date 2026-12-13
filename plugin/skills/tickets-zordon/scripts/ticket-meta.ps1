@@ -522,7 +522,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     Assert-BoardFresh (Get-MainRoot)
     $text = $Utf8.GetString([System.IO.File]::ReadAllBytes($f))
     $lines = $text.Split([char]10)
-    $re = '^[ \t]*- \[.\][ \t]+' + $id + '[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
+    $re = '^[ \t]*- \[.\][ \t]+' + $id + '([ \t]+\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))?[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
     $hits = @()
     for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -cmatch $re) { $hits += $i } }
     if ($hits.Count -ne 1) { Fail "${id}: $($hits.Count) matching lines in $f, need exactly 1" }
@@ -1420,7 +1420,7 @@ function Do-Holder([string[]]$a) {
   $id = Get-NormId $a[0]
   $f = (Get-MainRoot) + '/TICKETS.md'
   if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Fail "no TICKETS.md at $f" }
-  $re = '^[ \t]*- \[.\][ \t]+' + $id + '[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
+  $re = '^[ \t]*- \[.\][ \t]+' + $id + '([ \t]+\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))?[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
   foreach ($l in $Utf8.GetString([System.IO.File]::ReadAllBytes($f)).Split([char]10)) {
     if ($l -cmatch $re) {
       $h = Get-Worker $l

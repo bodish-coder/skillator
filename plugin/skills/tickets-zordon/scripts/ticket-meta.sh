@@ -571,13 +571,14 @@ SETTAG_AWK="$AREA_AWK"'
 # that; SAME_KEY + SAME_VAL: a line already carrying [SAME_KEY: SAME_VAL] is
 # left exactly as it is (box included), and that is said.
 # The line is `[indent]- [<mark>] <ID> <dash> ...`, loose spacing allowed, the
-# dash an em dash, an en dash or a hyphen - the shapes the viewers accept.
+# dash an em dash, an en dash or a hyphen - the shapes the viewers accept. A renumbered
+# row's `<ID> (was <old ID>) -` matches too (B61: board.ts TICKET allows the same alias).
 edit_line() {
   f="$MAIN/TICKETS.md"
   [ -f "$f" ] || die "no TICKETS.md at $f"
   board_lock "$f.lock"
   board_fresh
-  re="^[ \t]*- \\[.\\][ \t]+$ID[ \t]*($EMD|$ENDASH|-)"
+  re="^[ \t]*- \\[.\\][ \t]+$ID([ \t]+\\(was[ \t]+[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?\\))?[ \t]*($EMD|$ENDASH|-)"
   n=$(RE=$re awk '$0 ~ ENVIRON["RE"] { c++ } END { print c + 0 }' "$f")
   [ "$n" = 1 ] || die "$ID: $n matching lines in $f, need exactly 1"
   cur=$(RE=$re awk '$0 ~ ENVIRON["RE"]' "$f" | tr -d '\r')
@@ -1377,7 +1378,7 @@ cmd_holder() {
   [ $# -eq 1 ] || die "usage: holder <ID>"
   norm_id "$1"
   bf="$MAIN/TICKETS.md"; [ -f "$bf" ] || die "no TICKETS.md at $bf"
-  hl=$(worker_of "$(RE="^[ \t]*- \\[.\\][ \t]+$ID[ \t]*($EMD|$ENDASH|-)" awk '$0 ~ ENVIRON["RE"]' "$bf" | tr -d '\r' | head -n 1)")
+  hl=$(worker_of "$(RE="^[ \t]*- \\[.\\][ \t]+$ID([ \t]+\\(was[ \t]+[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?\\))?[ \t]*($EMD|$ENDASH|-)" awk '$0 ~ ENVIRON["RE"]' "$bf" | tr -d '\r' | head -n 1)")
   if [ -n "$hl" ]; then echo "$hl $(holder_state "$hl")"; else echo "- none"; fi
 }
 
@@ -2805,6 +2806,13 @@ selftest() {
   grep -q 'F70 .*\[tester: @asha\]' TICKETS.md || { echo "FAIL: F280 no-commit did not write the tag"; fail=1; }
   sh "$self" assign-tester F70 @neo > /dev/null 2>&1
   eq "F280 back, nothing to commit" "$(git status --porcelain -- TICKETS.md)" ""
+  # --- B61: a renumbered row `<ID> (was <old>) -` is found by its ID; the old ID and a prefix are not
+  printf -- "- [ ] A1662 (was A1656) %s Renumbered\n" "$D" >> TICKETS.md
+  SKILLATOR_BOARD_NO_COMMIT=1 sh "$self" assign-tester A1662 @neo > /dev/null 2>&1
+  grep -q 'A1662 (was A1656) .*\[tester: @neo\]' TICKETS.md || { echo "FAIL: B61 renumbered row not matched"; fail=1; }
+  SKILLATOR_BOARD_NO_COMMIT=1 sh "$self" assign-tester A1656 @neo > /dev/null 2>&1 && { echo "FAIL: B61 old id matched the renumbered row"; fail=1; }
+  SKILLATOR_BOARD_NO_COMMIT=1 sh "$self" assign-tester A166 @neo > /dev/null 2>&1 && { echo "FAIL: B61 id prefix matched"; fail=1; }
+  git checkout -q -- TICKETS.md
   # --- F178: [session: <code>] beside [owner:], open to anyone, the box kept; again replaces, - clears
   eq "assign-session" "$(SKILLATOR_ME=@neo sh "$self" assign-session F70 cc-1ir0 2>&1)" "- [ ] F70 $D Tag order [app: web] [decide: @asha] [owner: @vidul] [session: cc-1ir0] [tester: @neo] [by: @vidul]"
   eq "assign-session replaces" "$(run assign-session F70 @CC-2abc)" "- [ ] F70 $D Tag order [app: web] [decide: @asha] [owner: @vidul] [session: cc-2abc] [tester: @neo] [by: @vidul]"
