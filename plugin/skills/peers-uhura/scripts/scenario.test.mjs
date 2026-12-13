@@ -1,15 +1,23 @@
 // F276 draft §9 as a script: two Claude sessions (hook events), two worktrees, the real
 // ticket-meta, the real hooks. SKILLATOR_SESSION overrides give stable codes. Temp repos only.
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { trustKey } from './peers.mjs'
 
 const HOOK = fileURLToPath(new URL('../../../hooks/peers-hook.sh', import.meta.url))
 const PEERS = fileURLToPath(new URL('./peers.mjs', import.meta.url))
+// A274: the owner trust record goes to a temp file, never the real home (spawns inherit it)
+const TRUST_D = mkdtempSync(join(tmpdir(), 'peers-trust-'))
+after(() => rmSync(TRUST_D, { recursive: true, force: true }))
+const TRUST = join(TRUST_D, 'peers-trust.json')
+process.env.SKILLATOR_PEERS_TRUST_FILE = TRUST
+// what the owner's confirmed `peers trust trusted` writes in home, besides config.json
+const confirmTrusted = main => writeFileSync(TRUST, JSON.stringify({ [trustKey(main)]: { trust: 'trusted', at: new Date().toISOString() } }))
 const TM = fileURLToPath(new URL('../../tickets-zordon/scripts/ticket-meta.sh', import.meta.url))
 const CLEAN = { SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '', SKILLATOR_PEERS: '' }
 const sh = (cwd, env, ...a) => spawnSync('sh', a, { cwd, encoding: 'utf8', env: { ...process.env, ...CLEAN, ...env } })
@@ -54,6 +62,7 @@ test('draft §9: claim seen, lease warned, commit clears, hostile ask is data at
       // raising to trusted is the owner's act at a terminal (T1b): a session cannot do it
       assert.equal(peers(wa, A, 'trust', 'trusted').status, 2)
       writeFileSync(join(r, '.git', 'skillator', 'peers', 'config.json'), '{"trust":"trusted","stale_after_s":600}\n')
+      confirmTrusted(r)
     } else assert.equal(peers(wa, A, 'trust', level).stdout, `trust: ${level}\n`)
     assert.equal(peers(wa, A, 'send', '@cc-bbbb', 'ask', '--file', join(d, 'evil.txt')).status, 0)
     const c = ctx(hook(wb, B, 'prompt'))

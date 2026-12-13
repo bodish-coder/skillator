@@ -10,17 +10,26 @@ case $ev in session-start|prompt|pre-edit|stop|session-end) ;; *) exit 0 ;; esac
 cr=$(printf '\r')
 d=$PWD
 c=''
+# A275: a gitdir or commondir naming a UNC path (two leading slashes, before or after it is
+# joined) is refused before it is touched - a share can leak the NTLM hash - and the git
+# dirs used must hold a HEAD file. Refused: peers off for this cwd, silent.
 while [ -n "$d" ]; do
-  if [ -d "$d/.git" ]; then c="$d/.git"; break; fi
+  if [ -d "$d/.git" ]; then c="$d/.git"; [ -f "$c/HEAD" ] || exit 0; break; fi
   if [ -f "$d/.git" ]; then
     IFS= read -r l < "$d/.git" || exit 0
     l=${l%"$cr"}
     g=${l#gitdir: }
+    case $g in [\\/][\\/]*) exit 0 ;; esac
     case $g in /*|[A-Za-z]:*) ;; *) g="$d/$g" ;; esac
+    case $g in [\\/][\\/]*) exit 0 ;; esac
+    [ -f "$g/HEAD" ] || exit 0
     if [ -f "$g/commondir" ]; then
       IFS= read -r cd < "$g/commondir" || exit 0
       cd=${cd%"$cr"}
+      case $cd in ''|[\\/][\\/]*) exit 0 ;; esac
       case $cd in /*|[A-Za-z]:*) c=$cd ;; *) c="$g/$cd" ;; esac
+      case $c in [\\/][\\/]*) exit 0 ;; esac
+      [ -f "$c/HEAD" ] || exit 0
     else
       c=$g
     fi

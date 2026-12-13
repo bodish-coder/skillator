@@ -10,7 +10,7 @@ export type { PeersView }
 // mod (hooks/messagestab.tsx) and the ops app (ops/draw.ts) both draw these lines.
 //
 // The validation, stripping, owner rule and [names: ...] flags are COPIED from
-// skills/peers-uhura/scripts/peers.mjs (cleanPeerMsg, cleanLive, readConfig, ownerShown,
+// skills/peers-uhura/scripts/peers.mjs (cleanPeerMsg, cleanLive, readConfig less the home trust record, ownerShown,
 // NAMES, labels) - never imported: the mod ships apart from the skill. Keep the two in
 // step. The board is not a session: it never marks, sends or writes a peer file.
 // Peer text, codes and branches are data: drawn only after validation, controls out.
@@ -114,13 +114,16 @@ export function parsePeerLive(text: string, now: number, staleS: number): PeerLi
 }
 
 // peers.mjs readConfig: absent -> coord/600 (fail open to the default); unparsable or a bad trust -> data/600 (fail closed).
-export function parsePeerConfig(text: string | null): { trust: 'data' | 'coord' | 'trusted'; staleS: number } {
+// A274: config.json is agent-writable; peers.mjs honours `trusted` only with the owner's record
+// in the user's home, which the board does not read - so it draws `coord (unconfirmed)`.
+export type PeerTrust = 'data' | 'coord' | 'coord (unconfirmed)'
+export function parsePeerConfig(text: string | null): { trust: PeerTrust; staleS: number } {
   if (text === null) return { trust: 'coord', staleS: 600 }
   let c: { trust?: unknown; stale_after_s?: unknown }
   try { c = JSON.parse(text) } catch { return { trust: 'data', staleS: 600 } }
   if (!c || typeof c !== 'object' || !TRUSTS.includes(c.trust as 'data')) return { trust: 'data', staleS: 600 }
   const s = c.stale_after_s
-  return { trust: c.trust as 'data' | 'coord' | 'trusted', staleS: typeof s === 'number' && Number.isInteger(s) && s >= 60 && s <= 86400 ? s : 600 }
+  return { trust: c.trust === 'trusted' ? 'coord (unconfirmed)' : c.trust as 'data' | 'coord', staleS: typeof s === 'number' && Number.isInteger(s) && s >= 60 && s <= 86400 ? s : 600 }
 }
 
 // peers.mjs ownerShown: the claim only when the receiver's own <main>/.skillator/sessions/<code>.owner

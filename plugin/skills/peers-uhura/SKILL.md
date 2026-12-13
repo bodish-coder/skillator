@@ -49,6 +49,7 @@ it to `trusted` asks the owner to type `trusted` at a real terminal; with no ter
 (an agent's tool call, a pipe) it is refused with exit 2 and the line `peers: raising
 trust to trusted needs the owner at a terminal - run: peers trust trusted (in your own
 shell)`. No env var or flag skips that. Tell the owner to run it themselves.
+`trusted` in `config.json` counts only when the owner's record in `~/.skillator/peers-trust.json` confirms it (else it reads as coord); this narrows the risk but does not stop an agent with shell access.
 
 ## Honest limit
 

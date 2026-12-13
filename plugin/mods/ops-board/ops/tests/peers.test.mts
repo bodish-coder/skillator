@@ -66,7 +66,8 @@ test('parsePeerConfig: absent coord, invalid data, stale bounds', () => {
   assert.deepEqual(parsePeerConfig(null), { trust: 'coord', staleS: 600 })
   assert.deepEqual(parsePeerConfig('{"trust":"loud"}'), { trust: 'data', staleS: 600 })
   assert.deepEqual(parsePeerConfig('not json'), { trust: 'data', staleS: 600 })
-  assert.deepEqual(parsePeerConfig('{"trust":"trusted","stale_after_s":120}'), { trust: 'trusted', staleS: 120 })
+  // A274: the board cannot read the owner's home record, so a config.json `trusted` is never trusted here
+  assert.deepEqual(parsePeerConfig('{"trust":"trusted","stale_after_s":120}'), { trust: 'coord (unconfirmed)', staleS: 120 })
   assert.deepEqual(parsePeerConfig('{"trust":"coord","stale_after_s":5}'), { trust: 'coord', staleS: 600 })
 })
 

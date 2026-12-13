@@ -2,8 +2,9 @@
 // worktree) talk through <git common dir>/skillator/peers/. Filesystem only on the hot
 // paths; git only for a lease that matches. Peer text is data: framePeers is the only
 // way it reaches a model. Same-machine only.
-import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, openSync, closeSync, writeSync, readSync, unlinkSync, linkSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve, isAbsolute, relative, sep, basename } from 'node:path'
+import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, openSync, closeSync, writeSync, readSync, unlinkSync, linkSync, readdirSync, accessSync, constants as FSC } from 'node:fs'
+import { dirname, join, resolve, isAbsolute, relative, sep, basename, win32 as W32, posix as PX } from 'node:path'
+import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -102,27 +103,38 @@ export function framePeers(recs, { trust, me, max = 20, textMax = TEXT_MAX, more
 
 // --- where: the common git dir, found by walking up (no git process) ---
 
+const isUnc = p => /^[\\/]{2}/.test(p)
+
 // The mainRoot() walk of teams-uhura/scripts/inbox.mjs, copied (peers imports nothing
 // from teams-uhura), plus this worktree's top and its own git dir.
-export function peersDir(cwd) {
+// A275: a .git file is anyone's text. A gitdir or commondir naming a UNC path (two leading
+// slashes, before or after resolution) is refused before it is stat-ed - touching a share
+// can leak the user's NTLM hash - and the git dir used must hold a HEAD file. Refused: null
+// (peers off for this cwd), so peers/ is never created there.
+const FS = { stat: statSync, read: p => readFileSync(p, 'utf8'), exists: existsSync }
+export function peersDir(cwd, fs = FS) {
   let d = resolve(cwd)
   for (;;) {
     const g = join(d, '.git')
     let st = null
-    try { st = statSync(g) } catch { /* not here */ }
-    if (st?.isDirectory()) return { dir: join(g, 'skillator', 'peers'), main: d, top: d, gitDir: g }
+    try { st = fs.stat(g) } catch { /* not here */ }
+    if (st?.isDirectory()) return fs.exists(join(g, 'HEAD')) ? { dir: join(g, 'skillator', 'peers'), main: d, top: d, gitDir: g } : null
     if (st?.isFile()) {
       try {
-        const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(g, 'utf8'))
-        if (m) {
+        const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.read(g))
+        if (m && !isUnc(m[1])) {
           const wd = isAbsolute(m[1]) ? m[1] : resolve(d, m[1])
+          if (isUnc(wd)) return null
           const cd = join(wd, 'commondir')
           let common = wd, main = d
-          if (existsSync(cd)) {
-            const c = readFileSync(cd, 'utf8').trim()
+          if (fs.exists(cd)) {
+            const c = fs.read(cd).trim()
+            if (!c || isUnc(c)) return null
             common = isAbsolute(c) ? c : resolve(wd, c)
+            if (isUnc(common)) return null
             if (/[\\/]\.git$/.test(common)) main = dirname(common)
           }
+          if (!fs.exists(join(wd, 'HEAD')) || !fs.exists(join(common, 'HEAD'))) return null
           return { dir: join(common, 'skillator', 'peers'), main, top: d, gitDir: wd }
         }
       } catch { /* unreadable */ }
@@ -132,6 +144,62 @@ export function peersDir(cwd) {
     if (up === d) return null
     d = up
   }
+}
+
+// --- binaries: absolute paths only (A273) ---
+
+// Node/libuv on Windows searches the current directory before PATH, so a bare 'git' could
+// start a repo-planted git.exe. git and ps are found by the launchers' A151 rule: the first
+// match in an absolute PATH entry with no `.`/`..` segment and no `//`, outside the repo tree
+// (the outermost .git ancestor, below HOME) and outside this script's own plugin tree;
+// case-folded on win32 and darwin; on win32 only <name>.exe. None found: null - the caller
+// degrades as on a failed spawn, never falls back to the bare name.
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const isExe = (p, platform) => { try { if (!statSync(p).isFile()) return false; if (platform !== 'win32') accessSync(p, FSC.X_OK); return true } catch { return false } }
+export function findBin(name, { path = process.env.PATH ?? process.env.Path ?? '', cwd = process.cwd(), platform = process.platform, home = homedir(), scriptDir = SCRIPT_DIR, fs = null } = {}) {
+  const win = platform === 'win32', P = win ? W32 : PX
+  const f = fs ?? { isExe: p => isExe(p, platform), exists: existsSync }
+  const fold = win || platform === 'darwin' ? x => x.toLowerCase() : x => x
+  const key = p => { const x = fold(P.resolve(p)); return x.endsWith(P.sep) ? x : x + P.sep }
+  const abs = p => (win ? /^[A-Za-z]:[\\/]/.test(p) : p.startsWith('/'))
+  const h = home && abs(home) ? key(home) : null
+  // the outermost directory up from `start` holding a .git entry; from inside HOME the walk stops below it
+  const topOf = start => {
+    if (!abs(start) || isUnc(start)) return null
+    let d = P.resolve(start), r = null
+    const stopAt = h && key(d).startsWith(h) ? h : null
+    for (;;) {
+      if (stopAt && key(d) === stopAt) return r
+      if (f.exists(P.join(d, '.git'))) r = d
+      const up = P.dirname(d)
+      if (up === d) return r
+      d = up
+    }
+  }
+  const pluginRoot = abs(scriptDir) ? P.resolve(scriptDir, '..', '..', '..') : null
+  const banned = [topOf(cwd), topOf(scriptDir), pluginRoot].filter(Boolean).map(key)
+  const exe = win ? name + '.exe' : name
+  for (const e of String(path).split(win ? ';' : ':')) {
+    if (!e || !abs(e) || isUnc(e) || (win ? /[\\/]{2}/ : /\/\//).test(e)) continue
+    if (e.split(win ? /[\\/]/ : '/').some(x => x === '.' || x === '..')) continue
+    const k = key(e)
+    if (banned.some(b => k.startsWith(b))) continue
+    const c = P.join(e, exe)
+    if (f.isExe(c)) return c
+  }
+  return null
+}
+// %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe (windir, then C:\Windows); it must exist.
+export function findPowershell({ env = process.env, fs = null } = {}) {
+  const f = fs ?? { isExe: p => isExe(p, 'win32') }
+  const root = [env.SystemRoot, env.windir].find(x => typeof x === 'string' && /^[A-Za-z]:[\\/]/.test(x)) ?? 'C:\\Windows'
+  const p = W32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return f.isExe(p) ? p : null
+}
+const binCache = new Map()
+const bin = name => {
+  if (!binCache.has(name)) binCache.set(name, name === 'powershell' ? findPowershell() : findBin(name))
+  return binCache.get(name)
 }
 
 // --- who "I" am ---
@@ -181,7 +249,9 @@ function procGetter(platform) {
   if (platform === 'win32') {
     // Ruling (T1): 10 s, not 5 s - measured 2.2-5.2 s on a loaded machine (~700 processes).
     const ps = "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,@{n='Start';e={$_.CreationDate.ToUniversalTime().ToString('yyyyMMddTHHmmssZ')}} | ConvertTo-Json -Compress"
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 })
+    const pwsh = bin('powershell')
+    if (!pwsh) return null
+    const r = spawnSync(pwsh, ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 })
     if (r.status !== 0 || !r.stdout) return null
     const map = new Map()
     for (const p of [].concat(JSON.parse(r.stdout))) map.set(p.ProcessId, { ppid: p.ParentProcessId, name: p.Name, cmd: p.CommandLine, start: p.Start })
@@ -198,8 +268,10 @@ function procGetter(platform) {
       } catch { return null }
     }
   }
+  const ps = bin('ps')
+  if (!ps) return null
   return pid => {
-    const r = spawnSync('ps', ['-o', 'ppid=,lstart=,comm=,args=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 })
+    const r = spawnSync(ps, ['-o', 'ppid=,lstart=,comm=,args=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 })
     const t = (r.status === 0 ? r.stdout : '').trim().split(/\s+/)
     if (t.length < 7) return null
     return { ppid: Number(t[0]), start: t.slice(1, 6).join(' '), name: basename(t[6]), cmd: t.slice(6).join(' ') }
@@ -272,14 +344,34 @@ export function cleanLive(x) {
   return { v: 1, code, sid, host, owner, branch: br, worktree, ticket, files: files.map(f => ({ path: f.path, at: f.at, how: f.how })), state, last_seen }
 }
 
-export function readConfig(dir) {
+// A274: config.json sits in the git dir, which any agent can write. `trusted` there counts
+// only when the owner record in the user's home - written by the TTY-confirmed `peers trust
+// trusted` - names this main checkout; else it reads as coord. This narrows the risk; an
+// agent with a shell can still write the home file.
+export const trustFile = (env = process.env) => (typeof env.SKILLATOR_PEERS_TRUST_FILE === 'string' && env.SKILLATOR_PEERS_TRUST_FILE) || join(homedir(), '.skillator', 'peers-trust.json')
+export const trustKey = main => { const x = resolve(main); return process.platform === 'win32' ? x.toLowerCase() : x }
+function readTrust(file) {
+  try { const t = JSON.parse(readFileSync(file, 'utf8')); return t && typeof t === 'object' && !Array.isArray(t) ? t : {} } catch { return {} }
+}
+const ownerConfirmed = (main, file) => !!main && !!file && readTrust(file)[trustKey(main)]?.trust === 'trusted'
+function setOwnerTrust(main, file, on) {
+  const t = readTrust(file), k = trustKey(main)
+  if (on) t[k] = { trust: 'trusted', at: new Date().toISOString() }
+  else if (k in t) delete t[k]
+  else return
+  writeAtomic(file, JSON.stringify(t, null, 2) + '\n')
+}
+
+export function readConfig(dir, { main = null, trustFile: tf = null } = {}) {
   const p = join(dir, 'config.json')
   if (!existsSync(p)) return { ...DEFAULTS, invalid: false }
   let c
   try { c = JSON.parse(readFileSync(p, 'utf8')) } catch { return { trust: 'data', stale_after_s: 600, invalid: true } }
   if (!c || !TRUSTS.includes(c.trust)) return { trust: 'data', stale_after_s: 600, invalid: true }
   const s = c.stale_after_s
-  return { trust: c.trust, stale_after_s: Number.isInteger(s) && s >= 60 && s <= 86400 ? s : 600, invalid: false }
+  const r = { trust: c.trust, stale_after_s: Number.isInteger(s) && s >= 60 && s <= 86400 ? s : 600, invalid: false }
+  if (r.trust === 'trusted' && !ownerConfirmed(main, tf)) { r.trust = 'coord'; r.unconfirmed = true }
+  return r
 }
 
 // --- files: atomic single-writer, locked bus ---
@@ -494,8 +586,8 @@ const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b
 // checkout top and the dirname of each <my common dir>/worktrees/*/gitdir. Anything else
 // (a foreign repo, a git dir planted under peers/, a .git file aimed at a UNC share) is
 // not in force and nothing is spawned or probed.
-const gitRun = (wt, a) => spawnSync('git', ['-C', wt, ...a], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-const isUnc = p => /^[\\/]{2}/.test(p)
+// git by absolute path (A273); none found reads as a failed git: the lease stays in force.
+const gitRun = (wt, a) => { const g = bin('git'); return g ? spawnSync(g, ['-C', wt, ...a], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }) : { status: null, stdout: '', stderr: '' } }
 const norm = p => { const x = resolve(p); return process.platform === 'win32' ? x.toLowerCase() : x }
 export function worktreesOf(ctx) {
   if (!ctx?.dir || !ctx?.main) return []
@@ -596,7 +688,8 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
     const known = ['who', 'inbox', 'send', 'lease', 'unlease', 'check', 'beat', 'end', 'trust', 'post']
     if (!known.includes(cmd)) throw new UsageError(`usage: peers <whoami|${known.join('|')}|hook> ...`)
     if (!ctx.dir) throw new UsageError('not in a git repository')
-    const cfg = readConfig(ctx.dir)
+    const tf = trustFile(env)
+    const cfg = readConfig(ctx.dir, { main: ctx.main, trustFile: tf })
     const post = rec => append(ctx.dir, { from: '@' + ctx.code, host: ctx.host, owner: ctx.owner, ...rec })
     const mine = () => readLive(ctx.dir, ctx.code)?.files ?? []
 
@@ -676,7 +769,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
       case 'end': { need(); endSession(ctx); stdout(`ended @${ctx.code}\n`); return 0 }
       case 'trust': {
         const lv = pos[1]
-        if (lv === undefined) { stdout(`trust: ${cfg.trust}${cfg.invalid ? ' (config.json invalid - peers trust <level> rewrites it)' : ''}\n`); return 0 }
+        if (lv === undefined) { stdout(`trust: ${cfg.trust}${cfg.invalid ? ' (config.json invalid - peers trust <level> rewrites it)' : cfg.unconfirmed ? ' (config.json says trusted, not confirmed by the owner - run peers trust trusted in your own shell)' : ''}\n`); return 0 }
         if (!TRUSTS.includes(lv)) throw new UsageError('trust [data|coord|trusted]')
         // Lowering, same level and data -> coord need nobody; raising to trusted needs the
         // owner typing it at a terminal - never an env var or flag a prompted agent could set.
@@ -684,6 +777,8 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
           const ans = await (deps.confirm ?? ttyConfirm)('Raise peer trust to trusted for this repo? Type trusted to confirm: ')
           if (ans !== 'trusted') { stderr('peers: raising trust to trusted needs the owner at a terminal - run: peers trust trusted (in your own shell)\n'); return 2 }
         }
+        // both files: the home record confirms trusted (A274); any other level drops it
+        setOwnerTrust(ctx.main, tf, lv === 'trusted')
         writeAtomic(join(ctx.dir, 'config.json'), JSON.stringify({ trust: lv, stale_after_s: cfg.stale_after_s }) + '\n')
         stdout(`trust: ${lv}\n`); return 0
       }
@@ -732,7 +827,7 @@ async function hook(event, { env, stdin, stdout, cwd }, deps) {
   const hcwd = typeof ev.cwd === 'string' && ev.cwd ? ev.cwd : cwd
   const ctx = context({ env, event: ev, cwd: hcwd }, deps)
   if (!ctx.dir || !ctx.code) return
-  const cfg = readConfig(ctx.dir)
+  const cfg = readConfig(ctx.dir, { main: ctx.main, trustFile: trustFile(env) })
   const out = o => stdout(JSON.stringify(o) + '\n')
   const unreadFrame = () => {
     const recs = unreadFor(ctx.dir, ctx.code, ctx.now, cfg.stale_after_s)

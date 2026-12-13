@@ -164,6 +164,17 @@ This is how "after A commits, the warning is gone" holds with no commit hook.
 60..86400. File absent -> `{trust:"coord", stale_after_s:600}`. File present but
 unparsable, or `trust` not one of the three -> trust `data` (the most restrictive),
 stale 600; `peers trust` then prints `trust: data (config.json invalid - peers trust <level> rewrites it)`.
+A274: `trusted` counts only when the owner record `~/.skillator/peers-trust.json` (key: the
+absolute main-checkout path, lower-cased on win32; value `{trust:"trusted", at}`) confirms
+it, else it reads as `coord`. The TTY-confirmed `peers trust trusted` writes both files;
+any other level removes the home entry. The ops board does not read home: it draws
+`coord (unconfirmed)` for a `trusted` config.
+
+**Hardening** (A273, A275): `git`, `ps` and `powershell` are spawned by absolute path only -
+git/ps by the launchers' A151 PATH rule, powershell as `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`;
+none found degrades as a failed spawn. A `.git` file whose `gitdir` or `commondir` is a
+UNC path (`^[\\/]{2}`, before or after resolution), or a git dir with no `HEAD`, turns
+peers off for that cwd (peersDir and peers-hook.sh), touching nothing under it.
 
 **Read marker** (`read/<code>`): one id + `\n`, written temp + rename. Unread for me =
 messages with `to` in {`@<me>`, `*`}, `from != @<me>`, after the marker:

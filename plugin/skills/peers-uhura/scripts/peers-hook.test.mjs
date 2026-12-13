@@ -1,15 +1,23 @@
 // F276 T4: the Claude Code hook launcher plugin/hooks/peers-hook.sh, run for real (sh ->
 // node peers.mjs hook <event>) in temp repos. Never touches this repo's git dir.
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
+import { trustKey } from './peers.mjs'
 
 const HOOK = fileURLToPath(new URL('../../../hooks/peers-hook.sh', import.meta.url))
 const PEERS = fileURLToPath(new URL('./peers.mjs', import.meta.url))
+// A274: the owner trust record goes to a temp file, never the real home (spawns inherit it)
+const TRUST_D = mkdtempSync(join(tmpdir(), 'peers-trust-'))
+after(() => rmSync(TRUST_D, { recursive: true, force: true }))
+const TRUST = join(TRUST_D, 'peers-trust.json')
+process.env.SKILLATOR_PEERS_TRUST_FILE = TRUST
+// what the owner's confirmed `peers trust trusted` writes in home, besides config.json
+const confirmTrusted = main => writeFileSync(TRUST, JSON.stringify({ [trustKey(main)]: { trust: 'trusted', at: new Date().toISOString() } }))
 const HOOKS_JSON = fileURLToPath(new URL('../../../hooks/hooks.json', import.meta.url))
 const CLEAN = { SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '', SKILLATOR_PEERS: '' }
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' }).stdout.trim()
@@ -27,6 +35,7 @@ const setTrust = (r, level) => {
   if (level !== 'trusted') { assert.equal(peers(r, { SKILLATOR_SESSION: '@cc-aaaa' }, 'trust', level).stdout, `trust: ${level}\n`); return }
   assert.equal(peers(r, { SKILLATOR_SESSION: '@cc-aaaa' }, 'trust', level).status, 2)   // no TTY: refused
   writeFileSync(join(r, '.git', 'skillator', 'peers', 'config.json'), JSON.stringify({ trust: 'trusted', stale_after_s: 600 }) + '\n')
+  confirmTrusted(r)
 }
 
 test('session-start beats and says who is live', (t) => {
@@ -200,4 +209,50 @@ test('hook latency: 10 warm runs each, medians reported', (t) => {
     t.diagnostic(`latency ${k}: median ${ms[5].toFixed(0)} ms, min ${ms[0].toFixed(0)}, max ${ms[9].toFixed(0)}`)
     assert.ok(ms[5] < 2000, `${k}: median ${ms[5]} ms`)
   }
+})
+
+// A275: a .git file aimed at a share. \\localhost\C$\... reaches a real repo on this machine
+// (no traffic leaves it). A stand-in node first on PATH leaves a marker when the launcher
+// gets as far as starting node - it must not: the launcher itself refuses the path.
+function withFakeNode(d) {
+  const b = join(d, 'fakebin'), m = join(d, 'node-ran'); mkdirSync(b)
+  writeFileSync(join(b, 'node'), `#!/bin/sh\n: > '${m.replace(/\\/g, '/')}'\n`); chmodSync(join(b, 'node'), 0o755)
+  const k = Object.keys(process.env).find(x => x.toUpperCase() === 'PATH') ?? 'PATH'
+  return { m, env: { [k]: b + (process.platform === 'win32' ? ';' : ':') + process.env[k] } }
+}
+
+test('A275: a .git file whose gitdir is a UNC path is refused by the launcher - silent, exit 0, node never started', { skip: process.platform !== 'win32' && 'UNC paths are a Windows matter' }, (t) => {
+  const { d, r } = repo(t)
+  hook(r, 'session-start', SA)                                    // a live peer in the real repo
+  const share = p => '\\\\localhost\\' + p[0] + '$' + p.slice(2)   // C:\x -> \\localhost\C$\x
+  const { m, env } = withFakeNode(d)
+  for (const g of [share(join(r, '.git')).replace(/\\/g, '/'), share(join(r, '.git'))]) {
+    const w = mkdtempSync(join(d, 'unc-')); writeFileSync(join(w, '.git'), `gitdir: ${g}\n`)
+    const o = hook(w, 'session-start', SB, env)
+    assert.equal(o.status, 0, g); assert.equal(o.stdout, '', g)
+    assert.equal(existsSync(m), false, 'node started for ' + g)
+    const e = hook(w, 'session-start', SB)                         // and the real node path: silent, nothing written
+    assert.equal(e.status, 0, g); assert.equal(e.stdout, '', g)
+    assert.deepEqual(readdirSync(w), ['.git'], g)
+  }
+})
+
+test('A275: a commondir naming a UNC path, or a git dir with no HEAD, turns peers off', (t) => {
+  const { d, r } = repo(t)
+  hook(r, 'session-start', SA)
+  const { m, env } = withFakeNode(d)
+  const w = join(d, 'wt'), gd = join(d, 'fakegd'); mkdirSync(w); mkdirSync(gd)
+  writeFileSync(join(w, '.git'), `gitdir: ${gd.replace(/\\/g, '/')}\n`)
+  for (const c of ['//localhost/nosuch-share-a275', '\\\\localhost\\nosuch-share-a275']) {
+    writeFileSync(join(gd, 'commondir'), c + '\n'); writeFileSync(join(gd, 'HEAD'), 'ref: refs/heads/x\n')
+    const o = hook(w, 'session-start', SB, env)
+    assert.equal(o.status, 0); assert.equal(o.stdout, ''); assert.equal(existsSync(m), false, 'node started for ' + c)
+  }
+  // commondir local and real, but the worktree git dir has no HEAD: off
+  writeFileSync(join(gd, 'commondir'), join(r, '.git').replace(/\\/g, '/') + '\n'); rmSync(join(gd, 'HEAD'))
+  const o = hook(w, 'session-start', SB, env)
+  assert.equal(o.status, 0); assert.equal(o.stdout, ''); assert.equal(existsSync(m), false, 'node started with no HEAD')
+  // with HEAD it is a worktree of r: SB sees SA
+  writeFileSync(join(gd, 'HEAD'), 'ref: refs/heads/x\n')
+  assert.match(JSON.parse(hook(w, 'session-start', SB).stdout).hookSpecificOutput.additionalContext, /^Peer channel: you are /)
 })
