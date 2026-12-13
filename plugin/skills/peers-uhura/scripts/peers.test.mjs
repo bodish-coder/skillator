@@ -524,3 +524,36 @@ test('trust: raising to trusted needs the owner at a terminal', async (t) => {
   assert.equal((await via('no')).code, 0); assert.equal(asked.length, n)                 // trusted -> trusted: no prompt
   assert.equal(cli(r, 'trust', 'data').status, 0); assert.equal(trustOf(r), 'data')       // lowering from trusted: no TTY
 })
+
+test('A272: findAnchor walks an injected process table to the nearest host', () => {
+  // pid -> { ppid, name, cmd, start }; get() returns null for a missing pid
+  const walk = (table, ppid = 10) => P.findAnchor({ ppid, platform: 'x', proc: () => pid => table[pid] ?? null })
+  const sh = { ppid: 20, name: 'sh.exe', cmd: 'sh -c peers', start: 's10' }
+  // each host found by process name, and the prefix it gives
+  for (const [name, prefix] of [['codex.exe', 'cx'], ['agy', 'ag'], ['antigravity', 'ag'], ['cursor-agent', 'cu'], ['pi', 'pi'], ['gemini', 'gm'], ['opencode', 'oc'], ['claude.exe', 'cc']]) {
+    assert.deepEqual(walk({ 10: sh, 20: { ppid: 1, name, cmd: '', start: 's20' } }), { prefix, pid: 20, start: 's20' }, name)
+  }
+  // found by command line when the name is node
+  assert.equal(walk({ 10: { ppid: 1, name: 'node', cmd: 'node /x/@google/gemini-cli/dist/index.js', start: 's' } }).prefix, 'gm')
+  assert.equal(walk({ 10: { ppid: 1, name: 'node', cmd: 'node /x/pi-coding-agent/cli.js', start: 's' } }).prefix, 'pi')
+  // linux argv[0] fallback (alt)
+  assert.equal(walk({ 10: { ppid: 1, name: 'MainThread', alt: 'cursor-agent', cmd: '', start: 's' } }).prefix, 'cu')
+  // the nearest host wins
+  assert.equal(walk({ 10: sh, 20: { ppid: 30, name: 'pi', cmd: '', start: 'a' }, 30: { ppid: 1, name: 'codex', cmd: '', start: 'b' } }).prefix, 'pi')
+  // a missing parent ends the walk: null
+  assert.equal(walk({ 10: sh }), null)
+  // no start time is not an anchor; the walk goes on to the next host
+  assert.equal(walk({ 10: { ppid: 20, name: 'gemini', cmd: '', start: '' }, 20: { ppid: 1, name: 'pi', cmd: '', start: 'b' } }).prefix, 'pi')
+  // 16-level cap: a host 16 hops up is found, 17 is not
+  const chain = n => { const t = {}; for (let i = 0; i < n; i++) t[100 + i] = { ppid: 101 + i, name: 'sh', cmd: '', start: 'x' }; t[100 + n] = { ppid: 1, name: 'gemini', cmd: '', start: 'g' }; return t }
+  assert.equal(walk(chain(15), 100)?.prefix, 'gm')
+  assert.equal(walk(chain(16), 100), null)
+  // a getter that throws, or no getter, is null, never a throw
+  assert.equal(P.findAnchor({ ppid: 10, platform: 'x', proc: () => () => { throw new Error('boom') } }), null)
+  assert.equal(P.findAnchor({ ppid: 10, platform: 'x', proc: () => null }), null)
+  // whoAmI turns the walked anchor into a stable code for that host
+  const env = {}
+  const a = P.whoAmI({ env }, { anchor: () => walk({ 10: sh, 20: { ppid: 1, name: 'gemini', cmd: '', start: 's20' } }) })
+  assert.equal(a.source, 'anchor'); assert.equal(a.host, 'gemini'); assert.match(a.code, /^gm-[0-9a-z]{4}$/)
+  assert.equal(P.whoAmI({ env }, { anchor: () => walk({ 10: sh, 20: { ppid: 1, name: 'gemini', cmd: '', start: 's20' } }) }).code, a.code)
+})
