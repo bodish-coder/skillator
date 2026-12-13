@@ -37,7 +37,8 @@ test('a frame is rows × ≤cols, tab bar first, band last, no escapes without c
   // At 80 columns Workflows and Priorities ride the second row.
   assert.match(sized({ ...s, repo: 'skillator2' })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help$/)
   assert.match(f[1]!, /^ 8 Workflows   9 Priorities/)
-  assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help   8 Workflows   9 Priorities   0 Docs +ops · skillator2$/)
+  // F277: with Peers the eleven tabs and the badge fit one row at 140 only at the compact 2-cell gap
+  assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard  2 Tickets  3 Health  4 Messages  5 Explorer  6 Build  7 Help  8 Workflows  9 Priorities  0 Docs  Peers +ops · skillator2$/)
   assert.match(f[23]!, /^● ops · mem \? · disk \? · 5h \? · 7d \?$/)       // one band line at 80 columns
   assert.match(sized({ ...s, me: '@sher' })[23]!, /^● ops @sher · mem \? · disk \? · 5h \? · 7d \?$/) // F162: session owner in bottom band
   assert.match(text(s), /  ▾ In progress \(1\)\n› ● B2  CSV export drops the last row/)
@@ -703,8 +704,9 @@ test('F120: responsive footer actions and wrapping across 40, 60, 80, 100, 120 c
   }
 
   // Body layout budget intact across narrow terminals
-  const narrow12 = frame({ ...s, cols: 40, rows: 12 }, P)
-  assert.equal(narrow12.length, 12)
+  // F277: 14 rows - Peers takes a 3rd tab row at 40 (Ruling U1), and at 13 rows the i/p keys return and take the row back
+  const narrow12 = frame({ ...s, cols: 40, rows: 14 }, P)
+  assert.equal(narrow12.length, 14)
   for (const l of narrow12) assert.ok(cells(l) <= 40, `${cells(l)} > 40: ${l}`)
   assert.ok(narrow12.some(l => l.includes('In progress') || l.includes('B2')))
 })
@@ -1075,7 +1077,7 @@ test('F161: standalone ops board rich semantic colors across tab bar, buttons, t
   // Tab bar: active tab inverse, inactive tabs highlight number prefix in cyan, repo badge in magenta + cyan
   assert.match(c[0]!, / \x1b\[1;97;44m2 Tickets\x1b\[0m/)
   assert.match(c[0]!, /\x1b\[36m8 \x1b\[0mWorkflows/)
-  assert.match(c[0]!, /\x1b\[35;1mops\x1b\[0m\x1b\[2m · \x1b\[0m\x1b\[36mskillator2\x1b\[0m$/)
+  assert.match(c[1]!, /\x1b\[35;1mops\x1b\[0m\x1b\[2m · \x1b\[0m\x1b\[36mskillator2\x1b\[0m$/)   // F277: at 130 Peers wraps to row 2 with the badge
 
   // Filter bar: keys in magenta (permission), values in cyan (suggestion), buttons in cyan
   const filterLine = c.find(l => l.startsWith('\x1b[2mfilter'))!

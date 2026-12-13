@@ -21,7 +21,7 @@ test('F270: Dashboard standalone frame shows Refresh git and Force resume action
   const sc = screen(dash, P)
   const body = sc.lines.join('\n')
   assert.match(body, /Refresh git/)
-  assert.match(body, /Force resume/)
+  assert.match(body, /[Ff]orce resume/)   // F277: the [f force resume] hint, no longer a row under HEALTH
   assert.ok(sc.hits.some(h => h.action.kind === 'git-refresh'), 'git-refresh hit')
   assert.ok(sc.hits.some(h => h.action.kind === 'force-resume'), 'force-resume hit')
   for (const l of sc.lines) assert.ok(cells(l) <= dash.cols, `${cells(l)} > ${dash.cols}: ${l}`)

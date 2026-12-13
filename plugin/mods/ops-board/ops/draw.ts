@@ -17,7 +17,7 @@ import { cleanIntakeText, intakeDetails } from '../hooks/lib/intake'
 import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
-import { peerLines } from '../hooks/lib/peers'
+import { peerTabLines, peersPanel } from '../hooks/lib/peers'
 import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, offsetFor } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
@@ -160,7 +160,7 @@ function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets'
 
 // --- the fixed lines ---
 
-const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Priorities'], ['docs', '0 Docs']]
+const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Priorities'], ['docs', '0 Docs'], ['peers', 'Peers']]
 
 function tabsLines(s: State): Seg[][] {
   // F66: the unread count rides on the Messages label
@@ -182,6 +182,7 @@ function tabsLines(s: State): Seg[][] {
     const full = label(id, l)
     if (id === s.tab) return actionLine([{ text: full, inverse: true, bold: true }], { kind: 'tab', tab: id })
     if (id === 'messages' && unread) return actionLine([{ text: full, color: 'suggestion', bold: true }], { kind: 'tab', tab: id })
+    if (id === 'peers') return actionLine([{ text: full }], { kind: 'tab', tab: id })   // F277: no digit key, so no 2-cell highlight
     return actionLine([{ text: full.slice(0, 2), color: 'suggestion' }, { text: full.slice(2) }], { kind: 'tab', tab: id })
   })
   const right: Seg[] = s.repo ? [{ text: 'ops', color: 'permission', bold: true }, dim(' · '), { text: s.repo, color: 'suggestion' }] : [{ text: 'ops', color: 'permission', bold: true }]
@@ -192,9 +193,11 @@ function tabsLines(s: State): Seg[][] {
     && tabsAndBadge + 2 * (tabs.length - 1) <= s.cols
   const gap = ' '.repeat(compact ? 2 : requestedGap)
   let row: Seg[] = [{ text: ' ' }]
-  for (const tab of tabs) {
+  for (const [i, tab] of tabs.entries()) {
     const separator = row.length > 1 ? gap : ''
-    if (row.length > 1 && width(row) + separator.length + width(tab) > s.cols) {
+    // F277: the last tab (Peers) keeps the badge's room beside it, or wraps - the badge is never dropped
+    const badge = i === tabs.length - 1 ? 2 + width(right) : 0
+    if (row.length > 1 && width(row) + separator.length + width(tab) + badge > s.cols) {
       rows.push(row)
       row = [{ text: ' ' }, ...tab]
     } else {
@@ -343,6 +346,8 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
   if (s.tab === 'dashboard') return [...(s.codex ? [h('j sessions', 'j')] : []), [dim(s.codex?.target ? `send to ${codexTarget(s)?.title ?? 'Codex'}` : 'copy')],
     ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
+    // F277: Force resume moved here from under HEALTH - the f key is live only off the insights view
+    ...(s.dashInsights ? [] : [[{ text: '[f force resume]', color: 'suggestion' as Color, action: { kind: 'force-resume' } as PointerAction }]]),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') {
     const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
@@ -351,6 +356,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   }
   if (s.tab === 'explorer') return [move, h('enter open/close', 'return'), h('r reload', 'r'), quit]
   if (s.tab === 'docs') return [move, h('enter open document', 'return'), h('X complete', 'X'), quit]
+  if (s.tab === 'peers') return [h('tab switch', 'tab'), quit]   // F277: read-only
   if (s.showTeam) return [h('n add', 'n'), h('del remove (asks first)', 'delete'), h('l make lead', 'l'), h('esc back', 'escape'), quit]
   const sel = m.rows.find(t => t.id === m.ticket)
   const isUsrHead = isUserHead(s.selected)
@@ -1074,13 +1080,14 @@ function messagesBody(s: State, h: number): Seg[][] {
     .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
   const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols, mentionsOnly: s.msgMentions })
   const sel = selectedOf(shownMsgs(s.messages, s.msgMentions), s.msgSelected)
-  // F276: the read-only Peers block under the list (no action, no selection): a blank line, then
-  // its lines, capped so the list keeps at least 3 rows; the list windows in what is left
-  const peers = s.peers ? peerLines(s.peers, s.cols).map(l => l.segs.map(x => ({ ...x, text: clean(x.text) }))) : []
-  const peerRoom = Math.max(0, h - arm.length - 3)
-  const block = peers.length && peerRoom >= 2 ? [[] as Seg[], ...peers.slice(0, peerRoom - 1)] : []
-  const list = windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length - block.length), 'messages')
-  return [...arm, ...list, ...block]
+  // F277: the peers moved to their own tab (peersBody); the list windows in what is left
+  const list = windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length), 'messages')
+  return [...arm, ...list]
+}
+
+// F277: the Peers tab - read-only rows (no action, no selection), cut to the body.
+function peersBody(s: State, room: number): Seg[][] {
+  return peerTabLines(s.peers, s.cols).slice(0, Math.max(0, room)).map(l => l.segs.map(x => ({ ...x, text: clean(x.text) })))
 }
 
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
@@ -1565,12 +1572,6 @@ function placeGit(lines: Seg[][], at: number, git: { core: Seg[][]; extra: Seg[]
 
 const HOLD_WIDE = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
 
-const dashForceRow = (cols: number): Seg[] =>
-  fitSegs([{ text: 'Force resume', color: 'suggestion', action: { kind: 'force-resume' } }], cols)
-
-const injectDashForce = (panel: Seg[][], cols: number): Seg[][] =>
-  panel.length ? [panel[0]!, dashForceRow(cols), ...panel.slice(1)] : panel
-
 function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[][] }, cols: number, half: number): { fullWidth: Seg[][]; split: Seg[][] } {
   const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
   let i = 1
@@ -1638,11 +1639,17 @@ function overviewBody(s: State, room: number): Seg[][] {
       : [summaryRow(panel), ...(panel.details ?? []).map(detail => [dim(detail)])]),
   ])
   const short = source.map((panel, i) => [titleRow(panel, i), summaryRow(panel)])
-  const narrowPanels = panels.map((panel, i) => i === 0 ? injectDashForce(panel, s.cols) : panel)
-  const narrowShort = short.map((panel, i) => i === 0 ? injectDashForce(panel, s.cols) : panel)
+  // F277: PEERS directly under HEALTH (and GIT), full width; its title opens the Peers tab. Drawn
+  // beside dashboardPanels, not in it: DASHBOARD_TABS indexes and the wide pair stay as they are.
+  const pp = peersPanel(s.peers, s.cols)
+  const peersTitle: Seg[] = [...actionLine([{ text: 'PEERS', color: HEADING, bold: true, underline: true }], { kind: 'tab', tab: 'peers' }), ...(pp.note ? [dim('  ' + pp.note)] : [])]
+  const peersFull: Seg[][] = [peersTitle, ...pp.lines.map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))]
+  const peersShort: Seg[] = fitSegs([...peersTitle, ...(pp.note ? [] : [{ text: '  ' }, ...pp.lines[0]!.segs.map(x => ({ ...x, text: clean(x.text) }))])], s.cols)
   const git = gitBadgeRows(s)
   if (!wide) {
-    if (room < 8) return placeGit(narrowShort.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
+    const narrowPanels = [panels[0]!, peersFull, ...panels.slice(1)]
+    const narrowShort = [short[0]!, [peersShort], ...short.slice(1)]
+    if (room < 8) return placeGit(narrowShort.map(panel => fitSegs([...panel[0]!, ...(panel[1] ? [{ text: '  ' }, ...panel[1]] : [])], s.cols)), 1, git, room, s.cols)
     const contentRows = narrowPanels.reduce((sum, panel) => sum + panel.length, 0)
     const full = room < contentRows ? narrowShort.flat()
       : room < contentRows + narrowPanels.length - 1 ? narrowPanels.flat()
@@ -1661,10 +1668,10 @@ function overviewBody(s: State, room: number): Seg[][] {
     const l = fitSegs(left[row] ?? [], half)
     return [...l, { text: ' '.repeat(half - width(l) + 4) }, ...fitSegs(right[row] ?? [], half)]
   })
-  const forceRow = dashForceRow(s.cols)
-  const contentRows = healthTitle.length + 1 + fullWidth.length + split.length + Math.max(left.length, right.length)
-  const gap = room > contentRows ? [[]] as Seg[][] : []
-  return trimWideOverview([...healthTitle, forceRow, ...fullWidth], split, [...gap, ...pair], room, s.cols)
+  const peersRows = cramped ? [peersShort] : peersFull
+  const contentRows = healthTitle.length + fullWidth.length + split.length + peersRows.length + Math.max(left.length, right.length)
+  const gap = room > contentRows + 1 ? [[]] as Seg[][] : []
+  return trimWideOverview([...healthTitle, ...fullWidth], split, [[], ...peersRows, ...gap, ...pair], room, s.cols)
 }
 
 // F215: the ticket insights block - the totals line, then the breakdowns (F235: Status and App) in 2 or 1 columns.
@@ -1927,6 +1934,7 @@ function bodyOf(s: State, m: Model, h: number): Seg[][] {
     : s.tab === 'dashboard' ? dashboardBody(s, room)
     : s.tab === 'priorities' ? prioritiesBody(s, room)
     : s.tab === 'docs' ? docsBody(s, room)
+    : s.tab === 'peers' ? peersBody(s, room)
     : s.tab === 'messages' ? messagesBody(s, room)
     : s.tab === 'explorer' ? explorerBody(s, room)
     : s.tab === 'run' ? windowOf(runTabLines(s), s.runForm ? null : s.runSel, room, 'run')

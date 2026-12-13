@@ -5,9 +5,10 @@ import { cells, prefix } from './cells'
 
 export type { PeersView }
 
-// F276: the Messages tab's read-only Peers section - the peer channel peers-uhura writes in
-// <common Git dir>/skillator/peers/ (bus.jsonl, live/<code>.json, config.json). Pure: the
-// mod (hooks/messagestab.tsx) and the ops app (ops/draw.ts) both draw these lines.
+// F277: the read-only Peers tab and the Dashboard PEERS panel (F276 drew it in Messages) - the
+// peer channel peers-uhura writes in <common Git dir>/skillator/peers/ (bus.jsonl,
+// live/<code>.json, config.json). Pure: the mod (hooks/peerstab.tsx, hooks/pane.tsx) and the
+// ops app (ops/draw.ts) both draw these lines.
 //
 // The validation, stripping, owner rule and [names: ...] flags are COPIED from
 // skills/peers-uhura/scripts/peers.mjs (cleanPeerMsg, cleanLive, readConfig less the home trust record, ownerShown,
@@ -147,9 +148,10 @@ export const liveFileCode = (name: string): string | null => {
 }
 
 // The view from what was read: live records (file name must match its code), newest seen first, the cap applied.
-export function peersView(trust: string, live: PeerLive[], msgs: PeerMsg[], now: number): PeersView {
+// `me` is this session's code (the pane), or null (the ops app is no session): its row is marked (you).
+export function peersView(trust: string, live: PeerLive[], msgs: PeerMsg[], now: number, me: string | null = null): PeersView {
   const sorted = [...live].sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0))
-  return { trust, live: sorted, msgs, now }
+  return { trust, live: sorted, msgs, now, me }
 }
 
 // --- drawing ---
@@ -171,23 +173,47 @@ function row(body: string, flags: string[], cols: number): Seg[] {
   return [{ text: fit(body, room) }, ...(tag ? [{ text: tag, color: 'warning' as const, bold: true }] : [])]
 }
 
-// The Peers block: a head line, one row per live session (peers `who` format), the newest
-// messages newest first. Every line within `cols` cells. Keys: 'peers:head',
-// 'peers:live:<code>', 'peers:msg:<id>'. No action, no selection: read-only.
-export function peerLines(v: PeersView, cols: number): Line[] {
-  const out: Line[] = []
-  const n = v.live.length
-  out.push({ key: 'peers:head', segs: [
+export const DASH_PEERS_SHOWN = 3
+const you = (v: PeersView, r: PeerLive) => (v.me !== null && r.code === v.me ? ' (you)' : '')
+// peers.mjs writes sid = code for a session named by SKILLATOR_SESSION: repeating the code says nothing
+const sidText = (r: PeerLive) => (r.sid === r.code ? 'set by SKILLATOR_SESSION' : r.sid)
+const dimRow = (segs: Seg[]): Seg[] => segs.map(s => (s.color === 'warning' ? s : { ...s, dim: true }))
+const note = (key: string, t: string, cols: number): Line => ({ key, segs: [{ text: fit(t, cols), dim: true }] })
+
+// F277: the Peers tab - a head, then per live session (newest seen first) its row and a dim sid
+// line, then the bus. Every line within `cols` cells, cut with '…', never wrapped. No action, no
+// selection: read-only. Keys: peers:head, peers:live:<code>, peers:sid:<code>, peers:more,
+// peers:none, peers:gap, peers:bus, peers:msg:<id>, peers:nobus; peers:off with no channel.
+export function peerTabLines(v: PeersView | null, cols: number): Line[] {
+  if (!v) return [note('peers:off', 'No peer channel in this repo', cols)]
+  const out: Line[] = [{ key: 'peers:head', segs: [
     { text: fit('Peers', cols), bold: true },
-    { text: fit(` · ${n} live · trust ${v.trust}`, Math.max(0, cols - 5)), dim: true },
-  ] })
+    { text: fit(` · ${v.live.length} live · trust ${v.trust}`, Math.max(0, cols - 5)), dim: true },
+  ] }]
   for (const r of v.live.slice(0, LIVE_SHOWN)) {
-    const body = `  @${r.code} ${r.host} ${r.owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files} seen ${ageS(r, v.now)}s`
+    // code, (you), host and seen first: a cut at 40 cols keeps them
+    const body = `  @${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s ${r.owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files}`
     out.push({ key: 'peers:live:' + r.code, segs: row(body, flagsOf(labels(r.code, r.owner, r.branch)), cols) })
+    out.push({ key: 'peers:sid:' + r.code, segs: dimRow(row('    sid ' + sidText(r), r.sid === r.code ? [] : flagsOf(labels(r.sid)), cols)) })
   }
+  if (v.live.length > LIVE_SHOWN) out.push(note('peers:more', `  +${v.live.length - LIVE_SHOWN} more live`, cols))
+  if (!v.live.length) out.push(note('peers:none', '  no live peers', cols))
+  out.push({ key: 'peers:gap', segs: [{ text: '' }] }, { key: 'peers:bus', segs: [{ text: fit('Bus', cols), bold: true }] })
   for (const m of v.msgs.slice(0, PEERS_SHOWN)) {
     const body = `  ${when(m.ts)} ${m.from} -> ${m.to} ${m.kind}${m.ticket ? ' ' + m.ticket : ''}: ${m.first}`
     out.push({ key: 'peers:msg:' + m.id, segs: row(body, m.flags, cols) })
   }
+  if (!v.msgs.length) out.push(note('peers:nobus', '  no messages on the bus', cols))
   return out
+}
+
+// F277: the Dashboard PEERS panel - one short row per live session, the sid last so a cut takes
+// it first; at most DASH_PEERS_SHOWN, then '+k more'. `note` sits beside the panel title.
+export function peersPanel(v: PeersView | null, cols: number): { note: string; lines: Line[] } {
+  if (!v) return { note: '', lines: [note('peers:dash:off', 'no peer channel', cols)] }
+  if (!v.live.length) return { note: '0 live', lines: [note('peers:dash:none', 'no live peers', cols)] }
+  const lines: Line[] = v.live.slice(0, DASH_PEERS_SHOWN).map(r => ({ key: 'peers:dash:' + r.code,
+    segs: row(`@${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s sid ${sidText(r)}`, flagsOf(labels(r.code, r.sid === r.code ? null : r.sid)), cols) }))
+  if (v.live.length > DASH_PEERS_SHOWN) lines.push(note('peers:dash:more', `+${v.live.length - DASH_PEERS_SHOWN} more`, cols))
+  return { note: `${v.live.length} live`, lines }
 }

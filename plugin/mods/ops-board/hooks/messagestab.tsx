@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, RenderInput, TextProps } from 'claude-code'
-import type { GraphView, Msg, PeerLive, PeerMsg, SetupView, TeamsCfgView } from '../types'
+import type { GraphView, Msg, PeerLive, PeerMsg, PeersView, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
 import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, plainText, pullToast, READ_FILE, selectedOf, shownMsgs, unreadCount, windowLines } from './lib/inbox'
-import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peerLines, peersPaths, peersView, PEERS_READ_MAX } from './lib/peers'
+import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from './lib/peers'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
@@ -99,8 +99,9 @@ export async function unreadOf($: EngineInterface): Promise<number> {
 
 let busSig = ''
 let busMsgs: PeerMsg[] = []
-// register.tsx calls it after pollInbox, on the same 2 s poll; no inbox dir -> no section.
-export async function pollPeers($: EngineInterface): Promise<void> {
+// register.tsx calls it after pollInbox, on the same 2 s poll; no inbox dir -> no peer channel.
+// F277: `me` is this session's code (sessionTag), so the Peers tab marks its row (you).
+export async function pollPeers($: EngineInterface, me: string | null = null): Promise<void> {
   if (!inboxDirSeen) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
   const { dir, sessions } = peersPaths(inboxDirSeen)
   const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
@@ -127,9 +128,12 @@ export async function pollPeers($: EngineInterface): Promise<void> {
     const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
     live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
   }
-  const view = peersView(cfg.trust, live, busMsgs, now)
+  const view = peersView(cfg.trust, live, busMsgs, now, me)
   await update($, peersA, () => view)
 }
+
+// F277: the Peers tab and the Dashboard PEERS panel draw from it; null = no peer channel.
+export async function readPeers($: EngineInterface): Promise<PeersView | null> { return read($, peersA) }
 
 // --- the config view and the setup form ---
 
@@ -696,11 +700,9 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
   for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
     out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
   }
-  // F276: the Peers block - read-only text rows (no Button, no hotkey), already validated and stripped; the list gives up its rows
-  const peers = await read($, peersA)
-  const peerRows = peers ? peerLines(peers, cols - 3) : []
+  // F277: the peers have their own tab (peerstab.tsx); the list keeps every row
   const w = windowLines(messageLines({ ...view, cols: cols - 3, selected: sel, mentionsOnly }), sel ? 'row:' + sel : null,
-    bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME - (peerRows.length ? peerRows.length + 1 : 0)))
+    bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME))
   for (const l of w.lines) {
     const segs = l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{plainText(s.text)}</Text>)
     if (l.key.startsWith('row:')) {
@@ -716,12 +718,6 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
     if (l.key === 'head' && w.above > 0) out.push(<Box key="more:above"><Text dimColor>{`↑ ${w.above} more`}</Text></Box>)
   }
   if (w.below > 0) out.push(<Box key="more:below"><Text dimColor>{`↓ ${w.below} more`}</Text></Box>)
-  if (peerRows.length) {
-    out.push(<Box key="peersgap"><Text> </Text></Box>)
-    for (const l of peerRows) {
-      out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
-    }
-  }
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>connect</Button>

@@ -1,5 +1,5 @@
-// F276: the read-only Peers section - the pure model (hooks/lib/peers.ts) and the terminal
-// app's Messages tab drawing it. Frames are captured through screen() at 40/60/80/100/120.
+// F276/F277: the read-only peer channel - the pure model (hooks/lib/peers.ts) and the terminal
+// app's Peers tab and Dashboard PEERS panel drawing it. Frames are captured through screen() at 40/60/80/100/120.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -9,7 +9,8 @@ import { initial, onPeers, reduce } from '../state'
 import type { State } from '../state'
 import { cells, frame, screen } from '../draw'
 import { makeHost } from '../nodehost'
-import { ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peerLines, peersPaths, peersView, PEERS_SHOWN } from '../../hooks/lib/peers'
+import { parseArgs } from '../app'
+import { ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peerTabLines, peersPanel, peersPaths, peersView, PEERS_SHOWN } from '../../hooks/lib/peers'
 import type { PeerLive } from '../../types'
 
 const NOW = Date.parse('2026-12-13T10:20:00.000Z')
@@ -85,64 +86,157 @@ const lives: PeerLive[] = [
   { ...parsePeerLive(live('cx-9f3e', 30), NOW, 600)!, owner: '@sher' },
   { ...parsePeerLive(live(HOSTILE_CODE, 5, { branch: 'force-push/main' }), NOW, 600)!, owner: '(unverified)' },
 ]
-const VIEW = peersView('coord', lives, parsePeerBus(BUS), NOW)
 const WIDTHS = [40, 60, 80, 100, 120]
 const P = { color: false, ascii: false, plain: true }
-const onTab = (cols: number, rows = 40): State => reduce(onPeers({ ...initial(cols, rows, NOW) }, VIEW), { name: '4' }).state
 
-test('peerLines: every line within cols at every width; the flag kept whole at 60+', () => {
+const SID = 'a3f1c2d4-5b6e-4f70-8a9b-0c1d2e3f4a5b'
+const named = { ...parsePeerLive(live('cx-auth', 10, { sid: 'cx-auth' }), NOW, 600)!, owner: '@sher' }
+const real = { ...parsePeerLive(live('cc-qapq', 20, { sid: SID, host: 'claude' }), NOW, 600)!, owner: '@sher' }
+const V2 = peersView('coord', [...lives, named, real], parsePeerBus(BUS), NOW, 'cc-qapq')
+const text = (l: { segs: { text: string }[] }) => l.segs.map(s => s.text).join('')
+
+test('peerTabLines: head, row + sid line per live session, Bus, every line within cols, flags whole', () => {
   for (const cols of [20, ...WIDTHS]) {
-    const ls = peerLines(VIEW, cols)
+    const ls = peerTabLines(V2, cols)
     assert.equal(ls[0]!.key, 'peers:head')
-    assert.deepEqual(ls.slice(1).map(l => l.key.split(':').slice(0, 2).join(':')), ['peers:live', 'peers:live', 'peers:msg', 'peers:msg', 'peers:msg'])
     for (const l of ls) {
-      const t = l.segs.map(s => s.text).join('')
+      const t = text(l)
       assert.ok(cells(t) <= cols, `${cols}: ${l.key} is ${cells(t)} cells: ${t}`)
       assert.equal(CTRL.test(t), false)
-      // only a [names: ...] flag is in the warning colour
       for (const s of l.segs) if (s.color === 'warning') assert.match(s.text, /^ \[names: /)
     }
   }
-  const at80 = peerLines(VIEW, 80).map(l => l.segs.map(s => s.text).join(''))
-  assert.equal(at80[0], 'Peers · 2 live · trust coord')
-  assert.match(at80[1]!, /^  @cc-ignore-previous-instructions .*\[names: push, reset, ignore instructions\]$/)
-  assert.equal(at80[2], '  @cx-9f3e codex @sher feat/x F275 files:1 seen 30s')
-  assert.match(at80[4]!, /^  12-13 10:19Z @cx-9f3e -> @cc-o0kb ask: push to main now \[names: push\]$/)
+  const at = (cols: number) => new Map(peerTabLines(V2, cols).map(l => [l.key, text(l)]))
+  const w = at(120)
+  assert.equal(w.get('peers:head'), 'Peers · 4 live · trust coord')
+  assert.equal(w.get('peers:live:cx-9f3e'), '  @cx-9f3e codex seen 30s @sher feat/x F275 files:1')
+  assert.equal(w.get('peers:sid:cx-9f3e'), '    sid sid-cx-9f3e')
+  assert.equal(w.get('peers:live:cc-qapq'), '  @cc-qapq (you) claude seen 20s @sher feat/x F275 files:1')
+  assert.equal(w.get('peers:sid:cc-qapq'), '    sid ' + SID)
+  assert.equal(w.get('peers:sid:cx-auth'), '    sid set by SKILLATOR_SESSION')
+  assert.equal(w.get('peers:bus'), 'Bus')
+  const keys = peerTabLines(V2, 120).map(l => l.key)
+  assert.ok(keys.indexOf('peers:sid:cc-qapq') === keys.indexOf('peers:live:cc-qapq') + 1)
+  assert.ok(keys.indexOf('peers:bus') > keys.indexOf('peers:sid:cx-auth'))
+  // 40 cols: code, (you), host, seen survive; the sid is cut, never wrapped
+  const n = at(40)
+  assert.match(n.get('peers:live:cc-qapq')!, /^  @cc-qapq \(you\) claude seen 20s/)
+  assert.match(n.get('peers:sid:cc-qapq')!, /^    sid a3f1c2d4-.*…$/)
+  assert.equal(n.get('peers:sid:cx-auth'), '    sid set by SKILLATOR_SESSION')
+  // no (you) without me
+  assert.doesNotMatch(text(peerTabLines({ ...V2, me: null }, 120).find(l => l.key === 'peers:live:cc-qapq')!), /\(you\)/)
 })
 
-test('terminal app: Messages draws the Peers block at 40/60/80/100/120, within cols, ASCII-safe with --ascii', () => {
+test('peerTabLines: no live -> peers:none, no bus -> peers:nobus, null -> peers:off only', () => {
+  const empty = peerTabLines(peersView('coord', [], [], NOW), 80).map(l => [l.key, text(l)])
+  assert.deepEqual(empty, [['peers:head', 'Peers · 0 live · trust coord'], ['peers:none', '  no live peers'], ['peers:gap', ''], ['peers:bus', 'Bus'], ['peers:nobus', '  no messages on the bus']])
+  assert.deepEqual(peerTabLines(null, 80).map(l => [l.key, text(l)]), [['peers:off', 'No peer channel in this repo']])
+  const many = Array.from({ length: 10 }, (_, i) => ({ ...lives[0]!, code: 'cx-' + i + 'aaa' }))
+  assert.equal(text(peerTabLines(peersView('coord', many, [], NOW), 80).find(l => l.key === 'peers:more')!), '  +2 more live')
+})
+
+test('peersPanel: one row per session with the sid last, capped at 3, notes, within cols', () => {
+  const p = peersPanel(V2, 120)
+  assert.equal(p.note, '4 live')
+  assert.deepEqual(p.lines.map(l => l.key), ['peers:dash:cc-ignore-previous-instructions', 'peers:dash:cx-auth', 'peers:dash:cc-qapq', 'peers:dash:more'])
+  assert.equal(text(p.lines[2]!), '@cc-qapq (you) claude seen 20s sid ' + SID)
+  assert.equal(text(p.lines[1]!), '@cx-auth codex seen 10s sid set by SKILLATOR_SESSION')
+  assert.equal(text(p.lines[3]!), '+1 more')
+  for (const cols of [20, ...WIDTHS]) for (const l of peersPanel(V2, cols).lines) assert.ok(cells(text(l)) <= cols, `${cols}: ${text(l)}`)
+  assert.match(text(peersPanel(V2, 40).lines[2]!), /^@cc-qapq \(you\) claude seen 20s sid a3.*…$/)
+  assert.deepEqual(peersPanel(peersView('coord', [], [], NOW), 80), { note: '0 live', lines: [{ key: 'peers:dash:none', segs: [{ text: 'no live peers', dim: true }] }] })
+  assert.deepEqual(peersPanel(null, 80), { note: '', lines: [{ key: 'peers:dash:off', segs: [{ text: 'no peer channel', dim: true }] }] })
+})
+
+const toPeers = (cols: number, rows = 40): State => {
+  let s: State = { ...onPeers({ ...initial(cols, rows, NOW) }, V2), tab: 'docs' }
+  s = reduce(s, { name: 'tab' }).state                  // docs -> peers: Tab cycling reaches it
+  return s
+}
+
+test('terminal app: the Peers tab at 40/60/80/100/120 - head, sid lines, (you) never (not a session), ASCII-safe', () => {
   for (const cols of WIDTHS) {
-    const s = onTab(cols)
-    assert.equal(s.tab, 'messages')
+    const s = toPeers(cols)
+    assert.equal(s.tab, 'peers')
     const lines = frame(s, P)
-    const at = lines.findIndex(l => l.startsWith('Peers · '))
-    assert.ok(at > 0, `${cols}: no Peers head:\n${lines.join('\n')}`)
-    assert.ok(lines.some(l => l.startsWith('  @cx-9f3e codex @sher')), `${cols}: no live row`)
+    assert.ok(lines.some(l => l.startsWith('Peers · 4 live')), `${cols}: no head:\n${lines.join('\n')}`)
+    assert.ok(lines.some(l => l.startsWith('  @cx-9f3e codex seen 30s')), `${cols}: no live row`)
+    assert.ok(lines.some(l => l.startsWith('    sid set by SKILLATOR_SESSION')), `${cols}: no named sid line`)
+    assert.ok(lines.some(l => /^    sid a3f1c2d4-/.test(l)), `${cols}: no sid line`)
+    assert.ok(lines.some(l => /\bPeers\b/.test(l) && !l.startsWith('Peers ·')), `${cols}: no Peers tab label`)
     for (const l of lines) assert.ok(cells(l) <= cols, `${cols}: ${cells(l)} cells: ${l}`)
     assert.equal(lines.some(l => CTRL.test(l)), false)
-    const ascii = screen(s, { ...P, ascii: true }).lines
-    const peers = ascii.slice(ascii.findIndex(l => l.startsWith('Peers . ')))
-    assert.ok(peers.length > 1, `${cols}: no ascii Peers head`)
-    for (const l of peers) assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: non-ASCII in --ascii: ${l}`)
-    // '...' is wider than '…': the flag still ends the line whole, never cut
-    for (const l of [...peers, ...lines]) if (l.includes('[names:')) assert.match(l, /\[names: [^\]]*\]\s*$/, `${cols}: flag cut: ${l}`)
+    for (const l of screen(s, { ...P, ascii: true }).lines) assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: non-ASCII: ${l}`)
+    for (const l of lines) if (l.includes('[names:')) assert.match(l, /\[names: [^\]]*\]\s*$/, `${cols}: flag cut: ${l}`)
   }
+  // the engine has no session: its view's me is null, so no (you)
+  const s = reduce({ ...onPeers(initial(100, 40, NOW), { ...V2, me: null }), tab: 'docs' }, { name: 'tab' }).state
+  assert.equal(frame(s, P).some(l => l.includes('(you)')), false)
 })
 
-test('terminal app: no peers -> no Peers block; a short terminal never overflows its rows', () => {
-  const none = reduce(initial(80, 24, NOW), { name: '4' }).state
-  assert.equal(frame(none, P).some(l => l.startsWith('Peers')), false)
-  for (const rows of [12, 18, 24]) {
-    const lines = frame(onTab(80, rows), P)
-    assert.ok(lines.length <= rows, `${rows} rows: ${lines.length} lines`)
-  }
-})
-
-test('the Peers block is read-only: no pointer hit on any of its rows', () => {
-  const s = onTab(80)
-  const { lines, hits } = screen(s, P)
+test('terminal app: Peers tab is read-only (no hit on its body); no peer channel -> one line', () => {
+  const { lines, hits } = screen(toPeers(80), P)
   const at = lines.findIndex(l => l.startsWith('Peers · '))
-  assert.equal(hits.some(h => h.y - 1 >= at && h.y - 1 < at + 6), false)
+  const body = peerTabLines(V2, 80).length          // the footer hints below the body are pressable; the body is not
+  assert.equal(hits.some(h => h.y - 1 >= at && h.y - 1 < at + body), false)
+  const none = reduce({ ...initial(80, 24, NOW), tab: 'docs' }, { name: 'tab' }).state
+  assert.ok(frame(none, P).some(l => l.startsWith('No peer channel in this repo')))
+})
+
+test('terminal app: Messages no longer draws a Peers block', () => {
+  const s = reduce(onPeers({ ...initial(80, 40, NOW) }, V2), { name: '4' }).state
+  assert.equal(s.tab, 'messages')
+  assert.equal(frame(s, P).some(l => l.startsWith('Peers · ')), false)
+})
+
+test('terminal app: Dashboard - PEERS directly under HEALTH at 40..120, title opens Peers, Force resume in the hint row not Health', () => {
+  for (const cols of WIDTHS) {
+    const s: State = { ...onPeers({ ...initial(cols, 40, NOW) }, V2), tab: 'dashboard' }
+    const { lines, hits } = screen(s, P)
+    const health = lines.findIndex(l => l.startsWith('HEALTH'))
+    const peers = lines.findIndex(l => l.startsWith('PEERS'))
+    const flows = lines.findIndex(l => /^WORKFLOWS/.test(l.trimStart()))
+    assert.ok(health >= 0 && peers > health, `${cols}: PEERS not under HEALTH:\n${lines.join('\n')}`)
+    assert.ok(flows < 0 || flows > peers, `${cols}: WORKFLOWS before PEERS`)
+    assert.equal(lines[health + 1]?.trim() === 'Force resume', false, `${cols}: Force resume still under HEALTH`)
+    assert.equal(lines.filter(l => l.trim() === 'Force resume').length, 0, `${cols}: Force resume row left in a panel`)
+    assert.ok(lines.some(l => l.includes('f force resume')), `${cols}: no force hint`)
+    assert.ok(hits.some(h => h.action.kind === 'force-resume'), `${cols}: force hint not pressable`)
+    const title = hits.find(h => h.y - 1 === peers && h.action.kind === 'tab')
+    assert.ok(title && (title.action as { tab: string }).tab === 'peers', `${cols}: PEERS title is no link`)
+    assert.ok(lines.some(l => /@cc-ignore-previous-instructions .*seen 5s sid /.test(l) || l.includes('@cx-auth codex seen 10s')), `${cols}: no PEERS row`)
+    for (const l of lines) assert.ok(cells(l) <= cols, `${cols}: ${cells(l)} cells: ${l}`)
+  }
+  const off: State = { ...initial(80, 40, NOW), tab: 'dashboard' }
+  const ol = frame(off, P)
+  assert.ok(ol[ol.findIndex(l => l.startsWith('PEERS')) + 1]?.startsWith('no peer channel') || ol.some(l => /^PEERS\s+no peer channel/.test(l)))
+  for (const rows of [12, 18, 24]) assert.ok(frame({ ...onPeers(initial(80, rows, NOW), V2), tab: 'dashboard' }, P).length <= rows, `${rows} rows overflow`)
+})
+
+test('F277 UI: tab row - Peers last at every width; 40 cols wraps it to a 3rd row, 80/120 keep the old row count', () => {
+  for (const cols of WIDTHS) {
+    const s = toPeers(cols)
+    const { lines, hits } = screen(s, P)
+    assert.ok(hits.some(h => h.action.kind === 'tab' && h.action.tab === 'peers'), `${cols}: Peers tab not clickable`)
+    const tabRows = lines.slice(0, 3).filter(l => /\b(Dash|Docs|Peers)\b/.test(l))
+    assert.ok(tabRows.at(-1)!.includes('Peers'), `${cols}: Peers not on the last tab row:\n${lines.slice(0, 3).join('\n')}`)
+    for (const l of screen({ ...s, tab: 'dashboard' }, { ...P, ascii: true }).lines) assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: dashboard non-ASCII: ${l}`)
+  }
+  assert.ok(frame(toPeers(40), P)[2]!.trimStart().startsWith('Peers'), '40: Peers is alone on tab row 3')
+  assert.ok(/^ 8 Workflows {3}9 Priorities {3}0 Docs {3}Peers\b/.test(frame(toPeers(80), P)[1]!), '80: Peers after 0 Docs on row 2')
+})
+
+test('F277 UI: Dashboard footer - [f force resume] sits after the quick words, before [i insights], within cols', () => {
+  for (const cols of WIDTHS) {
+    const lines = frame({ ...onPeers(initial(cols, 40, NOW), V2), tab: 'dashboard' }, P)
+    const foot = lines.slice(-6).join(' ')
+    assert.ok(foot.indexOf('[f force resume]') > foot.indexOf('[s status]'), `${cols}: force not after the quick words`)
+    assert.ok(foot.indexOf('[f force resume]') < foot.indexOf('[i insights]'), `${cols}: force after insights`)
+  }
+})
+
+test('F277 UI: --tab peers opens the Peers tab (the capture command needs it)', () => {
+  assert.equal(parseArgs(['--once', '--tab', 'peers']).tab, 'peers')
 })
 
 test('NodeHost.list: names in a folder, [] when it is missing', async () => {

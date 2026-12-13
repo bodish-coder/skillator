@@ -24,7 +24,9 @@ import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } fro
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
-import { enterMessages, MessagesTab, readArm, refreshArm, renderSetup, unreadOf } from './messagestab'
+import { enterMessages, MessagesTab, readArm, readPeers, refreshArm, renderSetup, unreadOf } from './messagestab'
+import { PeersTab } from './peerstab'
+import { peersPanel } from './lib/peers'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab, isActionBusy, markGitSeen, openAction, openCommitView, pollGitActivity, readCommitView, readExplorer, readExplorerAction, readGitActivity, setAutoFetch, toggleExplorer } from './explorertab'
 import { commitLines, selectedOf } from './lib/explorer'
@@ -608,7 +610,6 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
             <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
-        {i === 0 && <Button key="dash:force" plain dimColor onPress={() => {}}>Force resume</Button>}
         {panel.lines
           ? panel.lines.map((l, j) => lineRow(l, room, j))
            : [<Text key="summary" wrap="truncate-end" color={panel.warning ? 'warning' : undefined}>{panel.summary}</Text>,
@@ -629,7 +630,6 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
               <Text bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
             {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
           </Box>
-          <Button key="dash:force" plain dimColor onPress={() => {}}>Force resume</Button>
           {fullWidth.map((l, j) => lineRow(l, cols, j))}
           <Box key="health:split" flexDirection="row" gap={4}>
             <Box key="health:system" width={half} flexDirection="column">
@@ -641,18 +641,36 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         </Box>
       )
     }
+    // F277: PEERS directly under HEALTH (and its GIT block), at full width; its title opens the Peers tab.
+    // Drawn beside dashboardPanels, not in it: DASHBOARD_TABS indexes and the wide pair stay as they are.
+    const peersView0 = await readPeers($)
+    const peersBlock = (room: number) => {
+      const p = peersPanel(peersView0, room)
+      return (
+        <Box key="Peers" flexDirection="column" width={room}>
+          <Box key="title" flexDirection="row" gap={2}>
+            <Button key="panel:peers" plain onPress={() => switchTab('peers')}><Text bold underline color={HEADING}>PEERS</Text></Button>
+            {p.note && <Text key="note" wrap="truncate-end" dimColor>{p.note}</Text>}
+          </Box>
+          {p.lines.map(l => <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text></Box>)}
+        </Box>
+      )
+    }
     const panels = wide
       ? <Box key="dashboard:wide" flexDirection="column" gap={1}>
           {healthWide()}
+          {peersBlock(cols)}
           <Box flexDirection="row" gap={4}>{panelSource.slice(1).map((p, i) => renderPanel(p, i + 1))}</Box>
         </Box>
-      : <Box key="dashboard:narrow" flexDirection="column" gap={1}>{panelSource.map((p, i) => renderPanel(p, i))}</Box>
+      : <Box key="dashboard:narrow" flexDirection="column" gap={1}>{panelSource.flatMap((p, i) => i === 0 ? [renderPanel(p, 0), peersBlock(cols)] : [renderPanel(p, i)])}</Box>
     // F206: the words the owner types most, sent to the session as if typed
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
         {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
           <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => sendQuick($, word)}>{word}</Button>
         ))}
+        {/* F277: register.tsx answers dash:force by key; not a quick word - it sends no text */}
+        <Button key="dash:force" plain dimColor onPress={() => {}}>Force resume</Button>
       </Box>
     )
     // F215: ticket insights under the panels. A press takes only the row's own key from this
@@ -839,6 +857,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {bar}
         <Text> </Text>
         {await LogTab($, els, cols, ascii, log)}
+      </Box>
+    )
+  }
+  if (tab === 'peers') {
+    return (
+      <Box flexDirection="column">
+        {bar}
+        <Text> </Text>
+        {await PeersTab($, els, cols)}
       </Box>
     )
   }

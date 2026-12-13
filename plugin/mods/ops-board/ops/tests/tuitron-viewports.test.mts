@@ -21,7 +21,7 @@ RUN-0026  marathon run   3/5 done
 const withRuns = onRuns(s, RUNS_BODY, 0)
 
 const VIEWPORT_WIDTHS = [40, 60, 80, 100, 120]
-const TABS: State['tab'][] = ['tickets', 'runs', 'health', 'messages', 'explorer', 'run', 'help', 'dashboard']
+const TABS: State['tab'][] = ['tickets', 'runs', 'health', 'messages', 'explorer', 'run', 'help', 'dashboard', 'peers']   // F277: Peers swept too
 
 test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at every width', () => {
   for (const cols of VIEWPORT_WIDTHS) {
@@ -29,7 +29,8 @@ test('Dashboard opens with 1 and keeps its summaries and tab hitboxes visible at
     for (const tab of TABS) {
       assert.ok(initialFrame.hits.some(h => h.action.kind === 'tab' && h.action.tab === tab), `${tab} is clickable at ${cols}`)
     }
-    const selected = reduce({ ...withRuns, cols, rows: 18 }, { name: '1' })
+    // F277: at 40 the chrome is two rows taller (Peers on a 3rd tab row, [f force resume] a 4th footer row): 20 rows keep the body of 18 before
+    const selected = reduce({ ...withRuns, cols, rows: cols <= 40 ? 20 : 18 }, { name: '1' })
     // F229: the first Dashboard visit reads the Teams status for its listener line; F206: and whether a release is ready
     // F261: then a local git read (cache, no fetch/pull/push)
     const kinds = selected.effects.map(e => (e as { call?: string }).call ?? e.kind)
@@ -60,7 +61,8 @@ test('Dashboard in a short split pane: Health and both Git counts stay, the fram
     x: { ...withRuns.explorer.x, upstream: { name: 'origin/main' as const, ahead: 0, behind: 2 }, worktree: [] },
   }
   const activity = { root: 'C:/repo', branch: 'main', head: 'abc', lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false }
-  const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 12, explorer: git, gitActivity: activity }, { ...P, ascii: true }).slice(2).join('\n')
+  // F277: 14 rows - the 40-col chrome grew by two rows (a 3rd tab row, a 4th footer row); the body is the 12-row one before
+  const lines = frame({ ...withRuns, tab: 'dashboard', cols: 40, rows: 14, explorer: git, gitActivity: activity }, { ...P, ascii: true }).slice(2).join('\n')
   assert.match(lines, /HEALTH/)
   assert.match(lines, /\[\^ 0 local\]/)
   assert.match(lines, /\[v 2 incoming\]/)

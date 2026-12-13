@@ -44,7 +44,7 @@ import { commitCursorItems, commitItemStep, commitsFocused, enterExplorer, EX0, 
 import type { ExState } from './explorer'
 
 // F79: run = the Run tab (runtab.ts); F75: explorer = the Explorer tab (explorer.ts); F160: help = the Help tab
-export type Tab = 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'dashboard' | 'priorities' | 'docs'
+export type Tab = 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'dashboard' | 'priorities' | 'docs' | 'peers'   // F277: peers = the read-only Peers tab
 export type FilterField = 'app' | 'who' | 'mine' | 'documentation'
 
 export type SkillGuide = {
@@ -333,7 +333,7 @@ export const settle = (x: State | Step): Step => ('effects' in x ? x : { state: 
 // A run's result applied at `now`, the clock when it landed (a `then` stamps facts with s.now).
 export const afterRun = (e: { then: Then }, r: RunResult, s: State, now: number): Step => settle(e.then(r)({ ...s, now }))
 
-const TABS: Tab[] = ['dashboard', 'tickets', 'health', 'messages', 'explorer', 'run', 'help', 'runs', 'priorities', 'docs']
+const TABS: Tab[] = ['dashboard', 'tickets', 'health', 'messages', 'explorer', 'run', 'help', 'runs', 'priorities', 'docs', 'peers']   // F277: Peers last, reached by Tab / a click (no digit)
 
 export const initial = (cols: number, rows: number, now: number): State => ({
   tab: 'tickets', board: null, team: [], me: null, session: null,

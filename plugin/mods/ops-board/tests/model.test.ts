@@ -52,7 +52,7 @@ test('F111 headText and rowText: Rails, Mono and owner threshold', () => {
 test('F111 chromeRows at 40 and 120 columns', () => {
   const v = view({ board: null, cols: 40, rows: 14 })
   const m = buildModel(v)
-  expect(chromeRows(v, m, UNI).tabs).toBe(2)
+  expect(chromeRows(v, m, UNI).tabs).toBe(3)   // F277: Peers, appended last, wraps whole to a third bar row at 40 (B14)
   expect(chromeRows(v, m, UNI).keys).toBe(3)
   expect(chromeRows({ ...v, cols: 120 }, m, UNI).total).toBe(6)
 })

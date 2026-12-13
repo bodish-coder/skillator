@@ -541,7 +541,8 @@ test('tabs, filter mode, team view, refresh, quit', () => {
   assert.equal(reduce(s0, key('9')).state.tab, 'priorities')
   assert.equal(reduce(press(s0, '8'), key('tab')).state.tab, 'priorities')
   assert.equal(reduce(press(s0, '9'), key('tab')).state.tab, 'docs')
-  assert.equal(reduce(press(s0, '0'), key('tab')).state.tab, 'dashboard')
+  assert.equal(reduce(press(s0, '0'), key('tab')).state.tab, 'peers')        // F277: Peers last, no digit
+  assert.equal(reduce(reduce(press(s0, '0'), key('tab')).state, key('tab')).state.tab, 'dashboard')
   assert.equal(reduce(press(s0, '3'), key('tab')).state.tab, 'messages')
 
   const f = reduce(s0, key('f')).state
