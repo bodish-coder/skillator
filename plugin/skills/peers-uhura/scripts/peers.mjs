@@ -4,8 +4,8 @@
 // way it reaches a model. Same-machine only.
 import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, renameSync, openSync, closeSync, writeSync, readSync, unlinkSync, linkSync, readdirSync, accessSync, constants as FSC } from 'node:fs'
 import { dirname, join, resolve, isAbsolute, relative, sep, basename, win32 as W32, posix as PX } from 'node:path'
-import { homedir } from 'node:os'
-import { spawnSync } from 'node:child_process'
+import { homedir, hostname as osHostname, tmpdir } from 'node:os'
+import { spawnSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
@@ -288,7 +288,7 @@ export function findAnchor({ ppid = process.ppid, platform = process.platform, p
       const p = get(pid)
       if (!p) break
       const h = matchHost(p.name, p.cmd) ?? (p.alt ? matchHost(p.alt, '') : null)
-      if (h && p.start) return { prefix: h.prefix, pid, start: String(p.start) }
+      if (h && p.start) return { prefix: h.prefix, pid, start: String(p.start), name: String(p.name ?? '') }
       pid = p.ppid
     }
     return null
@@ -559,18 +559,169 @@ export function endSession(ctx) {
   const rec = { ...beat(ctx, { files: [] }), state: 'ended' }
   writeAtomic(livePath(ctx.dir, ctx.code), JSON.stringify(rec) + '\n')
   mirror(ctx, 'ended')
+  rmKa(ctx.dir, ctx.code)                         // F278: the keepalive sees no nonce and exits
   return rec
 }
 
+// --- F278 keepalive: one detached sh (or PowerShell) sleep loop per session code ---
+// live/<code>.ka: written only by node, under withLock, via writeAtomic - line 1 a nonce,
+// line 2 "<kpid> <hostPid> <hostname> <startedISO> <image>". live/<code>.beat: written only by
+// the keepalive each tick; only its mtime counts (readers fold it into last_seen). The
+// keepalive never writes the live JSON, so it cannot race the session's own beats (leases).
+export const KA_INTERVAL_S = 60
+const NONCE_RE = /^[0-9a-f]{16}$/, HOSTNAME_RE = /^[A-Za-z0-9._-]{1,253}$/, IMAGE_RE = /^[A-Za-z0-9._ -]{1,64}$/
+const kaPath = (dir, code) => join(dir, 'live', code + '.ka')
+const beatPath = (dir, code) => join(dir, 'live', code + '.beat')
+const rmQuiet = p => { try { unlinkSync(p) } catch { /* gone */ } }
+const rmKa = (dir, code) => { rmQuiet(kaPath(dir, code)); rmQuiet(beatPath(dir, code)) }
+export function readKa(dir, code) {
+  try {
+    const [n, l2] = readFileSync(kaPath(dir, code), 'utf8').split('\n')
+    const m = /^(\d{1,10}) (\d{1,10}) (\S+) (\S+) (.+)$/.exec(l2 ?? '')
+    if (!NONCE_RE.test(n) || !m || !HOSTNAME_RE.test(m[3]) || !TS_RE.test(m[4]) || !IMAGE_RE.test(m[5])) return null
+    return { nonce: n, kpid: Number(m[1]), hostPid: Number(m[2]), hostname: m[3], started: m[4], image: m[5] }
+  } catch { return null }
+}
+// ESRCH = gone; EPERM = alive (someone else's process)
+export const pidAlive = pid => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true } catch (e) { return e?.code === 'EPERM' } }
+const beatMs = (dir, code) => { try { return statSync(beatPath(dir, code)).mtimeMs } catch { return 0 } }
+// The effective last_seen: the record's, or the keepalive's last beat when later.
+export function seenOf(dir, rec) { const b = beatMs(dir, rec.code); return b > Date.parse(rec.last_seen) ? new Date(b).toISOString() : rec.last_seen }
+
+// keepalive-exit and every node reader: a dead host pid on THIS machine ends the record.
+// Under the bus lock, with .ka read again, so a resumed session's newer .ka (written before its
+// first beat, under the same lock) always wins. Owner answer Q1: an ended-by-reap record also
+// posts a fixed note to * (machine text, never free text).
+export function reapIfDead(dir, code, { nonce = null, main = null, alive = pidAlive, now = Date.now() } = {}) {
+  const first = readKa(dir, code)
+  if (!first || first.hostname !== osHostname() || (nonce && first.nonce !== nonce) || alive(first.hostPid)) return false
+  const rec = withLock(dir, () => {
+    const ka = readKa(dir, code)
+    if (!ka || ka.nonce !== first.nonce) return null
+    const r = readLive(dir, code)
+    rmKa(dir, code)
+    if (!r || r.state === 'ended') return null
+    writeAtomic(livePath(dir, code), JSON.stringify({ ...r, files: [], state: 'ended', last_seen: new Date(now).toISOString() }) + '\n')
+    return r
+  })
+  if (!rec) return false
+  if (main) try { mirror({ main, code, sid: rec.sid }, 'ended') } catch { /* the mirror is best effort */ }
+  try { append(dir, { from: '@' + code, host: rec.host, owner: rec.owner, to: '*', kind: 'note', text: `@${code} ended (host gone)` }) } catch { /* the note is best effort */ }
+  return true
+}
+
+// 'off' (no spawner: tests, SKILLATOR_PEERS_KEEPALIVE=off), 'running' (idempotent re-join),
+// 'started', or 'none' (no host process found: the stale rule applies as before).
+export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, alive = pidAlive, walk = true, host = osHostname() } = {}) {
+  if (!spawnKa || !ctx.dir || !ctx.code || !HOSTNAME_RE.test(host)) return 'off'
+  const ok = k => k && k.hostname === host && alive(k.kpid) && alive(k.hostPid)
+  const cur = readKa(ctx.dir, ctx.code)
+  if (ok(cur)) return 'running'
+  // keepalive dead, host alive: respawn against the same host, no process walk
+  let a = cur && cur.hostname === host && alive(cur.hostPid) ? { pid: cur.hostPid, name: cur.image, start: '-' } : null
+  if (!a && !walk) return 'none'
+  if (!a) { try { a = anchor() } catch { a = null } }
+  // Under the lock: reserve the nonce (.ka, kpid 0) and un-keep any other code on this same host
+  // pid. The spawn runs after the lock is released (the PowerShell launcher takes up to 15 s;
+  // waiters give up at 5 s). A lost race is self-healing: a keepalive whose nonce is no longer
+  // in .ka exits on its first tick.
+  const nonce = randomBytes(8).toString('hex')
+  const res = withLock(ctx.dir, () => {
+    if (ok(readKa(ctx.dir, ctx.code))) return 'running'
+    if (!a || !IMAGE_RE.test(String(a.name ?? '')) || !(a.pid > 0)) { rmKa(ctx.dir, ctx.code); return 'none' }
+    supersede(ctx.dir, ctx.code, host, a.pid)
+    writeAtomic(kaPath(ctx.dir, ctx.code), kaText(nonce, 0, a.pid, host, ctx.now, a.name))
+    return 'reserved'
+  })
+  if (res !== 'reserved') return res
+  let kpid = 0
+  try { kpid = spawnKa({ dir: ctx.dir, code: ctx.code, nonce, hostPid: a.pid, image: a.name, start: String(a.start ?? '-'), top: ctx.top }) } catch { kpid = 0 }
+  return withLock(ctx.dir, () => {
+    if (readKa(ctx.dir, ctx.code)?.nonce !== nonce) return kpid > 0 ? 'started' : 'none'   // superseded meanwhile
+    if (!(kpid > 0)) { rmKa(ctx.dir, ctx.code); return 'none' }
+    writeAtomic(kaPath(ctx.dir, ctx.code), kaText(nonce, kpid, a.pid, host, ctx.now, a.name))
+    return 'started'
+  })
+}
+const kaText = (nonce, kpid, hostPid, host, now, image) => `${nonce}\n${kpid} ${hostPid} ${host} ${new Date(now).toISOString()} ${image}\n`
+// A host process runs one session at a time: a new code joining under a host pid means any other
+// code kept alive for that pid was left behind (Claude /clear whose SessionEnd failed, Codex /new).
+// Its .ka/.beat go, so its keepalive exits and the record falls back to the stale rule - not
+// ended: leases stay, and a code still in use revives itself on its next command. Under withLock.
+function supersede(dir, code, host, hostPid) {
+  let names = []
+  try { names = readdirSync(join(dir, 'live')).filter(n => n.endsWith('.ka')) } catch { return }
+  for (const n of names) {
+    const c = n.slice(0, -3)
+    if (c === code || !CODE_RE.test(c)) continue
+    const k = readKa(dir, c)
+    if (k && k.hostname === host && k.hostPid === hostPid) rmKa(dir, c)
+  }
+}
+
+// How to run a keepalive here: Git's sh + sleep (tasklist.exe as the Windows host probe), else
+// on Windows the PowerShell loop; null when none. Absolute binaries only (A273); SystemRoot
+// must be a drive path (A275).
+export function keepaliveRunner({ platform = process.platform, env = process.env, find = findBin, ps = findPowershell, exists = existsSync } = {}) {
+  if (platform === 'win32') {
+    const sr = env.SystemRoot ?? env.SYSTEMROOT
+    const tl = typeof sr === 'string' && /^[A-Za-z]:\\[^\\/]/.test(sr) ? W32.join(sr, 'System32', 'tasklist.exe') : null
+    if (!tl || !exists(tl)) return null
+    const sh = find('sh'), sl = find('sleep')
+    if (sh && sl) return { kind: 'sh', cmd: sh, sleep: sl, probe: tl }
+    const pw = ps({ env })
+    return pw ? { kind: 'ps1', cmd: pw } : null
+  }
+  const sl = find('sleep')
+  return exists('/bin/sh') && sl ? { kind: 'sh', cmd: '/bin/sh', sleep: sl, probe: '-' } : null
+}
+
+export function spawnKeepalive(run, { dir, code, nonce, hostPid, image, start, top }, { interval = KA_INTERVAL_S, node = process.execPath, mjs = fileURLToPath(import.meta.url) } = {}) {
+  const f = p => p.replace(/\\/g, '/')
+  const args = run.kind === 'sh'
+    ? [f(join(SCRIPT_DIR, 'keepalive.sh')), f(kaPath(dir, code)), f(beatPath(dir, code)), nonce, String(hostPid), image, String(interval), f(run.sleep), run.probe === '-' ? '-' : f(run.probe), f(node), f(mjs), code, f(top)]
+    : ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(SCRIPT_DIR, 'keepalive.ps1'),
+       kaPath(dir, code), beatPath(dir, code), nonce, String(hostPid), /^\d{8}T\d{6}Z$/.test(start) ? start : '0', String(interval), node, mjs, code, top]
+  // cwd outside the repo: on Windows a process's cwd pins its directory (a worktree could not be removed)
+  const cwd = tmpdir()
+  const env = { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*', SKILLATOR_PEERS_KA: '1' }
+  try {
+    if (run.kind === 'sh') {
+      const c = spawn(run.cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd, env })
+      c.on('error', () => {}); c.unref()
+      return c.pid ?? 0
+    }
+    // Windows PowerShell 5.1 under DETACHED_PROCESS (no console) exits without running the
+    // script, and a non-detached child dies with its starter's console (both measured). So a
+    // short-lived powershell runs Start-Process: the loop gets its own hidden console. The
+    // command is a fixed string; the arguments (validated paths and tokens) come through env,
+    // each quoted whole - never spliced into the source.
+    const q = a => '"' + a.replace(/\\+$/, m => m + m) + '"'
+    const launch = "$p = Start-Process -FilePath $env:SKILLATOR_KA_PS -ArgumentList ($env:SKILLATOR_KA_ARGS -split [char]10) -WindowStyle Hidden -PassThru; [Console]::Out.Write([string]$p.Id)"
+    const r = spawnSync(run.cmd, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launch],
+      { encoding: 'utf8', timeout: 15_000, windowsHide: true, cwd, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, SKILLATOR_KA_PS: run.cmd, SKILLATOR_KA_ARGS: args.map(q).join('\n') } })
+    const pid = r.status === 0 && /^\d{1,10}$/.test(String(r.stdout).trim()) ? Number(String(r.stdout).trim()) : 0
+    return pid
+  } catch { return 0 }
+}
+
+// F278 Q4: the relay-morpheus watchdog hold (R2b): watchdog.hold set and no watchdog.off.
+const holdOn = main => !!main && existsSync(join(main, '.skillator', 'watchdog.hold')) && !existsSync(join(main, '.skillator', 'watchdog.off'))
+
 const isLive = (r, now, staleS) => r.state === 'live' && now - Date.parse(r.last_seen) < staleS * 1000
-export function livePeers(dir, now = Date.now(), staleS = DEFAULTS.stale_after_s, { all = false } = {}) {
+// reap: { main } lets this reader end records whose host pid is gone (reapIfDead).
+export function livePeers(dir, now = Date.now(), staleS = DEFAULTS.stale_after_s, { all = false, reap = null, alive = pidAlive } = {}) {
   let names = []
   try { names = readdirSync(join(dir, 'live')).filter(n => n.endsWith('.json')) } catch { return [] }
   const out = []
   for (const n of names) {
     let r = null
     try { r = cleanLive(JSON.parse(readFileSync(join(dir, 'live', n), 'utf8'))) } catch { /* skip */ }
-    if (r && n === r.code + '.json' && (all || isLive(r, now, staleS))) out.push(r)
+    if (!r || n !== r.code + '.json') continue
+    if (reap && r.state === 'live' && reapIfDead(dir, r.code, { main: reap.main, alive })) r = readLive(dir, r.code)
+    if (!r) continue
+    r = { ...r, last_seen: seenOf(dir, r) }
+    if (all || isLive(r, now, staleS)) out.push(r)
   }
   return out.sort((a, b) => (a.last_seen < b.last_seen ? 1 : a.last_seen > b.last_seen ? -1 : 0))
 }
@@ -636,6 +787,8 @@ export function leaseInForce(live, path, ctx, { git = gitRun } = {}) {
 // --- CLI ---
 
 class UsageError extends Error {}
+const sandboxErr = e => ['EACCES', 'EPERM', 'EROFS'].includes(e?.code) && !!e.path
+const sandboxMsg = e => `peers: cannot write ${e.path}: ${e.code} - this host's sandbox may block the git dir; approve the command or run it outside the sandbox\n`
 const ageS = (r, now) => Math.max(0, Math.floor((now - Date.parse(r.last_seen)) / 1000))
 const whoLine = (r, owner, now, me, status) => `@${r.code} ${r.host} ${owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files.length} seen ${ageS(r, now)}s${status ? ' ' + status : ''}${me === r.code ? ' (you)' : ''}${namesTag(flagsOf(labels(r.code, owner, r.branch)))}`
 
@@ -649,10 +802,10 @@ export function context({ env = {}, event = null, cwd = process.cwd(), host = nu
 
 function parseArgs(argv) {
   const pos = [], o = {}
-  const VAL = ['cwd', 'host', 'text', 'file', 'ticket', 'files', 're', 'from']
+  const VAL = ['cwd', 'host', 'text', 'file', 'ticket', 'files', 're', 'from', 'if-due']
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    const m = /^--([a-z]+)$/.exec(a)
+    const m = /^--([a-z][a-z-]*)$/.exec(a)
     if (m && VAL.includes(m[1])) { if (i + 1 >= argv.length) throw new UsageError(`${a} needs a value`); o[m[1]] = argv[++i] }
     else if (m) o[m[1]] = true
     else pos.push(a)
@@ -682,9 +835,22 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
     if (o.host !== undefined && !HOST_NAMES.includes(o.host)) throw new UsageError(`--host must be one of ${HOST_NAMES.join(' ')}`)
     const cwd = o.cwd ? resolve(cwd0, o.cwd) : cwd0
     const cmd = pos[0]
+    // F278, internal (not in the usage list): the keepalive's last act once its host is gone
+    if (cmd === 'keepalive-exit') {
+      const [, c, n] = pos
+      const loc = peersDir(cwd)
+      if (!loc || !CODE_RE.test(c ?? '') || !NONCE_RE.test(n ?? '')) throw new UsageError('keepalive-exit <code> <nonce>')
+      reapIfDead(loc.dir, c, { nonce: n, main: loc.main })
+      return 0
+    }
     const ctx = context({ env, cwd, host: o.host }, deps)
     const need = () => { if (!ctx.code) throw new UsageError(NEED_CODE) }
-    if (cmd === 'whoami') { need(); stdout(`@${ctx.code} ${ctx.host} ${ctx.source}\n`); return 0 }
+    if (cmd === 'whoami') {
+      need(); stdout(`@${ctx.code} ${ctx.host} ${ctx.source}\n`)
+      // F278: stderr, so stdout stays one parseable line
+      if (ctx.source !== 'env') stderr(`peers: hint - @${ctx.code} is automatic; name the session at launch: SKILLATOR_SESSION=@${ctx.code.split('-')[0]}-<name> in the shell that starts the CLI (an agent's own shell calls do not keep it)\n`)
+      return 0
+    }
     const known = ['who', 'inbox', 'send', 'lease', 'unlease', 'check', 'beat', 'end', 'trust', 'post']
     if (!known.includes(cmd)) throw new UsageError(`usage: peers <whoami|${known.join('|')}|hook> ...`)
     if (!ctx.dir) throw new UsageError('not in a git repository')
@@ -695,21 +861,44 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
 
     switch (cmd) {
       case 'who': {
-        const peers = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, { all: !!o.all })
-        if (o.json) { stdout(JSON.stringify({ me: ctx.code ? '@' + ctx.code : null, trust: cfg.trust, peers: peers.map(r => ({ ...r, owner: liveOwner(ctx, r) })) }) + '\n'); return 0 }
+        const hold = holdOn(ctx.main)
+        const peers = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, { all: !!o.all || hold, reap: { main: ctx.main }, alive: deps.alive })
+          .filter(r => o.all || r.state !== 'ended')
+        if (o.json) { stdout(JSON.stringify({ me: ctx.code ? '@' + ctx.code : null, trust: cfg.trust, peers: peers.map(r => ({ ...r, owner: liveOwner(ctx, r), ...(hold && r.state !== 'ended' && !isLive(r, ctx.now, cfg.stale_after_s) ? { held: true } : {}) })) }) + '\n'); return 0 }
         if (!peers.length) { stdout('no live peers\n'); return 0 }
-        for (const r of peers) stdout(whoLine(r, liveOwner(ctx, r), ctx.now, ctx.code, r.state === 'ended' ? 'ended' : isLive(r, ctx.now, cfg.stale_after_s) ? '' : 'stale') + '\n')
+        for (const r of peers) stdout(whoLine(r, liveOwner(ctx, r), ctx.now, ctx.code, r.state === 'ended' ? 'ended' : isLive(r, ctx.now, cfg.stale_after_s) ? '' : hold ? 'hold' : 'stale') + '\n')
         return 0
       }
       case 'inbox': {
         need()
+        // F278: --if-due <s> - silent unless <s> s have passed since this session's last check
+        // (read/<code>.due, epoch ms); a future-dated .due (clock skew) counts as due.
+        const dueF = join(ctx.dir, 'read', ctx.code + '.due')
+        const ifDue = o['if-due']
+        if (ifDue !== undefined) {
+          if (o.all || o.peek) throw new UsageError('--if-due cannot go with --all or --peek')
+          const s = /^\d{1,5}$/.test(String(ifDue)) ? Number(ifDue) : NaN
+          if (!(s >= 1 && s <= 86400)) throw new UsageError('--if-due <seconds, 1-86400>')
+          let last = NaN
+          try { last = Number(readFileSync(dueF, 'utf8').trim()) } catch { /* never checked */ }
+          const age = ctx.now - last
+          if (Number.isFinite(age) && age >= 0 && age < s * 1000) return 0
+        }
         let recs, shownMax = 20
         if (o.all) { recs = readBus(ctx.dir).map(cleanPeerMsg).filter(m => m && (m.to === '@' + ctx.code || m.to === '*') && m.from !== '@' + ctx.code); shownMax = recs.length }
         else recs = unreadFor(ctx.dir, ctx.code, ctx.now, cfg.stale_after_s)
-        if (!recs.length) { stdout('no unread peer messages\n'); return 0 }
-        stdout(framePeers(recs, { trust: cfg.trust, me: ctx.code, max: shownMax, owner: ownerFor(ctx) }) + '\n')
-        if (!o.all && !o.peek) markRead(ctx.dir, ctx.code, recs[Math.min(recs.length, shownMax) - 1].id)
-        return 0
+        if (recs.length) stdout(framePeers(recs, { trust: cfg.trust, me: ctx.code, max: shownMax, owner: ownerFor(ctx) }) + '\n')
+        else if (ifDue === undefined) stdout('no unread peer messages\n')
+        // Reads come first: a sandbox that blocks the git dir (Codex workspace-write) still sees
+        // the unread. The writes after it are best effort; the first one blocked is reported once,
+        // and only a failed markRead (the same unread would show again) fails the command.
+        let blocked = null, code = 0
+        const soft = (fn, fatal = false) => { try { fn() } catch (e) { if (!sandboxErr(e)) throw e; blocked ??= e; if (fatal) code = 1 } }
+        if (recs.length && !o.all && !o.peek) soft(() => markRead(ctx.dir, ctx.code, recs[Math.min(recs.length, shownMax) - 1].id), true)
+        if (!o.all && !o.peek) soft(() => writeAtomic(dueF, String(ctx.now) + '\n'))
+        if (ifDue !== undefined) soft(() => { ensureKeepalive(ctx, deps); beat(ctx) })
+        if (blocked) stderr(sandboxMsg(blocked))
+        return code
       }
       case 'send': {
         need()
@@ -729,6 +918,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
           if (!fs.length || fs.length > FILES_MAX || fs.some(f => !f)) throw new UsageError('bad --files')
           rec.files = fs
         }
+        ensureKeepalive(ctx, deps)
         beat(ctx)
         stdout(`sent ${post(rec)}\n`); return 0
       }
@@ -738,6 +928,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
         if (!ps.length || ps.length > FILES_MAX || ps.some(p => !p)) throw new UsageError('lease <file>... (paths inside this worktree)')
         const at = new Date(ctx.now).toISOString()
         const files = mine().filter(f => !ps.some(p => samePath(p, f.path))).concat(ps.map(path => ({ path, at, how: 'lease' })))
+        ensureKeepalive(ctx, deps)
         beat(ctx, { files })
         post({ to: '*', kind: 'lease', files: ps, text: `leased ${ps.join(', ')}` })
         stdout(`leased ${ps.length}: ${ps.join(',')}\n`); return 0
@@ -748,6 +939,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
         const ps = pos.slice(1).map(f => repoRel(ctx, cwd, f))
         if (ps.some(p => !p)) throw new UsageError('unlease [<file>...] (paths inside this worktree)')
         const gone = ps.length ? have.filter(f => ps.some(p => samePath(p, f.path))) : have
+        ensureKeepalive(ctx, deps)
         beat(ctx, { files: have.filter(f => !gone.includes(f)) })
         if (gone.length) post({ to: '*', kind: 'unlease', files: gone.map(f => f.path).slice(0, FILES_MAX), text: `unleased ${gone.map(f => f.path).join(', ')}` })
         stdout(`unleased ${gone.length}\n`); return 0
@@ -755,7 +947,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
       case 'check': {
         const p = pos[1] !== undefined ? repoRel(ctx, cwd, pos[1]) : null
         if (!p) throw new UsageError('check <file> (a path inside this worktree)')
-        const holders = livePeers(ctx.dir, ctx.now, cfg.stale_after_s).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
+        const holders = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, { reap: { main: ctx.main }, alive: deps.alive }).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
         if (!holders.length) stdout(`free ${p}\n`)
         for (const r of holders) stdout(`leased ${p} by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}) seen ${ageS(r, ctx.now)}s${namesTag(flagsOf(labels(r.code, liveOwner(ctx, r))))}\n`)
         return 0
@@ -764,6 +956,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
         need()
         const patch = {}
         if (o.ticket !== undefined) { if (o.ticket !== '-' && !TICKET_RE.test(o.ticket)) throw new UsageError('bad --ticket'); patch.ticket = o.ticket === '-' ? null : o.ticket }
+        ensureKeepalive(ctx, deps)
         beat(ctx, patch); stdout(`beat @${ctx.code}\n`); return 0
       }
       case 'end': { need(); endSession(ctx); stdout(`ended @${ctx.code}\n`); return 0 }
@@ -794,6 +987,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
           rec = { to: '@' + f, kind: 'handoff', ticket: id, text: `${id} taken over by @${ctx.code} from @${f}` }; patch = { ticket: id }
         } else if (what === 'coded') { rec = { to: '*', kind: 'release', ticket: id, text: `${id} coded - released` }; patch = { ticket: null, files: [] } }
         else throw new UsageError('post <start|takeover|coded> <ID>')
+        ensureKeepalive(ctx, deps)
         beat(ctx, patch)
         stdout(`sent ${post(rec)}\n`); return 0
       }
@@ -801,9 +995,7 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
     return 0
   } catch (e) {
     if (e instanceof UsageError) { stderr(`peers: ${e.message}\n`); return 2 }
-    if (['EACCES', 'EPERM', 'EROFS'].includes(e?.code) && e.path) {
-      stderr(`peers: cannot write ${e.path}: ${e.code} - this host's sandbox may block the git dir; approve the command or run it outside the sandbox\n`); return 1
-    }
+    if (sandboxErr(e)) { stderr(sandboxMsg(e)); return 1 }
     stderr(`peers: ${String(e?.message ?? e).replace(CTRL, ' ')}\n`); return 1
   }
 }
@@ -835,15 +1027,21 @@ async function hook(event, { env, stdin, stdout, cwd }, deps) {
     markRead(ctx.dir, ctx.code, recs[Math.min(recs.length, 10) - 1].id)
     return framePeers(recs, { trust: cfg.trust, me: ctx.code, max: 10, textMax: HOOK_TEXT_MAX, owner: ownerFor(ctx) })
   }
+  const reap = { reap: { main: ctx.main }, alive: deps.alive }
   if (event === 'session-start') {
+    ensureKeepalive(ctx, deps)                         // F278: before the beat - a resumed code's new .ka wins any reap
     beat(ctx)
-    const others = livePeers(ctx.dir, ctx.now, cfg.stale_after_s).filter(r => r.code !== ctx.code).slice(0, 8)
+    // F278: after /compact the rule is always re-injected (the hook group has no matcher)
+    const compact = ev.source === 'compact'
+    const others = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, reap).filter(r => r.code !== ctx.code).slice(0, 8)
     const frame = unreadFrame()
-    if (!others.length && !frame) return
+    if (!others.length && !frame && !compact) return
     const you = `Peer channel: you are @${ctx.code} (${ctx.host}) on this repo; trust: ${cfg.trust}. peers who / peers inbox / peers send - skill peers-uhura.`
-    const ctxt = [you, ...others.map(r => whoLine(r, liveOwner(ctx, r), ctx.now, ctx.code, ''))].join('\n') + (frame ? '\n\n' + frame : '')
+    const rule = compact ? [LEVEL_LINE[cfg.trust], LAW, 'Context was compacted: peer messages already shown are not repeated - peers inbox --all lists them.'] : []
+    const ctxt = [you, ...rule, ...others.map(r => whoLine(r, liveOwner(ctx, r), ctx.now, ctx.code, ''))].join('\n') + (frame ? '\n\n' + frame : '')
     out({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: ctxt } })
   } else if (event === 'prompt') {
+    ensureKeepalive(ctx, { ...deps, walk: false })
     const frame = unreadFrame()
     if (frame) out({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: frame } })
   } else if (event === 'pre-edit') {
@@ -855,10 +1053,10 @@ async function hook(event, { env, stdin, stdout, cwd }, deps) {
     const have = readLive(ctx.dir, ctx.code)?.files ?? []
     const prev = have.find(f => samePath(f.path, p))
     beat(ctx, { files: have.filter(f => f !== prev).concat({ path: p, at, how: prev?.how ?? 'edit' }) })
-    const warn = livePeers(ctx.dir, ctx.now, cfg.stale_after_s).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
+    const warn = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, reap).filter(r => r.code !== ctx.code && leaseInForce(r, p, ctx))
       .map(r => `peer lease: ${p} is being changed by @${r.code} (${r.host}, ${liveOwner(ctx, r)}, ${r.ticket ?? '-'}, seen ${ageS(r, ctx.now)}s)${namesTag(flagsOf(labels(r.code, liveOwner(ctx, r))))}. Hold off this file and pick other work, or tell the owner - do not edit it on your own (trust: ${cfg.trust}).`)
     if (warn.length) { const w = warn.join('\n'); out({ systemMessage: w, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: w } }) }
-  } else if (event === 'stop') beat(ctx)
+  } else if (event === 'stop') { ensureKeepalive(ctx, { ...deps, walk: false }); beat(ctx) }
   else if (event === 'session-end') endSession(ctx)
 }
 
@@ -866,5 +1064,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const argv = process.argv.slice(2)
   let stdin = ''
   if (argv[0] === 'hook') { try { stdin = readFileSync(0, 'utf8') } catch { stdin = '' } }
-  main(argv, { env: process.env, stdin, cwd: process.cwd() }).then(c => { process.exitCode = c }, () => { process.exitCode = argv[0] === 'hook' ? 0 : 1 })
+  // F278: only the real CLI spawns keepalives (main/hook from tests never do); the runner is found lazily
+  const deps = process.env.SKILLATOR_PEERS_KEEPALIVE === 'off' ? {} : { spawnKa: o => { const ka = keepaliveRunner(); return ka ? spawnKeepalive(ka, o) : 0 } }
+  main(argv, { env: process.env, stdin, cwd: process.cwd() }, deps).then(c => { process.exitCode = c }, () => { process.exitCode = argv[0] === 'hook' ? 0 : 1 })
 }

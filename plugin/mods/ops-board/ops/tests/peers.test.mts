@@ -77,8 +77,8 @@ test('ownerShown and peersPaths: the claim only when the receiver\'s .owner name
   assert.equal(ownerShown('@sher\nsession: s2\n', '@sher', 's1'), '(unverified)')
   assert.equal(ownerShown(null, '@sher', 's1'), '(unverified)')
   assert.equal(ownerShown(null, '-', 's1'), '-')
-  assert.deepEqual(peersPaths('C:/w/r/.git/skillator'), { dir: 'C:/w/r/.git/skillator/peers', sessions: 'C:/w/r/.skillator/sessions' })
-  assert.deepEqual(peersPaths('/bare.git/skillator'), { dir: '/bare.git/skillator/peers', sessions: null })
+  assert.deepEqual(peersPaths('C:/w/r/.git/skillator'), { dir: 'C:/w/r/.git/skillator/peers', sessions: 'C:/w/r/.skillator/sessions', hold: 'C:/w/r/.skillator/watchdog.hold', holdOff: 'C:/w/r/.skillator/watchdog.off' })   // F278: + the watchdog hold files
+  assert.deepEqual(peersPaths('/bare.git/skillator'), { dir: '/bare.git/skillator/peers', sessions: null, hold: null, holdOff: null })
 })
 
 // The view the engine builds: one verified live peer, one hostile one (owner unverified).

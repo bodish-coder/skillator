@@ -14,6 +14,8 @@ const TRUST_D = mkdtempSync(join(tmpdir(), 'peers-trust-'))
 after(() => rmSync(TRUST_D, { recursive: true, force: true }))
 const TRUST = join(TRUST_D, 'peers-trust.json')
 process.env.SKILLATOR_PEERS_TRUST_FILE = TRUST          // spawned CLIs inherit it
+// F278: a spawned CLI or hook never starts a real keepalive (it would bind to this run's host CLI)
+process.env.SKILLATOR_PEERS_KEEPALIVE = 'off'
 // the owner's confirmed `peers trust trusted`: config.json and the home record both say trusted
 const ownerTrusts = (r, level = 'trusted') => {
   P.writeAtomic(join(P.peersDir(r).dir, 'config.json'), JSON.stringify({ trust: level }))
@@ -543,7 +545,7 @@ test('A272: findAnchor walks an injected process table to the nearest host', () 
   const sh = { ppid: 20, name: 'sh.exe', cmd: 'sh -c peers', start: 's10' }
   // each host found by process name, and the prefix it gives
   for (const [name, prefix] of [['codex.exe', 'cx'], ['agy', 'ag'], ['antigravity', 'ag'], ['cursor-agent', 'cu'], ['pi', 'pi'], ['gemini', 'gm'], ['opencode', 'oc'], ['claude.exe', 'cc']]) {
-    assert.deepEqual(walk({ 10: sh, 20: { ppid: 1, name, cmd: '', start: 's20' } }), { prefix, pid: 20, start: 's20' }, name)
+    assert.deepEqual(walk({ 10: sh, 20: { ppid: 1, name, cmd: '', start: 's20' } }), { prefix, pid: 20, start: 's20', name }, name)
   }
   // found by command line when the name is node
   assert.equal(walk({ 10: { ppid: 1, name: 'node', cmd: 'node /x/@google/gemini-cli/dist/index.js', start: 's' } }).prefix, 'gm')
@@ -716,4 +718,289 @@ test('A274: the confirmed `trust trusted` writes both files; lowering removes th
   assert.equal((await run(r, A, 'trust', 'coord')).code, 0)
   assert.equal(home()[P.trustKey(r)], undefined)
   assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).trust, 'coord')
+})
+
+// --- F278: staying on the channel ---
+
+test('F278 inbox --if-due: due prints unread once, not due is silent, no unread is silent', async t => {
+  const { r } = repo(t)
+  assert.equal((await run(r, B, 'send', '@cc-aaaa', 'note', '--text', 'hi')).code, 0)
+  const a = await run(r, A, 'inbox', '--if-due', '60')
+  assert.equal(a.code, 0); assert.match(a.out, /hi/)
+  await run(r, B, 'send', '@cc-aaaa', 'note', '--text', 'second')
+  const b = await run(r, A, 'inbox', '--if-due', '60')           // checked < 60 s ago: silent
+  assert.equal(b.code, 0); assert.equal(b.out, '')
+  const due = join(P.peersDir(r).dir, 'read', 'cc-aaaa.due')
+  writeFileSync(due, String(Date.now() - 61_000) + '\n')
+  const c = await run(r, A, 'inbox', '--if-due', '60')
+  assert.match(c.out, /second/)
+  writeFileSync(due, String(Date.now() - 61_000) + '\n')
+  const d = await run(r, A, 'inbox', '--if-due', '60')           // due, nothing unread: silent
+  assert.equal(d.code, 0); assert.equal(d.out, '')
+  assert.ok(Number(readFileSync(due, 'utf8')) > Date.now() - 5000)
+})
+test('F278 inbox --if-due: bad values and combos are usage errors', async t => {
+  const { r } = repo(t)
+  for (const args of [['--if-due', '0'], ['--if-due', 'x'], ['--if-due', '86401'], ['--if-due', '60', '--all'], ['--if-due', '60', '--peek']]) {
+    const o = await run(r, A, 'inbox', ...args)
+    assert.equal(o.code, 2, args.join(' ')); assert.match(o.err, /--if-due/)
+  }
+})
+test('F278 plain inbox resets the --if-due clock', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'inbox')
+  assert.equal((await run(r, A, 'inbox', '--if-due', '60')).out, '')
+})
+test('F278 whoami hints at naming when the code is automatic', async t => {
+  const { r } = repo(t)
+  const auto = await run(r, { CLAUDE_CODE_SESSION_ID: 'abc', SKILLATOR_PEERS_TRUST_FILE: TRUST }, 'whoami')
+  assert.match(auto.out, /^@cc-[a-z0-9]{4} claude claude\n$/)
+  assert.match(auto.err, /SKILLATOR_SESSION=@cc-<name>/)
+  const named = await run(r, A, 'whoami')
+  assert.equal(named.out, '@cc-aaaa claude env\n'); assert.equal(named.err, '')
+})
+
+const fakeKa = (over = {}) => { const calls = []; return { calls, spawnKa: o => { calls.push(o); return 4242 }, anchor: () => ({ prefix: 'cc', pid: 777, start: '20261213T000000Z', name: 'claude.exe' }), alive: () => true, ...over } }
+const liveDir = r => join(P.peersDir(r).dir, 'live')
+test('F278 ensureKeepalive: starts once, then running (idempotent re-join)', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'beat')
+  const ctx = P.context({ env: A, cwd: r })
+  const d = fakeKa()
+  assert.equal(P.ensureKeepalive(ctx, d), 'started')
+  assert.equal(P.ensureKeepalive(ctx, d), 'running')
+  assert.equal(d.calls.length, 1)
+  const ka = P.readKa(ctx.dir, 'cc-aaaa')
+  assert.equal(ka.kpid, 4242); assert.equal(ka.hostPid, 777); assert.equal(ka.image, 'claude.exe'); assert.match(ka.nonce, /^[0-9a-f]{16}$/)
+})
+test('F278 ensureKeepalive: dead keepalive, live host - respawn without a walk; no anchor - none', async t => {
+  const { r } = repo(t)
+  const ctx = P.context({ env: A, cwd: r })
+  P.ensureKeepalive(ctx, fakeKa())
+  const d = fakeKa({ alive: pid => pid !== 4242, anchor: () => { throw new Error('no walk') }, walk: false })
+  assert.equal(P.ensureKeepalive(ctx, d), 'started'); assert.equal(d.calls[0].hostPid, 777)
+  const { r: r2 } = repo(t)
+  const c2 = P.context({ env: A, cwd: r2 })
+  assert.equal(P.ensureKeepalive(c2, fakeKa({ anchor: () => null })), 'none')
+  assert.equal(P.readKa(c2.dir, 'cc-aaaa'), null)
+  assert.equal(P.ensureKeepalive(c2, {}), 'off')
+})
+test('F278 dead host pid: the next reader marks the session ended and posts the end note; other hostnames untouched', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'lease', 'x.ts')
+  const ctx = P.context({ env: A, cwd: r })
+  P.ensureKeepalive(ctx, fakeKa())
+  const peers = P.livePeers(ctx.dir, Date.now(), 600, { reap: { main: ctx.main }, alive: () => false })
+  assert.deepEqual(peers.map(p => p.code), [])
+  const rec = P.readLive(ctx.dir, 'cc-aaaa')
+  assert.equal(rec.state, 'ended'); assert.deepEqual(rec.files, [])
+  assert.equal(existsSync(join(liveDir(r), 'cc-aaaa.ka')), false)
+  const note = P.readBus(ctx.dir).filter(m => m.kind === 'note')
+  assert.equal(note.length, 1); assert.equal(note[0].from, '@cc-aaaa'); assert.equal(note[0].to, '*'); assert.equal(note[0].text, '@cc-aaaa ended (host gone)')
+  await run(r, B, 'beat')
+  writeFileSync(join(liveDir(r), 'cx-bbbb.ka'), 'aaaaaaaaaaaaaaaa\n1 2 other-host 2026-12-13T00:00:00.000Z node.exe\n')
+  assert.deepEqual(P.livePeers(ctx.dir, Date.now(), 600, { reap: { main: ctx.main }, alive: () => false }).map(p => p.code), ['cx-bbbb'])
+})
+test('F278 keepalive-exit: only with the matching nonce, only when the host is dead', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'beat')
+  const ctx = P.context({ env: A, cwd: r })
+  P.ensureKeepalive(ctx, fakeKa())
+  assert.equal(P.reapIfDead(ctx.dir, 'cc-aaaa', { nonce: 'ffffffffffffffff', alive: () => false }), false)
+  assert.equal(P.reapIfDead(ctx.dir, 'cc-aaaa', { nonce: P.readKa(ctx.dir, 'cc-aaaa').nonce, alive: () => true }), false)
+  assert.equal(P.readLive(ctx.dir, 'cc-aaaa').state, 'live')
+  const o = await run(r, A, 'keepalive-exit', 'cc-aaaa', 'not-a-nonce')
+  assert.equal(o.code, 2)
+})
+test('F278 .beat mtime keeps an idle record live past stale_after_s', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'beat')
+  const dir = P.peersDir(r).dir, f = join(dir, 'live', 'cc-aaaa.json')
+  const rec = JSON.parse(readFileSync(f, 'utf8')); rec.last_seen = new Date(Date.now() - 3600_000).toISOString(); writeFileSync(f, JSON.stringify(rec))
+  assert.deepEqual(P.livePeers(dir, Date.now(), 600).map(p => p.code), [])
+  writeFileSync(join(dir, 'live', 'cc-aaaa.beat'), 'x\n')
+  const p = P.livePeers(dir, Date.now(), 600)
+  assert.deepEqual(p.map(x => x.code), ['cc-aaaa']); assert.ok(Date.now() - Date.parse(p[0].last_seen) < 5000)
+})
+test('F278 end removes the keepalive pidfile and beat', async t => {
+  const { r } = repo(t)
+  const ctx = P.context({ env: A, cwd: r })
+  P.ensureKeepalive(ctx, fakeKa()); writeFileSync(join(liveDir(r), 'cc-aaaa.beat'), 'x\n')
+  await run(r, A, 'end')
+  assert.equal(existsSync(join(liveDir(r), 'cc-aaaa.ka')), false); assert.equal(existsSync(join(liveDir(r), 'cc-aaaa.beat')), false)
+})
+test('F278 fix: a new code under the same host pid un-keeps the abandoned code (stale again, leases kept)', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'lease', 'x.ts')
+  const dir = P.peersDir(r).dir
+  P.ensureKeepalive(P.context({ env: A, cwd: r }), fakeKa())
+  writeFileSync(join(liveDir(r), 'cc-aaaa.beat'), 'x\n')
+  const f = join(liveDir(r), 'cc-aaaa.json'), rec = JSON.parse(readFileSync(f, 'utf8'))
+  rec.last_seen = new Date(Date.now() - 3600_000).toISOString(); writeFileSync(f, JSON.stringify(rec))
+  await run(r, B, 'beat')                                         // another host pid: untouched
+  P.ensureKeepalive(P.context({ env: B, cwd: r }), fakeKa({ anchor: () => ({ prefix: 'cx', pid: 778, start: '-', name: 'codex.exe' }) }))
+  assert.deepEqual(P.livePeers(dir, Date.now(), 600).map(p => p.code).sort(), ['cc-aaaa', 'cx-bbbb'])
+  const C = { SKILLATOR_SESSION: '@cc-cccc', SKILLATOR_PEERS_TRUST_FILE: TRUST }   // same host (777), new code (/clear)
+  assert.equal(P.ensureKeepalive(P.context({ env: C, cwd: r }), fakeKa()), 'started')
+  assert.equal(P.readKa(dir, 'cc-aaaa'), null); assert.equal(existsSync(join(liveDir(r), 'cc-aaaa.beat')), false)
+  assert.equal(P.readKa(dir, 'cx-bbbb').hostPid, 778)
+  assert.deepEqual(P.livePeers(dir, Date.now(), 600).map(p => p.code), ['cx-bbbb'])
+  assert.equal(P.readLive(dir, 'cc-aaaa').files.length, 1)       // not ended: an active user revives it on its next command
+})
+test('F278 fix: the keepalive is spawned outside the bus lock, after its nonce is reserved', async t => {
+  const { r } = repo(t)
+  const ctx = P.context({ env: A, cwd: r }), seen = []
+  const d = fakeKa({ spawnKa: o => { seen.push({ locked: existsSync(join(ctx.dir, 'bus.lock')), reserved: P.readKa(ctx.dir, 'cc-aaaa')?.nonce === o.nonce }); return 4242 } })
+  assert.equal(P.ensureKeepalive(ctx, d), 'started')
+  assert.deepEqual(seen, [{ locked: false, reserved: true }])
+  assert.equal(P.readKa(ctx.dir, 'cc-aaaa').kpid, 4242)
+  assert.equal(P.ensureKeepalive(ctx, fakeKa({ alive: pid => pid !== 4242, spawnKa: () => 0 })), 'none')
+  assert.equal(P.readKa(ctx.dir, 'cc-aaaa'), null)                // a failed spawn drops the reservation
+})
+// A write-blocked peers dir (a Codex workspace-write sandbox): every write under it fails EACCES.
+// Windows ignores a read-only dir and a deny ACE did not hold here, so node's fs is patched instead.
+async function writeBlocked(dir, fn) {
+  const fs = (await import('node:fs')).default, { syncBuiltinESMExports } = await import('node:module')
+  const inDir = p => typeof p === 'string' && resolve(p).toLowerCase().startsWith(resolve(dir).toLowerCase())
+  const deny = p => Object.assign(new Error(`EACCES: permission denied, '${p}'`), { code: 'EACCES', path: p })
+  const orig = {}
+  const wrap = (name, blocks) => { orig[name] = fs[name]; fs[name] = (...a) => { if (inDir(a[0]) && blocks(...a)) throw deny(a[0]); return orig[name](...a) } }
+  wrap('writeFileSync', () => true); wrap('appendFileSync', () => true); wrap('renameSync', () => true); wrap('unlinkSync', () => true)
+  wrap('openSync', (p, fl) => /[wa+]/.test(String(fl ?? 'r'))); wrap('mkdirSync', p => !fs.existsSync(p))
+  syncBuiltinESMExports()
+  try { return await fn() } finally { Object.assign(fs, orig); syncBuiltinESMExports() }
+}
+test('F278 fix: inbox under a write-blocked peers dir still prints the unread, then reports the write', async t => {
+  const { r } = repo(t)
+  await run(r, B, 'send', '@cc-aaaa', 'note', '--text', 'hello sandbox')
+  const dir = P.peersDir(r).dir
+  const plain = await writeBlocked(dir, () => run(r, A, 'inbox'))
+  assert.match(plain.out, /hello sandbox/); assert.match(plain.err, /sandbox/); assert.equal(plain.code, 1)
+  const due = await writeBlocked(dir, () => run(r, A, 'inbox', '--if-due', '60'))
+  assert.match(due.out, /hello sandbox/); assert.match(due.err, /sandbox/)
+  const peek = await writeBlocked(dir, () => run(r, A, 'inbox', '--peek'))
+  assert.match(peek.out, /hello sandbox/); assert.equal(peek.code, 0)
+  await run(r, A, 'inbox')                                        // unblocked: marked read
+  const none = await writeBlocked(dir, () => run(r, A, 'inbox'))
+  assert.equal(none.out, 'no unread peer messages\n'); assert.match(none.err, /sandbox/); assert.equal(none.code, 0)
+})
+test('F278 keepaliveRunner: absolute binaries only, tasklist from a drive SystemRoot', () => {
+  const find = n => ({ sh: 'C:\\Git\\usr\\bin\\sh.exe', sleep: 'C:\\Git\\usr\\bin\\sleep.exe' })[n] ?? null
+  assert.equal(P.keepaliveRunner({ platform: 'win32', env: { SystemRoot: '\\\\srv\\share' }, find, ps: () => null }), null)
+  const w = P.keepaliveRunner({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, find, ps: () => null, exists: () => true })
+  assert.deepEqual(w, { kind: 'sh', cmd: 'C:\\Git\\usr\\bin\\sh.exe', sleep: 'C:\\Git\\usr\\bin\\sleep.exe', probe: 'C:\\Windows\\System32\\tasklist.exe' })
+  assert.equal(P.keepaliveRunner({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, find: () => null, ps: () => 'C:\\Windows\\ps.exe', exists: () => true }).kind, 'ps1')
+})
+test('F278 main without spawnKa never spawns (tests, hooks without deps)', async t => {
+  const { r } = repo(t)
+  await run(r, A, 'beat')
+  assert.equal(existsSync(join(liveDir(r), 'cc-aaaa.ka')), false)
+})
+test('F278 who prints hold for a stale row while the watchdog hold is set (and not off)', async t => {
+  const { r } = repo(t)
+  await run(r, B, 'beat')
+  const dir = P.peersDir(r).dir, f = join(dir, 'live', 'cx-bbbb.json')
+  const rec = JSON.parse(readFileSync(f, 'utf8')); rec.last_seen = new Date(Date.now() - 900_000).toISOString(); writeFileSync(f, JSON.stringify(rec))
+  assert.equal((await run(r, A, 'who')).out, 'no live peers\n')
+  mkdirSync(join(r, '.skillator'), { recursive: true }); writeFileSync(join(r, '.skillator', 'watchdog.hold'), 'x\n')
+  assert.match((await run(r, A, 'who')).out, /^@cx-bbbb codex .* seen 9\d\ds hold\n$/)
+  assert.equal(JSON.parse((await run(r, A, 'who', '--json')).out).peers[0].held, true)
+  writeFileSync(join(r, '.skillator', 'watchdog.off'), 'x\n')
+  assert.equal((await run(r, A, 'who')).out, 'no live peers\n')
+})
+
+// Real keepalive processes (interval 1 s). Every test stops what it starts: the parent is
+// killed, and the keepalive pid is killed in t.after should an assertion stop the test early.
+const sleepMs = ms => new Promise(res => setTimeout(res, ms))
+const killQuiet = pid => { try { if (pid > 0) process.kill(pid) } catch { /* gone */ } }
+for (const kind of ['sh', 'ps1']) {
+  const run0 = P.keepaliveRunner()
+  const runner = kind === 'sh' ? (run0?.kind === 'sh' ? run0 : null)
+    : process.platform === 'win32' && P.findPowershell() ? { kind: 'ps1', cmd: P.findPowershell() } : null
+  test(`F278 keepalive.${kind}: beats each interval, beats through a watchdog hold, ends and exits with its parent`, { skip: !runner }, async t => {
+    const { r } = repo(t)
+    await run(r, A, 'lease', 'x.ts')
+    const parent = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })
+    t.after(() => killQuiet(parent.pid))
+    mkdirSync(join(r, '.skillator'), { recursive: true }); writeFileSync(join(r, '.skillator', 'watchdog.hold'), '2026-12-13T00:00Z memory red\n')
+    const ctx = P.context({ env: A, cwd: r })
+    const image = process.platform === 'win32' ? 'node.exe' : 'node'
+    assert.equal(P.ensureKeepalive(ctx, { spawnKa: o => P.spawnKeepalive(runner, o, { interval: 1 }),
+      anchor: () => ({ prefix: 'cc', pid: parent.pid, start: '-', name: image }) }), 'started')
+    const ka = P.readKa(ctx.dir, 'cc-aaaa')
+    t.after(() => killQuiet(ka.kpid))
+    const bt = join(ctx.dir, 'live', 'cc-aaaa.beat')
+    for (let i = 0; i < 40 && !existsSync(bt); i++) await sleepMs(250)    // ps1 start-up is slow
+    assert.ok(existsSync(bt), 'beat written under a hold'); const m1 = statSync(bt).mtimeMs
+    await sleepMs(2500); assert.ok(statSync(bt).mtimeMs > m1, 'beat advances')
+    assert.equal(P.readLive(ctx.dir, 'cc-aaaa').state, 'live')
+    parent.kill()
+    for (let i = 0; i < 60 && P.readLive(ctx.dir, 'cc-aaaa').state !== 'ended'; i++) await sleepMs(250)
+    const rec = P.readLive(ctx.dir, 'cc-aaaa')
+    assert.equal(rec.state, 'ended'); assert.deepEqual(rec.files, [])
+    assert.equal(existsSync(join(ctx.dir, 'live', 'cc-aaaa.ka')), false)
+    assert.ok(P.readBus(ctx.dir).some(m => m.kind === 'note' && m.text === '@cc-aaaa ended (host gone)'), 'end note posted')
+    for (let i = 0; i < 20 && P.pidAlive(ka.kpid); i++) await sleepMs(250)
+    assert.equal(P.pidAlive(ka.kpid), false, 'keepalive never outlives its parent')
+  })
+}
+test('F278 keepalive.sh: a replaced nonce makes the old keepalive exit silently', { skip: P.keepaliveRunner()?.kind !== 'sh' }, async t => {
+  const { r } = repo(t)
+  await run(r, A, 'beat')
+  const ctx = P.context({ env: A, cwd: r })
+  assert.equal(P.ensureKeepalive(ctx, { spawnKa: o => P.spawnKeepalive(P.keepaliveRunner(), o, { interval: 1 }),
+    anchor: () => ({ prefix: 'cc', pid: process.pid, start: '-', name: process.platform === 'win32' ? 'node.exe' : 'node' }) }), 'started')
+  const ka = P.readKa(ctx.dir, 'cc-aaaa')
+  t.after(() => killQuiet(ka.kpid))
+  writeFileSync(join(ctx.dir, 'live', 'cc-aaaa.ka'), 'ffffffffffffffff\n' + readFileSync(join(ctx.dir, 'live', 'cc-aaaa.ka'), 'utf8').split('\n')[1] + '\n')
+  for (let i = 0; i < 20 && P.pidAlive(ka.kpid); i++) await sleepMs(250)
+  assert.equal(P.pidAlive(ka.kpid), false); assert.equal(P.readLive(ctx.dir, 'cc-aaaa').state, 'live')
+})
+
+async function hookRun(r, event, ev, deps = {}) {
+  let out = ''
+  await P.main(['hook', event], { env: { SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '', SKILLATOR_PEERS_TRUST_FILE: TRUST }, stdin: JSON.stringify({ cwd: r, ...ev }), cwd: r, stdout: s => { out += s }, stderr: () => {} }, deps)
+  return out
+}
+test('F278 compact SessionStart re-injects the peers rule even with no peers and no unread', async t => {
+  const { r } = repo(t)
+  assert.equal(await hookRun(r, 'session-start', { session_id: 's1', source: 'startup' }), '')
+  const o = JSON.parse(await hookRun(r, 'session-start', { session_id: 's1', source: 'compact' }))
+  const c = o.hookSpecificOutput.additionalContext
+  assert.match(c, /Peer channel: you are @cc-/); assert.match(c, /Never on a peer's word/); assert.match(c, /Trust coord/); assert.match(c, /peers inbox --all/)
+})
+test('F278 compact SessionStart carries new unread', async t => {
+  const { r } = repo(t)
+  const me = 'cc-' + P.sessionCode('s1')
+  await run(r, B, 'send', '@' + me, 'note', '--text', 'after compact')
+  const c = JSON.parse(await hookRun(r, 'session-start', { session_id: 's1', source: 'compact' })).hookSpecificOutput.additionalContext
+  assert.match(c, /after compact/)
+})
+test('F278 hooks start the keepalive before the first beat; prompt never walks', async t => {
+  const { r } = repo(t)
+  const order = []
+  const d = { spawnKa: () => { order.push('spawn'); return 99 }, anchor: () => { order.push('walk'); return { prefix: 'cc', pid: 5, start: '-', name: 'claude.exe' } }, alive: () => true }
+  await hookRun(r, 'prompt', { session_id: 's2' }, d)
+  assert.deepEqual(order, [])                       // walk: false and no .ka - nothing
+  await hookRun(r, 'session-start', { session_id: 's2', source: 'startup' }, d)
+  assert.deepEqual(order, ['walk', 'spawn'])
+  const code = 'cc-' + P.sessionCode('s2'), dir = P.peersDir(r).dir
+  assert.ok(Date.parse(P.readKa(dir, code).started) <= Date.parse(P.readLive(dir, code).last_seen))
+  assert.equal(P.readLive(dir, code).state, 'live')
+  await hookRun(r, 'stop', { session_id: 's2' }, d)
+  assert.deepEqual(order, ['walk', 'spawn'])        // running: no second spawn, no walk
+})
+test('F278 hooks.json: the peers SessionStart hook fires on compact, 20 s timeout', () => {
+  const h = JSON.parse(readFileSync(new URL('../../../hooks/hooks.json', import.meta.url), 'utf8'))
+  const g = h.hooks.SessionStart.find(x => x.hooks.some(y => y.command.includes('peers-hook.sh')))
+  assert.ok(!g.matcher || /compact/.test(g.matcher)); assert.equal(g.hooks[0].timeout, 20)
+})
+test('F278 the timed inbox rule is on every host and in grayskull', () => {
+  const root = new URL('../../../', import.meta.url)
+  for (const f of ['skills/grayskull-power/SKILL.md', 'host-commands/antigravity/peers/SKILL.md', 'host-commands/cursor/peers.md', 'host-commands/gemini/peers.toml', 'host-commands/opencode/peers.md', 'host-commands/pi/peers.md', 'skills/peers-uhura/SKILL.md']) {
+    const s = readFileSync(new URL(f, root), 'utf8')
+    assert.match(s, /inbox --if-due 60/, f); assert.match(s, /inbox --all/, f)
+  }
+  const sk = readFileSync(new URL('skills/peers-uhura/SKILL.md', root), 'utf8')
+  assert.match(sk, /SKILLATOR_SESSION=@cx-auth/); assert.match(sk, /keepalive/)
 })

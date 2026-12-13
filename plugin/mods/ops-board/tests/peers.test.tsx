@@ -2,6 +2,7 @@ import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
 import { sessionTag } from '../hooks/lib/team'
+import { parsePeerLive, peersView, peerTabLines, peersPanel, peersPaths } from '../hooks/lib/peers'
 
 // F276/F277: the read-only Peers tab and the Dashboard PEERS panel in the Claude Code pane. The
 // peer channel lives in <common git dir>/skillator/peers/ (peers-uhura); the board reads it,
@@ -33,7 +34,8 @@ type World = { files: Record<string, string>; writes: string[] }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
-function world(on: On, files: Record<string, string>, env: Record<string, string> = {}): [World, MockClock] {
+// mtimes: a stat mtime per path (F278: a .beat file's mtime is what counts), else 1000 + size
+function world(on: On, files: Record<string, string>, env: Record<string, string> = {}, mtimes: Record<string, number> = {}): [World, MockClock] {
   const w: World = { files: { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', '/usr/bin/node': 'ELF', ...files }, writes: [] }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
@@ -46,7 +48,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.stat', ($, e) => {
     const f = w.files[at(e.path)]
-    return f !== undefined ? { value: { kind: 'file' as const, size: f.length, mtimeMs: 1000 + f.length, isLink: false } } : { deny: 'ENOENT ' + e.path }
+    return f !== undefined ? { value: { kind: 'file' as const, size: f.length, mtimeMs: mtimes[at(e.path)] ?? 1000 + f.length, isLink: false } } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.exists', ($, e) => ({ value: w.files[at(e.path)] !== undefined }))
   on('fs.read', ($, e) => {
@@ -279,4 +281,70 @@ test('F277 UI: the Peers tab button is last in the bar at every width, a whole w
     expect((await ui.find({ key: 'tab:peers' }))?.text).toMatch(/Peers/)
     await ui.unmount()
   }
+})
+
+// --- F278: the keepalive's .beat folds into seen; under a watchdog hold a stale row is kept as hold ---
+
+const LREC = (seen: string) => JSON.stringify({ v: 1, code: 'cx-ab12', sid: 'cx-ab12', host: 'codex', owner: '-', branch: 'main', worktree: 'C:/r', ticket: null, files: [], state: 'live', last_seen: seen })
+const T0 = Date.UTC(2026, 11, 13, 12, 0)
+test('F278 the .beat mtime keeps a quiet record live', () => {
+  const old = new Date(T0 - 3600_000).toISOString()
+  expect(parsePeerLive(LREC(old), T0, 600)).toBe(null)
+  const r = parsePeerLive(LREC(old), T0, 600, T0 - 30_000)!
+  expect(r.lastSeen).toBe(new Date(T0 - 30_000).toISOString()); expect(r.held).toBe(undefined)
+})
+test('F278 under a watchdog hold a stale row is kept as hold, not dropped', () => {
+  const r = parsePeerLive(LREC(new Date(T0 - 900_000).toISOString()), T0, 600, 0, true)!
+  expect(r.held).toBe(true)
+  const fresh = parsePeerLive(JSON.stringify({ ...JSON.parse(LREC(new Date(T0 - 5_000).toISOString())), code: 'cc-aaaa', sid: 'cc-aaaa' }), T0, 600, 0, true)!
+  const v = peersView('coord', [fresh, r], [], T0, null, true)
+  const tab = peerTabLines(v, 80)
+  const head = tab[0]!.segs.map(s => s.text).join('')
+  expect(head).toContain('1 live'); expect(head).toContain('1 hold')
+  const row = tab.find(l => l.key === 'peers:live:cx-ab12')!
+  const w = row.segs.find(s => s.text === 'hold')!
+  expect(w.color).toBe('warning'); expect(w.bold).toBe(true)
+  expect(row.segs.map(s => s.text).join('')).toContain('@cx-ab12 codex hold seen 900s')
+  const narrow = peerTabLines(v, 40).find(l => l.key === 'peers:live:cx-ab12')!
+  expect(narrow.segs.some(s => s.text === 'hold')).toBe(true)
+  const p = peersPanel(v, 60)
+  expect(p.note).toBe('1 live · 1 hold')
+  expect(p.lines.find(l => l.key === 'peers:dash:cx-ab12')!.segs.some(s => s.text === 'hold')).toBe(true)
+})
+test('F278 ended records stay dropped even under a hold', () => {
+  const x = { ...JSON.parse(LREC(new Date(T0 - 900_000).toISOString())), state: 'ended' }
+  expect(parsePeerLive(JSON.stringify(x), T0, 600, 0, true)).toBe(null)
+})
+test('F278 peersPaths names the watchdog hold files of the main checkout', () => {
+  expect(peersPaths('C:/r/.git/skillator')).toEqual({ dir: 'C:/r/.git/skillator/peers', sessions: 'C:/r/.skillator/sessions', hold: 'C:/r/.skillator/watchdog.hold', holdOff: 'C:/r/.skillator/watchdog.off' })
+})
+test('F278 Peers tab: .beat keeps an old record live (seen from the beat); without it, under a hold, the row shows hold', async ($, on) => {
+  const old = { [PEERS + '/live/cx-ab12.json']: live('cx-ab12', 'cx-ab12', 3600), '/r/.skillator/watchdog.hold': 'x\n' }
+  const [, clock] = world(on, { ...old, [PEERS + '/live/cx-ab12.beat']: 'x\n' }, {}, { [PEERS + '/live/cx-ab12.beat']: NOW - 10_000 })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  expect((await ui.find({ key: 'peers:live:cx-ab12' }))?.text).toMatch(/^  @cx-ab12 codex seen 10s /)
+  expect((await ui.find({ key: 'peers:head' }))?.text).toBe('Peers · 1 live · trust coord')
+  await ui.unmount()
+})
+test('F278 Peers tab: a 900 s old record with no .beat under the watchdog hold is drawn as hold; watchdog.off drops it', async ($, on) => {
+  const files = { [PEERS + '/live/cx-ab12.json']: live('cx-ab12', 'cx-ab12', 900), '/r/.skillator/watchdog.hold': 'x\n' }
+  const [w, clock] = world(on, files)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  expect((await ui.find({ key: 'peers:live:cx-ab12' }))?.text).toMatch(/^  @cx-ab12 codex hold seen 900s /)
+  expect((await ui.find({ key: 'peers:head' }))?.text).toBe('Peers · 0 live · 1 hold · trust coord')
+  await ui.unmount()
+  w.files['/r/.skillator/watchdog.off'] = 'x\n'
+  await clock.advance(5000)
+  await clock.settle()
+  const ui2 = await mount($)
+  await ui2.press({ key: 'tab:peers' })
+  await clock.settle()
+  expect(await ui2.find({ key: 'peers:live:cx-ab12' })).toBeUndefined()
+  await ui2.unmount()
 })

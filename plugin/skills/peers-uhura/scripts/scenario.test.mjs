@@ -16,6 +16,8 @@ const TRUST_D = mkdtempSync(join(tmpdir(), 'peers-trust-'))
 after(() => rmSync(TRUST_D, { recursive: true, force: true }))
 const TRUST = join(TRUST_D, 'peers-trust.json')
 process.env.SKILLATOR_PEERS_TRUST_FILE = TRUST
+// F278: a spawned CLI or hook never starts a real keepalive (it would bind to this run's host CLI)
+process.env.SKILLATOR_PEERS_KEEPALIVE = 'off'
 // what the owner's confirmed `peers trust trusted` writes in home, besides config.json
 const confirmTrusted = main => writeFileSync(TRUST, JSON.stringify({ [trustKey(main)]: { trust: 'trusted', at: new Date().toISOString() } }))
 const TM = fileURLToPath(new URL('../../tickets-zordon/scripts/ticket-meta.sh', import.meta.url))

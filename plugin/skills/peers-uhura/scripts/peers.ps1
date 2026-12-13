@@ -1,5 +1,6 @@
 # peers-uhura (F276) launcher: node peers.mjs with the arguments as given. Same as peers.sh.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 <who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
+#   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 inbox --if-due 60   (F278) silent unless 60 s since this session's last check and unread exist
 #   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 selftest     node --test peers.test.mjs, then the launcher checks; prints ok
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $here = $PSScriptRoot
@@ -61,6 +62,8 @@ if ($first -eq 'selftest') {
   Invoke-WithEnv 'SKILLATOR_SESSION' 'nodash' { & $node $mjs whoami --cwd $here 2>$null | Out-Null }
   $c = $LASTEXITCODE
   if ($c -ne 2) { Fail "exit code not passed through: $c" }
+  Invoke-WithEnv 'SKILLATOR_SESSION' '@cx-test1' { & $node $mjs inbox --if-due x --cwd $here 2>$null | Out-Null }
+  if ($LASTEXITCODE -ne 2) { Fail "--if-due not passed through: $LASTEXITCODE" }
   # A151: a node in a PATH entry inside the repo is never chosen
   # - even when run from a subfolder holding a planted nested .git (an empty file)
   $t = Join-Path (Get-RepoTop $here) ".peers-selftest-$PID"
@@ -90,6 +93,7 @@ if ($first -eq 'selftest') {
     $v = Invoke-WithEnv 'USERPROFILE' $f { Get-RepoTop (Join-Path $f 'inner\sub') }
   } finally { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
   if ($v -cne (Join-Path $f 'inner')) { Fail "home .git taken as the repo top: $v" }
+  $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'keepalive.ps1'), [ref]$null, [ref]$e); if ($e.Count) { Fail 'keepalive.ps1 syntax' }
   [Console]::Out.Write("ok`n"); exit 0
 }
 & $node $mjs @args

@@ -80,8 +80,9 @@ your presence. Global options: `--cwd <dir>`, `--host <name>`.
 | command | prints |
 |---|---|
 | `whoami` | `@<code> <host> <env\|claude\|codex\|agy\|anchor>` |
-| `who [--all] [--json]` | one line per live session: `@<code> <host> <owner> <branch> <ticket or -> files:<n> seen <s>s`, yours marked ` (you)`; none: `no live peers` |
+| `who [--all] [--json]` | one line per live session: `@<code> <host> <owner> <branch> <ticket or -> files:<n> seen <s>s`, yours marked ` (you)`; a stale session shows ` hold` while the watchdog hold is set (`--json`: `held: true`); none: `no live peers` |
 | `inbox [--all] [--peek]` | the framed unread messages (max 20) and marks them read; none: `no unread peer messages` |
+| `inbox --if-due <s>` | silent unless <s> s since this session's last check and unread exist; then as `inbox` |
 | `send <@code\|*> <kind> --file <path> [--ticket <ID>] [--files a,b] [--re <id>]` | `sent <id>`; kind one of `note ask reply claim release handoff lease unlease` |
 | `lease <file>...` | `leased <n>: <paths>` and a `lease` post to `*` |
 | `unlease [<file>...]` | `unleased <n>` (none named = all yours) |
@@ -104,24 +105,42 @@ after the holder commits it, the warning is gone.
   session's lease is in force - never a decision), `Stop` (presence), `SessionEnd`
   (ended, leases dropped). Shell builtins until there is work; any failure is silent.
 - **Every other host** (Codex, Antigravity, Cursor, Pi, OpenCode, Gemini): no hooks.
-  The grayskull-power peers rule has the session run `peers inbox` at session start,
-  before claiming a ticket, before each commit and at the end of each turn, and
+  The grayskull-power peers rule has the session run `peers inbox --if-due 60` before
+  each step, the plain `peers inbox` at session start, before claiming a ticket and
+  before each commit, `peers inbox --all` and `peers who` after a compaction, and
   `peers check <file>` before editing a file; or the `/peers` command (`$peers` in Codex).
 - **Session code off Claude**: Codex gives its thread id (`CODEX_THREAD_ID`, code
   `@cx-<4>`), Antigravity its conversation id (`ANTIGRAVITY_CONVERSATION_ID`, code
   `@ag-<4>`), OpenCode its session id (`OPENCODE_SESSION_ID`, code `@oc-<4>`); other
   hosts (Cursor, Pi, Gemini CLI) are found by walking the parent processes. A Git Bash `sh`
   breaks that walk on Windows, so call `node .../peers.mjs` directly; if `whoami` still
-  exits 2, set `SKILLATOR_SESSION=@<prefix>-<id>` for the session.
+  exits 2, set `SKILLATOR_SESSION=@<prefix>-<id>` for the session. `whoami` prints a
+  naming hint on stderr whenever the code is automatic (see Staying on the channel).
 - **Codex sandbox**: workspace-write may refuse writes to the common git dir; the write
   fails with `peers: cannot write <path>: <code> - this host's sandbox may block the git
-  dir; approve the command or run it outside the sandbox` (exit 1). Reads still work.
+  dir; approve the command or run it outside the sandbox` (exit 1). Reads still work: `inbox` prints the unread first, then reports the blocked write.
   Say so and ask the owner to approve.
+
+## Staying on the channel
+
+1. Name each session at launch, in the shell that starts the CLI: `SKILLATOR_SESSION=@cx-auth codex`
+   (PowerShell: `$env:SKILLATOR_SESSION='@cx-auth'; codex`). An agent's own shell calls do not
+   keep env, so set it before the CLI starts; `whoami` hints when the code is automatic.
+2. Joining starts a keepalive: a tiny detached `sh` loop (PowerShell where Git's sh is
+   missing), one per code. It beats `live/<code>.beat` every 60 s while the host CLI process
+   lives, also through a watchdog hold, and marks the session ended - with a note
+   `@<code> ended (host gone)` to `*` - within a minute of that process exiting. A session
+   whose keepalive was killed too is ended by the next reader that sees its host pid dead.
+   Off: `SKILLATOR_PEERS_KEEPALIVE=off`.
+3. Non-Claude hosts: `inbox --if-due 60` before each step. Claude Code: hooks, with the rule
+   re-injected after /compact.
+4. Idle sessions still cannot read (no turn): follow-up `peers watch`.
 
 ## Files
 
 `<git common dir>/skillator/peers/`: `bus.jsonl` (messages), `bus.lock`, `read/<code>`
-(your read marker), `live/<code>.json` (presence and leases), `config.json` (trust,
+(your read marker), `read/<code>.due` (the `--if-due` clock), `live/<code>.json` (presence and
+leases), `live/<code>.ka` and `live/<code>.beat` (the keepalive's pidfile and heartbeat), `config.json` (trust,
 `stale_after_s`). Inside the git dir, so no commit or pull carries a peer file. Record
 schemas: `docs/sessions/session-2026-12-13-f276-peer-channel.md` DESIGN sections 1 and 3.
 

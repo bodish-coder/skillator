@@ -16,6 +16,8 @@ const TRUST_D = mkdtempSync(join(tmpdir(), 'peers-trust-'))
 after(() => rmSync(TRUST_D, { recursive: true, force: true }))
 const TRUST = join(TRUST_D, 'peers-trust.json')
 process.env.SKILLATOR_PEERS_TRUST_FILE = TRUST
+// F278: a spawned CLI or hook never starts a real keepalive (it would bind to this run's host CLI)
+process.env.SKILLATOR_PEERS_KEEPALIVE = 'off'
 // what the owner's confirmed `peers trust trusted` writes in home, besides config.json
 const confirmTrusted = main => writeFileSync(TRUST, JSON.stringify({ [trustKey(main)]: { trust: 'trusted', at: new Date().toISOString() } }))
 const HOOKS_JSON = fileURLToPath(new URL('../../../hooks/hooks.json', import.meta.url))
@@ -183,7 +185,7 @@ test('hooks.json wires the five peer events and keeps the existing entries', () 
   const pre = h.hooks.PreToolUse.find(g => g.hooks.some(x => x.command === peer('pre-edit')))
   assert.equal(pre.matcher, 'Edit|Write|MultiEdit|NotebookEdit')
   assert.ok(cmds('Stop').includes(peer('stop'))); assert.ok(cmds('SessionEnd').includes(peer('session-end')))
-  for (const ev of Object.keys(h.hooks)) for (const g of h.hooks[ev]) for (const x of g.hooks) if (x.command.includes('peers-hook')) assert.equal(x.timeout, 10)
+  for (const ev of Object.keys(h.hooks)) for (const g of h.hooks[ev]) for (const x of g.hooks) if (x.command.includes('peers-hook')) assert.equal(x.timeout, / session-start$/.test(x.command) ? 20 : 10)   // F278: session-start may walk once
 })
 
 // Warm latency (DESIGN §7 budget: < 200 ms). This loaded machine is no benchmark, so the

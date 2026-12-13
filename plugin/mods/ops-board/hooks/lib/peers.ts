@@ -92,9 +92,11 @@ export function parsePeerBus(text: string): PeerMsg[] {
   return out.slice(-PEERS_SHOWN).reverse()
 }
 
-// peers.mjs cleanLive and the live rule; null = invalid, ended or stale. `owner` is the
-// claim here - ownerShown() decides what is drawn.
-export function parsePeerLive(text: string, now: number, staleS: number): PeerLive | null {
+// peers.mjs cleanLive and the live rule; null = invalid, ended or stale (stale is kept as held
+// under a watchdog hold). `owner` is the claim here - ownerShown() decides what is drawn.
+// F278: `beatMs` is the mtime of live/<code>.beat (the keepalive's heartbeat), folded into the
+// seen time as peers.mjs seenOf does; `hold` = the relay-morpheus watchdog hold is set.
+export function parsePeerLive(text: string, now: number, staleS: number, beatMs = 0, hold = false): PeerLive | null {
   let x: Record<string, unknown>
   try { x = JSON.parse(text) } catch { return null }
   if (!x || typeof x !== 'object' || x.v !== 1) return null
@@ -110,8 +112,10 @@ export function parsePeerLive(text: string, now: number, staleS: number): PeerLi
     if (!f || !isRepoPath(f.path) || typeof f.at !== 'string' || !TS_RE.test(f.at) || !['lease', 'edit'].includes(f.how as string)) return null
   }
   if (state !== 'live' || typeof last_seen !== 'string' || !TS_RE.test(last_seen)) return null
-  if (!(now - Date.parse(last_seen) < staleS * 1000)) return null
-  return { code, sid, host, owner: owner as string, branch: br, ticket: ticket as string | null, files: files.length, lastSeen: last_seen }
+  const seen = Math.max(Date.parse(last_seen), beatMs || 0)
+  const base: PeerLive = { code, sid, host, owner: owner as string, branch: br, ticket: ticket as string | null, files: files.length, lastSeen: new Date(seen).toISOString() }
+  if (now - seen < staleS * 1000) return base
+  return hold ? { ...base, held: true } : null
 }
 
 // peers.mjs readConfig: absent -> coord/600 (fail open to the default); unparsable or a bad trust -> data/600 (fail closed).
@@ -136,10 +140,14 @@ export function ownerShown(ownerFile: string | null, claimed: string, sid: strin
 }
 
 // Where the peer files and the main checkout are, from the inbox dir (<common>/skillator).
-export function peersPaths(inboxDir: string): { dir: string; sessions: string | null } {
+// F278: hold/holdOff are the main checkout's watchdog files - the hold is on when hold exists
+// and holdOff does not (the relay-morpheus R2b rule).
+export function peersPaths(inboxDir: string): { dir: string; sessions: string | null; hold: string | null; holdOff: string | null } {
   const d = inboxDir.replace(/\\/g, '/').replace(/\/+$/, '')
   const common = d.replace(/\/skillator$/, '')
-  return { dir: d + '/' + PEERS_DIR, sessions: /\/\.git$/.test(common) ? common.slice(0, -5) + '/.skillator/sessions' : null }
+  const main = /\/\.git$/.test(common) ? common.slice(0, -5) : null
+  return { dir: d + '/' + PEERS_DIR, sessions: main ? main + '/.skillator/sessions' : null,
+    hold: main ? main + '/.skillator/watchdog.hold' : null, holdOff: main ? main + '/.skillator/watchdog.off' : null }
 }
 
 export const liveFileCode = (name: string): string | null => {
@@ -149,9 +157,9 @@ export const liveFileCode = (name: string): string | null => {
 
 // The view from what was read: live records (file name must match its code), newest seen first, the cap applied.
 // `me` is this session's code (the pane), or null (the ops app is no session): its row is marked (you).
-export function peersView(trust: string, live: PeerLive[], msgs: PeerMsg[], now: number, me: string | null = null): PeersView {
+export function peersView(trust: string, live: PeerLive[], msgs: PeerMsg[], now: number, me: string | null = null, hold = false): PeersView {
   const sorted = [...live].sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0))
-  return { trust, live: sorted, msgs, now, me }
+  return { trust, live: sorted, msgs, now, me, hold }
 }
 
 // --- drawing ---
@@ -173,6 +181,19 @@ function row(body: string, flags: string[], cols: number): Seg[] {
   return [{ text: fit(body, room) }, ...(tag ? [{ text: tag, color: 'warning' as const, bold: true }] : [])]
 }
 
+// F278: a held row (stale, kept under a watchdog hold) - the head dim, then the word 'hold' amber
+// bold (a 40-col cut keeps it), the rest dim, the flag last.
+function heldRow(head: string, rest: string, flags: string[], cols: number): Seg[] {
+  const tag = fit(namesTag(flags, Math.max(0, cols - 16)), cols)
+  let room = Math.max(0, cols - cells(tag))
+  const h = fit(head, room); room -= cells(h)
+  const w = room >= 4 ? 'hold' : ''; room -= cells(w)
+  const r = fit(rest, room)
+  return [{ text: h, dim: true }, ...(w ? [{ text: w, color: 'warning' as const, bold: true }] : []), ...(r ? [{ text: r, dim: true }] : []),
+    ...(tag ? [{ text: tag, color: 'warning' as const, bold: true }] : [])]
+}
+const counts = (v: PeersView) => { const h = v.live.filter(r => r.held).length; return { live: v.live.length - h, held: h } }
+
 export const DASH_PEERS_SHOWN = 3
 const you = (v: PeersView, r: PeerLive) => (v.me !== null && r.code === v.me ? ' (you)' : '')
 // peers.mjs writes sid = code for a session named by SKILLATOR_SESSION: repeating the code says nothing
@@ -186,14 +207,22 @@ const note = (key: string, t: string, cols: number): Line => ({ key, segs: [{ te
 // peers:none, peers:gap, peers:bus, peers:msg:<id>, peers:nobus; peers:off with no channel.
 export function peerTabLines(v: PeersView | null, cols: number): Line[] {
   if (!v) return [note('peers:off', 'No peer channel in this repo', cols)]
+  const n = counts(v)
+  const liveT = fit(` · ${n.live} live`, Math.max(0, cols - 5))
+  const holdT = n.held ? fit(` · ${n.held} hold`, Math.max(0, cols - 5 - cells(liveT))) : ''
   const out: Line[] = [{ key: 'peers:head', segs: [
     { text: fit('Peers', cols), bold: true },
-    { text: fit(` · ${v.live.length} live · trust ${v.trust}`, Math.max(0, cols - 5)), dim: true },
+    { text: liveT, dim: true },
+    ...(holdT ? [{ text: holdT, color: 'warning' as const }] : []),
+    { text: fit(` · trust ${v.trust}`, Math.max(0, cols - 5 - cells(liveT) - cells(holdT))), dim: true },
   ] }]
   for (const r of v.live.slice(0, LIVE_SHOWN)) {
-    // code, (you), host and seen first: a cut at 40 cols keeps them
-    const body = `  @${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s ${r.owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files}`
-    out.push({ key: 'peers:live:' + r.code, segs: row(body, flagsOf(labels(r.code, r.owner, r.branch)), cols) })
+    const flags = flagsOf(labels(r.code, r.owner, r.branch))
+    const tail = `${r.owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files}`
+    // code, (you), host and seen first: a cut at 40 cols keeps them (and 'hold' on a held row)
+    const segs = r.held ? heldRow(`  @${r.code}${you(v, r)} ${r.host} `, ` seen ${ageS(r, v.now)}s ${tail}`, flags, cols)
+      : row(`  @${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s ${tail}`, flags, cols)
+    out.push({ key: 'peers:live:' + r.code, segs })
     out.push({ key: 'peers:sid:' + r.code, segs: dimRow(row('    sid ' + sidText(r), r.sid === r.code ? [] : flagsOf(labels(r.sid)), cols)) })
   }
   if (v.live.length > LIVE_SHOWN) out.push(note('peers:more', `  +${v.live.length - LIVE_SHOWN} more live`, cols))
@@ -212,8 +241,13 @@ export function peerTabLines(v: PeersView | null, cols: number): Line[] {
 export function peersPanel(v: PeersView | null, cols: number): { note: string; lines: Line[] } {
   if (!v) return { note: '', lines: [note('peers:dash:off', 'no peer channel', cols)] }
   if (!v.live.length) return { note: '0 live', lines: [note('peers:dash:none', 'no live peers', cols)] }
-  const lines: Line[] = v.live.slice(0, DASH_PEERS_SHOWN).map(r => ({ key: 'peers:dash:' + r.code,
-    segs: row(`@${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s sid ${sidText(r)}`, flagsOf(labels(r.code, r.sid === r.code ? null : r.sid)), cols) }))
+  const lines: Line[] = v.live.slice(0, DASH_PEERS_SHOWN).map(r => {
+    const flags = flagsOf(labels(r.code, r.sid === r.code ? null : r.sid))
+    return { key: 'peers:dash:' + r.code, segs: r.held
+      ? heldRow(`@${r.code}${you(v, r)} ${r.host} `, ` seen ${ageS(r, v.now)}s sid ${sidText(r)}`, flags, cols)
+      : row(`@${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s sid ${sidText(r)}`, flags, cols) }
+  })
   if (v.live.length > DASH_PEERS_SHOWN) lines.push(note('peers:dash:more', `+${v.live.length - DASH_PEERS_SHOWN} more`, cols))
-  return { note: `${v.live.length} live`, lines }
+  const n = counts(v)
+  return { note: n.held ? `${n.live} live · ${n.held} hold` : `${n.live} live`, lines }
 }

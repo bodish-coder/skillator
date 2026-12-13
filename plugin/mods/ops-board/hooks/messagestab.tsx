@@ -103,7 +103,7 @@ let busMsgs: PeerMsg[] = []
 // F277: `me` is this session's code (sessionTag), so the Peers tab marks its row (you).
 export async function pollPeers($: EngineInterface, me: string | null = null): Promise<void> {
   if (!inboxDirSeen) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
-  const { dir, sessions } = peersPaths(inboxDirSeen)
+  const { dir, sessions, hold: hf, holdOff } = peersPaths(inboxDirSeen)
   const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
   const readOr = async (p: string) => { try { return await $.fs.read(p) } catch { return null } }
   let names: string[] | null = null
@@ -119,16 +119,19 @@ export async function pollPeers($: EngineInterface, me: string | null = null): P
   }
   const cfg = parsePeerConfig(cst ? await readOr(dir + '/config.json') : null)
   const now = await $.clock.now()
+  // F278: the watchdog hold keeps stale rows as hold; each keepalive's .beat mtime folds into seen
+  const hold = !!(hf && await stat(hf)) && !(holdOff && await stat(holdOff))
   const live: PeerLive[] = []
   for (const n of names ?? []) {
     const code = liveFileCode(n)
     const t = code ? await readOr(dir + '/live/' + n) : null
-    const r = t === null ? null : parsePeerLive(t, now, cfg.staleS)
+    const bst2 = t !== null ? await stat(dir + '/live/' + code + '.beat') : null
+    const r = t === null ? null : parsePeerLive(t, now, cfg.staleS, bst2?.mtimeMs ?? 0, hold)
     if (!r || r.code !== code) continue
     const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
     live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
   }
-  const view = peersView(cfg.trust, live, busMsgs, now, me)
+  const view = peersView(cfg.trust, live, busMsgs, now, me, hold)
   await update($, peersA, () => view)
 }
 

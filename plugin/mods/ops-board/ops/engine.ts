@@ -349,7 +349,7 @@ export function makeEngine(o: EngineOpts): Engine {
   let busMsgs: PeerMsg[] = []
   const pollPeers = async () => {
     if (stopped || !host.inboxDir) return
-    const { dir, sessions } = peersPaths(host.inboxDir)
+    const { dir, sessions, hold: hf, holdOff } = peersPaths(host.inboxDir)
     const readOr = async (p: string) => { try { return await host.read(p) } catch { return null } }
     // A176: after stop, no new read starts - each await is followed by the check
     const names = host.list ? await host.list(dir + '/live') : []
@@ -369,19 +369,24 @@ export function makeEngine(o: EngineOpts): Engine {
     const cfg = parsePeerConfig(cst ? await readOr(dir + '/config.json') : null)
     if (stopped) return
     const now = Date.now()
+    // F278: the watchdog hold keeps stale rows as hold; each keepalive's .beat mtime folds into seen
+    const hold = !!(hf && await host.stat(hf).catch(() => null)) && !(holdOff && await host.stat(holdOff).catch(() => null))
+    if (stopped) return
     const live: PeerLive[] = []
     for (const n of names) {
       const code = liveFileCode(n)
       const t = code ? await readOr(dir + '/live/' + n) : null
       if (stopped) return
-      const r = t === null ? null : parsePeerLive(t, now, cfg.staleS)
+      const bst2 = t !== null ? await host.stat(dir + '/live/' + code + '.beat').catch(() => null) : null
+      if (stopped) return
+      const r = t === null ? null : parsePeerLive(t, now, cfg.staleS, bst2?.mtimeMs ?? 0, hold)
       if (!r || r.code !== code) continue
       const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
       if (stopped) return
       live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
     }
     if (stopped) return
-    state = onPeers(state, peersView(cfg.trust, live, busMsgs, now))
+    state = onPeers(state, peersView(cfg.trust, live, busMsgs, now, null, hold))
   }
 
   let chains: Record<string, string> = {}

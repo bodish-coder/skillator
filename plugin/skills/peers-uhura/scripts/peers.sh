@@ -1,6 +1,7 @@
 #!/bin/sh
 # peers-uhura (F276) launcher: node peers.mjs with the arguments as given. Same as peers.ps1.
 #   sh peers.sh <who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
+#   sh peers.sh inbox --if-due 60   (F278) silent unless 60 s since this session's last check and unread exist
 #   sh peers.sh selftest     node --test peers.test.mjs, then the launcher checks; prints ok
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 [ "${SKILLATOR_PEERS:-}" = off ] && [ "${1:-}" != selftest ] && { echo 'peers: off'; exit 0; }
@@ -59,6 +60,8 @@ if [ "${1:-}" = selftest ]; then
   [ "$w" = 'peers: off' ] || { echo "FAIL: off: $w" >&2; exit 1; }
   SKILLATOR_SESSION=nodash "$n" "$here/peers.mjs" whoami --cwd "$here" > /dev/null 2>&1; c=$?
   [ "$c" = 2 ] || { echo "FAIL: exit code not passed through: $c" >&2; exit 1; }
+  SKILLATOR_SESSION=@cx-test1 sh "$0" inbox --if-due x --cwd "$here" > /dev/null 2>&1; c=$?
+  [ "$c" = 2 ] || { echo "FAIL: --if-due not passed through: $c" >&2; exit 1; }
   # A151: a node in a PATH entry inside the repo is never chosen
   # - even when run from a subfolder holding a planted nested .git (an empty file)
   t=$(top_of "$here")/.peers-selftest-$$; s=$(top_of "$here")/.peers-selftest-nest-$$
@@ -82,6 +85,7 @@ if [ "${1:-}" = selftest ]; then
   v=$(HOME=$f; top_of "$f/inner/sub")
   rm -rf "$f"
   [ "$v" = "$f/inner" ] || { echo "FAIL: home .git taken as the repo top: $v" >&2; exit 1; }
+  sh -n "$here/keepalive.sh" || { echo 'FAIL: keepalive.sh syntax' >&2; exit 1; }
   echo ok; exit 0
 fi
 exec "$n" "$here/peers.mjs" "$@"

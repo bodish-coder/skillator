@@ -133,8 +133,8 @@ export type Msg = { ts: string; from: string; to?: string; sent?: boolean; menti
 // peer-channel records; `first` is a message's first non-blank text line, `flags` its
 // [names: ...] labels; a PeerLive's owner is what is drawn (the claim or '(unverified)').
 export type PeerMsg = { id: string; ts: string; from: string; host: string; to: string; kind: string; ticket?: string; first: string; flags: string[] }
-export type PeerLive = { code: string; sid: string; host: string; owner: string; branch: string; ticket: string | null; files: number; lastSeen: string }
-export type PeersView = { trust: string; live: PeerLive[]; msgs: PeerMsg[]; now: number; me: string | null }   // F277: me = this session's code (pane), null in the ops app
+export type PeerLive = { code: string; sid: string; host: string; owner: string; branch: string; ticket: string | null; files: number; lastSeen: string; held?: boolean }   // F278: held = stale, kept under a watchdog hold
+export type PeersView = { trust: string; live: PeerLive[]; msgs: PeerMsg[]; now: number; me: string | null; hold?: boolean }   // F277: me = this session's code (pane), null in the ops app; F278: hold = the watchdog hold is on
 export type TeamsCfgView = { path: string; token: boolean; workflowUrl: string | null; port: number; statusPosts: boolean; tokenOptional: boolean }
 // F240: what `team.mjs graph show` says (hooks/lib/graphsetup.ts parseGraphView) - never the
 // client secret, only whether one is saved.

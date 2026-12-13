@@ -4,6 +4,8 @@
 # work: off (SKILLATOR_PEERS=off), no repo, or the event's file missing -> silent, exit 0.
 # Then peers.mjs hook <event> reads the event on stdin (exec keeps it). Never blocks a
 # prompt or a tool: peers.mjs prints no decision, and any failure is silent.
+# F278: session-start may start the session's keepalive (one process walk, so a 20 s
+# timeout); prompt and stop only respawn a dead one, never walk.
 [ "${SKILLATOR_PEERS:-}" = off ] && exit 0
 ev=${1:-}
 case $ev in session-start|prompt|pre-edit|stop|session-end) ;; *) exit 0 ;; esac
