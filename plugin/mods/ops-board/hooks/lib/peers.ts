@@ -201,16 +201,23 @@ const sidText = (r: PeerLive) => (r.sid === r.code ? 'set by SKILLATOR_SESSION' 
 const dimRow = (segs: Seg[]): Seg[] => segs.map(s => (s.color === 'warning' ? s : { ...s, dim: true }))
 const note = (key: string, t: string, cols: number): Line => ({ key, segs: [{ text: fit(t, cols), dim: true }] })
 
+// F279: a live row carries its code and whether it takes a hand-over press (live, not held, not
+// this session). The code is CODE_RE-checked by parsePeerLive; isPeerCode re-checks it at the press.
+export type PeerTabLine = Line & { code?: string; handover?: boolean; below?: boolean }
+export const isPeerCode = (s: string) => CODE_RE.test(s)
+
 // F277: the Peers tab - a head, then per live session (newest seen first) its row and a dim sid
 // line, then the bus. Every line within `cols` cells, cut with '…', never wrapped. No action, no
 // selection: read-only. Keys: peers:head, peers:live:<code>, peers:sid:<code>, peers:more,
 // peers:none, peers:gap, peers:bus, peers:msg:<id>, peers:nobus; peers:off with no channel.
-export function peerTabLines(v: PeersView | null, cols: number): Line[] {
+// F279: `reserve` cells are kept free on a hand-over row for the pane's button after it; a
+// row too narrow for that is marked `below` (whole width; the button on the next line).
+export function peerTabLines(v: PeersView | null, cols: number, reserve = 0): PeerTabLine[] {
   if (!v) return [note('peers:off', 'No peer channel in this repo', cols)]
   const n = counts(v)
   const liveT = fit(` · ${n.live} live`, Math.max(0, cols - 5))
   const holdT = n.held ? fit(` · ${n.held} hold`, Math.max(0, cols - 5 - cells(liveT))) : ''
-  const out: Line[] = [{ key: 'peers:head', segs: [
+  const out: PeerTabLine[] = [{ key: 'peers:head', segs: [
     { text: fit('Peers', cols), bold: true },
     { text: liveT, dim: true },
     ...(holdT ? [{ text: holdT, color: 'warning' as const }] : []),
@@ -220,9 +227,13 @@ export function peerTabLines(v: PeersView | null, cols: number): Line[] {
     const flags = flagsOf(labels(r.code, r.owner, r.branch))
     const tail = `${r.owner} ${r.branch} ${r.ticket ?? '-'} files:${r.files}`
     // code, (you), host and seen first: a cut at 40 cols keeps them (and 'hold' on a held row)
-    const segs = r.held ? heldRow(`  @${r.code}${you(v, r)} ${r.host} `, ` seen ${ageS(r, v.now)}s ${tail}`, flags, cols)
-      : row(`  @${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s ${tail}`, flags, cols)
-    out.push({ key: 'peers:live:' + r.code, segs })
+    const handover = !r.held && !you(v, r)
+    // the button goes on its own line under the row when beside it would cut code, host or seen
+    const below = handover && cells(`  @${r.code} ${r.host} seen ${ageS(r, v.now)}s`) + 3 > cols - reserve
+    const w = handover && !below ? Math.max(0, cols - reserve) : cols
+    const segs = r.held ? heldRow(`  @${r.code}${you(v, r)} ${r.host} `, ` seen ${ageS(r, v.now)}s ${tail}`, flags, w)
+      : row(`  @${r.code}${you(v, r)} ${r.host} seen ${ageS(r, v.now)}s ${tail}`, flags, w)
+    out.push({ key: 'peers:live:' + r.code, segs, code: r.code, handover, ...(below ? { below } : {}) })
     out.push({ key: 'peers:sid:' + r.code, segs: dimRow(row('    sid ' + sidText(r), r.sid === r.code ? [] : flagsOf(labels(r.sid)), cols)) })
   }
   if (v.live.length > LIVE_SHOWN) out.push(note('peers:more', `  +${v.live.length - LIVE_SHOWN} more live`, cols))

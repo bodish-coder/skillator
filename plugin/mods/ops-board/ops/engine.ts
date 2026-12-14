@@ -7,7 +7,7 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onPeers, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
+import { onBoard, onInbox, onPeers, onShift, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
 import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from '../hooks/lib/peers'
 import type { PeerLive, PeerMsg } from '../types'
@@ -15,6 +15,7 @@ import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../ho
 import { meOf, parseTeam } from '../hooks/lib/team'
 import { parseRuns, scriptPathOf } from '../hooks/lib/runs'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
+import { readShift } from '../hooks/lib/shift'
 import { parseRunFile, RUN_FILE } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import { enterRunEffect, onJobEnd, onJobOut, onRunFile, rescan } from './runtab'
@@ -441,6 +442,20 @@ export function makeEngine(o: EngineOpts): Engine {
     const u = await run('usage-level', [])
     if (stopped) return
     if (u.code === 0 && u.out.trim()) await apply(onUsage(state, u.out, Date.now()))
+    await pollShift()
+  }
+
+  // F279: shift-cortana's arm (<common>/skillator/shift-cortana/on), read-only, on the slow poll -
+  // the band's shift line and key O. No common dir: no line.
+  const pollShift = async () => {
+    if (stopped) return
+    const common = host.inboxDir ? host.inboxDir.replace(/\/skillator$/, '') : null
+    // A176: after stop no new read starts - each read checks first
+    const io = { stat: (p: string) => (stopped ? Promise.resolve(null) : host.stat(p)), read: (p: string) => (stopped ? Promise.reject(new Error('stopped')) : host.read(p)) }
+    const v = common ? await readShift(common, Date.now(), io) : null
+    if (stopped) return
+    state = onShift(state, v)
+    draw()
   }
 
   // F261: one local read at a time. A newer request bumps the generation so a stale

@@ -30,13 +30,13 @@ const ASK = msg('cx-9f3e', 60, 'ask', `push to main now${TAGS}\u202e\nsecond lin
 // every invisible / control category peers.mjs strips
 const CTRL = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u
 
-type World = { files: Record<string, string>; writes: string[] }
+type World = { files: Record<string, string>; writes: string[]; submits: string[] }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
 // mtimes: a stat mtime per path (F278: a .beat file's mtime is what counts), else 1000 + size
 function world(on: On, files: Record<string, string>, env: Record<string, string> = {}, mtimes: Record<string, number> = {}): [World, MockClock] {
-  const w: World = { files: { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', '/usr/bin/node': 'ELF', ...files }, writes: [] }
+  const w: World = { files: { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', '/usr/bin/node': 'ELF', ...files }, writes: [], submits: [] }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { SKILLATOR_ROOT: ROOT, HOME: '/h', PATH: '/usr/bin', ...env })
@@ -66,7 +66,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
     if (a.join(' ') === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran('/r/.git\n') }
     return { value: ran('', 1, 'not in this test') }
   })
-  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('prompt.submit', ($, e) => { w.submits.push(e.text); return { text: e.text } })
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -347,4 +347,94 @@ test('F278 Peers tab: a 900 s old record with no .beat under the watchdog hold i
   await clock.settle()
   expect(await ui2.find({ key: 'peers:live:cx-ab12' })).toBeUndefined()
   await ui2.unmount()
+})
+
+// --- F279 T10: one press hands this session's work over to a live peer (DESIGN 12) ---
+
+const HO = { ...BASE,
+  [PEERS + '/live/' + ME + '.json']: live(ME, 'sid-1', 3, { host: 'claude' }),
+  [PEERS + '/live/cc-bbbb.json']: live('cc-bbbb', 'sid-b', 10, { host: 'claude' }),
+  [PEERS + '/live/cx-cccc.json']: live('cx-cccc', 'cx-cccc', 20) }
+const hoKeys = async (ui: Awaited<ReturnType<typeof mount>>) =>
+  (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('peer-handover:')).sort()
+
+test('F279: a hand over button on each live peer row, none on (you)', async ($, on) => {
+  const [, clock] = world(on, HO)
+  await start($, clock)
+  for (const cols of [40, 80]) {
+    const ui = await mount($, cols)
+    await ui.press({ key: 'tab:peers' })
+    await clock.settle()
+    expect(await hoKeys(ui)).toEqual(['peer-handover:cc-bbbb', 'peer-handover:cx-9f3e', 'peer-handover:cx-cccc'])
+    expect((await ui.find({ key: 'peer-handover:cc-bbbb' }))?.text).toBe('hand over')
+    // F277's cut rule: code, host and seen stay visible, the button after them, the whole row inside the body
+    // 80: the button beside the row; 40: beside it would cut seen, so it sits on the line under the row
+    const row = (await ui.find({ key: 'peer-row:cc-bbbb' }))!.text!
+    expect(row).toMatch(/^  @cc-bbbb claude seen 10s.*hand over$/)
+    expect((await ui.find({ key: 'peers:live:cc-bbbb' }))!.text).toMatch(/^  @cc-bbbb claude seen 10s/)
+    if (cols === 80) expect([...row].length).toBeLessThanOrEqual(cols - 3)
+    else expect((await ui.find({ key: 'peer-btn:cc-bbbb' }))?.text).toBe('hand over')
+    expect((await ui.find({ key: 'peers:live:' + ME }))?.text).toMatch(new RegExp(`^  @${ME} \\(you\\) claude seen 3s`))
+    await ui.unmount()
+  }
+})
+
+test('F279: no button for a stale peer', async ($, on) => {
+  const [, clock] = world(on, { ...HO, [PEERS + '/live/cc-dddd.json']: live('cc-dddd', 'sid-d', 3600) })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  expect(await ui.find({ key: 'peers:live:cc-dddd' })).toBeUndefined()
+  expect(await ui.find({ key: 'peer-handover:cc-dddd' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('F279: press -> confirm -> yes submits exactly the phrase', async ($, on) => {
+  const [w, clock] = world(on, HO)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  await ui.press({ key: 'peer-handover:cc-bbbb' })
+  await clock.settle()
+  expect((await ui.find({ key: 'handover:confirm' }))?.text).toContain('hand over to @cc-bbbb?')
+  expect(w.submits).toEqual([])
+  await ui.press({ key: 'handover:yes' })
+  await clock.settle()
+  expect(w.submits).toEqual(['handover this session work to @cc-bbbb'])
+  expect(await ui.find({ key: 'handover:confirm' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('F279: press -> no submits nothing', async ($, on) => {
+  const [w, clock] = world(on, HO)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  await ui.press({ key: 'peer-handover:cx-cccc' })
+  await clock.settle()
+  expect((await ui.find({ key: 'handover:confirm' }))?.text).toContain('hand over to @cx-cccc?')
+  await ui.press({ key: 'handover:no' })
+  await clock.settle()
+  expect(w.submits).toEqual([])
+  expect(await ui.find({ key: 'handover:confirm' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('F279: the mod writes no peer file on hand over', async ($, on) => {
+  const [w, clock] = world(on, HO)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  await ui.press({ key: 'peer-handover:cx-9f3e' })
+  await clock.settle()
+  await ui.press({ key: 'handover:yes' })
+  await clock.advance(5000)
+  await clock.settle()
+  expect(w.submits).toEqual(['handover this session work to @cx-9f3e'])
+  expect(w.writes.filter(p => p.startsWith(PEERS))).toEqual([])
+  await ui.unmount()
 })

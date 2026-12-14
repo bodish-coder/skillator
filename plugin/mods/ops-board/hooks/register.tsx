@@ -12,7 +12,7 @@ import { RELEASE_ARGS, releaseReady } from './lib/dashboard'
 import { continuePrompt } from './lib/runlines'
 
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
-import { countsOf, renderBand, statusText } from './band'
+import { countsOf, pollShift, renderBand, statusText } from './band'
 import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
@@ -410,6 +410,7 @@ async function slowPoll($: EngineInterface) {
   await pollRelay($).catch(() => {})
   await pollUsage($).catch(() => {})
   await pollRelease($).catch(() => {})
+  await pollShift($).catch(() => {})      // F279: shift-cortana's arm - the band's line and its toast
 }
 
 // /ops resume: re-read the facts; only a fresh reading that is not red releases (a
@@ -956,6 +957,7 @@ export const register: Register = on => {
     // F115: only the element key; form renderers validate membership and entries reset it.
     // Await this before the host continues focus, so Input focus disarms letters first.
     await update($, actionFocusA, () => el ?? null)
+    void pollShift($, false).catch(() => {})   // F279: on focus too (DESIGN 12b) - no git run here
     if (el?.startsWith('row:') || el?.startsWith('head:')) await update($, ticketOffsetA, () => null)
     if (el?.startsWith('row:')) await update($, selectedA, () => el.slice(4))
     else if (el?.startsWith('head:')) await update($, selectedA, () => el)

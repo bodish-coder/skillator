@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, RenderElement, RenderInput } from 'claude-code'
-import { bandSegs, countsOf, NARROW_COLUMNS } from './lib/bandlines'
+import { bandSegs, countsOf, NARROW_COLUMNS, shiftLine } from './lib/bandlines'
 import type { BandInput, Seg } from './lib/bandlines'
+import { gitBin, runCall } from './lib/host'
+import { readShift, shiftKey, shiftOffToast, shiftToast } from './lib/shift'
 import { pendingHandoffOf } from './lib/inbox'
 import { quickWords } from './lib/dashboard'
 import { say } from './logtab'
@@ -26,6 +28,43 @@ const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null)
 const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
+const shiftA = atom({ plugin: 'ops-board', key: 'shift' } as const, null)   // F279: shift-cortana's arm, as read
+
+// F279 (DESIGN 12b): read shift-cortana's `on` (read-only) - on the 60 s poll, on focus and after
+// Shift off. A new arm (its `at`) toasts once; the board opening on an armed repo toasts too.
+let shiftSeen: string | null = null
+let shiftCommon: { root: string; dir: string } | null = null   // git's common dir per repo root, asked once
+// `ask` false (on focus): only the common dir already known - no git run outside the polls.
+export async function pollShift($: EngineInterface, ask = true): Promise<void> {
+  const repo = await $.session.repo()
+  let common: string | null = repo && shiftCommon?.root === repo.root ? shiftCommon.dir : null
+  if (!common && !ask) return
+  const bin = repo && !common ? await gitBin($) : null
+  if (repo && bin) {
+    const r = await $.process.run([bin, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: repo.root, timeoutMs: 10000 })
+    if (r.exitCode === 0 && r.stdout.trim()) shiftCommon = { root: repo.root, dir: common = r.stdout.trim() }
+  }
+  if (!common) { if (await read($, shiftA)) await update($, shiftA, () => null); return }
+  const v = await readShift(common, await $.clock.now(), { stat: p => $.fs.stat(p), read: p => $.fs.read(p) })
+  const key = shiftKey(v)
+  if (key !== null && key !== shiftSeen) say($, shiftToast(v), { timeoutMs: 8000 })
+  shiftSeen = key ?? shiftSeen
+  const cur = await read($, shiftA)
+  if (JSON.stringify(cur) !== JSON.stringify(v)) await update($, shiftA, () => v)
+}
+
+// Shift off: one press, no confirm (disarm is the safe direction) - the fixed shift-off call
+// (shift.mjs off --by ops-board), then a toast and a re-read. The mod never touches `on` itself.
+let shiftBusy = false
+export async function shiftOff($: EngineInterface): Promise<void> {
+  if (shiftBusy) return
+  shiftBusy = true
+  try {
+    const r = await runCall($, 'shift-off', [])
+    say($, shiftOffToast(r), { timeoutMs: 8000 })
+    await pollShift($)
+  } finally { shiftBusy = false }
+}
 
 // F206: a quick word sent to the session as if typed - the Dashboard row and the band's row.
 export function sendQuick($: EngineInterface, word: string) {
@@ -48,10 +87,19 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
     model: await read($, modelA),
   }
   const notes = await read($, notesA)
+  const shift = await read($, shiftA)        // F279: read after the band's input (its line is drawn on its own)
   const seg = (s: Seg) => <Text color={s.color} dimColor={s.dim} inverse={s.inverse}>{s.text}</Text>
   const lines = bandSegs(v).map((l, i) => (
     <Box key={'line:' + i}><Text wrap={v.watch.level === 'red' ? 'wrap' : 'truncate-end'}>{l.map(seg)}</Text></Box>
   ))
+  // F279: the shift line under the band (none when unarmed); armed, the [ shift off ] press after it
+  const sl = shiftLine({ ...v, shift })
+  if (sl) lines.push(
+    <Box key="band-shift" flexDirection="row">
+      <Text wrap="truncate-end">{sl.map(seg)}{shift?.state === 'armed' ? ' ' : ''}</Text>
+      {shift?.state === 'armed' && <Button key="shift-off" plain onPress={() => { void shiftOff($).catch(() => {}) }}>shift off</Button>}
+    </Box>,
+  )
   const noteEls = notes.map((n, i) => {
     const rows = n.split('\n')
     const head = rows[0] ?? ''

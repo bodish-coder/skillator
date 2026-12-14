@@ -7,7 +7,8 @@
 // writes what frame() returns; tests read it as text.
 import type { Color } from 'claude-code'
 import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
-import { clean } from '../hooks/lib/bandlines'
+import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
+import { shiftText } from '../hooks/lib/shift'
 import { cells, prefix } from '../hooks/lib/cells'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
@@ -453,7 +454,20 @@ const heldOf = (u: Usage | null) => {
   return { five: /^HOLD \S+$/.test(d), seven: /^HOLD \S+ 7d$/.test(d) }
 }
 
+// F279 (DESIGN 12b): shift-cortana's arm on its own band line - armed (warning) with [O] shift
+// off after it (key O, pressable), expired dim with no key, off no line.
+function shiftBand(s: State): Seg[][] {
+  const t = shiftText(s.shift, s.cols < NARROW_COLUMNS, s.now)
+  if (t === null) return []
+  if (s.shift?.state !== 'armed') return [[dim(t)]]
+  return [[{ text: t, color: 'warning' }, { text: ' ' }, { text: '[O] shift off', color: 'suggestion', action: { kind: 'key', key: { name: 'O', shift: true } } }]]
+}
+
 function bandSegs(s: State): Seg[][] {
+  return [...shiftBand(s), ...bandLine(s)]
+}
+
+function bandLine(s: State): Seg[][] {
   const { machine: m, usage: u, watch: w, now, cols } = s
   const red = w.level === 'red'
   const right: Seg[] = m?.hold || red ? [hot('R resume', 'R', false, true)] : []
@@ -1102,8 +1116,12 @@ function messagesBody(s: State, h: number): Seg[][] {
 }
 
 // F277: the Peers tab - read-only rows (no action, no selection), cut to the body.
+// F279: the app is no session, so no hand-over button - one dim hint line under the list instead.
+const HANDOVER_HINT = 'hand over: type "handover this session work to @<code>" in the session that gives up its work'
 function peersBody(s: State, room: number): Seg[][] {
-  return peerTabLines(s.peers, s.cols).slice(0, Math.max(0, room)).map(l => l.segs.map(x => ({ ...x, text: clean(x.text) })))
+  const lines = peerTabLines(s.peers, s.cols).map(l => l.segs.map(x => ({ ...x, text: clean(x.text) })))
+  if (s.peers) lines.push(fitSegs([{ text: HANDOVER_HINT, dim: true }], s.cols))
+  return lines.slice(0, Math.max(0, room))
 }
 
 // The setup form, boxed like Add person; its result line (a check or teams-uhura's
@@ -1444,6 +1462,8 @@ export function helpBody(s: State, room: number): Seg[][] {
       inner
     )
     contentRows.push({ segs: filterSegs })
+    // F279: shift-cortana's band line and its one key, in one line
+    contentRows.push({ segs: [dim(cut('Shift: the band line "shift armed by @<code>" - [O] shift off disarms it', inner))] })
 
     const listRoom = Math.max(0, avail - contentRows.length)
     if (!skills.length) {

@@ -279,6 +279,7 @@ declare module 'claude-code' {
       diagnose: Diagnose | null         // F99: the Diagnose view up in the Workflows tab
       relay: string | null   // F48 band: "RUN-0012 2/4", the first relay run not all done
       release: boolean       // F206: a release commit not yet on the upstream - the quick rows add push
+      shift: import('../hooks/lib/shift').ShiftView | null   // F279: shift-cortana's arm as read (the band's line)
       teamView: TeamView | null; person: PersonDraft | null
       statusFlight: number | null
       status: StatusDraft | null
@@ -291,6 +292,7 @@ declare module 'claude-code' {
       teamsCfg: TeamsCfgView | null; setup: SetupView | null; teamsArm: ArmView | null   // F177: what setup --status last said
       graphCfg: GraphView | null   // F240: what graph show last said
       peers: PeersView | null      // F276: the read-only Peers section; null = no peers/ dir
+      peersHandover: string | null   // F279: the Peers tab's hand-over confirm - the live peer's code, or null
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)
       runFile: RunFile | null; runForm: RunForm | null; runJob: Job | null
       explorer: Explorer     // F75: what the Explorer tab draws, no more (B4)

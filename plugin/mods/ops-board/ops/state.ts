@@ -11,6 +11,8 @@ import type { View } from '../hooks/lib/ticketsmodel'
 import { documentationRows } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
+import { SHIFT_OFF, shiftKey, shiftOffToast, shiftToast } from '../hooks/lib/shift'
+import type { ShiftView } from '../hooks/lib/shift'
 import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
@@ -271,6 +273,7 @@ export type State = {
   messages: Msg[]; msgRead: string | null; msgSelected: string | null; msgExpanded: string | null
   msgMentions: boolean   // F245 Q-3: f - only the messages flagged as mentions
   peers: PeersView | null   // F276: the read-only Peers section (hooks/lib/peers.ts); null = no peers/ dir
+  shift: ShiftView | null; shiftSeen: string | null   // F279: shift-cortana's arm as read (band line, key O); the arm last toasted
   teamsCfg: TeamsCfgView | null
   graphCfg: GraphView | null                   // F240: what `graph show` last said (never the secret)
   teamsArm: ArmView | null; armBusy: boolean   // F177: what setup --status last said; an arm / disarm in flight
@@ -347,7 +350,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
-  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, peers: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
+  messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, peers: null, shift: null, shiftSeen: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
   help: null,
   explorer: EX0,
   gitActivity: { root: null, branch: null, head: null, lastFetchAt: null, fetchError: null, readError: null, headNotice: null, autoFetch: false },
@@ -1863,6 +1866,22 @@ export function onInbox(s: State, text: string, readId: string | null): State {
 // F276: the peer channel as the engine read it (validated, stripped); null = no peers/ dir. Read-only.
 export function onPeers(s: State, view: PeersView | null): State {
   return { ...s, peers: view }
+}
+
+// F279 (DESIGN 12b): shift-cortana's arm as the engine read it (hooks/lib/shift.ts readShift).
+// A new arm (its at) toasts once - the first read too, so opening the board on an armed repo says so.
+export function onShift(s: State, v: ShiftView | null): State {
+  const key = shiftKey(v)
+  const y: State = { ...s, shift: v, shiftSeen: key ?? s.shiftSeen }
+  return key !== null && key !== s.shiftSeen ? toast(y, shiftToast(v!)) : y
+}
+
+// Key O (shift Off): one press, no confirm, only while armed - the fixed shift-off call
+// (shift.mjs off --by ops-board). Exit 0 reads as off at once; the next slow poll re-reads.
+// The app never writes or deletes `on`; --once never runs it (the engine skips the effect).
+function shiftOff(s: State): Step {
+  if (s.shift?.state !== 'armed') return { state: s, effects: [] }
+  return { state: s, effects: [run('shift-off', [], r => x => (r.code === 0 ? toast({ ...x, shift: SHIFT_OFF }, shiftOffToast(r)) : toast(x, shiftOffToast(r))))] }
 }
 
 const teamWhy = (r: RunResult, what: string) => (timedOut(r) ? `${what} did not finish in 30 s` : why(r, what).replace(/^team: /, ''))
@@ -3959,6 +3978,7 @@ export function reduce(s: State, k: Key): Step {
     }
     case 'r': return { state: { ...s, toast: '↻ TICKETS.md reloaded' }, effects: [{ kind: 'poll', what: 'board' }, { kind: 'poll', what: 'slow' }] }
     case 'R': return resume(s)
+    case 'O': return shiftOff(s)             // F279: shift Off, active only while armed
   }
   if (k.sequence === '?' || k.sequence === '7') return openHelp(s)
   if (s.tab === 'tickets') return ticketsKey(s, k)

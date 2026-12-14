@@ -2,6 +2,8 @@ import type { Color } from 'claude-code'
 import type { Board, Level, Machine, Usage, Watch, Window } from '../../types'
 import { isOpen, paint } from './board'
 import { ageText, DISK, figure, HOLD_UNKNOWN, isStale, MEM, mutedWords } from './facts'
+import { shiftText } from './shift'
+import type { ShiftView } from './shift'
 
 // F48, design §7: the band's lines - always on, green when fine - the narrow
 // two-line fold and the status line's text. Pure; band.tsx draws them.
@@ -19,6 +21,7 @@ export type BandInput = {
   handoff?: string | null           // F130: pending handoff recipient handle (e.g. '@vidul'), none null
   yoda?: Yoda | null                // F219: code-yoda's level (yodaOf), not a repo null
   model?: string | null             // F222: the session's model id ($.session.model), none null
+  shift?: ShiftView | null          // F279: shift-cortana's arm (hooks/lib/shift.ts readShift), none null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
 export type Seg = { text: string; color?: Color; dim?: boolean; inverse?: boolean; bold?: boolean; underline?: boolean; drop?: 1 | 2 | 3 }
@@ -123,7 +126,20 @@ function redLine(w: Watch): Seg[] {
   return [{ text: ` ■ HOLD  ${w.reasons.join('. ')}. New relay stages and GREEN runs are held. ${fix}, then /ops resume. `, color: 'error', inverse: true }]
 }
 
+// F279 (DESIGN 12b): shift-cortana's arm on a line of its own, under the band - armed in the
+// warning colour (band.tsx puts the [ shift off ] button after it), expired dim, off no line.
+export function shiftLine(v: BandInput): Seg[] | null {
+  const t = shiftText(v.shift ?? null, v.narrow, v.now)
+  return t === null ? null : [{ text: t, ...(v.shift?.state === 'armed' ? { color: 'warning' as Color } : { dim: true }) }]
+}
+
 export function bandSegs(v: BandInput): Seg[][] {
+  const sl = shiftLine(v)
+  const lines = bandBody(v)
+  return sl ? [...lines, sl] : lines
+}
+
+function bandBody(v: BandInput): Seg[][] {
   const { watch: w, machine: m, usage: u, now } = v
   if (w.level === 'red') return [redLine(w)]
   const held = (u?.decision ?? '').startsWith('HOLD')

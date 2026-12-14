@@ -205,6 +205,8 @@ export async function HelpTab($: EngineInterface, e: RenderInput<'Pane'>, els: E
       <Text dimColor>{`Examples: ${it.examples.join('  ')}`}</Text>
     </Box>,
   )
+  // F279: shift-cortana's band line and its one press, in one line (the ops app's key is O)
+  out.push(<Box key="help:shift"><Text dimColor wrap="truncate-end">{cut('Shift: the band line "shift armed by @<code>" - [ shift off ] disarms it (ops app: O)', cols - 2)}</Text></Box>)
 
   if (expanded) {
     const content = doc?.id === it.id ? doc.content : null

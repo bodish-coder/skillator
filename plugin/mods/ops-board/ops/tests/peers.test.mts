@@ -250,3 +250,16 @@ test('NodeHost.list: names in a folder, [] when it is missing', async () => {
   assert.deepEqual(await h.list!(join(t, 'live')), ['cx-9f3e.json'])
   assert.deepEqual(await h.list!(join(t, 'nope')), [])
 })
+
+// F279 T10 (DESIGN 12): the app is no session - no button, one dim hint line under the peers list
+const HINT = 'hand over: type "handover this session work to @<code>" in the session that gives up its work'
+test('F279 terminal app: the Peers body ends with the hand-over hint; no new hit on the body', () => {
+  const s = toPeers(120, 60)
+  const { lines, hits } = screen(s, P)
+  const at = lines.findIndex(l => l.startsWith('Peers · '))
+  const body = peerTabLines(V2, 120).length
+  assert.equal(lines[at + body], HINT, lines.join('\n'))
+  assert.equal(hits.some(h => h.y - 1 >= at && h.y - 1 <= at + body), false)
+  for (const cols of WIDTHS) for (const l of frame(toPeers(cols, 60), P)) assert.ok(cells(l) <= cols, `${cols}: ${l}`)
+  assert.ok(frame(toPeers(40, 60), P).some(l => l.startsWith('hand over: type "handover')))
+})

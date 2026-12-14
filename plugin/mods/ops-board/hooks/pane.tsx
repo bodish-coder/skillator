@@ -25,7 +25,7 @@ import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
 import { enterMessages, MessagesTab, readArm, readPeers, refreshArm, renderSetup, unreadOf } from './messagestab'
-import { PeersTab } from './peerstab'
+import { clearHandover, PeersTab } from './peerstab'
 import { peersPanel } from './lib/peers'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab, isActionBusy, markGitSeen, openAction, openCommitView, pollGitActivity, readCommitView, readExplorer, readExplorerAction, readGitActivity, setAutoFetch, toggleExplorer } from './explorertab'
@@ -568,6 +568,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     if (id !== 'tickets') void clearForm($).catch(() => {})
     if (was === 'dashboard' && id !== 'dashboard') await closeRecentList($).catch(() => false)   // B56: the list never outlives its tab
     if (id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
+    if (was === 'peers' && id !== 'peers') await clearHandover($).catch(() => {})   // F279: the hand-over confirm never outlives its tab
     await update($, tabA, () => id)
     if (id === 'runs' || (id === 'dashboard' && was !== 'dashboard')) {
       void pollRuns($).catch(() => {})

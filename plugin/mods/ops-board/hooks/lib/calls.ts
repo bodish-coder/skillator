@@ -15,6 +15,7 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto'
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
+  | 'shift-off'
 
 // Exists under a skills dir: what marks a directory as one.
 export const MARKER = 'tickets-zordon/scripts/ticket-meta.sh'
@@ -42,7 +43,7 @@ export const up = (p: string, n: number) => {
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
 type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'documentation-open' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'
-  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto'>
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto' | 'shift-off'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -128,6 +129,9 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'team-pull-auto': { script: TEAM_JS, args: () => ['pull', '--auto'] },
   'holo-ticket': { script: 'holo-r2d2/scripts/holo.mjs', args: a => ['--ticket', a[0] ?? '', '--html'] },
   'documentation-open': { script: 'tickets-zordon/scripts/open-document.mjs', args: a => a },
+  // F279: the one shift-cortana command the board runs - disarm only, from the owner's press (band button, ops key O);
+  // fixed args, never a poll, a tab entry or --once. The board never arms and never touches `on` itself.
+  'shift-off': { script: 'shift-cortana/scripts/shift.mjs', args: () => ['off', '--by', 'ops-board'] },
 }
 
 export const holoTicketCmd = (id: string) =>
