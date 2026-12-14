@@ -144,6 +144,21 @@ run `RM chain merge <n>`: it merges the stage branch into the run branch and
 removes the stage worktree. Exit 3 is a conflict: the merge is aborted, the
 stage is `!`, and a retry stage is planned on the merged branch. Then
 `chain next --all` again fills the free slots.
+**Assigned stages (F279).** A stage can be handed to another live session:
+`RM chain assign <n> --to @c --by @me` (one lock hold; pending or `!` only; refused,
+exit 2, when `--by` is not the fresh driver - a stale driver is taken with a ruling - or
+the stage already has a fresh assignee) writes `assigned: @c <iso>` into its chain
+block. `chain next` and `--all` list it as `IDLE <n> assigned @c`, so the driver never
+dispatches it; `chain next --assignable` prints `NEXT <n>` for every stage that could
+start now ignoring only the slot cap (the orchestrator's list). `chain dispatch <n>`
+of an assigned stage is accepted only from the assignee (anyone else: exit 2, `stage
+<n> is assigned to @c`), skips the chain-driver check for that stage, always gives it
+its own stage worktree, and keeps every other gate. Assigned stages in flight count for
+file disjointness, not for the driver's slots. The assignee commits on its stage
+branch and replies `stage <n> ready <sha>` to the driver named in `chain status`;
+only the driver lands it (`RM chain merge <n>`, then `stage <n> x`). `chain drive
+--driver @B --from @A` hands the driver role (a shift; refused unless `--from` is the
+driver).
 `chain next --holds` (A118) prints only the `IDLE <n> Qk <why>` lines and
 writes nothing - no lease beat, no lock - for readers such as holo-r2d2.
 
@@ -249,4 +264,9 @@ dispatch `next`; over → `RM chain hold` again (same `since`) and arm the
 listener. The driver's stamp is refreshed by its own `dispatch`, `heartbeat`,
 `hold`, `release` and every `wait` poll, so a tag older than 20 minutes is a
 driver that stopped, and may be taken.
+An assigned stage whose assignee is gone (not live on peers, and a dispatched
+one's heartbeat over 20 minutes old) is cleared by the orchestrator with `RM chain
+unassign <n> --by @me --why stale` (a ruling line); a `~` row becomes `!` and is
+assignable again. A driver taken while assignees work re-reads the bus for `stage <n>
+ready <sha>` replies addressed to the old driver and lands them.
 Nothing is asked but the parked queue (`chain next` → `ASK`); the file is the plan.

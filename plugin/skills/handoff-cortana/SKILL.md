@@ -6,6 +6,8 @@ description: >-
   wants a continuity/checkpoint summary of the current session — an in-depth,
   verified session-handoff document (a Markdown file) so a different person or
   AI can continue the work with zero loss of context, plan, or intent.
+  NOT for handing work to another live session ("handover this session work
+  to @code" - shift-cortana).
 ---
 
 # handoff-cortana — the session, written down

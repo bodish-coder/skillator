@@ -66,6 +66,29 @@ Fires **once per session** (a `.done` marker next to the flag file), and never
 loops (`stop_hook_active` is honoured). When both gates are over, the weekly
 order is the one that fires — it is the one the session needs.
 
+## Shift
+
+When `shift-cortana` is armed for the repo (`<git common dir>/skillator/shift-cortana/on`
+exists and is under 7 days old by its mtime, and `SKILLATOR_SHIFT` is not `off`), 96%
+(`CLAUDE_USAGE_SHIFT_PCT`, default 96, both windows) hands the work to another session
+instead of waiting for the stop:
+
+| 7d | 5h | shift armed | order |
+|---|---|---|---|
+| < 96 | < 96 | any | ok line (unchanged) |
+| >= 96, no `.shift.done` | any | yes | `SHIFT NOW (<src> 7-day <wk>%)` - full shift |
+| < 96 | >= 96, no `.shift.done` | yes | `SHIFT NOW (<src> 5-hour <pct>%) live-only` |
+| >= 97 | any | no, or `.shift.done` exists | `HANDOFF NOW` weekly (unchanged, step 4 included) |
+| 96 | any | no | ok line (unchanged - the 97% rule is untouched for unarmed repos) |
+| < 97 | >= 96 | no, or `.shift.done` | `HANDOFF NOW` (unchanged) |
+
+The SHIFT order carries the same three preserve steps, then runs
+`node <shift-cortana>/scripts/shift.mjs go --handoff <path>` and reports its last line.
+`$key.shift.done` makes it once per session; a failed shift leaves it, so the next check
+at 97% gives the normal weekly HANDOFF NOW. Unarmed repos see no change. A Claude
+session with no fresh flag of its own (a headless `claude -p`) reads its profile's
+`quota-cache.json`. See `skillator:shift-cortana`.
+
 ## On, off, and status
 
 Watch Cortana defaults to on. On an explicit `/watch-cortana on`, `off`, or `status`, run the corresponding mode of `hooks/usage-watch.ps1 -Mode <mode>` on Windows or `sh hooks/usage-watch.sh <mode>` on POSIX, then report its output. The setting persists for the profile. Turning it off suppresses automatic handoffs. Statusline delegation and the read-only quota data used by Ops remain available.

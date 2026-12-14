@@ -171,6 +171,18 @@ now - files disjoint from what is in flight and from each other - capped at 2
 below 50 % of the 5-hour window, else 1. A stage that runs beside another works
 in its own worktree off the run branch; `chain merge <n>` brings it back (exit
 3 on a conflict: the stage fails). [references/chain.md](references/chain.md).
+**Stages handed to other sessions (F279).** shift-cortana's orchestrator hands
+stages of a run to other live sessions without ever writing the run file itself:
+`chain assign <n> --to @c --by @me` writes `assigned: @c <iso>` into the stage's chain
+block (pending or `!` stages only; `--by` must be the fresh driver, or takes a stale
+one with a ruling), `chain unassign <n> --by @me --why <w>` clears a stale assignee
+(with a ruling), and `chain drive --driver @B --from @A` passes the driver role (a
+shift). `chain next` lists an assigned stage as `IDLE <n> assigned @<x>`, never
+`NEXT`; `chain next --assignable` prints every stage that could start now, slot cap
+aside - the orchestrator's list. Only the assignee dispatches an assigned stage, always
+in its own stage worktree; it commits there and replies `stage <n> ready <sha>` to the
+driver, and only the driver lands it (`chain merge <n>`, then `stage <n> x`).
+[references/chain.md](references/chain.md).
 **A marathon of runs (F38).** Runs wait in one queue (`queue-run add|next|
 start|pause|done`), run one at a time, and land on main one at a time
 (`land <n> --start`, review and bump on the run branch, `land <n> --finish`);
@@ -257,7 +269,7 @@ marathon saved as a Workflow script (`templates/marathon-workflow.js`), then run
 
 `hooks/relay-morpheus.sh` · `hooks/relay-morpheus.ps1` — the same commands, mirrored per
 `PLATFORMS.md`: `init`, `add`, `stage`, `heartbeat`, `status`, `report`, `orphans`, and
-`chain plan|dispatch|hold|release|wait|status|decide|next|edge`, and the
+`chain plan|dispatch|hold|release|wait|status|decide|next|edge|assign|unassign|drive` (and `chain next --assignable`), and the
 marathon's `park`, `answer`, `queue`. They are
 bookkeeping, not judgement; every one reads or edits `.skillator/run.md` and
 nothing else. Run `selftest` on both after touching either.

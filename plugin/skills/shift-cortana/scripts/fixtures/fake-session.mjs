@@ -4,10 +4,12 @@
 // It beats on peers every 5 s (F278's keepalive stand-in), accepts each handoff of a ticket on
 // its owner's queue that names it as [working:], and stops on its own: 10 s with nothing on its
 // queue -> `shift: nothing was handed to me` (the launch prompt's guard); else 30 s idle.
-// FAKE_NO_BEAT=1 never beats; FAKE_NO_ACCEPT=1 never replies; FAKE_LATE_S=<n> sleeps first.
+// FAKE_NO_BEAT=1 never beats; FAKE_NO_ACCEPT=1 never replies; FAKE_LATE_S=<n> sleeps first;
+// FAKE_GUARD_S=<n> replaces the 10 s nothing-handed guard; FAKE_PID_DIR=<dir> gets <code>.pid
+// (so a test can prove nothing killed it, then kill it itself) and <code>.log (its stdout).
 // Hard cap 90 s: a fixture never outlives its test.
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as P from '../../../peers-uhura/scripts/peers.mjs'
@@ -19,6 +21,10 @@ const repo = process.cwd()
 const env = { ...process.env, SKILLATOR_PEERS_KEEPALIVE: 'off' }
 if (cli === 'claude') { env.CLAUDE_CODE_SESSION_ID = sid; delete env.SKILLATOR_SESSION } else env.SKILLATOR_SESSION = '@' + code
 const peers = (...a) => spawnSync(process.execPath, [PEERS, ...a], { cwd: repo, env, encoding: 'utf8', windowsHide: true })
+const pidDir = process.env.FAKE_PID_DIR || null
+if (pidDir) writeFileSync(join(pidDir, code + '.pid'), String(process.pid))
+const say = l => { process.stdout.write(l + '\n'); if (pidDir) appendFileSync(join(pidDir, code + '.log'), l + '\n') }
+const guardMs = /^\d+$/.test(process.env.FAKE_GUARD_S ?? '') ? +process.env.FAKE_GUARD_S * 1000 : 10_000
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 function ownerOf() {
@@ -48,7 +54,7 @@ while (Date.now() - t0 < 90_000) {
     answered.add(m.id); had = true; lastWork = Date.now()
     if (process.env.FAKE_NO_ACCEPT !== '1') peers('send', m.from, 'reply', '--re', m.id, '--ticket', m.ticket, '--text', 'accepted')
   }
-  if (!had && Date.now() - lastWork > 10_000) { process.stdout.write('shift: nothing was handed to me\n'); break }
+  if (!had && Date.now() - lastWork > guardMs) { say('shift: nothing was handed to me'); break }
   if (had && Date.now() - lastWork > 30_000) break
   await sleep(500)
 }
