@@ -15,6 +15,7 @@ import { arm, disarm, readArm, logLine, shiftDir } from './arm.mjs'
 import { TERMS, discover, readSequence, sequenceFile, profileKey } from './sequence.mjs'
 import { readProfile as quotaRead, maxPct, eligible, rankPeers } from './quota.mjs'
 import { launchSpec, launch as openLaunch, held as heldOf, resumeLine, PROMPT } from './launch.mjs'
+import { tick, relayArgv, mergeOrch } from './orchestrate.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 const SKILLS = resolve(dirname(SELF), '..', '..')
@@ -330,6 +331,22 @@ function script(base, args, env, cwd) {
   const r = spawnSync(cmd, a, { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true })
   return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? String(r.error?.message ?? '') }
 }
+// relay-morpheus with sh-style argv; on win32 the ps1 twin with its flags (orchestrate.mjs relayArgv)
+export function relayCommand(args, platform, ps) {
+  return platform === 'win32' && ps ? [ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', RELAY + '.ps1', ...relayArgv(args, 'ps1')]] : ['sh', [RELAY + '.sh', ...args]]
+}
+// orchestrate.json writers (CLI on/add/drop, the tick) take one short lock; a wait over 5 s gives up
+function withOrchLock(sd, fn) {
+  mkdirSync(sd, { recursive: true })
+  const lk = join(sd, 'orchestrate.lock'), t0 = Date.now()
+  while (!takeDirLock(lk, 30e3)) { if (Date.now() - t0 > 5e3) throw new Error('orchestrate.json is locked'); const w = Date.now() + 50; while (Date.now() < w) { /* spin */ } }
+  try { return fn() } finally { rmSync(lk, { recursive: true, force: true }) }
+}
+function relayReal(args, env, cwd) {
+  const [cmd, a] = relayCommand(args, process.platform, process.platform === 'win32' ? P.findPowershell({ env }) : null)
+  const r = spawnSync(cmd, a, { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true })
+  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? String(r.error?.message ?? '') }
+}
 const nodeRun = (file, args, env, cwd) => {
   const r = spawnSync(process.execPath, [file, ...args], { cwd, env, encoding: 'utf8', timeout: 60_000, windowsHide: true })
   return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' }
@@ -387,7 +404,7 @@ export function realDeps(job, { env = process.env, home = homedir() } = {}) {
     },
     row: id => rowOf(job.repo, id),
     ticketMeta: args => script(TM, args, as, job.repo),
-    relay: ([runId, ...rest]) => script(RELAY, [runId, ...rest], as, job.repo),
+    relay: args => relayReal(args, as, job.repo),
     sendPeer(to, kind, { ticket = null, text }) {
       const t = tmpText(text)
       try {
@@ -563,8 +580,86 @@ export async function main(argv, { env = process.env, cwd = process.cwd(), stdou
       if (end.save_error) { stderr(end.result + '\n'); return 1 }
       return 0
     }
+    // DESIGN 11: the owner's word turns the orchestrator on for one pool - named tickets or one run
+    case 'orchestrate': {
+      const f = join(sd, 'orchestrate.json'), [sub, ...ids] = parse(rest).pos
+      const bad = m => { stderr(`shift: ${m}\n`); return 2 }
+      const cur = readJson(f)
+      const save = x => { withOrchLock(sd, () => writeJson(f, x)); logLine(loc.common, `orchestrate ${sub} ${x.pool.run ?? x.pool.tickets.join(' ')}`) }
+      for (const t of ids) if (!TICKET_RE.test(t)) return bad(`bad ticket id ${t}`)
+      switch (sub) {
+        case 'on': {
+          if (ids.length && o.run !== undefined) return bad('name the tickets or --run RUN-x, not both - one pool per repo')
+          if (!ids.length && o.run === undefined) return bad('name the tickets or --run RUN-x')
+          if (o.run !== undefined) {
+            if (!RUN_RE.test(o.run)) return bad('bad --run (RUN-nnnn)')
+            const relay = deps.relay ?? (a => relayReal(a, env, loc.main))
+            const st = relay([o.run, 'status']), cs = relay([o.run, 'chain', 'status'])
+            if (st.code !== 0 || cs.code !== 0) return bad(`${o.run}: ${firstLine(st.code !== 0 ? st : cs)}`)
+            if (!/^## Chain$/m.test(cs.out)) return bad(`${o.run} has no ## Chain - plan its chain first`)
+            const runOwner = /^owner: (\S+)/m.exec(st.out)?.[1] ?? '-'
+            const w = who(), me = deps.owner ?? ownerFileOf(loc.main, { code: w.code, sid: w.sid })
+            if (runOwner !== '-' && runOwner !== me) return bad(`${o.run} belongs to ${runOwner}`)
+            save({ v: 1, pool: { run: o.run }, assigned: {}, quota: {}, at: new Date().toISOString() })
+          } else save({ v: 1, pool: { tickets: [...new Set(ids)] }, assigned: {}, quota: {}, at: new Date().toISOString() })
+          say(`orchestrate: on - ${o.run ?? [...new Set(ids)].join(' ')}`)
+          return 0
+        }
+        case 'add': case 'drop': {
+          if (!cur?.pool?.tickets) return bad('no ticket pool - orchestrate on <IDs> first (add|drop is for a ticket pool)')
+          if (!ids.length) return bad(`orchestrate ${sub} <IDs>`)
+          // read-modify-write under the orchestrate lock, so a tick's write cannot drop it
+          const pool = withOrchLock(sd, () => {
+            const c = readJson(f)
+            if (!c?.pool?.tickets) return null
+            const p = sub === 'add' ? [...new Set([...c.pool.tickets, ...ids])] : c.pool.tickets.filter(t => !ids.includes(t))
+            writeJson(f, { ...c, pool: { tickets: p } }); return p
+          })
+          if (!pool) return bad('no ticket pool - orchestrate on <IDs> first (add|drop is for a ticket pool)')
+          logLine(loc.common, `orchestrate ${sub} ${pool.join(' ')}`)
+          say(`orchestrate: pool ${pool.join(' ') || '(empty)'}`)
+          return 0
+        }
+        case 'off': rmSync(f, { force: true }); logLine(loc.common, 'orchestrate off'); say('orchestrate: off'); return 0
+        case 'status': {
+          if (!cur?.pool) { say('orchestrate: off'); return 0 }
+          say(`orchestrate: on - pool: ${cur.pool.run ?? cur.pool.tickets.join(' ')}`)
+          for (const [k, v] of Object.entries(cur.assigned ?? {})) say(`  ${k} -> @${v.to} at ${v.at}`)
+          return 0
+        }
+        default: return bad('usage: orchestrate on [IDs | --run RUN-x] | add IDs | drop IDs | off | status')
+      }
+    }
+    // Stop-hook tick (peers-hook.sh): silent unless it assigned something; any failure silent
+    case 'tick': {
+      try {
+        const f = join(sd, 'orchestrate.json')
+        if (!existsSync(f)) return 0
+        const stamp = join(sd, 'tick.stamp'), w = who()
+        if (!w.code) { writeFileSync(stamp, ''); return 0 }
+        const staleS = (() => { try { return P.readConfig(loc.peers, { main: loc.main }).stale_after_s } catch { return P.DEFAULTS.stale_after_s } })()
+        const profiles = discover(home)
+        const lines = await tick({
+          me: w.code, owner: ownerFileOf(loc.main, { code: w.code, sid: w.sid }), teamFile: existsSync(join(loc.main, '.skillator', 'team.md')),
+          now: () => Date.now(),
+          stampAge: () => { try { return Date.now() - statSync(stamp).mtimeMs } catch { return null } },
+          touchStamp: () => writeFileSync(stamp, new Date().toISOString() + '\n'),
+          live: () => P.livePeers(loc.peers, Date.now(), staleS).map(r => ({ ...r, owner: ownerFileOf(loc.main, r) })),
+          profiles: () => profiles,
+          readProfile: p => quotaRead(p, { base: env }),
+          readOrch: () => readJson(f), writeOrch: x => withOrchLock(sd, () => { const m = mergeOrch(readJson(f), x); if (m) writeJson(f, m) }),
+          board: () => { try { return readFileSync(join(loc.main, 'TICKETS.md'), 'utf8') } catch { return '' } },
+          ticketMeta: a => script(TM, a, { ...env, SKILLATOR_SESSION: '@' + w.code }, loc.main),
+          sendPeer: (to, kind, m) => realDeps({ repo: loc.main, from: w.code, gen: 'tick' }, { env, home }).sendPeer(to, kind, m),
+          relay: deps.relay ?? (a => relayReal(a, { ...env, SKILLATOR_SESSION: '@' + w.code }, loc.main)),
+          log: l => logLine(loc.common, l),
+        }, maxPct(env))
+        for (const l of lines) say(l)
+      } catch { /* a tick never fails a hook */ }
+      return 0
+    }
     default:
-      stderr('usage: shift.mjs on | off [--by who] | status | doctor | go --handoff <md> [--run RUN-x] [--ticket ID]... [--live-only] [--to @code] | worker <repo> <gen>\n')
+      stderr('usage: shift.mjs on | off [--by who] | status | doctor | go --handoff <md> [--run RUN-x] [--ticket ID]... [--live-only] [--to @code] | orchestrate on [IDs | --run RUN-x]|add|drop|off|status | tick | worker <repo> <gen>\n')
       return 2
   }
 }

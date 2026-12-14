@@ -103,4 +103,17 @@ while [ -n "$rest" ]; do
   if [ -f "$q/node" ] && [ -x "$q/node" ]; then n=$q/node; break; fi
 done
 [ -n "$n" ] || exit 0
+# F279: the shift orchestrator ticks on Stop only while orchestrate.json exists and its
+# tick.stamp is 2+ minutes old - file tests here, no node otherwise. Detached, stdin closed
+# (the event JSON is peers.mjs's), output dropped; any failure is silent.
+if [ "$ev" = stop ] && [ -f "$c/skillator/shift-cortana/orchestrate.json" ]; then
+  ts="$c/skillator/shift-cortana/tick.stamp"
+  # /usr/bin/find by path: a PATH `find` can be Windows find.exe. Without it the tick
+  # is spawned and rate-limits itself (shift.mjs tick reads the stamp too).
+  fresh=''
+  if [ -x /usr/bin/find ] && [ -f "$ts" ]; then fresh=$(/usr/bin/find "$ts" -mmin -2 2>/dev/null); fi
+  if [ -z "$fresh" ]; then
+    "$n" "$sd/../../shift-cortana/scripts/shift.mjs" tick </dev/null >/dev/null 2>&1 &
+  fi
+fi
 exec "$n" "$sd/peers.mjs" hook "$ev"

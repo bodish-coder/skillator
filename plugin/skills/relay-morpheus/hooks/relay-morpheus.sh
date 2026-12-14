@@ -55,6 +55,13 @@
 #   relay-morpheus.sh chain merge <n>                  F37: merge a parallel stage's branch into the run branch
 #                                                      (exit 3 on a conflict: the stage fails)
 #   relay-morpheus.sh chain edge <n> --after 66,67 | --independent-of Qk --why "<ruling>"
+#   relay-morpheus.sh chain assign <n> --to @c --by @me   F279: hand stage n to another session (its block gets
+#        `assigned: @c <iso>`); only the chain's driver assigns - a stale (or no) driver is taken, with a ruling
+#   relay-morpheus.sh chain unassign <n> --by @me --why <w>   F279: drop the assignment; ~ becomes !, with a ruling
+#   relay-morpheus.sh chain drive --driver @B [--from @A]     F279: hand the chain to @B (--from the driver, unless stale)
+#   relay-morpheus.sh chain next --assignable          F279: every stage that could start now, ignoring the slot cap
+#        (an assigned stage is IDLE <n> assigned @c; only @c dispatches it, in its own stage worktree;
+#        only the driver lands it - `stage <n> x` reads RELAY_CHAIN_DRIVER)
 #
 # Watchdog (F48) - one file, <main checkout>/.skillator/watchdog.hold = "<since> <reason>":
 #   relay-morpheus.sh watchdog hold "<reason>" | release | on | off | status
@@ -617,6 +624,12 @@ cmd_stage() {
     && die "stage $n marked re-planned with no 'stage <new>' - a closed row names where its work went"
   need_run
   lock
+  # F279: only the run's driver lands an assigned stage (the assignee replies ready).
+  if [ "$state" = x ] && [ -n "$(assigned_of "$n")" ]; then
+    hdr_check; _sd=$(hdr_driver); _sd=${_sd%% *}
+    [ -n "${RELAY_CHAIN_DRIVER:-}" ] && [ "$_sd" != - ] && [ "$_sd" = "$RELAY_CHAIN_DRIVER" ] \
+      || refuse "stage $n is assigned - only the run's driver ($_sd) lands it (RELAY_CHAIN_DRIVER)"
+  fi
   set_row "$n" "$state" "$owner" "$landed" || die "no stage $n in $RUN"
   # A153: a landed or re-planned stage is no longer in flight; a failed one keeps its block.
   case "$state" in x|'>') drop_inflight "$n" ;; esac
@@ -1728,6 +1741,9 @@ chain_dispatch() {
   h=$(hdr_hold); [ "$h" = - ] || refuse "chain is held ($h) - chain release first, or chain wait"
   st=$(row_cell "$n" 4)
   case "$st" in ''|'!') ;; *) refuse "stage $n is '$st', not pending or failed - a stage is never dispatched twice" ;; esac
+  # F279: an assigned stage is dispatched by its assignee only.
+  asg=$(assigned_of "$n"); asg=${asg%% *}
+  [ -z "$asg" ] || [ "$asg" = "$drv" ] || refuse "stage $n is assigned to $asg - only its assignee dispatches it"
   if has_chain; then
     _df="$RUN.files.$$"; stage_files "$n" > "$_df"
     if [ -s "$_df" ]; then
@@ -1755,7 +1771,7 @@ chain_dispatch() {
   w=$(chain_scan | grep "^IDLE $n - after " | head -1)
   [ -z "$w" ] || refuse "stage $n waits on stage ${w#IDLE $n - after } (after:) - not landed yet; chain next names what can run"
   od=$(hdr_driver); otag=${od%% *}; note=
-  if [ "$od" != - ] && [ "$otag" != "$drv" ]; then
+  if [ -z "$asg" ] && [ "$od" != - ] && [ "$otag" != "$drv" ]; then
     a=$(age_min "${od#* }" "$(now)")
     if [ "$a" -lt "$DRIVER_STALE" ]; then
       [ "$take" = 1 ] || refuse "chain is driven by $otag (heartbeat ${a}m ago, stale at ${DRIVER_STALE}m) - --take overrides, with a ruling"
@@ -1782,7 +1798,7 @@ chain_dispatch() {
   nfl=$(chain_scan | grep -c '^IDLE [0-9]* inflight$' || :)
   # F37: the cap is a gate here, not only a hint in chain next --all.
   cap=$(parallel_cap "$dv")
-  [ "$nfl" -lt "$cap" ] || refuse "$nfl stage(s) in flight, the cap is $cap (usage $pct%) - wait for one to land; chain next --all says when"
+  [ -n "$asg" ] || [ "$nfl" -lt "$cap" ] || refuse "$nfl stage(s) in flight, the cap is $cap (usage $pct%) - wait for one to land; chain next --all says when"
   # F80: the claim is the gate, before the row flips - a ticket someone else owns, or
   # claimed first, never starts here. A refused claim is only a note when no one else
   # owns the tickets (not on the team, a ticket not on the board).
@@ -1797,7 +1813,8 @@ chain_dispatch() {
     echo "note: claim refused - $_ce" >&2
   fi
   swt=; sbr=; rwt=$(hdr_field "$RUN" worktree)
-  if [ -n "$rwt" ] && [ -d "$rwt" ] && [ "$nfl" -gt 0 ]; then
+  # F279: an assigned stage always gets its own - the run worktree is the driver's.
+  if [ -n "$rwt" ] && [ -d "$rwt" ] && { [ "$nfl" -gt 0 ] || [ -n "$asg" ]; }; then
     swt="$rwt.s$n"; sbr="$(hdr_field "$RUN" branch)-s$n"
     # A retry reuses what a failed attempt left: its worktree, or its branch.
     if [ -d "$swt" ]; then :
@@ -1820,7 +1837,8 @@ chain_dispatch() {
   drop_inflight "$n"
   put_in_section "In flight" "$blk"
   rm -f "$blk"
-  set_hdr "$drv $t" - "$(hdr_mode)"
+  # F279: the assignee does not become the chain's driver; its stamp is the stage's.
+  [ -n "$asg" ] || set_hdr "$drv $t" - "$(hdr_mode)"
   if [ -n "$note" ]; then add_ruling "$note"; fi
   set_row "$n" '~' "$ow" "" || die "no stage $n in $RUN"
   stamp_updated
@@ -2301,6 +2319,7 @@ chain_scan() {
       else if (index($0, "tickets: ") == 1) tk[cs] = tk[cs] ids(substr($0, 10))
       else if (index($0, "files: ") == 1) { hasf[cs] = 1; fl[cs] = fl[cs] paths(substr($0, 8)) }
       else if (index($0, "after: ") == 1) af[cs] = af[cs] nums(substr($0, 8))
+      else if (index($0, "assigned: ") == 1) { split(substr($0, 11), w, " "); asg[cs] = w[1] }
       else if (index($0, "independent-of: ") == 1) { m = split(substr($0, 17), w, /[^Q0-9]+/)
         for (i = 1; i <= m; i++) if (w[i] ~ /^Q[0-9]+$/) ind[cs, substr(w[i], 2) + 0] = 1 }
       next }
@@ -2317,7 +2336,7 @@ chain_scan() {
       openk = 0; unb = ""; askd = ""
       for (i = 1; i <= nq; i++) { k = ql[i]; if (qs[k] == "open") openk++
         if (qs[k] == "answered" || qs[k] == "ruled") unb = unb " Q" k; if (qs[k] == "asked") askd = askd " Q" k }
-      nx = ""; no = 0; nf = 0; nbk = 0; nl = 0; nc = 0; ni = 0; infall = 0
+      nx = ""; no = 0; nf = 0; nfa = 0; nbk = 0; nl = 0; nc = 0; ni = 0; infall = 0
       # F37: what the stages in flight touch. One with no files: could touch
       # anything, so nothing runs beside it.
       for (r = 1; r <= nr; r++) { n = row[r]; if (!(n in code) || st[n] != "~") continue
@@ -2326,10 +2345,14 @@ chain_scan() {
       # F80: tickets someone else owns (ticket-meta pick) - their stages never start here
       if (of != "") while ((getline oz < of) > 0) { split(oz, z, "\t"); if (z[1] != "") own[z[1]] = z[2] }
       for (r = 1; r <= nr; r++) { n = row[r]; if (!(n in code)) continue; s = st[n]
+        # F279: an assigned stage in flight spends the assignee quota, not a driver slot.
+        if (s == "~" && (n in asg)) { out[++no] = "IDLE " n " inflight assigned " asg[n]; nf++; nfa++; continue }
         if (s == "~") { out[++no] = "IDLE " n " inflight"; nf++; continue }
         if (s == "?") { out[++no] = "IDLE " n " parked"; continue }
         if (s == "-") { out[++no] = "IDLE " n " rejected"; continue }
         if (s != "" && s != "!") continue
+        # F279: only its assignee dispatches an assigned stage - never NEXT for anyone.
+        if (n in asg) { out[++no] = "IDLE " n " assigned " asg[n]; continue }
         if (s == "!") out[++no] = "IDLE " n " failed"
         for (i = 1; i <= nq; i++) { k = ql[i]; if (!holding(k)) continue
           mb = split(qb[k], b, " "); mt = split(tk[n], t, " ")
@@ -2363,7 +2386,7 @@ chain_scan() {
       # already picked, and no more than cap stages in flight in all.
       nch = 0
       if (all != "" && nc) {
-        free = cap - nf; anyf = 0
+        free = cap - nf + nfa; anyf = 0
         for (i = 1; i <= nc; i++) { n = cand[i]
           if (free <= 0) { out[++no] = "IDLE " n " slots"; continue }
           if (anyf || (!hasf[n] && nch)) { out[++no] = "IDLE " n " parallel-files " pk[1]; continue }
@@ -2406,8 +2429,9 @@ parallel_cap() {   # [decision already read]: the cap, from one reading
 }
 chain_next() {
   SCAN_ALL=; SCAN_CAP=1; _hd=
-  case "${1:-} ${2:-}" in "--all --holds"|"--holds --all") die "usage: chain next [--all | --holds]" ;; esac
-  case "${1:-}" in --all) SCAN_ALL=1; SCAN_CAP=$(parallel_cap) ;; --holds) _hd=1 ;; '') ;; *) die "usage: chain next [--all | --holds]" ;; esac
+  [ "$#" -le 1 ] || die "usage: chain next [--all | --holds | --assignable]"
+  # F279: --assignable is the orchestrator's list - --all with no slot cap.
+  case "${1:-}" in --all) SCAN_ALL=1; SCAN_CAP=$(parallel_cap) ;; --assignable) SCAN_ALL=1; SCAN_CAP=999999 ;; --holds) _hd=1 ;; '') ;; *) die "usage: chain next [--all | --holds | --assignable]" ;; esac
   need_run
   has_chain || die "no ## Chain section in $RUN - chain next reads a chain"
   hdr_check
@@ -2462,6 +2486,101 @@ chain_edge() {
   stamp_updated
   unlock
   echo "$c"
+}
+
+# ------------------------------------------------------ F279 assignment ----
+# A stage handed to another session: one `assigned: @c <iso>` line in its
+# chain block, ahead of its prompt. Only @c dispatches it; only the driver
+# lands it. Each write below is one hold of the run lock.
+tag_ok() { printf '%s\n' "$1" | grep -Eqx '@[A-Za-z0-9._-]{1,64}'; }
+assigned_of() {   # <n>: "@c <iso>" of stage n's chain block, else empty
+  awk -v n="$1" '
+    !inb && $0 ~ ("^### [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9] - stage " n " - ") { inb = 1; next }
+    inb && (/^#/ || $0 == "prompt: |") { exit }
+    inb && index($0, "assigned: ") == 1 { print substr($0, 11); exit }' "$RUN"
+}
+set_assigned() {   # <n> [value]: the stage's assigned: line set to value, or removed. The caller holds the lock.
+  RELAY_ASG="${2:-}" awk -v n="$1" '
+    BEGIN { a = ENVIRON["RELAY_ASG"] }
+    !inb && $0 ~ ("^### [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9] - stage " n " - ") { inb = 1; print; next }
+    inb && index($0, "assigned: ") == 1 { next }
+    inb && !done && ($0 == "prompt: |" || /^#/) { if (a != "") print "assigned: " a; done = 1 }
+    inb && /^#/ { inb = 0 }
+    { print }' "$RUN" > "$RUN.tmp.$$"
+  mv "$RUN.tmp.$$" "$RUN"
+}
+chain_flags_() {   # <cmd> <args...>: sets TO BY WHY FROM DRV
+  _cmd=$1; shift; TO= BY= WHY= FROM= DRV=
+  while [ "$#" -gt 0 ]; do
+    [ "$#" -ge 2 ] || die "chain $_cmd: $1 needs a value"
+    case $1 in --to) TO=$2 ;; --by) BY=$2 ;; --why) WHY=$2 ;; --from) FROM=$2 ;; --driver) DRV=$2 ;; *) die "chain $_cmd: unknown flag $1" ;; esac
+    shift 2
+  done
+}
+chain_assign() {
+  n=${1:-}; case $n in ''|*[!0-9]*) die "usage: chain assign <n> --to @code --by @me" ;; esac; shift
+  chain_flags_ assign "$@"
+  tag_ok "$TO" && tag_ok "$BY" || die "chain assign: --to and --by take a session tag (@cc-xxxx)"
+  need_run; has_chain || die "no ## Chain section in $RUN"
+  lock
+  hdr_check
+  c=$(code_of "$n"); [ -n "$c" ] || die "stage $n has no chain block - chain plan $n first"
+  st=$(row_cell "$n" 4)
+  case "$st" in ''|'!') ;; *) refuse "stage $n is '$st', not pending or failed - only a stage not yet running is assigned" ;; esac
+  a=$(assigned_of "$n"); [ -z "$a" ] || refuse "stage $n is already assigned to ${a%% *} - chain unassign first"
+  od=$(hdr_driver); otag=${od%% *}; note=
+  if [ "$od" = - ]; then note="Ruling: driver taken by $BY for assign (old - none) - cost if wrong: two drivers until the old one re-reads"
+  elif [ "$otag" != "$BY" ]; then
+    a=$(age_min "${od#* }" "$(now)")
+    [ "$a" -ge "$DRIVER_STALE" ] || refuse "chain is driven by $otag (heartbeat ${a}m ago, stale at ${DRIVER_STALE}m) - only the driver assigns"
+    note="Ruling: driver taken by $BY for assign (old $otag stale ${a}m) - cost if wrong: two drivers until the old one re-reads"
+  fi
+  t=$(now)
+  set_assigned "$n" "$TO $t"
+  set_hdr "$BY $t" "$(hdr_hold)" "$(hdr_mode)"
+  [ -z "$note" ] || add_ruling "$note"
+  stamp_updated
+  unlock
+  echo "ASSIGNED $n $TO"
+}
+chain_unassign() {
+  n=${1:-}; case $n in ''|*[!0-9]*) die "usage: chain unassign <n> --by @me --why <w>" ;; esac; shift
+  chain_flags_ unassign "$@"
+  tag_ok "$BY" || die "chain unassign: --by takes a session tag (@cc-xxxx)"
+  [ -n "$(trim "$WHY")" ] || die "chain unassign: --why is required"
+  field_ok "chain unassign" why "$WHY"
+  need_run; has_chain || die "no ## Chain section in $RUN"
+  lock
+  c=$(code_of "$n"); [ -n "$c" ] || die "stage $n has no chain block"
+  a=$(assigned_of "$n"); [ -n "$a" ] || refuse "stage $n is not assigned"
+  a=${a%% *}; st=$(row_cell "$n" 4)
+  set_assigned "$n"
+  # In flight: failed, its In-flight block kept - the stored prompt redispatches it.
+  [ "$st" != '~' ] || set_row "$n" '!' "" "" || die "no stage $n in $RUN"
+  add_ruling "Ruling: stage $n unassigned from $a ($(trim "$WHY")) - cost if wrong: duplicate work if $a was alive"
+  stamp_updated
+  unlock
+  [ "$st" != '~' ] || lease_locked lease_release_ "$(run_tag)" "$n" || :
+  echo "UNASSIGNED $n $a"
+}
+chain_drive() {
+  chain_flags_ drive "$@"
+  tag_ok "$DRV" || die "chain drive: --driver takes a session tag (@cc-xxxx)"
+  [ -z "$FROM" ] || tag_ok "$FROM" || die "chain drive: --from takes a session tag (@cc-xxxx)"
+  need_run; has_chain || die "no ## Chain section in $RUN"
+  lock
+  hdr_check
+  od=$(hdr_driver); otag=${od%% *}
+  if [ "$od" != - ]; then
+    a=$(age_min "${od#* }" "$(now)")
+    [ "$a" -ge "$DRIVER_STALE" ] || [ "$FROM" = "$otag" ] \
+      || refuse "chain is driven by $otag (heartbeat ${a}m ago) - chain drive needs --from $otag"
+  fi
+  set_hdr "$DRV $(now)" "$(hdr_hold)" "$(hdr_mode)"
+  add_ruling "Ruling: driver handed from $otag to $DRV (chain drive) - cost if wrong: two drivers until the old one re-reads"
+  stamp_updated
+  unlock
+  echo "DRIVER $DRV"
 }
 
 # queue [--mark-asked] [--asks live|end]: the open (and asked) decisions in
@@ -2574,7 +2693,10 @@ cmd_chain() {
     next)     chain_next "$@" ;;
     merge)    chain_merge "$@" ;;
     edge)     chain_edge "$@" ;;
-    *) die "usage: relay-morpheus.sh chain plan|dispatch|hold|release|wait|status|decide|next|merge|edge|triage ..." ;;
+    assign)   chain_assign "$@" ;;
+    unassign) chain_unassign "$@" ;;
+    drive)    chain_drive "$@" ;;
+    *) die "usage: relay-morpheus.sh chain plan|dispatch|hold|release|wait|status|decide|next|merge|edge|triage|assign|unassign|drive ..." ;;
   esac
 }
 # F49: `chain decide --level "<line>"` decides on a reading the caller already
@@ -2843,7 +2965,38 @@ cmd_selftest() {
   chain_selftest
   marathon_selftest
   f80_selftest
+  assign_selftest
   echo ok
+}
+
+# F279: stage assignment - assign once, IDLE assigned, only the assignee
+# dispatches (the driver line kept), --assignable, unassign fails ~, drive.
+assign_selftest() {
+  unset RELAY_CHAIN_DRIVER; ME=
+  RELAY_TICKET_META="$d/nope.sh"; export RELAY_TICKET_META
+  export RELAY_LEVEL_CMD='echo src=claude-code 5h=40 7d=10 ctx=5 max=40'
+  d9="$d/f279"; mkdir -p "$d9"; git init -q "$d9"
+  DIR="$d9/.skillator"; RUN=""
+  cmd_init T.md "f279" "one" "two" >/dev/null
+  set -- "$DIR"/run-*.md; RUN=$1
+  a1=$(sed -n 's/^| \([0-9]*\) | one |.*/\1/p' "$RUN"); a2=$((a1 + 1))
+  printf 'item: do it\n' > "$d9/p"
+  chain_plan "$a1" --prompt-file "$d9/p" --files a.py >/dev/null 2>&1 || die "F279: chain plan $a1 failed"
+  chain_plan "$a2" --prompt-file "$d9/p" --files b.py >/dev/null 2>&1 || die "F279: chain plan $a2 failed"
+  [ "$(chain_assign "$a1" --to @cc-b --by @cc-a)" = "ASSIGNED $a1 @cc-b" ] || die "F279: chain assign failed"
+  grep -q '^assigned: @cc-b ' "$RUN" || die "F279: no assigned: line in the stage block"
+  if (chain_assign "$a1" --to @cc-c --by @cc-a >/dev/null 2>&1); then die "F279: a second assign of one stage was accepted"; fi
+  chain_next | grep -qx "IDLE $a1 assigned @cc-b" || die "F279: chain next did not list IDLE $a1 assigned @cc-b"
+  if (chain_dispatch "$a1" --driver @cc-a >/dev/null 2>&1); then die "F279: a non-assignee dispatched an assigned stage"; fi
+  (chain_dispatch "$a1" --driver @cc-b >/dev/null 2>&1) || die "F279: the assignee could not dispatch its stage"
+  hdr_driver | grep -q '^@cc-a ' || die "F279: the assignee dispatch replaced the chain driver"
+  chain_next --assignable | grep -q "^NEXT $a2 " || die "F279: chain next --assignable did not list stage $a2"
+  if (RELAY_CHAIN_DRIVER=@cc-b; export RELAY_CHAIN_DRIVER; cmd_stage "$a1" x build:opus abc1234 >/dev/null 2>&1); then die "F279: a non-driver landed an assigned stage"; fi
+  [ "$(chain_unassign "$a1" --by @cc-a --why stale)" = "UNASSIGNED $a1 @cc-b" ] || die "F279: chain unassign failed"
+  [ "$(row_cell "$a1" 4)" = '!' ] || die "F279: unassign did not fail the in-flight stage"
+  if (chain_drive --driver @cc-z >/dev/null 2>&1); then die "F279: chain drive without --from took a fresh driver"; fi
+  chain_drive --driver @cc-z --from @cc-a >/dev/null || die "F279: chain drive failed"
+  hdr_driver | grep -q '^@cc-z ' || die "F279: chain drive did not write the driver"
 }
 
 # F80: a chain takes only unassigned tickets and the session person's own; another's

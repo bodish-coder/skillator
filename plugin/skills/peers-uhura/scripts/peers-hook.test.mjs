@@ -4,7 +4,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, chmodSync, utimesSync, statSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { trustKey } from './peers.mjs'
@@ -257,4 +257,35 @@ test('A275: a commondir naming a UNC path, or a git dir with no HEAD, turns peer
   // with HEAD it is a worktree of r: SB sees SA
   writeFileSync(join(gd, 'HEAD'), 'ref: refs/heads/x\n')
   assert.match(JSON.parse(hook(w, 'session-start', SB).stdout).hookSpecificOutput.additionalContext, /^Peer channel: you are /)
+})
+
+test('F279: Stop runs shift.mjs tick only with orchestrate.json and an old tick.stamp', async (t) => {
+  const { r } = repo(t)
+  hook(r, 'session-start', SA)
+  const sd = join(r, '.git', 'skillator', 'shift-cortana'), stamp = join(sd, 'tick.stamp')
+  const waitStamp = async (pred) => { for (let i = 0; i < 60 && !pred(); i++) await new Promise(res => setTimeout(res, 250)) }
+  assert.equal(hook(r, 'stop', SA).status, 0)
+  await new Promise(res => setTimeout(res, 1500))
+  assert.equal(existsSync(stamp), false, 'no orchestrate.json: no shift tick')
+  mkdirSync(sd, { recursive: true })
+  writeFileSync(join(sd, 'orchestrate.json'), JSON.stringify({ v: 1, pool: { tickets: ['F1'] }, assigned: {}, quota: {} }))
+  writeFileSync(stamp, 'old\n')
+  const old = new Date(Date.now() - 10 * 60e3); utimesSync(stamp, old, old)
+  assert.equal(hook(r, 'stop', SA).status, 0)
+  await waitStamp(() => statSync(stamp).mtimeMs > old.getTime() + 60e3)
+  assert.ok(statSync(stamp).mtimeMs > old.getTime() + 60e3, 'an old stamp: the tick ran and re-stamped')
+})
+
+test('F279 L7: a fresh tick.stamp - Stop spawns no shift tick', async (t) => {
+  const { r } = repo(t)
+  hook(r, 'session-start', SA)
+  const sd = join(r, '.git', 'skillator', 'shift-cortana'), stamp = join(sd, 'tick.stamp')
+  mkdirSync(sd, { recursive: true })
+  writeFileSync(join(sd, 'orchestrate.json'), JSON.stringify({ v: 1, pool: { tickets: ['F1'] }, assigned: {}, quota: {} }))
+  writeFileSync(stamp, 'fresh-marker\n')
+  const recent = new Date(Date.now() - 30e3); utimesSync(stamp, recent, recent)
+  assert.equal(hook(r, 'stop', SA).status, 0)
+  await new Promise(res => setTimeout(res, 3000))
+  assert.equal(readFileSync(stamp, 'utf8'), 'fresh-marker\n', 'a 30 s old stamp: no tick ran')
+  assert.ok(/if \[ -x \/usr\/bin\/find \]/.test(readFileSync(HOOK, 'utf8')), 'the hook names /usr/bin/find, never a PATH find (find.exe)')
 })

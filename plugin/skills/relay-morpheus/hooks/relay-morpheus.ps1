@@ -71,7 +71,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][ValidateSet('init','add','stage','heartbeat','status','report','orphans','list','resume','chain','park','answer','queue','board','queue-run','land','away','owner','watchdog','selftest')][string]$Mode,
-  [ValidateSet('plan','dispatch','hold','release','wait','status','decide','next','on','off','merge','edge','triage')][string]$Action = 'status',
+  [ValidateSet('plan','dispatch','hold','release','wait','status','decide','next','on','off','merge','edge','triage','assign','unassign','drive')][string]$Action = 'status',
   [string]$Ticket = '',
   [string]$Reason = '',
   [string]$Question = '',
@@ -107,6 +107,10 @@ param(
   [string]$Verify = '',
   [string]$ChainMode = 'workflow',
   [string]$Driver = '',
+  [string]$To = '',
+  [string]$By = '',
+  [string]$From = '',
+  [switch]$Assignable,
   [string]$ExpectedLedgerSha256 = '',
   [switch]$GuardedCompletion,
   [string]$ClaimNonce = '',
@@ -658,6 +662,11 @@ function DoStage($n, $state, $owner, $landed) {
   NeedRun
   Lock
   try {
+    # F279: only the run's driver lands an assigned stage (the assignee replies ready).
+    if ($state -ceq 'x' -and (AssignedOf $n)) {
+      $shp = HdrParts; $sd = if ($shp) { $shp[0].Split(' ')[0] } else { '-' }; $sme = "$env:RELAY_CHAIN_DRIVER"   # as sh: the env only
+      if (-not $sme -or $sd -eq '-' -or $sd -cne $sme) { Refuse "stage $n is assigned - only the run's driver ($sd) lands it (RELAY_CHAIN_DRIVER)" }
+    }
     if ($GuardedCompletion) {
       Assert-RelayLedgerRevision $ExpectedLedgerSha256 'review the current active stage before completing'
       $header = HdrParts
@@ -1296,6 +1305,9 @@ function DoChainDispatch($n) {
     if ($hp[1] -ne '-') { Refuse "chain is held ($($hp[1])) - chain release first, or chain wait" }
     $st = RowCellN $n 3
     if ($st -notin @('', '!')) { Refuse "stage $n is '$st', not pending or failed - a stage is never dispatched twice" }
+    # F279: an assigned stage is dispatched by its assignee only.
+    $asgd = @("$(AssignedOf $n)" -split ' ')[0]
+    if ($asgd -and $asgd -cne $drv) { Refuse "stage $n is assigned to $asgd - only its assignee dispatches it" }
     if ($ClaimNonce -and @(ChainScan | Where-Object { $_ -match '^IDLE \d+ inflight$' }).Count) {
       Refuse 'a receipt claim requires a stage that runs without a separate stage worktree'
     }
@@ -1336,7 +1348,7 @@ function DoChainDispatch($n) {
     if ($w) { Refuse "stage $n waits on stage $($w.Substring(("IDLE $n - after ").Length)) (after:) - not landed yet; chain next names what can run" }
     $note = @()
     $od = $hp[0]; $otag = $od.Split(' ')[0]
-    if ($od -ne '-' -and $otag -ne $drv) {
+    if (-not $asgd -and $od -ne '-' -and $otag -ne $drv) {
       $a = [int]((AsUtc (Now)) - (AsUtc $od.Split(' ')[1])).TotalMinutes
       if ($a -lt $DRIVER_STALE) {
         if (-not $Take) { Refuse "chain is driven by $otag (heartbeat ${a}m ago, stale at ${DRIVER_STALE}m) - -Take overrides, with a ruling" }
@@ -1365,7 +1377,7 @@ function DoChainDispatch($n) {
     $nfl = @(ChainScan | Where-Object { $_ -match '^IDLE \d+ inflight$' }).Count
     # F37: the cap is a gate here, not only a hint in chain next -All.
     $cap = ParallelCap $d
-    if ($nfl -ge $cap) { Refuse "$nfl stage(s) in flight, the cap is $cap - wait for one to land; chain next -All says when" }
+    if (-not $asgd -and $nfl -ge $cap) { Refuse "$nfl stage(s) in flight, the cap is $cap - wait for one to land; chain next -All says when" }
     # F80: the claim is the gate, before the row flips - a ticket someone else owns, or
     # claimed first, never starts here. A refused claim is only a note when no one else
     # owns the tickets (not on the team, a ticket not on the board).
@@ -1379,7 +1391,8 @@ function DoChainDispatch($n) {
       foreach ($l in @($r.err -split "`r?`n" | Where-Object { $_ })) { [Console]::Error.WriteLine("note: claim refused - $l") }
     }
     $swt = ''; $sbr = ''; $rwt = HdrField $Run 'worktree'
-    if ($rwt -and (Test-Path -LiteralPath $rwt) -and $nfl -gt 0) {
+    # F279: an assigned stage always gets its own - the run worktree is the driver's.
+    if ($rwt -and (Test-Path -LiteralPath $rwt) -and ($nfl -gt 0 -or $asgd)) {
       $swt = "$rwt.s$n"; $sbr = "$(HdrField $Run 'branch')-s$n"
       # A retry reuses what a failed attempt left: its worktree, or its branch.
       if (Test-Path -LiteralPath $swt) { }
@@ -1399,7 +1412,8 @@ function DoChainDispatch($n) {
     $blk += @('prompt: |') + (Indent $prompt)
     DropInFlight $n
     PutInSection 'In flight' $blk $null
-    SetHdr "$drv $t" '-' $hp[2]
+    # F279: the assignee does not become the chain's driver; its stamp is the stage's.
+    if (-not $asgd) { SetHdr "$drv $t" '-' $hp[2] }
     if ($note) { AddRuling ($note -join '; ') }
     if (-not (SetRow $n '~' $Owner '')) { Die "no stage $n in $Run" }
     StampUpdated
@@ -2348,7 +2362,7 @@ function TMatch($a, $b) {
 function ChainScan([switch]$NextOnly) {
   $rep = @{}
   $st = @{}; $rows = New-Object System.Collections.Generic.List[int]; $code = @{}
-  $tk = @{}; $fl = @{}; $hasf = @{}; $af = @{}; $ind = @{}
+  $tk = @{}; $fl = @{}; $hasf = @{}; $af = @{}; $ind = @{}; $asg = @{}; $nfa = 0
   $qs = @{}; $ql = New-Object System.Collections.Generic.List[int]; $qp = @{}; $qb = @{}; $qbs = @{}; $qf = @{}
   $sec = ''; $cs = 0; $inp = $false; $qk = 0; $hold = ''; $asks = ''
   foreach ($l in @(Get-Content -Encoding UTF8 $Run)) {
@@ -2362,6 +2376,7 @@ function ChainScan([switch]$NextOnly) {
         elseif ($l.StartsWith('tickets: ')) { $tk[$cs] = @($tk[$cs]) + @(IdsOf $l.Substring(9)) }
         elseif ($l.StartsWith('files: ')) { $hasf[$cs] = $true; $fl[$cs] = @($fl[$cs]) + @(PathsOf $l.Substring(7)) }
         elseif ($l.StartsWith('after: ')) { $af[$cs] = @($af[$cs]) + @($l.Substring(7) -split '[^0-9]+' | Where-Object { $_ } | ForEach-Object { [int]$_ }) }
+        elseif ($l.StartsWith('assigned: ')) { $asg[$cs] = @($l.Substring(10).Trim() -split ' ')[0] }
         elseif ($l.StartsWith('independent-of: ')) { foreach ($w in @($l.Substring(16) -split '[^Q0-9]+')) { if ($w -cmatch '^Q([0-9]+)$') { $ind["$cs,$([int]$Matches[1])"] = $true } } }
       }
       continue
@@ -2419,10 +2434,14 @@ function ChainScan([switch]$NextOnly) {
   foreach ($n in $rows) {
     if (-not $code.ContainsKey($n)) { continue }
     $s = $st[$n]
+    # F279: an assigned stage in flight spends the assignee quota, not a driver slot.
+    if ($s -ceq '~' -and $asg.ContainsKey($n)) { $out.Add("IDLE $n inflight assigned $($asg[$n])"); $nf++; $nfa++; continue }
     if ($s -ceq '~') { $out.Add("IDLE $n inflight"); $nf++; continue }
     if ($s -ceq '?') { $out.Add("IDLE $n parked"); continue }
     if ($s -ceq '-') { $out.Add("IDLE $n rejected"); continue }
     if ($s -cne '' -and $s -cne '!') { continue }
+    # F279: only its assignee dispatches an assigned stage - never NEXT for anyone.
+    if ($asg.ContainsKey($n)) { $out.Add("IDLE $n assigned $($asg[$n])"); continue }
     if ($s -ceq '!') { $out.Add("IDLE $n failed") }
     foreach ($k in $ql) {
       if (-not (& $holding $k)) { continue }
@@ -2459,7 +2478,7 @@ function ChainScan([switch]$NextOnly) {
   # picked, and no more than the cap in flight in all.
   $pk = New-Object System.Collections.Generic.List[int]
   if ($script:ScanAll -and $cand.Count) {
-    $free = $script:ScanCap - $nf; $anyf = $false; $pp = New-Object System.Collections.Generic.List[object]
+    $free = $script:ScanCap - $nf + $nfa; $anyf = $false; $pp = New-Object System.Collections.Generic.List[object]
     foreach ($n in $cand) {
       if ($free -le 0) { $out.Add("IDLE $n slots"); continue }
       if ($anyf -or (-not $hasf[$n] -and $pk.Count)) { $out.Add("IDLE $n parallel-files $($pk[0])"); continue }
@@ -2501,8 +2520,9 @@ function ParallelCap($d = $null) {
   1
 }
 function DoChainNext {
-  if ($All -and $Holds) { Die "usage: -Mode chain -Action next [-All | -Holds]" }
-  $script:ScanAll = [bool]$All; $script:ScanCap = if ($All) { ParallelCap } else { 1 }
+  if (@($All, $Holds, $Assignable | Where-Object { $_ }).Count -gt 1) { Die "usage: -Mode chain -Action next [-All | -Holds | -Assignable]" }
+  # F279: -Assignable is the orchestrator's list - -All with no slot cap.
+  $script:ScanAll = [bool]($All -or $Assignable); $script:ScanCap = if ($Assignable) { 999999 } elseif ($All) { ParallelCap } else { 1 }
   NeedRun
   if (-not (HasChain)) { Die "no ## Chain section in $Run - chain next reads a chain" }
   $null = HdrParts
@@ -2548,6 +2568,100 @@ function DoChainEdge($n) {
     StampUpdated
   } finally { Unlock }
   $c
+}
+
+# F279: a stage handed to another session - one `assigned: @c <iso>` line in
+# its chain block, ahead of its prompt (relay-morpheus.sh twin). Only @c
+# dispatches it; only the driver lands it. Each write is one run-lock hold.
+function TagOk($t) { "$t" -cmatch '\A@[A-Za-z0-9._-]{1,64}\z' }
+function AssignedOf($n) {
+  $inb = $false
+  foreach ($l in @(Get-Content -Encoding UTF8 $Run)) {
+    if (-not $inb) { if ($l -cmatch "^### [A-Z0-9]{4} - stage $n - ") { $inb = $true }; continue }
+    if ($l.StartsWith('#') -or $l -ceq 'prompt: |') { break }
+    if ($l.StartsWith('assigned: ')) { return $l.Substring(10) }
+  }
+  ''
+}
+function SetAssigned($n, $v) {   # the caller holds the lock; $v '' removes the line
+  $inb = $false; $done = $false
+  $out = foreach ($l in @(Get-Content -Encoding UTF8 $Run)) {
+    if (-not $inb -and $l -cmatch "^### [A-Z0-9]{4} - stage $n - ") { $inb = $true; $l; continue }
+    if ($inb -and $l.StartsWith('assigned: ')) { continue }
+    if ($inb -and -not $done -and ($l -ceq 'prompt: |' -or $l.StartsWith('#'))) { if ($v) { "assigned: $v" }; $done = $true }
+    if ($inb -and $l.StartsWith('#')) { $inb = $false }
+    $l
+  }
+  WriteRun $out
+}
+function DriverAge($od) { [int]((AsUtc (Now)) - (AsUtc $od.Split(' ')[1])).TotalMinutes }
+function DoChainAssign($n) {
+  if (-not $n) { Die 'usage: -Mode chain -Action assign -N <n> -To @code -By @me' }
+  if (-not (TagOk $To) -or -not (TagOk $By)) { Die 'chain assign: --to and --by take a session tag (@cc-xxxx)' }
+  NeedRun
+  if (-not (HasChain)) { Die "no ## Chain section in $Run" }
+  Lock
+  try {
+    $hp = HdrParts
+    if (-not (CodeOf $n)) { Die "stage $n has no chain block - chain plan $n first" }
+    $st = RowCellN $n 3
+    if ($st -notin @('', '!')) { Refuse "stage $n is '$st', not pending or failed - only a stage not yet running is assigned" }
+    $a = AssignedOf $n
+    if ($a) { Refuse "stage $n is already assigned to $(@($a -split ' ')[0]) - chain unassign first" }
+    $od = $hp[0]; $otag = $od.Split(' ')[0]; $note = ''
+    if ($od -eq '-') { $note = "Ruling: driver taken by $By for assign (old - none) - cost if wrong: two drivers until the old one re-reads" }
+    elseif ($otag -cne $By) {
+      $age = DriverAge $od
+      if ($age -lt $DRIVER_STALE) { Refuse "chain is driven by $otag (heartbeat ${age}m ago, stale at ${DRIVER_STALE}m) - only the driver assigns" }
+      $note = "Ruling: driver taken by $By for assign (old $otag stale ${age}m) - cost if wrong: two drivers until the old one re-reads"
+    }
+    $t = Now
+    SetAssigned $n "$To $t"
+    SetHdr "$By $t" $hp[1] $hp[2]
+    if ($note) { AddRuling $note }
+    StampUpdated
+  } finally { Unlock }
+  "ASSIGNED $n $To"
+}
+function DoChainUnassign($n) {
+  if (-not $n) { Die 'usage: -Mode chain -Action unassign -N <n> -By @me -Why <w>' }
+  if (-not (TagOk $By)) { Die 'chain unassign: --by takes a session tag (@cc-xxxx)' }
+  if (-not "$Why".Trim()) { Die 'chain unassign: --why is required' }
+  FieldOk 'chain unassign' 'why' $Why
+  NeedRun
+  if (-not (HasChain)) { Die "no ## Chain section in $Run" }
+  Lock
+  try {
+    if (-not (CodeOf $n)) { Die "stage $n has no chain block" }
+    $a = AssignedOf $n
+    if (-not $a) { Refuse "stage $n is not assigned" }
+    $a = @($a -split ' ')[0]; $st = RowCellN $n 3
+    SetAssigned $n ''
+    # In flight: failed, its In-flight block kept - the stored prompt redispatches it.
+    if ($st -ceq '~' -and -not (SetRow $n '!' '' '')) { Die "no stage $n in $Run" }
+    AddRuling "Ruling: stage $n unassigned from $a ($("$Why".Trim())) - cost if wrong: duplicate work if $a was alive"
+    StampUpdated
+  } finally { Unlock }
+  if ($st -ceq '~') { try { LeaseRelease $n } catch { [Console]::Error.WriteLine("note: lease release failed: $_") } }
+  "UNASSIGNED $n $a"
+}
+function DoChainDrive {
+  if (-not (TagOk $Driver)) { Die 'chain drive: --driver takes a session tag (@cc-xxxx)' }
+  if ($From -and -not (TagOk $From)) { Die 'chain drive: --from takes a session tag (@cc-xxxx)' }
+  NeedRun
+  if (-not (HasChain)) { Die "no ## Chain section in $Run" }
+  Lock
+  try {
+    $hp = HdrParts; $od = $hp[0]; $otag = $od.Split(' ')[0]
+    if ($od -ne '-') {
+      $age = DriverAge $od
+      if ($age -lt $DRIVER_STALE -and $From -cne $otag) { Refuse "chain is driven by $otag (heartbeat ${age}m ago) - chain drive needs --from $otag" }
+    }
+    SetHdr "$Driver $(Now)" $hp[1] $hp[2]
+    AddRuling "Ruling: driver handed from $otag to $Driver (chain drive) - cost if wrong: two drivers until the old one re-reads"
+    StampUpdated
+  } finally { Unlock }
+  "DRIVER $Driver"
 }
 
 # The open (and asked) decisions in batch order - most blocked work first
@@ -4135,8 +4249,55 @@ function DoSelftest {
     ChainSelftest $d
     MarathonSelftest $d
     F80Selftest $d
+    AssignSelftest $d
     "ok"
   } finally { $env:RELAY_TICKET_META = $null; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+}
+
+# F279: stage assignment - assign once, IDLE assigned, only the assignee
+# dispatches (the driver line kept), -Assignable, unassign fails ~, drive.
+function AssignSelftest($d) {
+  function No($label, $block) {
+    try { & $block | Out-Null } catch { if ("$_" -notmatch '^REFUSED: ') { Die "${label}: want a refusal, got: $_" }; return }
+    Die "${label}: expected a refusal and got none"
+  }
+  $saved = @($env:RELAY_CHAIN_DRIVER, $env:RELAY_TICKET_META, $env:RELAY_WORKTREE)
+  try {
+    $env:RELAY_CHAIN_DRIVER = ''; $script:Driver = ''; $env:RELAY_TICKET_META = Join-Path $d 'nope.ps1'; $env:RELAY_WORKTREE = 'off'
+    $env:RELAY_LEVEL_CMD = "echo 'src=claude-code 5h=40 7d=10 ctx=5 max=40'"
+    $d9 = Join-Path $d 'f279'; New-Item -ItemType Directory -Force $d9 | Out-Null
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; & git init -q $d9 2>&1 | Out-Null; $ErrorActionPreference = $prev
+    $script:Dir = Join-Path $d9 '.skillator'; $script:Run = ''
+    $script:Plan = 'T.md'; $script:Title = 'f279'; $script:Stages = 'one,two'
+    DoInit | Out-Null
+    $a1 = $null; foreach ($l in @(Get-Content -Encoding UTF8 $Run)) { if ($l -match '^\| (\d+) \| one \|') { $a1 = [int]$Matches[1] } }
+    $a2 = $a1 + 1
+    $pf = Join-Path $d9 'p'; [IO.File]::WriteAllText($pf, "item: do it`n")
+    foreach ($pl in @(@($a1, 'a.py'), @($a2, 'b.py'))) {
+      $script:PromptFile = $pf; $script:Tickets = ''; $script:Files = $pl[1]; $script:After = ''; $script:Fix = ''; $script:Verify = ''
+      try { DoChainPlan $pl[0] | Out-Null } finally { $script:Files = '' }
+    }
+    $script:To = '@cc-b'; $script:By = '@cc-a'
+    if ((DoChainAssign $a1) -cne "ASSIGNED $a1 @cc-b") { Die 'F279: chain assign failed' }
+    if ([IO.File]::ReadAllText($Run) -notmatch '(?m)^assigned: @cc-b ') { Die 'F279: no assigned: line in the stage block' }
+    $script:To = '@cc-c'; No 'F279: a second assign of one stage' { DoChainAssign $a1 }
+    if (@(DoChainNext) -notcontains "IDLE $a1 assigned @cc-b") { Die "F279: chain next did not list IDLE $a1 assigned @cc-b" }
+    $script:Driver = '@cc-a'; No 'F279: a non-assignee dispatch' { DoChainDispatch $a1 }
+    $script:Driver = '@cc-b'; DoChainDispatch $a1 | Out-Null; $script:Driver = ''
+    if ((HdrParts)[0] -notmatch '^@cc-a ') { Die 'F279: the assignee dispatch replaced the chain driver' }
+    $script:Assignable = $true
+    try { if (-not (@(DoChainNext) | Where-Object { $_ -match "^NEXT $a2 " })) { Die "F279: chain next -Assignable did not list stage $a2" } } finally { $script:Assignable = $false }
+    $env:RELAY_CHAIN_DRIVER = '@cc-b'; No 'F279: a non-driver landed an assigned stage' { DoStage $a1 'x' 'build:opus' 'abc1234' }; $env:RELAY_CHAIN_DRIVER = ''
+    $script:Why = 'stale'
+    try { if ((DoChainUnassign $a1) -cne "UNASSIGNED $a1 @cc-b") { Die 'F279: chain unassign failed' } } finally { $script:Why = '' }
+    if ((RowCellN $a1 3) -cne '!') { Die 'F279: unassign did not fail the in-flight stage' }
+    $script:Driver = '@cc-z'; $script:From = ''; No 'F279: chain drive without -From took a fresh driver' { DoChainDrive }
+    $script:From = '@cc-a'; DoChainDrive | Out-Null
+    if ((HdrParts)[0] -notmatch '^@cc-z ') { Die 'F279: chain drive did not write the driver' }
+  } finally {
+    $script:Driver = ''; $script:From = ''; $script:To = ''; $script:By = ''
+    $env:RELAY_CHAIN_DRIVER = $saved[0]; $env:RELAY_TICKET_META = $saved[1]; $env:RELAY_WORKTREE = $saved[2]
+  }
 }
 
 # F80: a chain takes only unassigned tickets and the session person's own; another's
@@ -4368,6 +4529,9 @@ try {
         'next'     { DoChainNext }
         'merge'    { DoChainMerge $N }
         'edge'     { DoChainEdge $N }
+        'assign'   { DoChainAssign $N }
+        'unassign' { DoChainUnassign $N }
+        'drive'    { DoChainDrive }
       }
     }
     'park'      { DoPark @($Option1, $Option2, $Option3, $Option4 | Where-Object { $_ }) }
