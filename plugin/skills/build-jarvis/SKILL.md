@@ -142,7 +142,7 @@ examples: **[references/grade.md](references/grade.md)**.
   one-stage run first so the park has a home (commands in
   [references/grade.md](references/grade.md#parking-from-a-standalone-build)).
 - **The six stops** (destructive op, security-sensitive action, a side effect
-  outside this worktree, the 7-day limit at 90 %, a scope breach, a failed
+  outside this worktree, the 7-day limit at 97 %, a scope breach, a failed
   repro) → ask now, alone.
 - **Architectural** keeps PRACTICE §1's one approval gate after the design is
   written and reviewed — asked when the user is present, parked when the run is

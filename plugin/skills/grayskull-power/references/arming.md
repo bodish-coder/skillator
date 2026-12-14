@@ -228,7 +228,7 @@ Standing rules:
   never inside an implementer.
 - Staged work runs to the end, no stop between stages. Six stops: a
   destructive op, a security-sensitive action, a side effect outside this
-  worktree (merge, push, publish), the 7-day limit at 90%, a scope-contract
+  worktree (merge, push, publish), the 7-day limit at 97%, a scope-contract
   breach, a failed repro. Else log a `Ruling:` in the run file. With
   shift-cortana armed, 96% starts the shift (SHIFT NOW); 97% remains the stop.
   `skillator:relay-morpheus` owns `.skillator/run.md`, updated before

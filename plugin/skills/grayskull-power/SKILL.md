@@ -40,7 +40,7 @@ An unfinished `.skillator/run.md` is the first thing you say.
 Announce:
 
 ```
-grayskull-power: board 3 open (B2, F7, A1) · codegraph 22/952 partial (js/py/ts only) · code-yoda full · live-friday armed (npm run dev) · watch-cortana 92%/90wk · relay r7 stage 2 of 4 · tiers deep=fable build=opus cheap=sonnet
+grayskull-power: board 3 open (B2, F7, A1) · codegraph 22/952 partial (js/py/ts only) · code-yoda full · live-friday armed (npm run dev) · watch-cortana 92%/97wk · relay r7 stage 2 of 4 · tiers deep=fable build=opus cheap=sonnet
 ```
 
 **Load [`references/arming.md`](references/arming.md)** — what each check does,
@@ -93,7 +93,7 @@ the long tail.
 - **Revert first.** Never stack a fix on a broken fix.
 - **Run to the end.** Six things stop a staged plan — destructive op ·
   security-sensitive action · side effect outside this worktree · 7-day limit
-  at 90% · scope breach · failed repro. Never approval between stages.
+  at 97% · scope breach · failed repro. Never approval between stages.
   Everything else is a `Ruling:` in `.skillator/run.md`, written **before**
   dispatch (`relay-morpheus`, `tasks-sentinels`).
 - **Ticket first, code second.** `[~]` on start, `[c]` when it lands, `[x]` only after dev testing, or after bench testing or live testing when the ticket goes there.
