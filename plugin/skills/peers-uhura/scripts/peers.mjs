@@ -328,9 +328,23 @@ export function cleanPeerMsg(x) {
   return r
 }
 
+// F279: a session's profile dir (quota is per profile) - forward slashes, absolute, <= 300
+// chars, no control chars; else null. A peer's word: readers match it against discover(home).
+const PROFILE_DIR_OK = p => typeof p === 'string' && p.length <= 300 && /^([A-Za-z]:)?\//.test(p) && !CTRL1.test(p)
+export function profileDirOf(env = {}, host, home = homedir()) {
+  const pick = v => (typeof v === 'string' && v ? v : null)
+  const h = String(home).replace(/\\/g, '/').replace(/\/+$/, '')
+  const raw = host === 'claude' ? pick(env.CLAUDE_CONFIG_DIR) ?? h + '/.claude'
+    : host === 'codex' ? pick(env.CODEX_HOME) ?? h + '/.codex'
+    : pick(env.SKILLATOR_PROFILE_DIR)
+  if (raw === null) return null
+  const p = raw.replace(/\\/g, '/')
+  return PROFILE_DIR_OK(p) ? p : null
+}
+
 export function cleanLive(x) {
   if (!x || typeof x !== 'object' || x.v !== 1) return null
-  const { code, sid, host, owner, branch, worktree, ticket, files, state, last_seen } = x
+  const { code, sid, host, owner, branch, worktree, ticket, files, state, last_seen, profile_dir } = x
   if (typeof code !== 'string' || !CODE_RE.test(code)) return null
   if (!isStr(sid, 300) || !HOST_NAMES.includes(host)) return null
   if (owner !== '-' && (typeof owner !== 'string' || !HANDLE_RE.test(owner))) return null
@@ -341,7 +355,7 @@ export function cleanLive(x) {
   if (!Array.isArray(files) || files.length > FILES_MAX) return null
   for (const f of files) if (!f || !isRepoPath(f.path) || typeof f.at !== 'string' || !TS_RE.test(f.at) || !['lease', 'edit'].includes(f.how)) return null
   if (!['live', 'ended'].includes(state) || typeof last_seen !== 'string' || !TS_RE.test(last_seen)) return null
-  return { v: 1, code, sid, host, owner, branch: br, worktree, ticket, files: files.map(f => ({ path: f.path, at: f.at, how: f.how })), state, last_seen }
+  return { v: 1, code, sid, host, owner, branch: br, worktree, ticket, files: files.map(f => ({ path: f.path, at: f.at, how: f.how })), state, last_seen, profile_dir: PROFILE_DIR_OK(profile_dir) ? profile_dir : null }
 }
 
 // A274: config.json sits in the git dir, which any agent can write. `trusted` there counts
@@ -549,6 +563,7 @@ export function beat(ctx, patch = {}) {
     ticket: patch.ticket !== undefined ? patch.ticket : (old?.ticket ?? null),
     files: (patch.files ?? old?.files ?? []).slice(-FILES_MAX),
     state: 'live', last_seen: new Date(ctx.now).toISOString(),
+    profile_dir: profileDirOf(ctx.env ?? {}, ctx.host),
   }
   writeAtomic(livePath(ctx.dir, ctx.code), JSON.stringify(rec) + '\n')
   mirror(ctx, 'session')
@@ -795,7 +810,7 @@ const whoLine = (r, owner, now, me, status) => `@${r.code} ${r.host} ${owner} ${
 export function context({ env = {}, event = null, cwd = process.cwd(), host = null, now = Date.now() } = {}, deps = {}) {
   const loc = peersDir(cwd)
   const w = whoAmI({ env, event, cwd, host }, deps)
-  const ctx = { dir: loc?.dir ?? null, main: loc?.main ?? null, top: loc?.top ?? null, gitDir: loc?.gitDir ?? null, code: w.code, sid: w.sid, host: w.host, owner: '-', now, source: w.source }
+  const ctx = { dir: loc?.dir ?? null, main: loc?.main ?? null, top: loc?.top ?? null, gitDir: loc?.gitDir ?? null, code: w.code, sid: w.sid, host: w.host, owner: '-', now, source: w.source, env }
   if (loc && w.code) ctx.owner = ownerOf(ctx)
   return ctx
 }

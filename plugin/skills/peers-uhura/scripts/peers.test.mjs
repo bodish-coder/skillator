@@ -1004,3 +1004,33 @@ test('F278 the timed inbox rule is on every host and in grayskull', () => {
   const sk = readFileSync(new URL('skills/peers-uhura/SKILL.md', root), 'utf8')
   assert.match(sk, /SKILLATOR_SESSION=@cx-auth/); assert.match(sk, /keepalive/)
 })
+
+// F279 T1: the live record carries the session's profile dir (quota is per profile)
+test('beat records profile_dir from CLAUDE_CONFIG_DIR', async t => {
+  const { r } = repo(t)
+  await run(r, { CLAUDE_CODE_SESSION_ID: 'sid-1', CLAUDE_CONFIG_DIR: 'C:\\Users\\x\\.claude-work' }, 'beat')
+  const rec = JSON.parse(readFileSync(join(P.peersDir(r).dir, 'live', 'cc-' + P.sessionCode('sid-1') + '.json'), 'utf8'))
+  assert.equal(rec.profile_dir, 'C:/Users/x/.claude-work')
+  assert.equal(P.readLive(P.peersDir(r).dir, 'cc-' + P.sessionCode('sid-1')).profile_dir, 'C:/Users/x/.claude-work')
+})
+
+test('profileDirOf: codex CODEX_HOME, default homes, other host SKILLATOR_PROFILE_DIR, else null', () => {
+  assert.equal(P.profileDirOf({ CODEX_HOME: '/h/.codex-w' }, 'codex', '/h'), '/h/.codex-w')
+  assert.equal(P.profileDirOf({}, 'claude', '/h'), '/h/.claude')
+  assert.equal(P.profileDirOf({}, 'codex', '/h'), '/h/.codex')
+  assert.equal(P.profileDirOf({}, 'claude', 'C:\\Users\\x'), 'C:/Users/x/.claude')
+  assert.equal(P.profileDirOf({ SKILLATOR_PROFILE_DIR: '/h/.agy-x' }, 'agy', '/h'), '/h/.agy-x')
+  assert.equal(P.profileDirOf({}, 'pi', '/h'), null)
+  assert.equal(P.profileDirOf({ CLAUDE_CONFIG_DIR: 'rel/dir' }, 'claude', '/h'), null)
+})
+
+test('cleanLive: profile_dir optional; bad values -> null, record kept', () => {
+  const base = { v: 1, code: 'cc-aaaa', sid: 's', host: 'claude', owner: '-', branch: 'main', worktree: 'C:/x', ticket: null, files: [], state: 'live', last_seen: '2026-12-13T10:15:00.123Z' }
+  assert.equal(P.cleanLive({ ...base }).profile_dir, null)
+  assert.equal(P.cleanLive({ ...base, profile_dir: 'rel/path' }).profile_dir, null)
+  assert.equal(P.cleanLive({ ...base, profile_dir: '/h/.claude\u0007' }).profile_dir, null)
+  assert.equal(P.cleanLive({ ...base, profile_dir: '/' + 'a'.repeat(300) }).profile_dir, null)
+  assert.equal(P.cleanLive({ ...base, profile_dir: 42 }).profile_dir, null)
+  assert.equal(P.cleanLive({ ...base, profile_dir: '/h/.claude-w' }).profile_dir, '/h/.claude-w')
+  assert.equal(P.cleanLive({ ...base, profile_dir: 'C:/h/.claude-w' }).profile_dir, 'C:/h/.claude-w')
+})

@@ -38,6 +38,36 @@ limit="${CLAUDE_USAGE_HANDOFF_PCT:-96}"
 # the week's work - which is why it gets its own threshold and its own fourth
 # step: ask where to go next rather than leave the user to guess.
 wk_limit="${CLAUDE_USAGE_HANDOFF_WEEKLY_PCT:-97}"
+# F279 shift-cortana: with the repo armed (<git common dir>/skillator/shift-cortana/on under
+# 7 days old by mtime, SKILLATOR_SHIFT != off) a window at CLAUDE_USAGE_SHIFT_PCT (96) gives
+# SHIFT NOW - once per session ($key.shift.done) - before the 97% weekly stop, which is
+# unchanged for an unarmed repo or once the shift fired. The repo is only looked up when a
+# value is already over the threshold, so a normal check spawns nothing new.
+shift_pct="${CLAUDE_USAGE_SHIFT_PCT:-96}"
+case $shift_pct in ''|*[!0-9.]*|*.*.*|.*|*.) shift_pct=96 ;; esac
+shift_armed() {
+  [ "${SKILLATOR_SHIFT:-}" != off ] || return 1
+  sc=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+  [ -n "$sc" ] && fresh_file "$sc/skillator/shift-cortana/on" 604800
+}
+# 7d, 5h or nothing for (7d, 5h, marker); touches the marker when it prints one. The 5h
+# value is the 5-hour window alone (.fivehour / codex_level), never the main flag's max,
+# which counts the context window - a full context is a compaction, not a quota.
+shift_kind() {
+  [ ! -f "$3" ] || return 0
+  sk=""
+  if [ -n "$1" ] && over_limit "$1" "$shift_pct"; then sk=7d
+  elif [ -n "$2" ] && over_limit "$2" "$shift_pct"; then sk=5h; fi
+  [ -n "$sk" ] && shift_armed || return 0
+  mkdir -p "$(dirname "$3")"; : > "$3"; printf '%s' "$sk"
+}
+# The SHIFT order text (one line; no quote, backslash, < > & so sh and ps1 JSON agree).
+shift_body() {
+  sm=$(cd "$(dirname "$0")/../../shift-cortana/scripts" 2>/dev/null && { pwd -W 2>/dev/null || pwd; })
+  [ -n "$sm" ] || sm=shift-cortana/scripts
+  if [ "$1" = 7d ]; then sw='7-day'; slo=''; stail=''; else sw='5-hour'; slo=' --live-only'; stail=' If it fails, stop as a 5-hour pause.'; fi
+  printf 'Usage has reached %s%% of the %s limit and shift-cortana is armed. In order: (1) if any subagent, workflow or background task is still running, wait for it or stop it and record what it had done - never leave in-flight agent work undescribed; (2) invoke skillator:tickets-zordon to sync TICKETS.md - sync statuses only, do NOT start working open tickets, usage is nearly gone: close what actually landed, mark what is half-done as in-progress, and file a ticket for anything discovered this session that has no ticket; (3) invoke skillator:handoff-cortana and write the document, whose status table must match TICKETS.md ticket-for-ticket and must list the in-flight agent work from step 1 with the exact prompt needed to resume it; if a Relay run is active, add a Ruling: shift at %s%% line to its run file per relay-morpheus before step 4; (4) run node %s/shift.mjs go --handoff HANDOFF-PATH%s [--run RUN-xxxx] with a 600000 ms tool timeout and report its last line. On shift: handed ... to @CODE, stop - the work continues there. On shift: failed ..., do what its fallback: line says.%s Do not start new work.' "$2" "$sw" "$2" "$sm" "$slo" "$stail"
+}
 wk_step4=' (4) This is the 7-DAY window, which does not refill for days - the work is over for now, not paused. If Wake Cortana is not armed, use AskUserQuestion after the handoff to put the next direction to the user as concrete options drawn from the open board and the handoff'"'"'s own next-steps, say which one you recommend and why in one line, and make the recommendation the first option.'
 
 # The flag file is shared with the PowerShell twin, which used to write it with
@@ -252,8 +282,16 @@ codex_level() {
           printf "%s %s %s", (h==""?"-":sprintf("%.1f",h+0)), (wk==""?"-":sprintf("%.1f",wk+0)), (c==""?"-":c) }'
 }
 
+# The 5-hour window alone from a codex rollout (codex_level's first field), or nothing.
+codex_five() { codex_level "$1" | awk '$1!="-"{v=$1; sub(/\.0$/,"",v); print v}'; }
+
 read_cache() {
-  [ -z "$source_error$codex_session${CLAUDE_CODE_SESSION_ID:-}" ] || return 0
+  # F279: a Claude session with no fresh flag of its own (a headless claude -p has no
+  # statusline) reads its profile's cache like any other host.
+  # Ruling (F279 T6 fix 10): the CLAUDE_CODE_SESSION_ID guard stays for a session whose own
+  # flags are fresh; it is lifted only when there are none, which T6's acceptance item needs.
+  [ -z "$source_error$codex_session" ] || return 0
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "$(flag_key)" ]; then return 0; fi
   cp=""
   if fresh_file "$selected_profile/quota-cache.json"; then cp="$selected_profile/quota-cache.json"
   elif [ "$selected_host" = claude-code ] && fresh_file "$dir/quota-cache.json"; then cp="$dir/quota-cache.json"; fi
@@ -766,7 +804,7 @@ fi
 # end. Elsewhere this is called from the always-on project file grayskull-power
 # writes. cursor/antigravity expose nothing - say so, don't invent a number.
 if [ "$mode" = check ]; then
-  pct=""; wk=""; src=none; key=none
+  pct=""; wk=""; five=""; src=none; key=none
   # A32: recurse at any depth, and ignore a rollout older than the freshness
   # window - a week-old Codex session sitting at 98% must not make this fire on
   # a machine that is now running something else.
@@ -775,6 +813,7 @@ if [ "$mode" = check ]; then
   if [ -n "$roll" ]; then
     pct=$(codex_pct "$roll")
     wk=$(codex_wk_pct "$roll")
+    five=$(codex_five "$roll")
     if [ -n "$pct" ] || [ -n "$wk" ]; then src=codex; key=$(basename "$roll" .jsonl); fi
   fi
   if [ -z "$pct" ] && [ -z "$wk" ] && [ "$selected_host" = claude-code ] && [ -z "$source_error" ]; then
@@ -784,7 +823,7 @@ if [ "$mode" = check ]; then
     # weekly flag with no main flag beside it still counts (A101).
     k=$(flag_key)
     if [ -n "$k" ]; then
-      pct=$(read_fresh "$dir/$k"); wk=$(read_fresh "$dir/$k.weekly")
+      pct=$(read_fresh "$dir/$k"); wk=$(read_fresh "$dir/$k.weekly"); five=$(read_fresh "$dir/$k.fivehour")
       if [ -n "$pct" ] || [ -n "$wk" ]; then src=claude-code; key=$k; fi
     fi
   fi
@@ -793,7 +832,7 @@ if [ "$mode" = check ]; then
     if [ -n "$cache_data" ]; then
       set -- $cache_data
       src=$1
-      [ "$2" != "-" ] && pct=$2
+      [ "$2" != "-" ] && pct=$2 && five=$2
       [ "$3" != "-" ] && wk=$3
       if [ -n "$pct" ] || [ -n "$wk" ]; then key="$src-cache"; fi
     fi
@@ -841,6 +880,9 @@ if [ "$mode" = check ]; then
   if [ -z "$pct" ] && [ -z "$wk" ]; then
     echo "watch-cortana: no usage signal on this host ($selected_host $source_error) - run skillator:handoff-cortana manually before you run out"; exit 0
   fi
+  sk=$(shift_kind "$wk" "$five" "$dir/$key.shift.done")
+  if [ "$sk" = 7d ]; then echo "SHIFT NOW ($src 7-day $wk%)"; shift_body 7d "$wk"; echo; exit 0
+  elif [ "$sk" = 5h ]; then echo "SHIFT NOW ($src 5-hour $five%) live-only"; shift_body 5h "$five"; echo; exit 0; fi
   # The weekly gate applies on every host, not just the one with a Stop hook.
   # It has its own .done, so a 5-hour fire earlier in the session cannot eat
   # the weekly order when the 7-day window crosses hours later.
@@ -896,6 +938,7 @@ case "$raw" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) exit 0 
 # unreachable in exactly the case it mattered most.
 pct=$(read_pct "$flag")
 wk=""
+five=$(read_pct "$flag.fivehour")
 # A83: codex has no statusline, so no probe ever wrote a flag. Its Stop stdin
 # carries transcript_path, which is this session's own rollout - read the usage
 # from there. Only a rollout-*.jsonl counts: Claude Code's Stop also sends a
@@ -907,13 +950,19 @@ if [ -z "$pct" ] && [ ! -f "$flag.weekly" ]; then
        | sed 's/.*"\([^"]*\)"$/\1/; s#\\\\#/#g')
   case ${tp##*/} in
     rollout-*.jsonl)
-      if [ -f "$tp" ]; then pct=$(codex_pct "$tp"); wk=$(codex_wk_pct "$tp"); fi ;;
+      if [ -f "$tp" ]; then pct=$(codex_pct "$tp"); wk=$(codex_wk_pct "$tp"); five=$(codex_five "$tp"); fi ;;
   esac
 fi
 # Weekly first, and with its OWN one-shot marker. Sharing `$flag.done` meant a
 # 5-hour fire at 10:00 silently ate the weekly order when the 7-day window
 # crossed at 14:00 - the one window whose crossing the user has to answer.
 [ -n "$wk" ] || wk=$(read_pct "$flag.weekly")
+sk=$(shift_kind "$wk" "$five" "$flag.shift.done")
+if [ -n "$sk" ]; then
+  if [ "$sk" = 7d ]; then sv=$wk; else sv=$five; fi
+  printf '{"decision":"block","reason":"%s"}' "$(shift_body "$sk" "$sv")"
+  exit 0
+fi
 if [ -n "$wk" ] && over_limit "$wk" "$wk_limit" && [ ! -f "$flag.weekly.done" ]; then
   mkdir -p "$dir"; : > "$flag.weekly.done"
   printf '{"decision":"block","reason":"Usage has reached %s%% of the limit (threshold %s%%). Stop the current work and preserve the session now - it can be cut off at any moment. In order: (1) if any subagent, workflow or background task is still running, wait for it or stop it and record what it had done - never leave in-flight agent work undescribed; (2) invoke skillator:tickets-zordon to sync TICKETS.md - sync statuses only, do NOT start working open tickets, usage is nearly gone: close what actually landed, mark what is half-done as in-progress, and file a ticket for anything discovered this session that has no ticket; (3) invoke skillator:handoff-cortana and write the document, whose status table must match TICKETS.md ticket-for-ticket and must list the in-flight agent work from step 1 with the exact prompt needed to resume it.%s If Wake Cortana is armed for this run, record the saved handoff with its handoff command. Then tell the user where the file is and stop."}' "$wk" "$wk_limit" "$wk_step4"

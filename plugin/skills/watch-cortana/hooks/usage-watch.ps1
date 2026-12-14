@@ -55,6 +55,35 @@ $inv      = [Globalization.CultureInfo]::InvariantCulture
 # Must match $stale_secs in the sh twin (10800).
 $staleHours = 3
 
+# F279 shift-cortana: with the repo armed (<git common dir>/skillator/shift-cortana/on under
+# 7 days old by mtime, SKILLATOR_SHIFT != off) a window at CLAUDE_USAGE_SHIFT_PCT (96) gives
+# SHIFT NOW - once per session ($key.shift.done) - before the 97% weekly stop, which is
+# unchanged for an unarmed repo or once the shift fired. Mirrors the sh twin byte for byte.
+$shiftPct = 96
+if ($env:CLAUDE_USAGE_SHIFT_PCT -match '^\d+(\.\d+)?$') { $shiftPct = [double]::Parse($env:CLAUDE_USAGE_SHIFT_PCT, $inv) }
+function Test-ShiftArmed {
+  if ($env:SKILLATOR_SHIFT -eq 'off') { return $false }
+  try { $c = (& git rev-parse --git-common-dir 2>$null) } catch { return $false }
+  if ($LASTEXITCODE -ne 0 -or -not $c) { return $false }
+  $i = Get-Item -LiteralPath (Join-Path ([string]$c).Trim() 'skillator/shift-cortana/on') -ErrorAction SilentlyContinue
+  [bool]($i -and -not $i.PSIsContainer -and $i.LastWriteTime -gt (Get-Date).AddDays(-7))
+}
+# '7d', '5h' or $null for ($wk, $pct, $marker); creates the marker when it returns one.
+function Get-ShiftKind($wk, $pct, $marker) {
+  if (Test-Path -LiteralPath $marker) { return $null }
+  $k = if ($null -ne $wk -and $wk -ge $shiftPct) { '7d' } elseif ($null -ne $pct -and $pct -ge $shiftPct) { '5h' } else { $null }
+  if (-not $k -or -not (Test-ShiftArmed)) { return $null }
+  New-Item (Split-Path $marker -Parent) -ItemType Directory -Force | Out-Null
+  New-Item $marker -ItemType File -Force | Out-Null
+  $k
+}
+function Get-ShiftBody($kind, $v) {
+  $r = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\shift-cortana\scripts') -ErrorAction SilentlyContinue
+  $sm = if ($r) { $r.Path -replace '\\', '/' } else { 'shift-cortana/scripts' }
+  if ($kind -eq '7d') { $sw = '7-day'; $slo = ''; $stail = '' } else { $sw = '5-hour'; $slo = ' --live-only'; $stail = ' If it fails, stop as a 5-hour pause.' }
+  "Usage has reached $v% of the $sw limit and shift-cortana is armed. In order: (1) if any subagent, workflow or background task is still running, wait for it or stop it and record what it had done - never leave in-flight agent work undescribed; (2) invoke skillator:tickets-zordon to sync TICKETS.md - sync statuses only, do NOT start working open tickets, usage is nearly gone: close what actually landed, mark what is half-done as in-progress, and file a ticket for anything discovered this session that has no ticket; (3) invoke skillator:handoff-cortana and write the document, whose status table must match TICKETS.md ticket-for-ticket and must list the in-flight agent work from step 1 with the exact prompt needed to resume it; if a Relay run is active, add a Ruling: shift at $v% line to its run file per relay-morpheus before step 4; (4) run node $sm/shift.mjs go --handoff HANDOFF-PATH$slo [--run RUN-xxxx] with a 600000 ms tool timeout and report its last line. On shift: handed ... to @CODE, stop - the work continues there. On shift: failed ..., do what its fallback: line says.$stail Do not start new work."
+}
+
 # The flag file is shared between this script and its sh twin, so it must be
 # bare bytes: no BOM, no trailing CRLF, invariant decimal point. Set-Content
 # -Encoding utf8 on PS 5.1 writes "EF BB BF 31 32 2E 30 0D 0A", and the sh
@@ -226,8 +255,19 @@ function Get-CodexLevel($path) {
   @($h, $wk, $cx) | ForEach-Object { if ($null -eq $_) { '-' } else { Fmt1 $_ } }
 }
 
+# The 5-hour window alone from a codex rollout (Get-CodexLevel's first field), or $null.
+function Get-CodexFive($path) {
+  $l = @(Get-CodexLevel $path)
+  if ($l.Count -ge 1 -and $l[0] -and $l[0] -ne '-') { [double]::Parse($l[0], $inv) } else { $null }
+}
+
 function Get-CachedQuota {
-  if ($sourceError -or $codexSession -or $env:CLAUDE_CODE_SESSION_ID) { return $null }
+  # F279: a Claude session with no fresh flag of its own (a headless claude -p has no
+  # statusline) reads its profile's cache like any other host.
+  # Ruling (F279 T6 fix 10): the CLAUDE_CODE_SESSION_ID guard stays for a session whose own
+  # flags are fresh; it is lifted only when there are none, which T6's acceptance item needs.
+  if ($sourceError -or $codexSession) { return $null }
+  if ($env:CLAUDE_CODE_SESSION_ID -and (Get-FlagKey)) { return $null }
   $cands = @(
     Join-Path $selectedProfile 'quota-cache.json'
     if ($selectedHost -eq 'claude-code') { Join-Path $dir 'quota-cache.json' }
@@ -694,10 +734,11 @@ if ($Mode -eq 'check') {
   # Codex: the rollout JSONL carries rate_limits.*.used_percent and the context total.
   # CODEX_HOME, same as install.ps1 - a relocated codex home must still be watched.
   $roll = $selectedRoll
-  $pct = $null; $wk = $null; $src = 'none'; $key = 'none'
+  $pct = $null; $wk = $null; $five = $null; $src = 'none'; $key = 'none'
   if ($roll -and $roll.LastWriteTime -gt (Get-Date).AddHours(-$staleHours)) {
     $pct = Get-CodexPct $roll.FullName
     $wk  = Get-CodexWeeklyPct $roll.FullName
+    $five = Get-CodexFive $roll.FullName
     if ($null -ne $pct -or $null -ne $wk) { $src = 'codex'; $key = $roll.BaseName }
   }
   # Claude Code: the statusline probe already wrote the number.
@@ -708,13 +749,14 @@ if ($Mode -eq 'check') {
     if ($k) {
       $pct = Read-Fresh (Join-Path $dir $k) ${function:Read-Flag}
       $wk  = Read-Fresh (Join-Path $dir "$k.weekly") ${function:Read-Flag}
+      $five = Read-Fresh (Join-Path $dir "$k.fivehour") ${function:Read-Flag}
       if ($null -ne $pct -or $null -ne $wk) { $src = 'claude-code'; $key = $k }
     }
   }
   if ($null -eq $pct -and $null -eq $wk) {
     $cq = Get-CachedQuota
     if ($cq) {
-      if ($null -ne $cq['5h']) { $pct = [double]$cq['5h'] }
+      if ($null -ne $cq['5h']) { $pct = [double]$cq['5h']; $five = $pct }
       if ($null -ne $cq['7d']) { $wk  = [double]$cq['7d'] }
       if ($null -ne $pct -or $null -ne $wk) {
         $src = $cq.src
@@ -785,6 +827,9 @@ if ($Mode -eq 'check') {
   # ponytail: cursor and antigravity expose no usage anywhere on disk - say so
   # rather than invent a number. Upgrade here if either ever writes one.
   if ($null -eq $pct -and $null -eq $wk) { "watch-cortana: no usage signal on this host ($selectedHost $sourceError) - run skillator:handoff-cortana manually before you run out"; exit 0 }
+  $sk = Get-ShiftKind $wk $five (Join-Path $dir "$key.shift.done")
+  if ($sk -eq '7d') { "SHIFT NOW ($src 7-day $wk%)"; Get-ShiftBody $sk $wk; exit 0 }
+  if ($sk -eq '5h') { "SHIFT NOW ($src 5-hour $five%) live-only"; Get-ShiftBody $sk $five; exit 0 }
   $done   = Join-Path $dir "$key.done"
   $wkDone = Join-Path $dir "$key.weekly.done"
   # The weekly gate applies on every host, not just the one with a Stop hook,
@@ -853,6 +898,7 @@ if ($raw -match '"stop_hook_active"\s*:\s*true') { exit 0 }   # never loop on ou
 # the one a broken probe leaves behind.
 $pct = Read-Flag $flag
 $wk = $null
+$five = Read-Flag "$flag.fivehour"
 $done = "$flag.done"
 # A83: codex has no statusline, so no probe ever wrote a flag. Its Stop stdin
 # carries transcript_path, this session's own rollout - read the usage there.
@@ -865,12 +911,19 @@ if ($null -eq $pct -and -not (Test-Path "$flag.weekly") -and
   if ((Split-Path $tp -Leaf) -like 'rollout-*.jsonl' -and (Test-Path -LiteralPath $tp)) {
     $pct = Get-CodexPct $tp
     $wk  = Get-CodexWeeklyPct $tp
+    $five = Get-CodexFive $tp
   }
 }
 # Weekly first, and with its OWN one-shot marker. Sharing `$flag.done` meant a
 # 5-hour fire at 10:00 silently ate the weekly order when the 7-day window
 # crossed at 14:00 - the one window whose crossing the user has to answer.
 if ($null -eq $wk) { $wk = Read-Flag "$flag.weekly" }
+$sk = Get-ShiftKind $wk $five "$flag.shift.done"
+if ($sk) {
+  $sv = if ($sk -eq '7d') { $wk } else { $five }
+  [ordered]@{ decision = 'block'; reason = (Get-ShiftBody $sk $sv) } | ConvertTo-Json -Compress
+  exit 0
+}
 if ($null -ne $wk -and $wk -ge $wkLimit -and -not (Test-Path "$flag.weekly.done")) {
   New-Item "$flag.weekly.done" -ItemType File -Force | Out-Null
   @{ decision = 'block'; reason = (Get-WeeklyReason $wk $wkLimit) } | ConvertTo-Json -Compress

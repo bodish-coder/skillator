@@ -61,6 +61,9 @@ test('parsePeerLive: live, stale -> null, ended -> null, bad branch -> ?, code o
   assert.equal(parsePeerLive(live('cx-9f3e', 30, { branch: 'a b\u202e' }), NOW, 600)?.branch, '?')
   assert.equal(parsePeerLive(live('cx-' + 'a'.repeat(30), 30), NOW, 600), null)
   assert.equal(parsePeerLive('{nope', NOW, 600), null)
+  // F279: a live record carrying profile_dir (any value) still parses
+  assert.equal(parsePeerLive(live('cx-9f3e', 30, { profile_dir: 'C:/Users/x/.codex-w' }), NOW, 600)?.code, 'cx-9f3e')
+  assert.equal(parsePeerLive(live('cx-9f3e', 30, { profile_dir: null }), NOW, 600)?.code, 'cx-9f3e')
 })
 
 test('parsePeerConfig: absent coord, invalid data, stale bounds', () => {

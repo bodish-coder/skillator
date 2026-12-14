@@ -17,7 +17,7 @@ $flag = Join-Path $liveW $sid
 $noCodexHome = Join-Path $tmp 'no-codex-home'
 $shExe = (Get-Command sh -ErrorAction SilentlyContinue)
 # Every inherited selector/path is isolated and restored, including Codex's session id.
-$envNames = @('HOME','USERPROFILE','CODEX_HOME','CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDE_CODE_SESSION_ID','CLAUDE_CONFIG_DIR','CLAUDE_USAGE_WATCH_DIR','SKILLATOR_CLI','SKILLATOR_PROFILE_DIR','AGY_CONFIG_DIR','MUSE_CONFIG_DIR','ANTIGRAVITY_APP_DATA_DIR','CURSOR_LEDGER_PATH','SKILLATOR_CONFIG_DIR','CLAUDE_USAGE_HANDOFF_PCT','CLAUDE_USAGE_HANDOFF_WEEKLY_PCT','SKILLATOR_NO_REFRESH')
+$envNames = @('HOME','USERPROFILE','CODEX_HOME','CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDE_CODE_SESSION_ID','CLAUDE_CONFIG_DIR','CLAUDE_USAGE_WATCH_DIR','SKILLATOR_CLI','SKILLATOR_PROFILE_DIR','AGY_CONFIG_DIR','MUSE_CONFIG_DIR','ANTIGRAVITY_APP_DATA_DIR','CURSOR_LEDGER_PATH','SKILLATOR_CONFIG_DIR','CLAUDE_USAGE_HANDOFF_PCT','CLAUDE_USAGE_HANDOFF_WEEKLY_PCT','SKILLATOR_NO_REFRESH','CLAUDE_USAGE_SHIFT_PCT','SKILLATOR_SHIFT')
 $savedEnv = @{}
 foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
 $env:HOME = $tmp; $env:USERPROFILE = $tmp
@@ -692,6 +692,42 @@ try {
       }
       if (Test-Path $pd) { throw "$tw level f94: wrote into the profile" }
     } finally { $env:SKILLATOR_NO_REFRESH = $oNr; $env:SKILLATOR_CLI = $oCli; $env:SKILLATOR_PROFILE_DIR = $oPd; $env:HOME = $oH }
+  }
+
+  # --- F279 T6: SHIFT NOW when shift-cortana is armed; sh and ps1 give the same first line --
+  # Each row in its own temp git repo (the arm file is <git common dir>/skillator/shift-cortana/on)
+  # and watch dir: s1 = the main flag (max incl. context), s1.fivehour, s1.weekly.
+  # Row 7: a 96% context window (main flag) beside a 10% 5-hour window never shifts.
+  $shiftRows = @(
+    @('96', '10', '10', $true,  '^SHIFT NOW \(claude-code 7-day 96%\)$'),
+    @('96', '10', '10', $false, '^watch-cortana: .* - ok$'),
+    @('97', '10', '10', $true,  '^SHIFT NOW \(claude-code 7-day 97%\)$'),
+    @('97', '10', '10', $false, '^HANDOFF NOW \(claude-code 7-day 97%\)$'),
+    @('50', '96', '96', $true,  '^SHIFT NOW \(claude-code 5-hour 96%\) live-only$'),
+    @('50', '96', '96', $false, '^HANDOFF NOW \(claude-code 96%\)$'),
+    @('50', '10', '96', $true,  '^HANDOFF NOW \(claude-code 96%\)$')
+  )
+  $ri = 0
+  foreach ($row in $shiftRows) {
+    $ri++
+    foreach ($tw in $twins) {
+      $rr = Join-Path $tmp "shift-$ri-$tw"; $rw = Join-Path $rr 'watch'; $rp = Join-Path $rr 'repo'
+      New-Item $rw, $rp -ItemType Directory -Force | Out-Null
+      & git -C $rp init -q -b main 2>$null | Out-Null
+      [IO.File]::WriteAllText((Join-Path $rw 's1'), $row[2]); [IO.File]::WriteAllText((Join-Path $rw 's1.fivehour'), $row[1])
+      [IO.File]::WriteAllText((Join-Path $rw 's1.weekly'), $row[0])
+      if ($row[3]) { $sdir = Join-Path $rp '.git\skillator\shift-cortana'; New-Item $sdir -ItemType Directory -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $sdir 'on'), '{"v":1,"by":"@cc-test"}') }
+      $oW = $env:CLAUDE_USAGE_WATCH_DIR; $oC = $env:CODEX_HOME; $oS = $env:CLAUDE_CODE_SESSION_ID; $oH = $env:HOME
+      $env:CLAUDE_USAGE_WATCH_DIR = $rw; $env:CODEX_HOME = $noCodexHome; $env:CLAUDE_CODE_SESSION_ID = 's1'
+      Push-Location $rp
+      try {
+        if ($tw -eq 'sh') { $env:HOME = $tmp.Replace('\', '/'); $env:CLAUDE_USAGE_WATCH_DIR = $rw.Replace('\', '/'); $out = @(& $shExe.Source $sh check) }
+        else { $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $ps -Mode check) }
+        if ($LASTEXITCODE -ne 0) { throw "$tw check shift row ${ri}: exit $LASTEXITCODE" }
+      } finally { Pop-Location; $env:CLAUDE_USAGE_WATCH_DIR = $oW; $env:CODEX_HOME = $oC; $env:CLAUDE_CODE_SESSION_ID = $oS; $env:HOME = $oH }
+      $first = [string]$out[0]
+      if ($first -notmatch $row[4]) { throw "$tw check shift row ${ri} (wk=$($row[0]) 5h=$($row[1]) main=$($row[2]) armed=$($row[3])): got '$first'" }
+    }
   }
 
   'ok'
