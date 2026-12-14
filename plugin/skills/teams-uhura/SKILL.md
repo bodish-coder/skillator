@@ -190,5 +190,7 @@ to debug".
 
 - `references/setup.md`: the Teams outgoing webhook, the Workflows webhook,
   devtunnel, where the secrets go, the threat model
+- `references/browser-signin-guide.md`: any-tenant (open-source) browser / PKCE
+  Graph sign-in — each org registers its own Entra public client
 - `skillator:remote-cerebro`: the same posture for a phone driving a CLI
 - `skillator:tickets-zordon`: `.skillator/team.md`, ticket-meta

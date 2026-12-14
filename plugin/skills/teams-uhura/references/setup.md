@@ -293,6 +293,11 @@ id, the team id (`groupId`) and the tenant. Two modes:
 
 ### Browser sign-in with PKCE
 
+**Step-by-step for any tenant (open-source Skillator users included):**
+[browser-signin-guide.md](browser-signin-guide.md). Each organisation registers
+**its own** Entra public client in **its** Microsoft 365 directory. Do not reuse
+another project's client or tenant ID.
+
 Use browser sign-in when Microsoft Entra Security Defaults blocks device code
 with `AADSTS530035`. In **Entra ID → App registrations**, register a single-tenant
 application. Under **Authentication**, add **Mobile and desktop applications**
@@ -304,7 +309,8 @@ Under **API permissions → Microsoft Graph → Delegated permissions**, add
 `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Send`,
 `ChannelMessage.Read.All`, and `TeamMember.Read.All`. Grant admin consent where
 required, then Connect as the Teams user. The desktop app uses PKCE and requires
-no client secret.
+no client secret. Teammates in the same tenant reuse that one app's IDs and each
+sign in as themselves.
 
 In Ops Board, open **Messages → Setup → Microsoft Graph sign-in**. Choose
 **Browser (tenant app)** under **Sign-in method**. Use **Open Entra App registrations**
@@ -322,10 +328,10 @@ $env:TEAMS_GRAPH_BROWSER_CLIENT_ID = '<Application (client) ID>'
 $env:TEAMS_GRAPH_BROWSER_TENANT = '<Directory (tenant) ID>'
 ```
 
-Both values must be GUIDs from the same registration. These settings select
-the browser flow for delegated sign-in and apply to subsequent delegated Graph
-calls in that environment. Launch the board in the same shell so it inherits
-both values. Use **Messages → Setup → Connect Teams**, then
+Both values must be GUIDs from the same registration **in your tenant**. These
+settings select the browser flow for delegated sign-in and apply to subsequent
+delegated Graph calls in that environment. Launch the board in the same shell so
+it inherits both values. Use **Messages → Setup → Connect Teams**, then
 complete sign-in in the opened browser and return to choose the team and channel.
 If the browser fails to open, cancel and retry from a session that can launch the
 system browser. App-mode settings continue to use their own credentials.

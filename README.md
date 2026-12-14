@@ -185,6 +185,13 @@ Deactivating is deleting `.skillator/grayskull.md`.
   (from `handoff-cortana`) and *do* the pending work, stamping a marker in each
   so finished handoffs are skipped. Marker-aware and idempotent (safe to re-run /
   `/loop`). Invoke with `/resume-cortana`.
+- **shift-cortana** — hand this session's work to another session of yours that
+  still has quota: an idle live peer, else a fresh Claude Code or Codex session
+  under the next profile you listed, opened in a visible window and confirmed on
+  peers before this one stops (96 % when armed; 97 % stays the stop). Also
+  "handover this session work to @<code>" and an orchestrator that hands a ticket
+  pool or a Relay run's stages to live sessions. Teammates get an offer, never a
+  session. Invoke with `/shift-cortana` or `shift.mjs on|off|status|go`.
 - **designui-galadriel** — turn an existing UI-only mockup/prototype into a real,
   working system: scan the code, interview the user, emit workflow specs to
   confirm, then a dependency-ordered plan to wire the UI to a real backend
@@ -493,7 +500,8 @@ Deactivating is deleting `.skillator/grayskull.md`.
   every host. Replies and opt-in ticket status posts go back through a Teams
   *Workflows* webhook. The settings - security token, Workflows URL, port, status
   posts - are filled in once from the board's setup form into
-  `~/.skillator/teams.json`, this user only. Setup and threat model:
+  `~/.skillator/teams.json`, this user only. Root setup README (any tenant / open source):
+  [`README-TEAMS.md`](README-TEAMS.md). Setup and threat model:
   [`plugin/skills/teams-uhura/references/setup.md`](plugin/skills/teams-uhura/references/setup.md).
 
 ## Authoring commands
