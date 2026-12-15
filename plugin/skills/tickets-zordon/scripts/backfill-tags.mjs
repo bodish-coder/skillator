@@ -76,7 +76,8 @@ function readTeam(root) {
 }
 
 function skillDirs(root) {
-  try { return readdirSync(join(root, 'plugin', 'skills'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); }
+  const base = join(root, 'plugin', 'skills');
+  try { return readdirSync(base, { withFileTypes: true }).filter(d => d.isDirectory() && existsSync(join(base, d.name, 'SKILL.md'))).map(d => d.name); }
   catch { return []; }
 }
 
@@ -161,7 +162,11 @@ function main() {
   if (!o.apply) return 0;
 
   // TEAMS_STATUS_POSTS=off: a batch backfill is not news - no Teams status post per row
-  const env = { ...process.env, SKILLATOR_BOARD_NO_COMMIT: '1', TEAMS_STATUS_POSTS: 'off' };
+  // Clear session env so ticket-meta preserves each ticket's original (@sid:owner:mode) stamp
+  // instead of overwriting it with the backfill runner's own stamp (which would invent owner evidence).
+  const me = whoami(root);
+  const env = { ...process.env, SKILLATOR_BOARD_NO_COMMIT: '1', TEAMS_STATUS_POSTS: 'off', SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '' };
+  if (me && !env.SKILLATOR_ME) env.SKILLATOR_ME = me;
   const refused = [], done = { app: 0, owner: 0, tester: 0, priority: 0 };
   for (const r of rows.filter(x => x.value)) {
     const argv = r.field === 'priority' ? ['node', [join(here, '..', '..', 'queue-jarvis', 'scripts', 'queue.mjs'), 'auto', 'log', r.id]]

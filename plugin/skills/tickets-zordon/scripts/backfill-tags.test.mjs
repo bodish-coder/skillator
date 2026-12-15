@@ -82,3 +82,24 @@ test('F280: ticket-meta.ps1 honours SKILLATOR_BOARD_NO_COMMIT', { skip: process.
   spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'ticket-meta.ps1'), 'assign-tester', 'F3', '@sher'], { cwd, encoding: 'utf8', env: { ...process.env, SKILLATOR_BOARD_NO_COMMIT: '1' } });
   assert.ok(readFileSync(join(cwd, 'TICKETS.md'), 'utf8').includes('[tester: @sher]')); assert.equal(commits(cwd), '1');
 });
+
+test('F280: --apply preserves existing session stamps and ignores non-skill dirs without SKILL.md', () => {
+  const cwd = repo('');
+  mkdirSync(join(cwd, 'plugin', 'skills', 'Microsoft'), { recursive: true });
+  mkdirSync(join(cwd, 'plugin', 'skills', 'real-skill'), { recursive: true });
+  writeFileSync(join(cwd, 'plugin', 'skills', 'real-skill', 'SKILL.md'), '# real-skill\n');
+  appendFileSync(join(cwd, 'TICKETS.md'), '- [ ] F8 — Microsoft Graph sync [priority: P2] (@cu-db09:-:direct)\n- [ ] F9 — real-skill helper [priority: P2] (@cu-db09:-:direct)\n');
+  git(cwd, 'add', 'TICKETS.md');
+  git(cwd, 'commit', '-qm', 'add F8 F9');
+  const r = run(cwd, [...T, '--apply'], { SKILLATOR_SESSION: '@cc-qapq', SKILLATOR_ME: '@asha' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lines = readFileSync(join(cwd, 'TICKETS.md'), 'utf8').split('\n');
+  const f8 = lines.find(l => l.includes(' F8 — '));
+  const f9 = lines.find(l => l.includes(' F9 — '));
+  assert.ok(!f8.includes('[app: skillator]'), `non-skill dir Microsoft should not match: ${f8}`);
+  assert.ok(f9.includes('[app: skillator]') && f9.includes('[tester: @sher]'), f9);
+  assert.ok(f9.endsWith('(@cu-db09:-:direct)'), `original stamp must be preserved: ${f9}`);
+  // Re-run dry-run: F9 must NOT falsely propose owner @asha from the runner's stamp
+  const dry = run(cwd, T, { SKILLATOR_SESSION: '@cc-qapq', SKILLATOR_ME: '@asha' });
+  assert.match(dry.stdout, /^F9\s+owner\s+-\s+LISTED: no stamp or \[by:\]/m);
+});
