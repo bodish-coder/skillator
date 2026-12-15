@@ -1,6 +1,6 @@
 #!/bin/sh
 # peers-uhura (F276) launcher: node peers.mjs with the arguments as given. Same as peers.ps1.
-#   sh peers.sh <who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
+#   sh peers.sh <join|who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
 #   sh peers.sh inbox --if-due 60   (F278) silent unless 60 s since this session's last check and unread exist
 #   sh peers.sh selftest     node --test peers.test.mjs, then the launcher checks; prints ok
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

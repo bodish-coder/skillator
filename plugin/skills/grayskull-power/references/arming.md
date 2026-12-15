@@ -7,7 +7,8 @@ level; skips its core when `PONYTAIL MODE ACTIVE` is in context) · `codegraph` 
 repo has a runnable surface) · `watch-cortana` (hooks on Claude Code, a manual
 `usage-watch … check` elsewhere) · `relay-morpheus` (an unfinished `.skillator/run.md`
 is the first thing you say) · `rules-orko` (rules read, clashes asked) · `tiers`
-(`.skillator/tiers.local.md`) · `owner` (ask who drives).
+(`.skillator/tiers.local.md`) · `owner` (ask who drives) · `peers-uhura` (auto-join
+the peer channel on every host).
 
 - **`tickets-zordon`** — first the stale-board guard (F82), run on the repo:
   `sh <practice>/scripts/board-fresh.sh` (Windows: `powershell -NoProfile
@@ -148,6 +149,19 @@ percentage to give them — see `PLATFORMS.md`), so run
   plugin's `SessionStart` hook (`hooks/session-owner.sh`) has already put the
   team list and this ask in context; a hook cannot ask, so the ask is still
   yours. Report `owner @handle` (or `owner -`) in the active-set line.
+- **`peers-uhura`** (F285) — auto-register this session on the repo's peer
+  channel on **every host** (`claude`, `codex`, `agy`, `cursor`, `gemini`, `pi`,
+  `opencode`), so it appears in `peers who` and the ops-board Peers tab without
+  a manual `/peers`. Run
+  `node "<SKILL_DIR>/../peers-uhura/scripts/peers.mjs" join --auto`
+  (or `sh "<SKILL_DIR>/../peers-uhura/scripts/peers.sh" join --auto` /
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/../peers-uhura/scripts/peers.ps1" join --auto`;
+  prefer `node .../peers.mjs` directly on Windows so Git Bash `sh` does not
+  break the parent-process anchor walk). It is idempotent and silent when
+  already joined (e.g. Claude Code's `SessionStart` hook) or outside a git
+  repo, starts the keepalive, and reaps dead host PIDs automatically on exit.
+  Report `peers @<code>` (or `peers off` if `SKILLATOR_PEERS=off`) in the
+  active-set line.
 - **Upstream watch** (F23c, F29, A202) — resolve the payload root once (`$payload`
   = `plugin` when `plugin/skills/design-arwen/UPSTREAM.md` exists, `.` when
   `skills/design-arwen/UPSTREAM.md` exists, or `<SKILL_DIR>/..` from the loaded

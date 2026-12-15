@@ -26,9 +26,9 @@ export const HOST_NAMES = ['claude', 'codex', 'agy', 'cursor', 'pi', 'opencode',
 export const HOSTS = [
   { prefix: 'cc', host: 'claude', names: ['claude'], cmd: ['@anthropic-ai/claude-code'] },
   { prefix: 'cx', host: 'codex', names: ['codex'], cmd: ['@openai/codex'] },
-  { prefix: 'ag', host: 'agy', names: ['agy', 'antigravity'], cmd: [] },
+  { prefix: 'ag', host: 'agy', names: ['agy', 'antigravity', 'antigravity-cli'], cmd: ['antigravity-cli', 'antigravity'] },
   { prefix: 'cu', host: 'cursor', names: ['cursor-agent'], cmd: ['cursor-agent'] },
-  { prefix: 'oc', host: 'opencode', names: ['opencode'], cmd: ['opencode-ai'] },
+  { prefix: 'oc', host: 'opencode', names: ['opencode'], cmd: ['opencode'] },
   { prefix: 'gm', host: 'gemini', names: ['gemini'], cmd: ['@google/gemini-cli'] },
   { prefix: 'pi', host: 'pi', names: ['pi'], cmd: ['pi-coding-agent'] },
 ]
@@ -221,10 +221,11 @@ export function whoAmI({ env = {}, event = null, cwd = process.cwd(), host = nul
   // Git Bash `sh` that breaks the Windows parent chain.
   const tid = env.CODEX_THREAD_ID
   if (typeof tid === 'string' && tid) return pick('cx-' + sessionCode(tid), tid, 'codex')
-  // Antigravity names the calling conversation in ANTIGRAVITY_CONVERSATION_ID (its own
-  // conversations skill says so; the agy binary sets it). Same reasoning as Codex.
-  const cid = env.ANTIGRAVITY_CONVERSATION_ID
-  if (typeof cid === 'string' && cid) return pick('ag-' + sessionCode(cid), cid, 'agy')
+  // Antigravity names the calling conversation in ANTIGRAVITY_CONVERSATION_ID (or
+  // AGY_SESSION_ID / ANTIGRAVITY_SESSION_ID). Same reasoning as Codex.
+  const cid = [env.ANTIGRAVITY_CONVERSATION_ID, env.AGY_SESSION_ID, env.ANTIGRAVITY_SESSION_ID]
+    .find(v => typeof v === 'string' && v)
+  if (cid) return pick('ag-' + sessionCode(cid), cid, 'agy')
   // OpenCode's bash tool sets OPENCODE_SESSION_ID for each command (opencode 2.4.5 binary,
   // and its tool description tells the model so). Same reasoning as Codex.
   const oid = env.OPENCODE_SESSION_ID
@@ -238,10 +239,11 @@ export function whoAmI({ env = {}, event = null, cwd = process.cwd(), host = nul
   return { code: null, sid: null, host: host || 'other', source: null }
 }
 
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'cmd', 'powershell', 'pwsh'])
 function matchHost(name, cmd) {
   const n = String(name || '').toLowerCase().replace(/\.exe$/, '')
-  const c = String(cmd || '')
-  return HOSTS.find(h => h.names.includes(n) || h.cmd.some(x => c.includes(x))) ?? null
+  const c = String(cmd || '').toLowerCase()
+  return HOSTS.find(h => h.names.includes(n) || (!SHELLS.has(n) && h.cmd.some(x => c.includes(x)))) ?? null
 }
 
 // One process's { ppid, name, cmd, start } on this platform, or null.
@@ -866,15 +868,32 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
       if (ctx.source !== 'env') stderr(`peers: hint - @${ctx.code} is automatic; name the session at launch: SKILLATOR_SESSION=@${ctx.code.split('-')[0]}-<name> in the shell that starts the CLI (an agent's own shell calls do not keep it)\n`)
       return 0
     }
-    const known = ['who', 'inbox', 'send', 'lease', 'unlease', 'check', 'beat', 'end', 'trust', 'post']
+    const known = ['join', 'who', 'inbox', 'send', 'lease', 'unlease', 'check', 'beat', 'end', 'trust', 'post']
     if (!known.includes(cmd)) throw new UsageError(`usage: peers <whoami|${known.join('|')}|hook> ...`)
-    if (!ctx.dir) throw new UsageError('not in a git repository')
+    if (!ctx.dir) {
+      if (cmd === 'join' && o.auto) return 0
+      throw new UsageError('not in a git repository')
+    }
     const tf = trustFile(env)
     const cfg = readConfig(ctx.dir, { main: ctx.main, trustFile: tf })
     const post = rec => append(ctx.dir, { from: '@' + ctx.code, host: ctx.host, owner: ctx.owner, ...rec })
     const mine = () => readLive(ctx.dir, ctx.code)?.files ?? []
 
     switch (cmd) {
+      case 'join': {
+        if (!ctx.code) {
+          if (o.auto) return 0
+          need()
+        }
+        const patch = {}
+        if (o.ticket !== undefined) { if (o.ticket !== '-' && !TICKET_RE.test(o.ticket)) throw new UsageError('bad --ticket'); patch.ticket = o.ticket === '-' ? null : o.ticket }
+        const prev = readLive(ctx.dir, ctx.code)
+        const wasLive = !!(prev && isLive({ ...prev, last_seen: seenOf(ctx.dir, prev) }, ctx.now, cfg.stale_after_s))
+        ensureKeepalive(ctx, deps)
+        beat(ctx, patch)
+        if (!o.auto || !wasLive) stdout(`joined @${ctx.code} (${ctx.host})\n`)
+        return 0
+      }
       case 'who': {
         const hold = holdOn(ctx.main)
         const peers = livePeers(ctx.dir, ctx.now, cfg.stale_after_s, { all: !!o.all || hold, reap: { main: ctx.main }, alive: deps.alive })

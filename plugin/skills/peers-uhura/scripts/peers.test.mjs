@@ -1034,3 +1034,103 @@ test('cleanLive: profile_dir optional; bad values -> null, record kept', () => {
   assert.equal(P.cleanLive({ ...base, profile_dir: '/h/.claude-w' }).profile_dir, '/h/.claude-w')
   assert.equal(P.cleanLive({ ...base, profile_dir: 'C:/h/.claude-w' }).profile_dir, 'C:/h/.claude-w')
 })
+
+// --- F285: auto-register all running CLIs in peers ---
+
+test('F285: agy env vars (ANTIGRAVITY_CONVERSATION_ID > AGY_SESSION_ID > ANTIGRAVITY_SESSION_ID) and process/cmd detection for all 7 hosts', () => {
+  let walked = 0
+  const ag = () => { walked++; return { prefix: 'ag', pid: 4242, start: '20261215T100000Z', name: 'agy.exe' } }
+  assert.deepEqual(P.whoAmI({ env: { AGY_SESSION_ID: 'agy-s1' } }, { anchor: ag }),
+    { code: 'ag-' + P.sessionCode('agy-s1'), sid: 'agy-s1', host: 'agy', source: 'agy' })
+  assert.deepEqual(P.whoAmI({ env: { ANTIGRAVITY_SESSION_ID: 'agy-s2' } }, { anchor: ag }),
+    { code: 'ag-' + P.sessionCode('agy-s2'), sid: 'agy-s2', host: 'agy', source: 'agy' })
+  assert.equal(P.whoAmI({ env: { ANTIGRAVITY_CONVERSATION_ID: 'c1', AGY_SESSION_ID: 's1', ANTIGRAVITY_SESSION_ID: 's2' } }, { anchor: ag }).sid, 'c1')
+  assert.equal(P.whoAmI({ env: { AGY_SESSION_ID: 's1', ANTIGRAVITY_SESSION_ID: 's2' } }, { anchor: ag }).sid, 's1')
+  assert.equal(walked, 0)
+
+  const walk = (table, ppid = 10) => P.findAnchor({ ppid, platform: 'x', proc: () => pid => table[pid] ?? null })
+  const sh = { ppid: 20, name: 'sh.exe', cmd: 'sh -c "node C:\\Users\\u\\.gemini\\antigravity-cli\\skills\\peers-uhura\\scripts\\peers.mjs join --auto"', start: 's10' }
+  // All 7 hosts by process name (incl. agy.exe, antigravity, antigravity-cli.exe)
+  for (const [name, prefix] of [
+    ['claude.exe', 'cc'], ['codex.exe', 'cx'], ['agy.exe', 'ag'], ['antigravity', 'ag'], ['antigravity-cli.exe', 'ag'],
+    ['cursor-agent.exe', 'cu'], ['opencode.exe', 'oc'], ['gemini', 'gm'], ['pi', 'pi'],
+  ]) {
+    assert.equal(walk({ 10: sh, 20: { ppid: 1, name, cmd: '', start: 's20' } })?.prefix, prefix, name)
+  }
+  // All 7 hosts by cmdline when wrapped in node (case-insensitive)
+  for (const [cmd, prefix] of [
+    ['node /x/@anthropic-ai/claude-code/cli.js', 'cc'],
+    ['node /x/@openai/codex/bin/codex.js', 'cx'],
+    ['node C:\\Users\\u\\Antigravity-CLI\\index.js', 'ag'],
+    ['node /x/cursor-agent/index.js', 'cu'],
+    ['node /x/opencode/bin/opencode.js', 'oc'],
+    ['node /x/@google/gemini-cli/dist/index.js', 'gm'],
+    ['node /x/pi-coding-agent/cli.js', 'pi'],
+  ]) {
+    assert.equal(walk({ 10: { ppid: 1, name: 'node.exe', cmd, start: 's10' } })?.prefix, prefix, cmd)
+  }
+  // A shell running a script under .../antigravity-cli/... must NOT hijack the anchor from the real host (e.g. codex)
+  assert.equal(walk({ 10: sh, 20: { ppid: 1, name: 'codex.exe', cmd: '', start: 's20' } })?.prefix, 'cx')
+  assert.equal(walk({ 10: { ppid: 20, name: 'powershell.exe', cmd: 'powershell -File C:\\x\\antigravity-cli\\peers.ps1', start: 's10' }, 20: { ppid: 1, name: 'claude.exe', cmd: '', start: 's20' } })?.prefix, 'cc')
+})
+
+test('F285: join --auto is idempotent, silent on already-joined/non-git/no-code, starts keepalive, works for all 7 CLIs and reaps dead pids', async (t) => {
+  const { r } = repo(t)
+  const nonGit = mkdtempSync(join(tmpdir(), 'peers-nongit-'))
+  t.after(() => rmSync(nonGit, { recursive: true, force: true }))
+  // Non-git dir: --auto is silent exit 0; plain join is usage error
+  const ngAuto = await run(nonGit, A, 'join', '--auto')
+  assert.deepEqual([ngAuto.code, ngAuto.out, ngAuto.err], [0, '', ''])
+  assert.equal((await run(nonGit, A, 'join')).code, 2)
+  // Missing session code: --auto is silent exit 0
+  let noCodeOut = '', noCodeErr = ''
+  const noCode = await P.main(['join', '--auto'], { env: { SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '', CODEX_THREAD_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', AGY_SESSION_ID: '', ANTIGRAVITY_SESSION_ID: '', OPENCODE_SESSION_ID: '', SKILLATOR_PEERS_TRUST_FILE: TRUST }, cwd: r, stdin: '', stdout: s => { noCodeOut += s }, stderr: s => { noCodeErr += s } }, { anchor: () => null })
+  assert.deepEqual([noCode, noCodeOut, noCodeErr], [0, '', ''])
+
+  // All 7 CLIs auto-join, start keepalive once, repeat --auto is silent, dead pid gets reaped
+  const cases = [
+    { host: 'claude', prefix: 'cc', env: { CLAUDE_CODE_SESSION_ID: 'cl-1' }, anchor: { prefix: 'cc', pid: 101, start: '20261215T000000Z', name: 'claude.exe' } },
+    { host: 'codex', prefix: 'cx', env: { CODEX_THREAD_ID: 'cx-1' }, anchor: { prefix: 'cx', pid: 102, start: '20261215T000000Z', name: 'codex.exe' } },
+    { host: 'agy', prefix: 'ag', env: { AGY_SESSION_ID: 'ag-1' }, anchor: { prefix: 'ag', pid: 103, start: '20261215T000000Z', name: 'antigravity-cli.exe' } },
+    { host: 'cursor', prefix: 'cu', env: {}, anchor: { prefix: 'cu', pid: 104, start: '20261215T000000Z', name: 'cursor-agent.exe' } },
+    { host: 'gemini', prefix: 'gm', env: {}, anchor: { prefix: 'gm', pid: 105, start: '20261215T000000Z', name: 'gemini' } },
+    { host: 'pi', prefix: 'pi', env: {}, anchor: { prefix: 'pi', pid: 106, start: '20261215T000000Z', name: 'pi' } },
+    { host: 'opencode', prefix: 'oc', env: { OPENCODE_SESSION_ID: 'oc-1' }, anchor: { prefix: 'oc', pid: 107, start: '20261215T000000Z', name: 'opencode.exe' } },
+  ]
+  const cleanEnv = { SKILLATOR_SESSION: '', CLAUDE_CODE_SESSION_ID: '', CODEX_THREAD_ID: '', ANTIGRAVITY_CONVERSATION_ID: '', AGY_SESSION_ID: '', ANTIGRAVITY_SESSION_ID: '', OPENCODE_SESSION_ID: '', SKILLATOR_PEERS_TRUST_FILE: TRUST }
+  const joinedCodes = []
+  for (const c of cases) {
+    const spawns = []
+    const deps = { spawnKa: o => { spawns.push(o); return 9000 + c.anchor.pid }, anchor: () => c.anchor, alive: () => true }
+    let out1 = '', out2 = ''
+    const c1 = await P.main(['join', '--auto'], { env: { ...cleanEnv, ...c.env }, cwd: r, stdin: '', stdout: s => { out1 += s }, stderr: () => {} }, deps)
+    assert.equal(c1, 0, c.host)
+    assert.match(out1, new RegExp(`^joined @${c.prefix}-[a-z0-9]{4} \\(${c.host}\\)\\n$`), c.host)
+    assert.equal(spawns.length, 1, c.host)
+    const code = out1.split(' ')[1].slice(1)
+    joinedCodes.push(code)
+    // Idempotent repeat: silent, no second keepalive spawn
+    const c2 = await P.main(['join', '--auto'], { env: { ...cleanEnv, ...c.env }, cwd: r, stdin: '', stdout: s => { out2 += s }, stderr: () => {} }, deps)
+    assert.equal(c2, 0, c.host); assert.equal(out2, '', c.host); assert.equal(spawns.length, 1, c.host)
+  }
+  const dir = P.peersDir(r).dir
+  const live = P.livePeers(dir, Date.now(), 600)
+  assert.deepEqual(live.map(x => x.host).sort(), ['agy', 'claude', 'codex', 'cursor', 'gemini', 'opencode', 'pi'])
+  // Dead-pid cleanup on exit reaps all 7 cleanly
+  const afterReap = P.livePeers(dir, Date.now(), 600, { reap: { main: r }, alive: () => false })
+  assert.deepEqual(afterReap, [])
+  for (const code of joinedCodes) {
+    assert.equal(P.readLive(dir, code).state, 'ended', code)
+    assert.equal(P.readKa(dir, code), null, code)
+  }
+})
+
+test('F285: grayskull-power arming wires peers join --auto for all hosts', () => {
+  const root = new URL('../../../', import.meta.url)
+  const arm = readFileSync(new URL('skills/grayskull-power/references/arming.md', root), 'utf8')
+  const sk = readFileSync(new URL('skills/grayskull-power/SKILL.md', root), 'utf8')
+  assert.match(arm, /peers\.mjs"?\s+join --auto/)
+  assert.match(sk, /peers-uhura/)
+  assert.match(sk, /join --auto/)
+  for (const h of ['claude', 'codex', 'agy', 'cursor', 'gemini', 'pi', 'opencode']) assert.match(arm, new RegExp(`\\b${h}\\b`), h)
+})

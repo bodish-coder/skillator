@@ -87,6 +87,7 @@ your presence. Global options: `--cwd <dir>`, `--host <name>`.
 | command | prints |
 |---|---|
 | `whoami` | `@<code> <host> <env\|claude\|codex\|agy\|anchor>` |
+| `join [--auto] [--ticket <ID>\|--ticket -]` | `joined @<code> (<host>)` and starts keepalive (`--auto`: idempotent, silent when already joined or outside a git repo) |
 | `who [--all] [--json]` | one line per live session: `@<code> <host> <owner> <branch> <ticket or -> files:<n> seen <s>s`, yours marked ` (you)`; a stale session shows ` hold` while the watchdog hold is set (`--json`: `held: true`); none: `no live peers` |
 | `inbox [--all] [--peek]` | the framed unread messages (max 20) and marks them read; none: `no unread peer messages` |
 | `inbox --if-due <s>` | silent unless <s> s since this session's last check and unread exist; then as `inbox` |
@@ -111,14 +112,16 @@ after the holder commits it, the warning is gone.
   Edit/Write/MultiEdit/NotebookEdit (auto-lease the file; a warning when another live
   session's lease is in force - never a decision), `Stop` (presence), `SessionEnd`
   (ended, leases dropped). Shell builtins until there is work; any failure is silent.
-- **Every other host** (Codex, Antigravity, Cursor, Pi, OpenCode, Gemini): no hooks.
+- **Every other host** (Codex, Antigravity, Cursor, Pi, OpenCode, Gemini): `grayskull-power`
+  arming auto-joins the session (`peers join --auto`, idempotent, with keepalive) on start.
   The grayskull-power peers rule has the session run `peers inbox --if-due 60` before
   each step, the plain `peers inbox` at session start, before claiming a ticket and
   before each commit, `peers inbox --all` and `peers who` after a compaction, and
   `peers check <file>` before editing a file; or the `/peers` command (`$peers` in Codex).
 - **Session code off Claude**: Codex gives its thread id (`CODEX_THREAD_ID`, code
-  `@cx-<4>`), Antigravity its conversation id (`ANTIGRAVITY_CONVERSATION_ID`, code
-  `@ag-<4>`), OpenCode its session id (`OPENCODE_SESSION_ID`, code `@oc-<4>`); other
+  `@cx-<4>`), Antigravity its conversation/session id (`ANTIGRAVITY_CONVERSATION_ID`,
+  `AGY_SESSION_ID`, or `ANTIGRAVITY_SESSION_ID`, code `@ag-<4>`), OpenCode its session id
+  (`OPENCODE_SESSION_ID`, code `@oc-<4>`); other
   hosts (Cursor, Pi, Gemini CLI) are found by walking the parent processes. A Git Bash `sh`
   breaks that walk on Windows, so call `node .../peers.mjs` directly; if `whoami` still
   exits 2, set `SKILLATOR_SESSION=@<prefix>-<id>` for the session. `whoami` prints a

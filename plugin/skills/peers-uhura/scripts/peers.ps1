@@ -1,5 +1,5 @@
 # peers-uhura (F276) launcher: node peers.mjs with the arguments as given. Same as peers.sh.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 <who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
+#   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 <join|who|inbox|send|lease|unlease|check|beat|end|trust|post|whoami> ...
 #   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 inbox --if-due 60   (F278) silent unless 60 s since this session's last check and unread exist
 #   powershell -NoProfile -ExecutionPolicy Bypass -File peers.ps1 selftest     node --test peers.test.mjs, then the launcher checks; prints ok
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
