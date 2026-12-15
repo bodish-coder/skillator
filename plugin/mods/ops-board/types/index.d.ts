@@ -269,6 +269,8 @@ declare module 'claude-code' {
       openGroups: string[]   // status boxes and unfold:<personal section>; empty = collapsed
       openRunIds: string[]   // F273: Runs tab - ids of runs unfolded to their stages
       stageDetail: { id: string; n: number } | null   // F273: the one stage whose details are toggled open (run id, stage n)
+      pickedRun: string | null   // F283: Workflows top-bar picker selected run id
+      runsPickerOpen: boolean    // F283: Workflows fallback picker dropdown open
        runsOpen: ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[]   // F76/F273: Workflows tab sections; norun starts collapsed
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null

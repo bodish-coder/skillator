@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, ProcessRunResult, RenderElement, TextProps } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, ProcessRunResult, RenderElement, SelectProps, TextProps } from 'claude-code'
 import type { Board, Diagnose, Engage, RunView, Stage, StartRunDraft } from '../types'
 import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
@@ -13,6 +13,7 @@ import { diagnose } from './lib/diagnose'
 import type { ShaState } from './lib/diagnose'
 export { continuePrompt, eligibleRunTickets, parseFollowupOut, runLines, stageModelLabel, startRunCmd, waves } from './lib/runlines'
 import { say } from './logtab'
+import { tint } from './paint'
 
 // F50, design §8: the Runs tab (mock m-plan). relay-morpheus list, then resume (F85: the
 // run file whole) for each run not all done; a planned run shows its stage table, what runs
@@ -33,6 +34,8 @@ const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'] as ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[])
 const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
 const stageDetailA = atom({ plugin: 'ops-board', key: 'stageDetail' } as const, null as { id: string; n: number } | null)
+const pickedRunA = atom({ plugin: 'ops-board', key: 'pickedRun' } as const, null as string | null)
+const runsPickerOpenA = atom({ plugin: 'ops-board', key: 'runsPickerOpen' } as const, false)
 
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
@@ -105,6 +108,7 @@ export async function dropEngage($: EngineInterface) {
   if ((await read($, engageA)) !== null) await update($, engageA, () => null)
   if ((await read($, diagnoseA)) !== null) await update($, diagnoseA, () => null)   // F99
   if ((await read($, startRunA)) !== null) await update($, startRunA, () => null)   // A196
+  if (await read($, runsPickerOpenA)) await update($, runsPickerOpenA, () => false)
 }
 // Cancel, Esc and done: the tab back, Esc the pane's own again.
 export async function closeEngage($: EngineInterface) {
@@ -113,6 +117,7 @@ export async function closeEngage($: EngineInterface) {
   await update($, engageA, () => null)
   await update($, diagnoseA, () => null)
   await update($, startRunA, () => null)
+  await update($, runsPickerOpenA, () => false)
   await $.ui.open({ id: PANE, title: PANE_NAME })
 }
 
@@ -123,6 +128,7 @@ export async function openEngage($: EngineInterface, id: string): Promise<void> 
   if (!run) return
   const e = engageOf(run, await $.clock.now())
   if ('refused' in e) { say($, e.refused); return }
+  await update($, runsPickerOpenA, () => false)
   await update($, engageA, () => ({ id, ...e }))
   await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
   void $.ui.focus({ requestId: PANE, key: 'engage:go' }).catch(() => {})
@@ -372,6 +378,7 @@ export async function readRuns($: EngineInterface, cols: number): Promise<RunsVi
 export async function openStartRun($: EngineInterface): Promise<void> {
   const board = await read($, boardA)
   const tickets = eligibleRunTickets(board).map(t => t.id)
+  await update($, runsPickerOpenA, () => false)
   await update($, startRunA, (): StartRunDraft => ({ runner: 'gauntlet-run', mode: 'sequential', tickets, result: null }))
   const open = await read($, runsOpenA)
   if (!open.includes('runs')) await update($, runsOpenA, xs => ['runs' as const, ...xs])
@@ -489,7 +496,81 @@ export async function runsKey($: EngineInterface, key: string | { name?: string;
   return false
 }
 
-type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps> }
+type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps>; Select?: ElementConstructor<SelectProps> | null }
+
+function runPickerOptionLabel(r: RunView, cols: number): string {
+  const tail = r.planned ? `planned (${r.stages.length})` : `${r.done}/${r.total}`
+  const maxTitle = Math.max(8, Math.min(36, cols - r.id.length - tail.length - 8))
+  const title = r.title.length <= maxTitle ? r.title : r.title.slice(0, Math.max(1, maxTitle - 1)) + '…'
+  return `${r.id} · ${title} · ${tail}`
+}
+
+async function onPickRun($: EngineInterface, val: string): Promise<void> {
+  await update($, runsPickerOpenA, () => false)
+  if (val === '__none__') {
+    aimed = null
+    await update($, pickedRunA, () => null)
+    return
+  }
+  if (val === '__new__') {
+    await openStartRun($)
+    return
+  }
+  aimed = val
+  await update($, pickedRunA, () => val)
+  const open = await read($, runsOpenA)
+  if (!open.includes('runs')) await update($, runsOpenA, xs => ['runs' as const, ...xs])
+  await update($, openRunIdsA, xs => xs.includes(val) ? xs : [...xs, val])
+}
+
+export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols: number, ascii = false): Promise<RenderElement[]> {
+  const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
+  if (sr) return []
+  const { Box, Text, Button, Select } = els
+  const [focus, rawPicked, pickerOpen] = await Promise.all([read($, actionFocusA), read($, pickedRunA), read($, runsPickerOpenA)])
+  const runs = orderRuns(v.runs)
+  const picked = rawPicked && runs.some(r => r.id === rawPicked) ? rawPicked : null
+  const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
+  const onKeys = !!focus && (RUN_KEYS.includes(focus) || focus === 'runs:picker' || focus === 'runs:picker-btn')
+  const current = focusRun ? runs.find(r => r.id === focusRun) : (picked ? runs.find(r => r.id === picked) : (onKeys ? runs.find(r => r.id === aimed) : undefined))
+  const now = await $.clock.now()
+  const fin = current ? isFinished(current) : true
+  const canEngage = !!current && !fin && !('refused' in engageOf(current, now))
+  const hasPending = !!current && !fin && current.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
+  const useSelect = !!Select && runs.length <= 64
+  const arrow = ascii ? 'v' : '▾'
+  const chev = ascii ? '>' : '›'
+  const picker = useSelect
+    ? <Select key="runs:picker" label="Run" value={current?.id ?? '__none__'} options={[
+        { value: '__none__', label: runs.length ? (ascii ? 'Select run...' : 'Select run…') : 'No runs' },
+        { value: '__new__', label: ascii ? '+ Start new run...' : '+ Start new run…' },
+        ...runs.map(r => ({ value: r.id, label: runPickerOptionLabel(r, cols) })),
+      ]} onSelect={val => { void onPickRun($, val) }} />
+    : <Button key="runs:picker-btn" plain onPress={() => { void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
+  return [
+    <Box key="runs:bar" flexDirection="column">
+      <Box key="runs:bar-row" flexDirection="row" flexWrap="wrap" gap={2}>
+        {picker}
+        <Box key="runs:keys" flexDirection="row" flexWrap="wrap" gap={2}>
+          {current && <Text key="key:target" dimColor>{`${current.id} ${chev}`}</Text>}
+          <Button key="key:start-run" plain dimColor hotkey="s" onPress={() => { void openStartRun($) }}>{tint(Text, 'start run', { dimColor: true })}</Button>
+          {canEngage && <Button key="key:engage" plain dimColor hotkey="e" onPress={() => { void openEngage($, current!.id) }}>{tint(Text, 'engage', { dimColor: true })}</Button>}
+          {current && <Button key="key:diagnose" plain dimColor hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>{tint(Text, 'diagnose', { dimColor: true })}</Button>}
+          {hasPending && <Button key="key:push-pending" plain dimColor hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>{tint(Text, 'push pending', { dimColor: true })}</Button>}
+        </Box>
+      </Box>
+      {!useSelect && pickerOpen && (
+        <Box key="runs:picker-list" flexDirection="column">
+          <Button key="runs:pick:__new__" plain onPress={() => { void onPickRun($, '__new__') }}>{tint(Text, ascii ? '+ Start new run...' : '+ Start new run…')}</Button>
+          {runs.slice(0, 10).map(r => (
+            <Button key={'runs:pick:' + r.id} plain onPress={() => { void onPickRun($, r.id) }}>{tint(Text, runPickerOptionLabel(r, cols), { active: current?.id === r.id })}</Button>
+          ))}
+        </Box>
+      )}
+    </Box>,
+    <Text> </Text>,
+  ]
+}
 
 export async function StartRunForm($: EngineInterface, els: Els, sr: StartRunDraft, board: Board | null): Promise<RenderElement[]> {
   const { Box, Text, Button } = els
@@ -501,10 +582,10 @@ export async function StartRunForm($: EngineInterface, els: Els, sr: StartRunDra
     <Box key="start:title"><Text bold>{'Start Run'}</Text><Text dimColor>{'  r/t runner · m mode · space toggle · Enter confirm · Esc cancel'}</Text></Box>,
     <Text> </Text>,
     <Box key="start:controls" flexDirection="row" flexWrap="wrap" gap={3}>
-      <Button key="start:runner" plain hotkey={'t'} onPress={() => { void toggleStartRunRunner($) }}>{`Runner: ${sr.runner}`}</Button>
-      <Button key="start:mode" plain hotkey={'m'} onPress={() => { void toggleStartRunMode($) }}>{`Mode: ${sr.mode}`}</Button>
-      <Button key="start:all" plain hotkey={'a'} onPress={() => { void setAllStartRunTickets($, true) }}>All</Button>
-      <Button key="start:clear" plain hotkey={'x'} onPress={() => { void setAllStartRunTickets($, false) }}>Clear</Button>
+      <Button key="start:runner" plain hotkey={'t'} onPress={() => { void toggleStartRunRunner($) }}>{tint(Text, `Runner: ${sr.runner}`)}</Button>
+      <Button key="start:mode" plain hotkey={'m'} onPress={() => { void toggleStartRunMode($) }}>{tint(Text, `Mode: ${sr.mode}`)}</Button>
+      <Button key="start:all" plain hotkey={'a'} onPress={() => { void setAllStartRunTickets($, true) }}>{tint(Text, 'All')}</Button>
+      <Button key="start:clear" plain hotkey={'x'} onPress={() => { void setAllStartRunTickets($, false) }}>{tint(Text, 'Clear')}</Button>
     </Box>,
     <Text> </Text>,
     <Box key="start:tickets-hdr"><Text dimColor>{`Eligible open tickets (${sr.tickets.length}/${eligible.length} selected):`}</Text></Box>,
@@ -524,8 +605,8 @@ export async function StartRunForm($: EngineInterface, els: Els, sr: StartRunDra
     ...(sr.result ? [<Box key="start:result"><Text color="error" wrap="wrap">{sr.result}</Text></Box>] : []),
     <Text> </Text>,
     <Box key="start:actions" flexDirection="row" flexWrap="wrap" gap={4}>
-      <Button key="start:go" plain hotkey={'y'} variant="primary" onPress={() => { void startRunGo($) }}>Confirm</Button>
-      <Button key="start:cancel" plain hotkey={'c'} onPress={() => { void closeStartRun($) }}>Cancel</Button>
+      <Button key="start:go" plain hotkey={'y'} variant="primary" onPress={() => { void startRunGo($) }}>{tint(Text, 'Confirm', { active: true })}</Button>
+      <Button key="start:cancel" plain hotkey={'c'} onPress={() => { void closeStartRun($) }}>{tint(Text, 'Cancel')}</Button>
     </Box>,
   ]
 }
@@ -540,8 +621,8 @@ export function EngageConfirm($: EngineInterface, els: Els, g: Engage): RenderEl
     <Box key="engage:submits" flexDirection="row" flexWrap="wrap"><Text dimColor>{'Submits  '}</Text><Text wrap="wrap">{g.text}</Text></Box>,
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      <Button key="engage:go" plain hotkey={'e'} variant="primary" onPress={() => { void engageGo($) }}>Engage</Button>
-      <Button key="engage:cancel" plain hotkey={'c'} onPress={() => { void closeEngage($) }}>Cancel</Button>
+      <Button key="engage:go" plain hotkey={'e'} variant="primary" onPress={() => { void engageGo($) }}>{tint(Text, 'Engage', { active: true })}</Button>
+      <Button key="engage:cancel" plain hotkey={'c'} onPress={() => { void closeEngage($) }}>{tint(Text, 'Cancel')}</Button>
     </Box>,
   ]
 }
@@ -562,8 +643,8 @@ export async function DiagnoseView($: EngineInterface, els: Els, d: Diagnose): P
       <Box key="diag:confirm:runs" flexDirection="row" flexWrap="wrap"><Text dimColor>{'runs    '}</Text><Text wrap="wrap">{c.runs}</Text></Box>,
       <Box key="diag:confirm:landed" flexDirection="row" flexWrap="wrap"><Text dimColor>{'landed  '}</Text><Text wrap="wrap">{`${c.sha}  (${c.why})`}</Text></Box>,
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="diag:close:go" plain hotkey={'y'} variant="primary" onPress={() => { void closeGo($) }}>Close</Button>
-        <Button key="diag:close:cancel" plain hotkey={'n'} onPress={() => { void closeConfirm($, null) }}>Cancel</Button>
+        <Button key="diag:close:go" plain hotkey={'y'} variant="primary" onPress={() => { void closeGo($) }}>{tint(Text, 'Close', { active: true })}</Button>
+        <Button key="diag:close:cancel" plain hotkey={'n'} onPress={() => { void closeConfirm($, null) }}>{tint(Text, 'Cancel')}</Button>
       </Box>,
       <Text> </Text>,
     ] : []),
@@ -574,10 +655,10 @@ export async function DiagnoseView($: EngineInterface, els: Els, d: Diagnose): P
     ...(d.byHand ?? []).map((l, i) => <Box key={`diag:byhand:${i}`}><Text dimColor wrap="wrap">{l}</Text></Box>),
     ...(c ? [] : close.map(x =>
       <Box key={`diag:closerow:${x.n}`} flexDirection="row" flexWrap="wrap" gap={2}>
-        <Button key={`diag:close:${x.n}`} plain hotkey={x.n === current ? 'o' : undefined} onPress={() => { void closeConfirm($, x.n) }}>{`Close stage ${x.n} with ${x.sha.slice(0, 7)}`}</Button>
+        <Button key={`diag:close:${x.n}`} plain hotkey={x.n === current ? 'o' : undefined} onPress={() => { void closeConfirm($, x.n) }}>{tint(Text, `Close stage ${x.n} with ${x.sha.slice(0, 7)}`)}</Button>
         <Box key={`diag:close:why:${x.n}`}><Text dimColor wrap="wrap">{x.why}</Text></Box>
       </Box>)),
-    <Button key="diag:back" plain hotkey={'b'} onPress={() => { void closeEngage($) }}>Back</Button>,
+    <Button key="diag:back" plain hotkey={'b'} onPress={() => { void closeEngage($) }}>{tint(Text, 'Back')}</Button>,
   ]
 }
 
@@ -592,11 +673,6 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
   const runs = orderRuns(v.runs)
   const active = openRuns(runs)
   const now = await $.clock.now()
-  // F275: the key row acts on one run, and only one the owner targeted - the focused run or stage
-  // row; with focus on the key row itself, the run last chosen (aimed). Else none: start run alone.
-  const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
-  const onKeys = !!focus && RUN_KEYS.includes(focus)
-  const current = focusRun ? runs.find(r => r.id === focusRun) : onKeys ? runs.find(r => r.id === aimed) : undefined
   if (!runs.length) out.push(<Box key="none"><Text dimColor>{v.loaded ? 'No runs · /skillator:plan-runs <tickets> plans one' : 'reading runs…'}</Text></Box>)
   for (const run of runs) {
     const open = openRunIds.includes(run.id)
@@ -636,20 +712,5 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
     if (!isFinished(run) && 'refused' in eligible) out.push(<Box key={'refused:' + run.id}><Text color="warning" wrap="truncate-end">{eligible.refused}</Text></Box>)
     if (run.planned) out.push(<Box key={'edit:' + run.id}><Text dimColor>{`Edit in chat: /skillator:plan-runs ${[...new Set(run.stages.flatMap(ticketsOf))].join(' ')}`}</Text></Box>)
   }
-  // F275: one dim lowercase key row, as the Log and Messages tabs; a key that does not apply to
-  // the aimed run is not drawn.
-  const fin = current ? isFinished(current) : true
-  const canEngage = !!current && !fin && !('refused' in engageOf(current, now))
-  const hasPending = !!current && !fin && current.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
-  out.push(<Text> </Text>)
-  out.push(
-    <Box key="runs:keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      {current && <Text key="key:target" dimColor>{`${current.id} ›`}</Text>}
-      <Button key="key:start-run" plain dimColor hotkey="s" onPress={() => { void openStartRun($) }}>start run</Button>
-      {canEngage && <Button key="key:engage" plain dimColor hotkey="e" onPress={() => { void openEngage($, current!.id) }}>engage</Button>}
-      {current && <Button key="key:diagnose" plain dimColor hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>diagnose</Button>}
-      {hasPending && <Button key="key:push-pending" plain dimColor hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>push pending</Button>}
-    </Box>,
-  )
   return out
 }

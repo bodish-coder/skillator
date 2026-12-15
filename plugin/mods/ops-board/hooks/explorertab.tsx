@@ -15,6 +15,7 @@ import {
 import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
 import type { Member } from '../types'
 import { say } from './logtab'
+import { tint } from './paint'
 
 // F75: the Explorer tab - the git-tracked files as a tree, the newest commits each
 // opening to what it changed (lib/explorer.ts). git ls-files and git log, run by the
@@ -667,10 +668,10 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     ...(a.pick ?? []).map(name => <Button key={'xb:' + name} hotkey={name === current ? 'o' : undefined} plain onPress={() => { void pickAction($, name).catch(e => { say($, '■ ' + errText(e)) }) }}>{'  ' + clean(name)}</Button>),
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>Run</Button> : null}
-      {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>hand off to /skillator:merge-smith</Button> : null}
-      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>abort</Button> : null}
-      {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>Cancel</Button>}
+      {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Run', { active: true })}</Button> : null}
+      {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith', { active: true })}</Button> : null}
+      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button> : null}
+      {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Cancel')}</Button>}
     </Box>,
   ]
 }
@@ -692,8 +693,8 @@ export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
     out.push(
       <Box key="xa:conflict_banner" flexDirection="row" flexWrap="wrap" gap={2}>
         <Text color="error">{clean(`Conflict in git ${conflictPlan.kind}:`)}</Text>
-        <Button key="xa:merge_smith" plain onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>[m hand off to /skillator:merge-smith]</Button>
-        <Button key="xa:abort" plain onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>[a abort]</Button>
+        <Button key="xa:merge_smith" plain onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[m hand off to /skillator:merge-smith]')}</Button>
+        <Button key="xa:abort" plain onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[a abort]')}</Button>
       </Box>,
     )
   }
@@ -702,21 +703,20 @@ export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
 
 export function ExplorerTab($: EngineInterface, els: Els, x: Explorer, cols: number, team: readonly Member[] = []): RenderElement[] {
   const { Box, Text, Button } = els
-  const out: RenderElement[] = []
+  const sel = selectedOf(x, 'files')
+  const out: RenderElement[] = [
+    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
+      <Text dimColor>{sel.startsWith('xf:') ? '↑↓ move' : sel.startsWith('xw:') ? '↑↓ move · enter/space stage/unstage' : '↑↓ move · enter open/close'}</Text>
+      <Button key="key:reload" plain dimColor hotkey="r" onPress={() => { void enterExplorer($).catch(() => {}) }}>{tint(Text, 'reload', { dimColor: true })}</Button>
+    </Box>,
+    <Text> </Text>,
+  ]
   for (const l of explorerLines(x, cols - 3, team, 'files')) {
     const body = <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{clean(s.text)}</Text>)}</Text>
     const item = l.item
     out.push(item
-      ? <Button key={item} hotkey={item === selectedOf(x, 'files') ? 'o' : undefined} plain onPress={() => { void toggleExplorer($, item).catch(() => {}) }}>{body}</Button>
+      ? <Button key={item} hotkey={item === sel ? 'o' : undefined} plain onPress={() => { void toggleExplorer($, item).catch(() => {}) }}>{body}</Button>
       : <Box key={l.key}>{body}</Box>)
   }
-  const sel = selectedOf(x, 'files')
-  out.push(<Text> </Text>)
-  out.push(
-    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Text dimColor>{sel.startsWith('xf:') ? '↑↓ move' : sel.startsWith('xw:') ? '↑↓ move · enter/space stage/unstage' : '↑↓ move · enter open/close'}</Text>
-      <Button key="key:reload" plain dimColor hotkey="r" onPress={() => { void enterExplorer($).catch(() => {}) }}>reload</Button>
-    </Box>,
-  )
   return out
 }

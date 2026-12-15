@@ -66,6 +66,11 @@ const sgrOf = (c: string): string | undefined => {
   return `38;5;${16 + 36 * r + 6 * g + b}`
 }
 const HIGHLIGHT = ['1', '97', '44']
+export const BUTTON_BG = '48;5;237'
+const ROW_ACTIONS = new Set<string>(['row', 'insight', 'recent', 'person', 'reconcile', 'rule-row', 'help-skill'])
+export function isButtonAction(a?: PointerAction): boolean {
+  return !!a && !ROW_ACTIONS.has(a.kind)
+}
 
 // --ascii: the design's map, plus the arrows, marks, dashes and box lines a raster console
 // font lacks. Every glyph used maps to one cell except '…', which becomes three.
@@ -106,6 +111,7 @@ export function ansi(segs: Seg[], p: Paint): string {
       add(s.bold ? '1' : undefined)
       add(s.underline ? '4' : undefined)
       add(s.inverse ? '7' : undefined)
+      add(p.color && isButtonAction(s.action) ? BUTTON_BG : undefined)
     }
     return codes.length ? `\x1b[${codes.join(';')}m${text}\x1b[0m` : text
   }).join('')
@@ -206,7 +212,6 @@ function tabsLines(s: State): Seg[][] {
     }
   }
   rows.push(spread(row, right, s.cols))
-  if (rows.length === 1) rows.push([])
   return rows
 }
 
@@ -314,6 +319,7 @@ function keysOf(s: State, m: Model): Seg[][] {
       : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
   }
   if (s.tab === 'runs') {
+    if (s.runPickerOpen) return [move, h('enter select', 'return'), h('e engage', 'e'), h('esc close', 'escape')]
     const cur = runsCursor(s)
     const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open')
       : cur.startsWith('stage:') ? 'enter detail' : (s.openRunIds.includes(cur) ? 'enter collapse' : 'enter expand')
@@ -325,7 +331,9 @@ function keysOf(s: State, m: Model): Seg[][] {
     const engage = live && !('refused' in engageOf(run, s.now)) ? [h('e engage', 'e')] : []
     const rerun = run ? [h('r rerun', 'r')] : []
     const push = live && run.stages.some(st => st.state === 'pending' || st.state === ' ') ? [h('p push pending', 'p')] : []
-    return [move, h(enter, 'return'), h('s start run', 's'), ...engage, ...rerun, ...push, h('m mode: ||/seq', 'm'), quit]
+    const pickerLabel = s.cols <= 40 ? (run ? `[g ${run.id} ▾]` : '[g run ▾]') : (run ? `[g run: ${run.id} ▾]` : '[g select run ▾]')
+    const picker: Seg[] = [{ text: pickerLabel, color: 'suggestion' as Color, action: { kind: 'run-picker-toggle' } }]
+    return [move, h(enter, 'return'), picker, h('s start run', 's'), ...engage, ...rerun, ...push, h('m mode: ||/seq', 'm'), quit]
   }
   if (s.tab === 'health') return [[hot('r refresh', 'r')], [hot('R resume', 'R', true)], [hot('c resume CLI', 'c')], [hot('F force resume', 'F', true)], [hot('p re-read status', 'p')], quit]
   if (s.tab === 'priorities') {
@@ -711,8 +719,36 @@ const STAGE_MONO: Record<string, string> = { x: '✓', '~': '●', open: '●', 
 // F76: the Workflows tab (id 'runs') - a Runs section (relay runs) and a Workflows section, each a header
 // with its count that Enter opens and closes, as F61's groups. The Workflow tool's runs
 // are seen only by the host that runs it (the Claude Code pane), so here it says so.
+function runPickerRows(s: State, h: number): Seg[][] {
+  const maxRows = Math.min(h, 8)
+  if (maxRows <= 0) return []
+  const out: Seg[][] = [[dim('Select run (enter pick · e engage · esc close)')]]
+  const cap = maxRows - 1
+  if (cap <= 0) return out
+  const opts = [
+    { id: '__new__', label: '+ Start new run (s)' },
+    ...s.runs.map(r => ({ id: r.id, label: `${r.id}  ${clean(r.title)}  ${r.done}/${r.total}` })),
+  ]
+  const idx = Math.max(0, Math.min(opts.length - 1, s.runPickerIndex ?? 0))
+  const start = Math.max(0, Math.min(opts.length - cap, idx - cap + 1))
+  for (let i = start; i < Math.min(opts.length, start + cap); i++) {
+    const opt = opts[i]!
+    const on = i === idx
+    out.push([{
+      text: `${on ? '› ' : '  '}${opt.label}`,
+      color: on ? undefined : opt.id === '__new__' ? 'suggestion' as Color : undefined,
+      inverse: on,
+      bold: on,
+      action: { kind: 'run-picker-pick', id: opt.id },
+    }])
+  }
+  return out
+}
+
 function runsBody(s: State, h: number): Seg[][] {
   if (s.explorer.action) return actionConfirmSegs(s.explorer.action).slice(0, Math.max(0, h))
+  const pickerRows = s.runPickerOpen ? runPickerRows(s, h) : []
+  const bodyH = Math.max(0, h - pickerRows.length)
   const sel = runsCursor(s)
   const out: Keyed[] = []
   for (const sec of RUNS_SECTIONS) {
@@ -732,7 +768,7 @@ function runsBody(s: State, h: number): Seg[][] {
     { text: sectionHead('norun', s.runsOpen.includes('norun'), norunN), bold: true, inverse: hkNorun === sel }] })
   out.push(...norunRows(s))
   out.push(...commitBlock(s, sel))
-  return windowOf(out, sel, h, 'runs')
+  return [...pickerRows, ...windowOf(out, sel, bodyH, 'runs')]
 }
 
 function runRows(s: State, sel: string): Keyed[] {
@@ -1988,9 +2024,10 @@ export function frameSegs(s: State): Seg[][] {
   const kLines = keysLines(s, m)
   const tabs = tabsLines(s)
   const footer: Seg[][] = s.tab === 'dashboard' ? [[]] : [[], countLine(s, m)]
-  const fixed = tabs.length + footer.length + kLines.length + band.length
+  const sep: Seg[][] = tabs.length === 1 && rows > tabs.length + kLines.length + footer.length + band.length ? [[]] : []
+  const fixed = tabs.length + kLines.length + sep.length + footer.length + band.length
   const body = bodyOf(s, m, Math.max(0, rows - fixed))
-  let lines: Seg[][] = [...tabs, ...body, ...footer, ...kLines, ...band]
+  let lines: Seg[][] = [...tabs, ...kLines, ...sep, ...body, ...footer, ...band]
   if (lines.length > rows) lines = rows ? [lines[0]!, ...lines.slice(lines.length - (rows - 1))] : []
   return lines.map(l => fitSegs(l, cols))
 }
@@ -1998,13 +2035,14 @@ export function frameSegs(s: State): Seg[][] {
 export type Hit = { x: number; y: number; width: number; action: PointerAction }
 export function screen(s: State, p: Paint): { lines: string[]; hits: Hit[] } {
   const cols = Math.max(0, s.cols)
+  const tabRows = tabsLines(s).length
   const segs = frameSegs(s).map(l => fitSegs(l.map((x: Mono & Seg) => ({ ...x, text: glyph((!p.color || p.ascii ? x.mono : undefined) ?? x.text, p.ascii), mono: undefined })), cols, p.ascii ? '...' : '…'))
   const hits: Hit[] = []
   segs.forEach((line, row) => {
     let x = 1
     for (const g of line) {
       const width = cells(g.text)
-      if (g.action && width && !(pointerModal(s) && (row === 0 || row >= s.rows - (s.cols < 80 ? 2 : 1)))) hits.push({ x, y: row + 1, width, action: g.action })
+      if (g.action && width && !(pointerModal(s) && (row < tabRows || row >= s.rows - (s.cols < 80 ? 2 : 1)))) hits.push({ x, y: row + 1, width, action: g.action })
       x += width
     }
   })

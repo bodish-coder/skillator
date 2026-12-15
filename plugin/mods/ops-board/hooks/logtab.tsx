@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, TextProps, ToastOptions } from 'claude-code'
 import type { LogEntry } from '../types'
 import { copyText, logLines, pushLog } from './lib/log'
+import { tint } from './paint'
 
 // The Log tab (design 2026-11-02): every popup the board shows, recorded so it
 // can be read in full and copied. say() is the one place a popup is made: it
@@ -41,7 +42,14 @@ export async function LogTab($: EngineInterface, els: Els, cols: number, ascii: 
   const focus = await read($, actionFocusA)
   const current = entries.findIndex((_, i) => 'log:' + i === focus)
   const sel = current >= 0 ? current : 0
-  const out: RenderElement[] = []
+  const out: RenderElement[] = [
+    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
+      <Text dimColor>{'enter copy'}</Text>
+      <Button key="key:log-copy" plain dimColor hotkey="y" onPress={press => { const e = entries[sel]; if (e) copyEntry($, e, press.surface) }}>{tint(Text, 'copy', { dimColor: true })}</Button>
+      <Button key="key:log-clear" plain dimColor hotkey="c" onPress={() => { void update($, logA, () => []) }}>{tint(Text, 'clear', { dimColor: true })}</Button>
+    </Box>,
+    <Text> </Text>,
+  ]
   if (!entries.length) {
     out.push(<Box key="log:empty"><Text dimColor>{'no popups yet - what the board says in a popup lands here, in full'}</Text></Box>)
   }
@@ -55,13 +63,5 @@ export async function LogTab($: EngineInterface, els: Els, cols: number, ascii: 
       </Button>,
     )
   })
-  out.push(<Text> </Text>)
-  out.push(
-    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Text dimColor>{'enter copy'}</Text>
-      <Button key="key:log-copy" plain dimColor hotkey="y" onPress={press => { const e = entries[sel]; if (e) copyEntry($, e, press.surface) }}>copy</Button>
-      <Button key="key:log-clear" plain dimColor hotkey="c" onPress={() => { void update($, logA, () => []) }}>clear</Button>
-    </Box>,
-  )
   return out
 }

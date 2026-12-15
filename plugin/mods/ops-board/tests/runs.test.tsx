@@ -734,8 +734,8 @@ test('F99: only finished runs - a blank row between "no relay run open" and the 
   expect(JSON.stringify(head)).toContain('"props":{"dimColor":true},"children":[" RUN-0011  done before  3/3 done"]')
   const nodes = await ui.findAll({})
   const [i, j] = [nodes.findIndex(x => x.key === 'run:RUN-0011'), nodes.findIndex(x => x.key === 'runs:keys')]
-  expect(i >= 0 && j > i).toBe(true)
-  expect(nodes.slice(i + 1, j).some(x => !x.key && x.text === ' ')).toBe(true)
+  expect(j >= 0 && i > j).toBe(true)
+  expect(nodes.slice(j + 1, i).some(x => !x.key && x.text === ' ')).toBe(true)
   await ui.unmount()
 })
 
@@ -1219,15 +1219,15 @@ test('F275: one dim lowercase key row - start run, engage, diagnose, push pendin
   const keys = async () => (await ui.findAll({ type: 'Button' })).filter(b => (b.key ?? '').startsWith('key:') && ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending'].includes(b.key!))
   const shown = async () => (await keys()).map(b => [b.key, b.props.hotkey, b.text, b.props.plain, b.props.dimColor])
   // the old controls are gone: no top bar, no per-run Title-case buttons
-  expect(await ui.find({ key: 'runs:bar' })).toBeUndefined()
+  expect((await ui.find({ key: 'runs:bar' }))?.text).not.toContain('Start Run')
   expect(await ui.find({ key: 'runs:start' })).toBeUndefined()
   for (const b of await ui.findAll({ type: 'Button' })) {
     expect(b.key ?? '', 'no per-run action button').not.toMatch(/^(engage|diagnose|push-pending):RUN-/)
     expect(b.text, 'no Title-case action label').not.toMatch(/^(Start Run|Engage|Diagnose|Push Pending)$/)
   }
-  // one row, keyed runs:keys, the last thing in the Runs section (before the Workflows header)
+  // one row, keyed runs:keys, pinned at top above the Runs list (and before the Workflows header)
   const order = (await ui.findAll({})).map(x => x.key).filter((k): k is string => !!k)
-  expect(order.indexOf('runs:keys')).toBeGreaterThan(order.indexOf('run:RUN-0011'))
+  expect(order.indexOf('runs:keys')).toBeLessThan(order.indexOf('run:RUN-0011'))
   expect(order.indexOf('runs:keys')).toBeLessThan(order.indexOf('sect:workflows'))
   expect((await ui.find({ key: 'runs:keys' }))?.props.flexWrap).toBe('wrap')
   // nothing focused: no run is targeted - start run alone (F275 review: p never pushes a run nobody picked)
@@ -1387,3 +1387,111 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 }
+
+test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+ runs, preserves F275, and tints action buttons', async ($, on) => {
+  const [w, clock] = world(on)
+  const manyRows = Array.from({ length: 25 }, (_, idx) => row(String(idx + 1).padStart(4, '0'), `batch run ${idx + 1}`, 0, 2))
+  w.list = [...manyRows, ''].join('\n')
+  for (let idx = 1; idx <= 25; idx++) {
+    const id = `RUN-${String(idx).padStart(4, '0')}`
+    w.resume[id] = [
+      '## Stages',
+      '| # | stage | state | owner | heartbeat | landed |',
+      '|---|---|---|---|---|---|',
+      '| 1 | S1 F1 | pending | - | - | |',
+      '## Chain',
+      'driver: -     hold: -     mode: agents',
+      '### S1 - stage 1 - F1 one',
+      'tickets: F1',
+      '',
+    ].join('\n')
+  }
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  await clock.settle()
+
+  // F275 invariant: nothing focused or picked -> start run + picker only, no engage/diagnose/push-pending
+  expect(await ui.find({ key: 'key:start-run' })).not.toBeUndefined()
+  expect(await ui.find({ key: 'key:engage' })).toBeUndefined()
+  expect(await ui.find({ key: 'key:diagnose' })).toBeUndefined()
+  expect(await ui.find({ key: 'key:push-pending' })).toBeUndefined()
+
+  // runs:bar, runs:picker, runs:keys all sit ABOVE the Runs list
+  const nodes = await ui.findAll({})
+  const barIdx = nodes.findIndex(n => n.key === 'runs:bar')
+  const pickerIdx = nodes.findIndex(n => n.key === 'runs:picker')
+  const keysIdx = nodes.findIndex(n => n.key === 'runs:keys')
+  const firstRunIdx = nodes.findIndex(n => n.key === 'run:RUN-0001')
+  expect(barIdx).toBeGreaterThanOrEqual(0)
+  expect(pickerIdx).toBeGreaterThanOrEqual(0)
+  expect(keysIdx).toBeGreaterThanOrEqual(0)
+  expect(firstRunIdx).toBeGreaterThan(keysIdx)
+
+  // Tinted button styling on runs:keys
+  const startBtn = await ui.find({ key: 'key:start-run' })
+  expect(JSON.stringify(startBtn)).toContain('"backgroundColor":"#2a3340"')
+
+  // Selecting __new__ from runs:picker opens StartRunForm with tinted buttons
+  await ui.select({ key: 'runs:picker', value: '__new__' })
+  await clock.settle()
+  expect(await ui.find({ key: 'start:title' })).not.toBeUndefined()
+  expect(JSON.stringify(await ui.find({ key: 'start:go' }))).toContain('"backgroundColor":"#354860"')
+  await ui.press({ key: 'start:cancel' })
+  await clock.settle()
+
+  // Selecting RUN-0014 from runs:picker aims runs:keys at RUN-0014
+  await ui.select({ key: 'runs:picker', value: 'RUN-0014' })
+  await clock.settle()
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toContain('RUN-0014 ›')
+  expect(await ui.find({ key: 'key:engage' })).not.toBeUndefined()
+  expect(await ui.find({ key: 'key:diagnose' })).not.toBeUndefined()
+
+  // Pressing key:engage opens EngageConfirm for RUN-0014 with tinted action buttons
+  await ui.press({ key: 'key:engage' })
+  await clock.settle()
+  expect((await ui.find({ key: 'engage:title' }))?.text).toContain('Engage RUN-0014?')
+  expect(JSON.stringify(await ui.find({ key: 'engage:go' }))).toContain('"backgroundColor":"#354860"')
+  await ui.press({ key: 'engage:cancel' })
+  await clock.settle()
+
+  // Pressing key:diagnose opens DiagnoseView for RUN-0014
+  await ui.press({ key: 'key:diagnose' })
+  await clock.settle()
+  expect((await ui.find({ key: 'diag:title' }))?.text).toContain('Diagnose RUN-0014')
+  await ui.press({ key: 'diag:back' })
+  await clock.settle()
+  await ui.unmount()
+})
+
+test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Select)', async ($, on) => {
+  const [w, clock] = world(on)
+  w.list = [row('0014', 'planned run', 0, 2), ''].join('\n')
+  w.resume['RUN-0014'] = [
+    '## Stages',
+    '| # | stage | state | owner | heartbeat | landed |',
+    '|---|---|---|---|---|---|',
+    '| 1 | S1 F1 | pending | - | - | |',
+    '## Chain',
+    'driver: -     hold: -     mode: agents',
+    '### S1 - stage 1 - F1 one',
+    'tickets: F1',
+    '',
+  ].join('\n')
+  await start($, clock)
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'mobile', component: 'Pane', requestId: 'ops-board', props: PANE })
+  await ui.press({ key: 'tab:runs' })
+  await clock.settle()
+  expect(await ui.find({ key: 'runs:picker' })).toBeUndefined()
+  const btn = await ui.find({ key: 'runs:picker-btn' })
+  expect(btn).not.toBeUndefined()
+  expect(JSON.stringify(btn)).toContain('"backgroundColor":"#2a3340"')
+
+  await ui.press({ key: 'runs:picker-btn' })
+  await clock.settle()
+  expect(await ui.find({ key: 'runs:pick:__new__' })).not.toBeUndefined()
+  await ui.press({ key: 'runs:pick:RUN-0014' })
+  await clock.settle()
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toContain('RUN-0014 ›')
+  expect(await ui.find({ key: 'key:engage' })).not.toBeUndefined()
+  await ui.unmount()
+})

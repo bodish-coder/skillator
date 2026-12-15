@@ -1927,3 +1927,48 @@ test('F248: v resets app, who, mine, done, only, the filter picker and the selec
   const clean = reduce({ ...s0, selected: null }, key('v'))
   assert.equal(clean.state.toast, 'view already default')
 })
+
+test('F283: standalone Workflows run picker transitions (g, click, start new run, select run, e engage, Esc)', () => {
+  const list = 'RUN-0011  first run  0/2 done\nRUN-0012  second run  0/2 done\n'
+  const chain = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 1 | S1 F1 | pending | - | - | |\n## Chain\ndriver: -     hold: -     mode: agents\n### S1 - stage 1 - F1 a\ntickets: F1\n'
+  const base = onRuns(reduce(initial(80, 24, 0), key('8')).state, list, { 'RUN-0011': chain, 'RUN-0012': chain })
+
+  // g toggles picker open, Esc closes it
+  const open1 = reduce(base, key('g')).state
+  assert.equal(open1.runPickerOpen, true)
+  assert.equal(open1.runPickerIndex, 1) // RUN-0011 is selected -> index 1
+  const closed = reduce(open1, key('escape')).state
+  assert.equal(closed.runPickerOpen, false)
+
+  // pointer run-picker-toggle opens picker
+  const open2 = point(base, { kind: 'run-picker-toggle' }).state
+  assert.equal(open2.runPickerOpen, true)
+
+  // Moving up to index 0 (__new__) and pressing return opens startRun modal
+  const atNew = reduce(open2, key('up')).state
+  assert.equal(atNew.runPickerIndex, 0)
+  const started = reduce(atNew, key('return')).state
+  assert.equal(started.runPickerOpen, false)
+  assert.ok(started.startRun, 'startRun modal opened')
+
+  // Moving down to RUN-0012 and pressing return selects + expands RUN-0012
+  const at12 = reduce(open2, key('down')).state
+  assert.equal(at12.runPickerIndex, 2)
+  const picked = reduce(at12, key('return')).state
+  assert.equal(picked.runPickerOpen, false)
+  assert.equal(picked.runsSelected, 'RUN-0012')
+  assert.ok(picked.openRunIds.includes('RUN-0012'))
+  assert.ok(picked.runsOpen.includes('runs'))
+
+  // Pressing e inside open picker opens engage confirm for that run
+  const engaged = reduce(at12, key('e')).state
+  assert.equal(engaged.runPickerOpen, false)
+  assert.equal(engaged.engage?.id, 'RUN-0012')
+
+  // Pointer run-picker-pick for __new__ and RUN-0012
+  assert.ok(point(open2, { kind: 'run-picker-pick', id: '__new__' }).state.startRun)
+  const clicked12 = point(open2, { kind: 'run-picker-pick', id: 'RUN-0012' }).state
+  assert.equal(clicked12.runPickerOpen, false)
+  assert.equal(clicked12.runsSelected, 'RUN-0012')
+  assert.ok(clicked12.openRunIds.includes('RUN-0012'))
+})

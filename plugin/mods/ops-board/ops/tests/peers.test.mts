@@ -229,12 +229,12 @@ test('F277 UI: tab row - Peers last at every width; 40 cols wraps it to a 3rd ro
   assert.ok(/^ 8 Workflows {3}9 Priorities {3}0 Docs {3}Peers\b/.test(frame(toPeers(80), P)[1]!), '80: Peers after 0 Docs on row 2')
 })
 
-test('F277 UI: Dashboard footer - [f force resume] sits after the quick words, before [i insights], within cols', () => {
+test('F277 UI: Dashboard command bar - [f force resume] sits after the quick words, before [i insights], within cols', () => {
   for (const cols of WIDTHS) {
     const lines = frame({ ...onPeers(initial(cols, 40, NOW), V2), tab: 'dashboard' }, P)
-    const foot = lines.slice(-6).join(' ')
-    assert.ok(foot.indexOf('[f force resume]') > foot.indexOf('[s status]'), `${cols}: force not after the quick words`)
-    assert.ok(foot.indexOf('[f force resume]') < foot.indexOf('[i insights]'), `${cols}: force after insights`)
+    const bar = lines.slice(0, 8).join(' ')
+    assert.ok(bar.indexOf('[f force resume]') > bar.indexOf('[s status]'), `${cols}: force not after the quick words`)
+    assert.ok(bar.indexOf('[f force resume]') < bar.indexOf('[i insights]'), `${cols}: force after insights`)
   }
 })
 

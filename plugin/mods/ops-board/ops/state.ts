@@ -127,6 +127,8 @@ export type PointerAction =
   | { kind: 'git-action'; action: ActionKind }
   | { kind: 'git-auto' }
   | { kind: 'force-resume' }
+  | { kind: 'run-picker-toggle' }
+  | { kind: 'run-picker-pick'; id: string }
 
 export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview || s.rules?.confirm || s.decide || s.reconcile || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.runForm || s.help?.runPrompt != null || s.help?.filtering || s.codex?.panel)
 
@@ -134,6 +136,8 @@ export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || 
 export function point(s: State, a: PointerAction): Step {
   const same = { state: s, effects: [] }
   if (a.kind === 'key') return reduce(s, a.key)
+  if (a.kind === 'run-picker-toggle') return toggleRunPicker(s)
+  if (a.kind === 'run-picker-pick') return pickRunFromPicker(s, a.id)
   if (a.kind === 'codex-target') return selectCodexTarget(s, a.id)
   if (a.kind === 'priority-filter') return openAutoPriorityFilter(s, a.index)
   if (a.kind === 'priority-option') return selectAutoPriorityFilter(s, a.value)
@@ -261,6 +265,8 @@ export type State = {
   runMode?: 'parallel' | 'sequential'      // F122: execution mode toggle
   engage: Engage | null                    // F85: the engage confirm box up
   startRun: StartRunDraft | null           // F113: start run modal on Workflows tab
+  runPickerOpen?: boolean                  // F283: top-bar run picker dropdown open on Workflows
+  runPickerIndex?: number                  // F283: 0 = __new__, 1..runs.length = s.runs[i - 1]
   dialog: AssignDraft | null; dialogIndex: number    // -1: the cursor is on "+ add person"
   dialogField: DialogField                            // F77: the keys go to the Ticket field or the people
   decide: DecideDraft | null                          // F174: the Decide chooser modal on Tickets tab
@@ -1297,7 +1303,7 @@ function openEngage(s: State): Step {
   if (!r0) return { state: toast(s, 'e engages the run under the cursor'), effects: [] }
   const e = engageOf(r0, s.now)
   if ('refused' in e) return { state: toast(s, e.refused), effects: [] }
-  return { state: { ...s, engage: { id: r0.id, ...e } }, effects: [] }
+  return { state: { ...s, runPickerOpen: false, engage: { id: r0.id, ...e } }, effects: [] }
 }
 export function engageLines(s: State): string[] {
   const g = s.engage
@@ -1368,6 +1374,7 @@ export function openStartRun(s: State): Step {
   return {
     state: {
       ...s,
+      runPickerOpen: false,
       startRun: {
         runner: 'pending-sentinel',
         mode: s.runMode ?? 'parallel',
@@ -1471,11 +1478,44 @@ export function startRunKey(s: State, k: Key): Step {
   return { state: s, effects: [] }
 }
 
+function toggleRunPicker(s: State): Step {
+  if (s.runPickerOpen) return { state: { ...s, runPickerOpen: false }, effects: [] }
+  const curId = runIdAtCursor(s)
+  const idx = curId ? s.runs.findIndex(r => r.id === curId) : -1
+  return { state: { ...s, runPickerOpen: true, runPickerIndex: idx >= 0 ? idx + 1 : 0 }, effects: [] }
+}
+
+function pickRunFromPicker(s: State, id: string): Step {
+  if (id === '__new__') return openStartRun({ ...s, runPickerOpen: false })
+  const run = s.runs.find(r => r.id === id)
+  if (!run) return { state: { ...s, runPickerOpen: false }, effects: [] }
+  const runsOpen = s.runsOpen.includes('runs') ? s.runsOpen : (['runs', ...s.runsOpen] as RunsSection[])
+  const openRunIds = s.openRunIds.includes(run.id) ? s.openRunIds : [...s.openRunIds, run.id]
+  return { state: { ...s, runPickerOpen: false, runsOpen, openRunIds, runsSelected: run.id }, effects: [] }
+}
+
 function runsKey(s: State, k: Key): Step {
   const confirmed = explorerConfirmKey(s, k)
   if (confirmed) return confirmed
   const git = runsGitKey(s, k)
   if (git) return git
+  if (s.runPickerOpen) {
+    const max = s.runs.length
+    const idx = Math.max(0, Math.min(max, s.runPickerIndex ?? 0))
+    if (k.name === 'up' || k.name === 'k') return { state: { ...s, runPickerIndex: Math.max(0, idx - 1) }, effects: [] }
+    if (k.name === 'down' || k.name === 'j') return { state: { ...s, runPickerIndex: Math.min(max, idx + 1) }, effects: [] }
+    if (k.name === 'escape' || k.name === 'g') return { state: { ...s, runPickerOpen: false }, effects: [] }
+    if (k.name === 'return' || k.name === 'enter') {
+      const id = idx === 0 ? '__new__' : s.runs[idx - 1]?.id
+      return id ? pickRunFromPicker(s, id) : { state: { ...s, runPickerOpen: false }, effects: [] }
+    }
+    if (k.name === 'e' && idx > 0) {
+      const run = s.runs[idx - 1]
+      if (!run) return { state: { ...s, runPickerOpen: false }, effects: [] }
+      return openEngage(pickRunFromPicker(s, run.id).state)
+    }
+    return { state: s, effects: [] }
+  }
   const items = runsItems(s)
   const cur = runsCursor(s)
   const move = (by: number): Step => {
@@ -1524,6 +1564,7 @@ function runsKey(s: State, k: Key): Step {
     case 'r': return rerunRun(s)
     case 'p': return pushPendingRun(s)
     case 'm': return toggleMode(s)
+    case 'g': return toggleRunPicker(s)
     case 's': case 'S': return openStartRun(s)
     default: return { state: s, effects: [] }
   }
@@ -2610,6 +2651,7 @@ function withGitPoll(from: State, step: Step): Step {
 }
 
 function toTab(s: State, tab: Tab): Step {
+  if (s.runPickerOpen) s = { ...s, runPickerOpen: false }
   if (s.explorer.action && tab !== s.tab) {
     const msg = isActionRunning(s.explorer.action)
       ? `git ${s.explorer.action.kind} is still running`

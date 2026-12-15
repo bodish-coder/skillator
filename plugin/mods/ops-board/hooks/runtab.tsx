@@ -5,6 +5,7 @@ import { runCall, isWindows } from './lib/host'
 import { argvText, entryNote, findBins, jobStatus, keepTail, outLines, parseRunFile, planEntry, RUN_FILE } from './lib/runentries'
 import type { Bins, Job, RunEntry, RunFile, RunForm } from './lib/runentries'
 import { say } from './logtab'
+import { tint } from './paint'
 
 // F79: the Run tab (id 'run') - the repo's build / run / installer entry points from
 // .skillator/run.json. Not the Workflows tab (id 'runs', runstab.tsx). The first open in
@@ -230,8 +231,8 @@ async function formBody($: EngineInterface, e: RenderInput<'Pane'>, els: Els, f:
       ...(result ? [result] : []),
       <Text> </Text>,
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="run:save" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void saveName($) }}>Save</Button>
-        <Button key="run:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeRunForm($) }}>Cancel</Button>
+        <Button key="run:save" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void saveName($) }}>{tint(Text, 'Save', { active: true })}</Button>
+        <Button key="run:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeRunForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>,
     ]
   }
@@ -249,15 +250,15 @@ async function formBody($: EngineInterface, e: RenderInput<'Pane'>, els: Els, f:
     ...(result ? [result] : []),
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      {!('error' in p) && <Button key="run:go" plain hotkey={'y'} variant="primary" onPress={() => { void start($) }}>Run</Button>}
+      {!('error' in p) && <Button key="run:go" plain hotkey={'y'} variant="primary" onPress={() => { void start($) }}>{tint(Text, 'Run', { active: true })}</Button>}
       <Button key="run:rename" plain hotkey={'n'} onPress={() => {
         void (async () => {
           await update($, actionFocusA, () => null)
           await update($, runFormA, x => (x ? { ...x, mode: 'rename' as const, result: null } : x))
           await showForm($, 'run:name')
         })()
-      }}>Rename</Button>
-      <Button key="run:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeRunForm($) }}>Cancel</Button>
+      }}>{tint(Text, 'Rename')}</Button>
+      <Button key="run:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeRunForm($) }}>{tint(Text, 'Cancel')}</Button>
     </Box>,
   ]
 }
@@ -270,7 +271,14 @@ export async function RunTab($: EngineInterface, e: RenderInput<'Pane'>, els: El
   const job = await jobOf($)
   const focus = await read($, actionFocusA)
   const current = f?.entries.find(x => 'entry:' + x.id === focus)?.id ?? f?.entries[0]?.id
-  const out: RenderElement[] = []
+  const out: RenderElement[] = [
+    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
+      <Text dimColor>enter run</Text>
+      <Button key="key:rescan" plain dimColor hotkey="r" onPress={() => { void rescan($) }}>{tint(Text, 'rescan', { dimColor: true })}</Button>
+      {job && job.ended === null && <Button key="key:stop" plain dimColor hotkey="s" onPress={() => { void stopJob($) }}>{tint(Text, 'stop', { dimColor: true })}</Button>}
+    </Box>,
+    <Text> </Text>,
+  ]
   if (!f) out.push(<Text dimColor>{`reading ${RUN_FILE}…`}</Text>)
   else if (f.error) out.push(<Box key="run:file-error"><Text color="error" wrap="wrap">{f.error}</Text></Box>)
   else if (!f.entries.length) out.push(<Text dimColor>{`no entry points found - r scans again; ${RUN_FILE} takes hand-added ones`}</Text>)
@@ -296,13 +304,5 @@ export async function RunTab($: EngineInterface, e: RenderInput<'Pane'>, els: El
     out.push(<Box key="job:ran"><Text dimColor wrap="truncate-end">{clean(ran(job.argv))}</Text></Box>)
     outLines(job.out, OUT_ROWS).forEach((l, i) => out.push(<Box key={'job:line:' + i}><Text wrap="truncate-end">{l || ' '}</Text></Box>))
   }
-  out.push(<Text> </Text>)
-  out.push(
-    <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Text dimColor>enter run</Text>
-      <Button key="key:rescan" plain dimColor hotkey="r" onPress={() => { void rescan($) }}>rescan</Button>
-      {job && job.ended === null && <Button key="key:stop" plain dimColor hotkey="s" onPress={() => { void stopJob($) }}>stop</Button>}
-    </Box>,
-  )
   return out
 }

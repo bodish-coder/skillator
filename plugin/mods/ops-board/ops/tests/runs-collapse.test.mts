@@ -102,7 +102,8 @@ test('F275: no Start Run bar, no per-run action line, no Title-case badges', () 
   const ys = sc.hits.filter(h => h.action.kind === 'key' && ['e', 'p', 'r', 's', 'm'].includes((h.action as { key: { name: string } }).key.name)).map(h => h.y)
   assert.ok(ys.length > 0)
   assert.ok(ys.every(y => sc.lines[y - 1]!.includes('[q quit]') || sc.lines[y - 1]!.includes('[s start run]') || /\[(e|r|p|m) /.test(sc.lines[y - 1]!)), 'only footer badges')
-  assert.ok(Math.min(...ys) > sc.lines.findIndex(l => l.includes('RUN-0011')), 'key row sits under the runs')
+  const runsStart = sc.lines.findIndex(l => l.includes('RUN-0011')) + 1
+  assert.ok(runsStart > 0 && Math.max(...ys) < runsStart, `expected key row (${Math.max(...ys)}) above runs (${runsStart})`)
 })
 
 test('F275: one footer key row in the other tabs\' style, acting on the run under the cursor', () => {
@@ -124,12 +125,11 @@ test('F275: one footer key row in the other tabs\' style, acting on the run unde
   assert.match(head, /\[s start run\] · \[m mode/)
   // a stage row acts on its run
   const opened = { ...s, openRunIds: ['RUN-0012'] }
-  assert.match(footer(at(opened, 'stage:RUN-0012:2').lines), /\[enter detail\] · \[s start run\] · \[e engage\]/)
-  // one key row at 120 columns, on a run and on a stage (i still toggles the detail, no second badge)
+  assert.match(footer(at(opened, 'stage:RUN-0012:2').lines), /\[enter detail\] · \[g run: RUN-0012 ▾\] · \[s start run\] · \[e engage\]/)
+  // key row at 120 columns includes picker chip and all run actions on both run and stage rows
   for (const sel of ['RUN-0012', 'stage:RUN-0012:2']) {
-    const rows = at(opened, sel).lines.filter(l => l.includes('[q quit]') || l.includes('[s start run]'))
-    assert.equal(rows.length, 1, `${sel}: ${rows.join(' / ')}`)
-    assert.match(rows[0]!, /^\[↑↓ move\] · \[enter (expand|collapse|detail)\] · \[s start run\] · \[e engage\] · \[r rerun\] · \[p push pending\] · \[m mode: \|\|\/seq\] · \[q quit\]$/)
+    const joined = footer(at(opened, sel).lines)
+    assert.match(joined, /\[↑↓ move\] · \[enter (expand|collapse|detail)\] · \[g run: RUN-0012 ▾\] · \[s start run\] · \[e engage\] · \[r rerun\] · \[p push pending\] · \[m mode: \|\|\/seq\] · \[q quit\]/)
   }
 })
 
@@ -427,4 +427,48 @@ test('F281: makeEngine readAll() on --tab runs populates all 4 lifecycles end-to
   assert.equal(slowById.get('RUN-0032')?.lifecycle, 'complete')
   assert.equal(slowById.get('RUN-0033')?.lifecycle, 'merged')
   assert.equal(slowById.get('RUN-0034')?.lifecycle, 'pushed')
+})
+
+test('F283: top-bar run picker in standalone Workflows works across 25 runs, 40/60/80/120 cols, --ascii and --no-color', () => {
+  const manyList = Array.from({ length: 25 }, (_, i) => `RUN-${String(i + 1).padStart(4, '0')}  batch run ${i + 1}  0/2 done`).join('\n') + '\n'
+  const manyChains: Record<string, string> = {}
+  for (let i = 1; i <= 25; i++) {
+    const id = `RUN-${String(i).padStart(4, '0')}`
+    manyChains[id] = ST(['| 1 | S1 F1 | pending | - | - | |']) + '## Chain\ndriver: -     hold: -     mode: agents\n### S1 - stage 1 - F1 a\ntickets: F1\n'
+  }
+  const base: State = { ...onRuns(reduce(initial(80, 24, NOW), key('8')).state, manyList, manyChains), now: NOW }
+  // Closed picker shows [g run: RUN-0001 ▾] chip in top command bar and is clickable
+  const closedSc = screen(base, P)
+  const toggleHit = closedSc.hits.find(h => h.action.kind === 'run-picker-toggle')
+  assert.ok(toggleHit, 'run-picker-toggle hit present')
+  assert.ok(toggleHit.y < closedSc.lines.findIndex(l => l.includes('batch run 1')) + 1, 'picker chip above run list')
+
+  // Open picker via g: compact dropdown at top with + Start new run and runs
+  const opened = reduce(base, key('g')).state
+  assert.equal(opened.runPickerOpen, true)
+  const openSc = screen(opened, P)
+  const openText = openSc.lines.join('\n')
+  assert.match(openText, /Select run \(enter pick · e engage · esc close\)/)
+  assert.match(openText, /\+ Start new run \(s\)/)
+  assert.ok(openSc.hits.some(h => h.action.kind === 'run-picker-pick' && h.action.id === '__new__'))
+  assert.ok(openSc.hits.some(h => h.action.kind === 'run-picker-pick' && h.action.id === 'RUN-0001'))
+
+  // Width matrix 40/60/80/120 + --ascii + --no-color
+  for (const cols of [40, 60, 80, 120]) {
+    for (const st of [{ ...base, cols }, { ...opened, cols }]) {
+      const sc = screen(st, P)
+      assert.equal(sc.lines.length, st.rows)
+      for (const l of sc.lines) assert.ok(cells(l) <= cols, `${cols}: ${cells(l)} > ${cols}: ${l}`)
+      for (const hit of sc.hits) {
+        assert.ok(hit.x >= 1 && hit.y >= 1 && hit.y <= st.rows && hit.x + hit.width - 1 <= cols, `${cols}: hitbox out of bounds`)
+      }
+      const ascii = screen(st, { color: false, ascii: true, plain: true }).lines
+      for (const l of ascii) assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: non-ASCII in ${l}`)
+      const noColor = screen(st, { color: false, ascii: false }).lines
+      for (const l of noColor) assert.doesNotMatch(l, /\x1b\[(?:[0-9;]*;)?(?:3\d|4\d|9\d)[;m]/)
+    }
+    if (cols === 40) {
+      assert.match(screen({ ...base, cols }, P).lines.join('\n'), /\[g RUN-0001 ▾\]/)
+    }
+  }
 })

@@ -4,6 +4,7 @@ import { sendQuick } from './band'
 import { plainText } from './lib/inbox'
 import { isPeerCode, peerTabLines } from './lib/peers'
 import { readPeers } from './messagestab'
+import { tint } from './paint'
 
 type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps> }
 
@@ -29,7 +30,7 @@ export async function PeersTab($: EngineInterface, els: Els, cols: number): Prom
   for (const l of lines) {
     if (!(l.handover && l.code)) { out.push(<Box key={l.key}>{text(l.segs)}</Box>); continue }
     const code = l.code
-    const button = <Button key={'peer-handover:' + code} plain onPress={() => { void update($, handoverA, () => code) }}>{LABEL}</Button>
+    const button = <Button key={'peer-handover:' + code} plain onPress={() => { void update($, handoverA, () => code) }}>{tint(Text, LABEL)}</Button>
     out.push(l.below
       ? <Box key={'peer-row:' + code} flexDirection="column"><Box key={l.key}>{text(l.segs)}</Box><Box key={'peer-btn:' + code} paddingLeft={4}>{button}</Box></Box>
       : <Box key={'peer-row:' + code} flexDirection="row" gap={1}><Box key={l.key}>{text(l.segs)}</Box>{button}</Box>)
@@ -38,8 +39,8 @@ export async function PeersTab($: EngineInterface, els: Els, cols: number): Prom
         <Text wrap="truncate-end" color="warning">{`  hand over to @${code}?`}</Text>
         <Button key="handover:yes" plain hotkey="y" onPress={() => {
           void clearHandover($).then(() => { if (isPeerCode(code)) sendQuick($, HANDOVER_TEXT(code)) })
-        }}>[ yes ]</Button>
-        <Button key="handover:no" plain hotkey="n" onPress={() => { void clearHandover($) }}>[ no ]</Button>
+        }}>{tint(Text, '[ yes ]')}</Button>
+        <Button key="handover:no" plain hotkey="n" onPress={() => { void clearHandover($) }}>{tint(Text, '[ no ]')}</Button>
       </Box>,
     )
   }

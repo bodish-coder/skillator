@@ -1873,3 +1873,33 @@ test('F282: Tickets tab shows short title, planned run badge, expanded descripti
   expect(await state($, 'openRunIds')).toEqual(['RUN-0056'])
   await ui.unmount()
 })
+
+test('F283: Tickets command bar is pinned above long list across 40/60/80/120 cols and action buttons are tinted while rows are not', WITH, async ($, on) => {
+  const many = '# Tickets\n\n## Open\n\n' + Array.from({ length: 45 }, (_, i) => `- [ ] F${i + 1} — Ticket item ${i + 1} [app: ops-board]`).join('\n') + '\n'
+  const [, clock] = world(on, { '/r/TICKETS.md': many })
+  await start($, clock)
+  for (const bodyColumns of [40, 60, 80, 120]) {
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns })
+    await ui.press({ key: 'tab:tickets' })
+    if (!(await ui.find({ key: 'row:F1' }))) await ui.press({ key: 'head: ' })
+    const nodes = await ui.findAll({})
+    const keysIdx = nodes.findIndex(n => n.key === 'keys')
+    const headIdx = nodes.findIndex(n => n.key === 'head: ')
+    const firstRowIdx = nodes.findIndex(n => n.key === 'row:F1')
+    expect(keysIdx).toBeGreaterThanOrEqual(0)
+    expect(headIdx).toBeGreaterThan(keysIdx)
+    expect(firstRowIdx).toBeGreaterThan(keysIdx)
+
+    // Action buttons carry BUTTON_BG (#2a3340), active tab carries BUTTON_ACTIVE_BG (#354860), rows do not
+    const assignBtn = await ui.find({ key: 'key:assign' })
+    const activeTab = await ui.find({ key: 'tab:tickets' })
+    const inactiveTab = await ui.find({ key: 'tab:dashboard' })
+    const row = await ui.find({ key: 'row:F1' })
+    expect(assignBtn?.text).toBe('assign')
+    expect(JSON.stringify(assignBtn)).toContain('"backgroundColor":"#2a3340"')
+    expect(JSON.stringify(activeTab)).toContain('"backgroundColor":"#354860"')
+    expect(JSON.stringify(inactiveTab)).toContain('"backgroundColor":"#2a3340"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#2a3340"')
+    await ui.unmount()
+  }
+})

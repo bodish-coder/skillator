@@ -127,7 +127,7 @@ test('the band: one line from 80 columns, the hold first, R resume at the right;
   const c = frame(held, { color: true, ascii: false }).at(-1)!
   assert.match(c, /\x1b\[31m■ HOLD/)
   assert.match(c, /mem \x1b\[31m0\.5 GB\x1b\[0m/)
-  assert.match(c, /\x1b\[2m\[R resume\]\x1b\[0m$/)
+  assert.match(c, /\x1b\[2;48;5;237m\[R resume\]\x1b\[0m$/)
   assert.doesNotMatch(frame({ ...s, cols: 120 }, P).at(-2)!, /ops ·/)
   const narrow = sized({ ...held, cols: 60 })
   assert.match(narrow.at(-2)!, /^■ HOLD/)
@@ -230,8 +230,8 @@ test('the keys line as the mock; D decided only on a decidable row', () => {
   assert.match(keys(f3), / · \[D decided\] · /)
   // F76: no run yet, the cursor is on the Runs header (Enter closes it); on a run, Enter shows its stages
   // F275: lowercase "k label" badges as the other tabs; on a header no run, so no e / r
-  assert.match(text(reduce(s, { name: '8' }).state), /\[↑↓ move\] · \[enter close\] · \[s start run\] · \[m mode: \|\|\/seq\]/)
-  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter expand\] · \[s start run\](?: · |\n)\[e engage\] · \[r rerun\]/)
+  assert.match(text(reduce(s, { name: '8' }).state), /\[↑↓ move\] · \[enter close\] · \[g select run ▾\](?: · |\n)\[s start run\] · \[m mode: \|\|\/seq\]/)
+  assert.match(text(reduce(onRuns(s, 'RUN-0012  board sweep  2/4 done\n', {}), { name: '8' }).state), /\[↑↓ move\] · \[enter expand\] · \[g run: RUN-0012 ▾\](?: · |\n)\[s start run\](?: · |\n)\[e engage\] · \[r rerun\]/)
   assert.match(text(reduce(s, { name: '3' }).state), /\[r refresh\] · \[R resume\](?:\n| · )\[c resume CLI\](?:\n| · )\[F force resume\](?:\n| · )\[p re-read status\](?:\n| · )\[q quit\]/)
 })
 test('the selection scrolls into view in a short terminal; a cut list says so', () => {
@@ -727,7 +727,7 @@ test('F123: button badges [Key Label] across all tabs and click hitboxes match b
 
   // 2. Workflows (runs) tab
   const scRuns = screen({ ...reduce(s, { name: '8' }).state, cols: 120 }, P)
-  assert.match(scRuns.lines.join('\n'), /\[↑↓ move\] · \[enter close\] · \[s start run\] · \[m mode: \|\|\/seq\] · \[q quit\]/)   // F275: header, no run
+  assert.match(scRuns.lines.join('\n'), /\[↑↓ move\] · \[enter close\] · \[g select run ▾\] · \[s start run\] · \[m mode: \|\|\/seq\] · \[q quit\]/)   // F275/F283: header, no run
 
   // 3. Health tab
   const scHealth = screen({ ...reduce(s, { name: '3' }).state, cols: 120 }, P)
@@ -1315,5 +1315,51 @@ test('F281: standalone frame emits exact xterm-256 SGR codes for all 4 run dot l
       assert.ok(cells(l) <= cols, `${cols} ascii: ${cells(l)} > ${cols}`)
     }
     assert.ok(ascii.some(l => /\* RUN-0025/.test(l)), `${cols} ascii should map ● to *`)
+  }
+})
+
+// F283: button tint SGR (48;5;237) on clickable controls only + top-pinned command bar above body
+test('F283: button tint SGR 48;5;237 applies to buttons/tabs when color is on, not list rows or --no-color, and inverse wins', () => {
+  const colored = frame(s, { color: true, ascii: false })
+  // Action button in top command bar gets 48;5;237
+  const assignLine = colored.find(l => l.includes('a assign'))!
+  assert.ok(assignLine, 'assign line present')
+  assert.match(assignLine, /\x1b\[[0-9;]*48;5;237[0-9;]*m\[a assign\]\x1b\[0m/)
+  // Non-active tab gets 48;5;237, active tab keeps HIGHLIGHT (1;97;44)
+  assert.match(colored[0]!, /\x1b\[[0-9;]*48;5;237[0-9;]*m1 \x1b\[0m\x1b\[48;5;237mDashboard\x1b\[0m/)
+  assert.match(colored[0]!, /\x1b\[1;97;44m2 Tickets\x1b\[0m/)
+  assert.doesNotMatch(colored[0]!, /\x1b\[[0-9;]*48;5;237[0-9;]*m2 Tickets/)
+  // Non-selected list row (F3) does NOT get 48;5;237
+  const rowLine = colored.find(l => l.includes('Pick the chart library'))!
+  assert.ok(rowLine, 'F3 row present')
+  assert.doesNotMatch(rowLine, /48;5;237/)
+  // --no-color emits zero color/bg SGR codes (no 48;5;237)
+  const noColor = frame(s, { color: false, ascii: false })
+  for (const l of noColor) assert.doesNotMatch(l, /\x1b\[(?:[0-9;]*;)?(?:3\d|4\d|9\d)[;m]/)
+  // plain mode emits no ANSI escapes
+  const plainLines = frame(s, P)
+  for (const l of plainLines) assert.doesNotMatch(l, /\x1b/)
+})
+
+test('F283: command bar is pinned above body with 50+ tickets across 40/60/80/120 cols and --ascii clean', () => {
+  const many = Array.from({ length: 55 }, (_, i) => `- [ ] F${i + 1} — Ticket item number ${i + 1}`).join('\n') + '\n'
+  const bigBoard = parseBoard(many, 'T', 1, 1)
+  const base: State = { ...onBoard(initial(80, 24, 0), bigBoard, [], null), open: [' '] }
+  for (const cols of [40, 60, 80, 120]) {
+    const st: State = { ...base, cols, rows: 24 }
+    const sc = screen(st, P)
+    assert.equal(sc.lines.length, 24)
+    for (const l of sc.lines) assert.ok(cells(l) <= cols, `${cols}: ${cells(l)} > ${cols}: ${l}`)
+    const assignHit = sc.hits.find(h => h.action.kind === 'key' && (h.action as { key: { name: string } }).key.name === 'a')
+    assert.ok(assignHit, `${cols}: [a assign] hit present`)
+    const firstRowY = sc.lines.findIndex(l => l.includes('Pending (55)') || l.includes('F1 ')) + 1
+    assert.ok(firstRowY > 0, `${cols}: first ticket row present`)
+    assert.ok(assignHit.y < firstRowY, `${cols}: expected [a assign] y=${assignHit.y} < firstRowY=${firstRowY}`)
+    // --ascii clean
+    const asciiLines = frame(st, { color: false, ascii: true, plain: true })
+    for (const l of asciiLines) {
+      assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: non-ASCII in ${l}`)
+      assert.ok(cells(l) <= cols, `${cols} ascii: ${cells(l)} > ${cols}`)
+    }
   }
 })

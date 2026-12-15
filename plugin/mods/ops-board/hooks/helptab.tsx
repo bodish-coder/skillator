@@ -4,6 +4,7 @@ import { HELP_ITEMS, filteredSkills, helpCommand } from '../ops/state'
 import { copyHost, readSkillDocHost } from './lib/host'
 import { cutTo, UNI } from './lib/ticketsmodel'
 import { say } from './logtab'
+import { tint } from './paint'
 
 // F160 / A198 / F165: the Help tab in the Claude Code native pane - skill and command catalog,
 // filter, synopsis, bounded doc viewer, clipboard copy, and direct session invocation.
@@ -147,7 +148,7 @@ export async function HelpTab($: EngineInterface, e: RenderInput<'Pane'>, els: E
         hotkey={armed ? 'r' : undefined}
         onPress={() => { void runSkill($, it.id) }}
       >
-        {`Run /${helpCommand(it.id)}`}
+        {tint(Text, `Run /${helpCommand(it.id)}`)}
       </Button>
       {Input && (
         <Input
@@ -177,7 +178,7 @@ export async function HelpTab($: EngineInterface, e: RenderInput<'Pane'>, els: E
           })()
         }}
       >
-        Copy reference
+        {tint(Text, 'Copy reference')}
       </Button>
       <Button
         key="help:toggle-doc"
@@ -191,7 +192,7 @@ export async function HelpTab($: EngineInterface, e: RenderInput<'Pane'>, els: E
           })()
         }}
       >
-        {expanded ? (isCmd ? 'Hide Command Doc' : 'Hide SKILL.md') : (isCmd ? 'View Command Doc' : 'View SKILL.md')}
+        {tint(Text, expanded ? (isCmd ? 'Hide Command Doc' : 'Hide SKILL.md') : (isCmd ? 'View Command Doc' : 'View SKILL.md'))}
       </Button>
     </Box>,
   )

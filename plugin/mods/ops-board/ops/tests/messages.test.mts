@@ -882,3 +882,15 @@ test('F245 Q-1: e turns every minute on and off through graph save (stdin), says
   }
   assert.match(text({ ...sm, graphCfg: g('poll') }), /every minute: on/)                 // the key row says the state
 })
+
+test('F283: Messages command bar stays pinned at top above a 50-message list', () => {
+  const fifty = Array.from({ length: 50 }, (_, i) => rec(`m${i}`, '@asha', `msg body ${i}`, i % 60)).join('\n') + '\n'
+  const st: State = { ...onInbox(initial(80, 24, 0), fifty, null), tab: 'messages' }
+  const rows = frame(st, P)
+  const connectY = rows.findIndex(l => l.includes('[c connect]'))
+  const pullY = rows.findIndex(l => l.includes('[p pull]'))
+  const firstMsgY = rows.findIndex(l => l.includes('msg body'))
+  assert.ok(connectY >= 0 && pullY >= 0, 'connect and pull commands visible')
+  assert.ok(firstMsgY > 0, 'message list visible')
+  assert.ok(connectY < firstMsgY && pullY < firstMsgY, `expected commands (${connectY}, ${pullY}) above first message (${firstMsgY})`)
+})

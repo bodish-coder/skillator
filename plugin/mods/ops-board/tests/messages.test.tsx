@@ -1324,3 +1324,31 @@ test('F245 Q-1: with the webhook inbound there is no every-minute toggle to pres
   expect(await ui2.find({ key: 'key:minute' })).toBeUndefined()
   await ui2.unmount()
 })
+
+test('F283: Messages command bar is pinned above long message list across 40/60/80/120 cols and buttons are tinted while rows are not', async ($, on) => {
+  const [w, clock] = world(on, CFG_SET)
+  w.files[BOX + '/team-inbox.jsonl'] = MANY
+  await start($, clock)
+  for (const bodyColumns of [40, 60, 80, 120]) {
+    const ui = await $.ui.mount({
+      plugin: 'ops-board',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: 'ops-board',
+      props: { ...PANE, bodyColumns },
+    })
+    await ui.press({ key: 'tab:messages' }); await clock.settle()
+    const nodes = await ui.findAll({})
+    const keysIdx = nodes.findIndex(n => n.key === 'keys')
+    const firstRowIdx = nodes.findIndex(n => n.key === 'row:n59')
+    expect(keysIdx).toBeGreaterThanOrEqual(0)
+    expect(firstRowIdx).toBeGreaterThan(keysIdx)
+
+    const connectBtn = await ui.find({ key: 'key:connect' })
+    const row = await ui.find({ key: 'row:n59' })
+    expect(connectBtn?.text).toBe('connect')
+    expect(JSON.stringify(connectBtn)).toContain('"backgroundColor":"#2a3340"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#2a3340"')
+    await ui.unmount()
+  }
+})
