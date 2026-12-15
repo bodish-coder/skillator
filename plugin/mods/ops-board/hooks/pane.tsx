@@ -3,7 +3,7 @@ import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker, Ticket } from '../types'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR } from './lib/board'
-import { buildModel, chipsOf, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode } from './lib/ticketsmodel'
+import { buildModel, chipsOf, expandedDescription, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode, wrapDescription } from './lib/ticketsmodel'
 import type { GroupMode, Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
 export type { View, Model } from './lib/ticketsmodel'
@@ -152,6 +152,8 @@ export async function collapseTickets($: EngineInterface, keepSections = false) 
 const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)   // F109: register.tsx sets it
 // F76: the Workflows tab's open sections (Runs, Workflows, F93 Agents), this session; all start open.
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
+const runsA = atom({ plugin: 'ops-board', key: 'runs' } as const, null)
+const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
 const autoPreviewA = atom({ plugin: 'ops-board', key: 'gitAutoPreview' } as const, false)
 
 export async function toggleUserGroup($: EngineInterface, sec: UserSection) {
@@ -316,12 +318,39 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     entries.push(<Text dimColor>{m.filterActive ? 'no ticket matches the filter' : 'no open tickets'}</Text>)
   }
 
+  const jumpToRun = async (runId: string) => {
+    await update($, runsOpenA, xs => xs.includes('runs') ? xs : ['runs' as const, ...xs])
+    await update($, openRunIdsA, xs => xs.includes(runId) ? xs : [...xs, runId])
+    await update($, tabA, () => 'runs')
+    void pollRuns($).catch(() => {})
+  }
+
   const pushTicketEntry = (t: Model['rows'][number], itemKey: string, nested: boolean) => {
     const isSel = itemKey === m.selected
+    const run = m.ticketRuns.get(t.id.toUpperCase()) ?? null
     const priorityWidth = t.priority ? 3 : 0   // F201: 'P1 ' in place of the 2-cell rail
     // A251: the chip goes in the prefix so rowText's 56-column owner cut-off sees the pane width
-    const row = rowText(t, v.cols, glyphs, !!v.ascii, nested, (isSel ? 3 : 0) + (t.priority && !v.ascii ? priorityWidth - 2 : priorityWidth))
+    const row = rowText(t, v.cols, glyphs, !!v.ascii, nested, (isSel ? 3 : 0) + (t.priority && !v.ascii ? priorityWidth - 2 : priorityWidth), run)
     const body = v.ascii && isSel ? '> ' + row.text.slice(2) : row.text
+    const renderBody = () => {
+      if (isSel) return <Text inverse>{body.padEnd(v.cols - (t.priority ? priorityWidth : v.ascii ? 0 : 2) - 3)}</Text>
+      const isDim = STATE_COLOR[t.box] === 'dim'
+      if (row.runText || row.owner) {
+        const right = [row.runText, row.owner].filter((x): x is string => !!x).join('  ')
+        if (right && body.endsWith(right)) {
+          const left = body.slice(0, -right.length)
+          return (
+            <Text dimColor={isDim}>
+              {left}
+              {row.runText && <Text color={v.ascii || isDim ? undefined : run?.color}>{row.runText}</Text>}
+              {row.runText && row.owner ? '  ' : null}
+              {row.owner && <Text dimColor>{row.owner}</Text>}
+            </Text>
+          )
+        }
+      }
+      return <Text dimColor={isDim}>{body}</Text>
+    }
     entries.push(
       <Button key={'row:' + itemKey} hotkey={isSel ? 'o' : undefined} plain onPress={() => {
         void update($, ticketOffsetA, () => null)
@@ -330,9 +359,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       }}>
         {t.priority ? <Text color={v.ascii ? undefined : PRIORITIES[t.priority].color}>{t.priority + ' '}</Text>
           : !v.ascii && <Text color={paint(t.box)}>{glyphs.rail}</Text>}
-        {isSel ? <Text inverse>{body.padEnd(v.cols - (t.priority ? priorityWidth : v.ascii ? 0 : 2) - 3)}</Text>
-          : <Text dimColor={STATE_COLOR[t.box] === 'dim'}>{row.owner && body.endsWith(row.owner)
-            ? [body.slice(0, -row.owner.length), <Text dimColor>{row.owner}</Text>] : body}</Text>}
+        {renderBody()}
       </Button>,
     )
     if (chipsOf(t)) {
@@ -362,11 +389,23 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         </Box>,
       )
     }
-    if (v.expanded === itemKey || v.expanded === t.id) {   // B36: as buildModel counts it (the ops TUI expands by bare id)
-      const raw = `    - [${t.box}] ${t.line}`
+    if (v.expanded === itemKey || v.expanded === t.id) {   // B36 + F282: wrapped clean description + jump-to-run link
+      const wrapped = wrapDescription(expandedDescription(t), Math.max(10, v.cols - 4))
       const at = list.slice(0, entries.length).reduce((n, l) => n + l.rows, 0)
-      const from = Math.max(0, w.start - at), to = Math.min(Math.ceil(raw.length / v.cols), w.end - at)
-      entries.push(<Box key={'raw:' + itemKey} flexDirection="column">{Array.from({ length: Math.max(0, to - from) }, (_, i) => <Text dimColor>{raw.slice((from + i) * v.cols, (from + i + 1) * v.cols)}</Text>)}</Box>)
+      const totalRows = wrapped.length + (run ? 1 : 0)
+      const from = Math.max(0, w.start - at), to = Math.min(totalRows, w.end - at)
+      const descSlice = wrapped.slice(from, Math.min(wrapped.length, to))
+      const showJump = !!run && to > wrapped.length
+      entries.push(
+        <Box key={'raw:' + itemKey} flexDirection="column">
+          {descSlice.map((line, i) => <Text key={'d:' + i} dimColor>{'    ' + line}</Text>)}
+          {showJump && run && (
+            <Button key={'jump-run:' + itemKey} plain onPress={() => jumpToRun(run.id)}>
+              <Text color={v.ascii ? undefined : run.color}>{`    ${v.ascii ? '->' : '↗'} ${run.label}`}</Text>
+            </Button>
+          )}
+        </Box>,
+      )
     }
   }
 
@@ -464,6 +503,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
 export async function readView($: EngineInterface, cols: number, rows: number | null = null, unread = 0, logCount = 0): Promise<View> {
   return {
     board: await read($, boardA), team: await read($, teamA), me: await read($, meA),
+    runs: await read($, runsA),
     filter: await read($, filterA), filterOpen: await read($, filterOpenA), filterPicker: await read($, filterPickerA),
     selected: await read($, selectedA), expanded: await read($, expandedA), open: await read($, openA),
     session: await read($, sessionA), groupMode: await read($, groupModeA),

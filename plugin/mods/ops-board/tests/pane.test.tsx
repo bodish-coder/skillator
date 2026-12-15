@@ -102,15 +102,20 @@ const PEEK: Plugin = {
         : e.args === 'narrow' ? await $.state.get({ plugin: 'ops-board', key: 'narrow' })
         : e.args === 'tab' ? await $.state.get({ plugin: 'ops-board', key: 'tab' })
         : e.args === 'openGroups' ? await $.state.get({ plugin: 'ops-board', key: 'openGroups' })
+        : e.args === 'openRunIds' ? await $.state.get({ plugin: 'ops-board', key: 'openRunIds' })   // F282
         : e.args === 'filter' ? await $.state.get({ plugin: 'ops-board', key: 'filter' })   // F280
         : await $.state.get({ plugin: 'ops-board', key: 'me' })
       return { text: JSON.stringify(v.value ?? null) }
+    })
+    on('command.run', { command: 'poke-runs' }, async ($, e) => {
+      await $.state.set({ plugin: 'ops-board', key: 'runs' }, JSON.parse(e.args ?? '[]'))
+      return { text: 'ok' }
     })
   },
 }
 const WITH = { plugins: [PEEK] }
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 120 } }
-const state = async ($: Engine, key: 'selected' | 'expanded' | 'narrow' | 'tab' | 'me' | 'openGroups' | 'filter') =>
+const state = async ($: Engine, key: 'selected' | 'expanded' | 'narrow' | 'tab' | 'me' | 'openGroups' | 'openRunIds' | 'filter') =>
   JSON.parse((await $.command.run({ command: 'peek', args: key, ...RUN })).text ?? 'undefined') as unknown
 
 const SURFACES = ['terminal', 'desktop'] as const
@@ -1834,4 +1839,37 @@ test('F280: with nothing missing the notice is not drawn', WITH, async ($, on) =
   await ui2.press({ key: 'tab:tickets' })
   expect(await ui2.find({ key: 'notice' })).toBeUndefined()
   await ui2.unmount()
+})
+
+test('F282: Tickets tab shows short title, planned run badge, expanded description, and jump-to-run', WITH, async ($, on) => {
+  const board = '# TICKETS\n\n## Features\n- [ ] F281 — Workflows tab: run dot color. Full long description explaining all four lifecycle colors [app: ops-board] [priority: P1] [owner: @sher] [tester: @sher]\n'
+  const [, clock] = world(on, { '/r/TICKETS.md': board })
+  await start($, clock)
+  await $.command.run({
+    command: 'poke-runs',
+    args: JSON.stringify([
+      {
+        id: 'RUN-0056', title: 'F281 dot color', done: 0, total: 2, planned: true,
+        stages: [{ n: 1, code: 'S1', ticket: 'F281', title: 'run dot', after: '-', files: '-', state: 'pending', model: null }],
+        decisions: [],
+      },
+    ]),
+    ...RUN,
+  })
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 96 })
+  await ui.press({ key: 'head: ' })
+  const row = await ui.find({ key: 'row:F281' })
+  expect(row?.text).toContain('Workflows tab: run dot color')
+  expect(row?.text).not.toContain('Full long description')
+  expect(row?.text).toContain('RUN-0056 (planned)')
+  await ui.press({ key: 'row:F281' })
+  const raw = await ui.find({ key: 'raw:F281' })
+  expect(raw?.text).toContain('Full long description explaining all four lifecycle colors')
+  expect(raw?.text).not.toContain('[app: ops-board]')
+  const jump = await ui.find({ key: 'jump-run:F281' })
+  expect(jump?.text).toContain('RUN-0056 (planned)')
+  await ui.press({ key: 'jump-run:F281' })
+  expect(await state($, 'tab')).toBe('runs')
+  expect(await state($, 'openRunIds')).toEqual(['RUN-0056'])
+  await ui.unmount()
 })

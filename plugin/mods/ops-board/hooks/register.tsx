@@ -516,9 +516,9 @@ async function arm($: EngineInterface) {
   // only with inbound poll (every minute on); team.mjs gates and backs off
   void boardPull($).catch(() => {})
   $.clock.every(60_000, () => { void autoPull($, true).catch(() => {}) })
-  // F50: the Runs tab re-reads relay every 30 s while it is the tab shown.
+  // F50 + F282: re-read relay every 30 s while Runs, Dashboard, or Tickets is shown.
   $.clock.every(RUNS_POLL_MS, () => {
-    void (async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard') await pollRuns($) })().catch(() => {})
+    void (async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard' || tab === 'tickets') await pollRuns($) })().catch(() => {})
   })
   // F53: the agents list is re-read every 5 s while Workflows (F93: its Agents section) is the tab shown.
   $.clock.every(AGENTS_POLL_MS, () => {

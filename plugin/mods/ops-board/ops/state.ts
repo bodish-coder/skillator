@@ -100,6 +100,7 @@ export type PointerAction =
   | { kind: 'rule-field'; row: number }      // a row of the rule form (0 = Level)
   | { kind: 'rule-option'; index: number }   // a value in the rule form's picker
   | { kind: 'tab'; tab: Tab }
+  | { kind: 'jump-run'; id: string }         // F282: jump from expanded ticket to its planned/active run in Workflows
   | { kind: 'insight'; key: string }         // F215: a Dashboard insight row (an insight key)
   | { kind: 'recent'; id: string }           // F234: a Recently closed row (a ticket ID)
   | { kind: 'codex-target'; id: string | null }
@@ -220,6 +221,12 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'insight') return s.tab === 'dashboard' && ticketInsights(s.board, s.now) ? openInsight(s, a.key) : same
   if (a.kind === 'recent') return s.tab === 'dashboard' && s.recent && s.board?.tickets.some(t => t.id === a.id) ? openRecent(s, a.id) : same
   if (a.kind === 'tab') return toTab(s, a.tab)
+  if (a.kind === 'jump-run') {
+    const step = toTab(s, 'runs')
+    const runsOpen = step.state.runsOpen.includes('runs') ? step.state.runsOpen : ['runs' as const, ...step.state.runsOpen]
+    const openRunIds = step.state.openRunIds.includes(a.id) ? step.state.openRunIds : [...step.state.openRunIds, a.id]
+    return { state: { ...step.state, runsOpen, openRunIds, runsSelected: a.id }, effects: step.effects }
+  }
   if (a.kind !== 'row') return same
   if (a.area === 'docs' && s.tab === 'docs' && documentationRows(s.board).some(row => row.id === a.id))
     return docsKey({ ...s, docsSelected: a.id }, { name: 'return' })
@@ -363,7 +370,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
 })
 
 export const viewOf = (s: State): View => ({
-  board: s.board, team: s.team, me: s.me, filter: s.filter, filterOpen: s.filterField !== null,
+  board: s.board, team: s.team, me: s.me, runs: s.runs, filter: s.filter, filterOpen: s.filterField !== null,
   selected: s.selected, expanded: s.expanded, open: s.open, cols: s.cols,
   personalUser: activeUser(s), session: s.session,
 })

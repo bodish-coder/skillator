@@ -1,11 +1,13 @@
-import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, Ticket } from '../../types'
+import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, RunView, Ticket } from '../../types'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
-import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, MISSING_FIELDS, PRIORITIES, STATE_NAME, visible } from './board'
+import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, lineTags, MISSING_FIELDS, PRIORITIES, STATE_NAME, visible } from './board'
 import type { MissingField } from './board'
 import { documentationArtifacts } from './documents'
 import { sameHandle } from './team'
 import { insightNotOpen } from './insights'
+import { isFinished, runStatus, stageTickets, statusColor } from './runlines'
+import type { RunStatus } from './runlines'
 
 // F128: dedicated collapsible sections personalized to the active user;
 // F178: a third, 'This session (<code>)', when the board knows its own session code
@@ -82,6 +84,98 @@ export const isPriorityOuterKey = (key: string) => PRIORITY_OUTER.has(key)
 export type Group = { box: State; title: string; tickets: Ticket[]; open: boolean; key?: string; color?: Color }
 export const groupKey = (g: Group): string => g.key ?? g.box
 export const isPrioritySubgroup = (g: Group) => !!g.key?.includes(':')
+export type TicketRun = {
+  id: string
+  label: string
+  shortLabel: string
+  status: RunStatus
+  color: Color
+}
+
+// F282: map ticket ID (uppercase) -> its planned or active run (first open run wins).
+export function ticketRunMap(runs: readonly RunView[] | null | undefined): Map<string, TicketRun> {
+  const out = new Map<string, TicketRun>()
+  if (!runs?.length) return out
+  for (const r of runs) {
+    if (isFinished(r)) continue
+    const status = runStatus(r)
+    const color = statusColor(status)
+    const label = r.planned ? `${r.id} (planned)` : `${r.id} (${r.done}/${r.total})`
+    const info: TicketRun = { id: r.id, label, shortLabel: r.id, status, color }
+    for (const st of r.stages) {
+      for (const rawId of stageTickets(st)) {
+        const key = rawId.toUpperCase()
+        if (!out.has(key)) out.set(key, info)
+      }
+    }
+  }
+  return out
+}
+
+// F282: concise headline for collapsed ticket rows - stops at the first sentence `. `
+// (tickets-zordon §The file), and caps at maxLen on a word boundary when no period exists.
+export function shortTitle(title: string, maxLen = 60): string {
+  const s = title.trim()
+  if (!s) return ''
+  const dot = s.indexOf('. ')
+  const head = dot > 0 ? s.slice(0, dot).trim() : s
+  if (head.length <= maxLen) return head
+  const cut = head.slice(0, maxLen)
+  const sp = cut.lastIndexOf(' ')
+  return (sp >= Math.floor(maxLen * 0.5) ? cut.slice(0, sp) : cut).trimEnd()
+}
+
+const LINE_ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
+const LINE_SESSION_TAIL = /[ \t]+\(@[A-Za-z0-9_.:-]+\)[ \t]*$/
+
+// F282: clean readable description for expanded ticket view - strips ID prefix and trailing tag area.
+export function expandedDescription(t: Ticket): string {
+  const raw = (t.line || '').replace(LINE_ID_DASH, '')
+  if (!raw) return t.title
+  const noSession = raw.replace(LINE_SESSION_TAIL, '')
+  const tags = lineTags(noSession)
+  const cut = tags[0]?.index ?? -1
+  const clean = (cut >= 0 ? noSession.slice(0, cut) : noSession).trim()
+  return clean || t.title
+}
+
+export function wrapDescription(text: string, width: number): string[] {
+  const w = Math.max(10, width)
+  const out: string[] = []
+  for (const para of text.split(/\r?\n/)) {
+    const s = para.trim()
+    if (!s) continue
+    let cur = ''
+    for (const word of s.split(/\s+/)) {
+      if (!cur) {
+        if (word.length <= w) cur = word
+        else {
+          for (let i = 0; i < word.length; i += w) {
+            const chunk = word.slice(i, i + w)
+            if (i + w < word.length) out.push(chunk)
+            else cur = chunk
+          }
+        }
+      } else if (cur.length + 1 + word.length <= w) {
+        cur += ' ' + word
+      } else {
+        out.push(cur)
+        if (word.length <= w) cur = word
+        else {
+          cur = ''
+          for (let i = 0; i < word.length; i += w) {
+            const chunk = word.slice(i, i + w)
+            if (i + w < word.length) out.push(chunk)
+            else cur = chunk
+          }
+        }
+      }
+    }
+    if (cur) out.push(cur)
+  }
+  return out.length ? out : ['']
+}
+
 export type Model = {
   userGroups: UserGroup[]             // F128 / A199: Assigned and Decide when me is set; F178: This session with a session code
   groups: Group[]                     // tickets: every one the filter shows, open or not (the count)
@@ -93,11 +187,13 @@ export type Model = {
   count: { open: number; dots: { box: State; n: number }[]; closed: { box: State; n: number }[]; text: string }
   filterActive: boolean
   notice: Notice | null               // F280: the missing-tag line under the filter row; null: not drawn
+  ticketRuns: Map<string, TicketRun>  // F282: planned / active run per ticket ID (uppercase)
 }
 
 export type View = {
   board: Board | null; team: Member[]; me: string | null; filter: Filter; filterOpen: boolean
   selected: string | null; expanded: string | null; open: string[]; cols: number
+  runs?: RunView[] | null             // F282: planned / active runs for ticket badges
   filterPicker?: FilterPicker         // B35: the pane's paged app / who list; omitted by the ops app
   personalUser?: string | null
   session?: string | null             // F178: the board's own session code (cc-1ir0), none null
@@ -156,16 +252,30 @@ export function headText(g: Group, glyphs: Glyphs, ascii: boolean): string {
 
 export const cutTo = (s: string, room: number, cut: string) => s.length <= room ? s : s.slice(0, Math.max(0, room - cut.length)) + cut.slice(0, room)
 
-export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean, nested: boolean, prefix = 0): { text: string; owner: string | null } {
+export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean, nested: boolean, prefix = 0, run: TicketRun | null = null): { text: string; owner: string | null; runText: string | null } {
   const width = cols - (ascii ? 0 : 2) - prefix
   const owner = cols >= 56 ? t.owner : null
   const lead = ascii ? `  ${STATE_WORD[t.box]} ` : nested ? '   ' : ' '
   const tail = t.parent && !nested ? ` (${t.parent})` : ''
-  const fixed = lead.length + t.id.length + 2 + tail.length + (owner ? owner.length + 1 : 0)
-  const title = cutTo(t.title, Math.max(0, width - fixed), glyphs.cut)
+  const runText = run ? (cols >= 64 ? run.label : cols >= 44 ? run.shortLabel : null) : null
+  const rightParts = [runText, owner].filter((x): x is string => !!x)
+  const right = rightParts.length ? rightParts.join('  ') : null
+  const fixed = lead.length + t.id.length + 2 + tail.length + (right ? right.length + 2 : 0)
+  const title = cutTo(shortTitle(t.title), Math.max(0, width - fixed), glyphs.cut)
   let text = `${lead}${t.id}  ${title}${tail}`
-  if (owner) text = text.padEnd(Math.max(0, width - owner.length - 1)) + ' ' + owner
-  return { text: cutTo(text, width, glyphs.cut), owner }
+  if (right && width - text.length >= right.length + 2) {
+    text = text.padEnd(Math.max(0, width - right.length)) + right
+  } else if (right) {
+    // narrow fallback: drop runText before owner only if owner alone fits, else keep runText
+    const fallbackRight = runText ?? owner
+    if (fallbackRight && width - (lead.length + t.id.length + 2) >= fallbackRight.length + 4) {
+      const t2 = cutTo(shortTitle(t.title), Math.max(0, width - lead.length - t.id.length - 2 - tail.length - fallbackRight.length - 2), glyphs.cut)
+      text = `${lead}${t.id}  ${t2}${tail}`.padEnd(Math.max(0, width - fallbackRight.length)) + fallbackRight
+      return { text: cutTo(text, width, glyphs.cut), owner: fallbackRight === owner ? owner : null, runText: fallbackRight === runText ? runText : null }
+    }
+    return { text: cutTo(text, width, glyphs.cut), owner: null, runText: null }
+  }
+  return { text: cutTo(text, width, glyphs.cut), owner, runText }
 }
 
 // F248: grouping, filters and the filter picker all at their defaults - v (reset view) has nothing to put back
@@ -329,7 +439,9 @@ export function buildModel(v: View): Model {
 
   // F280: counted over the whole board, so pressing a count leaves the numbers where they were
   const notice = v.board && !v.board.error ? missingNotice(missingTags(v.board.tickets), v.cols, v.ascii ? ASCII.sep : UNI.sep) : null
+  const ticketRuns = ticketRunMap(v.runs)
   const lines: Model['lines'] = [{ key: 'tabs', rows: 1 }, { key: 'filters', rows: 1 }, ...(notice ? [{ key: 'notice', rows: 1 }] : []), { key: 'gap', rows: 1 }]
+  const descRows = (t: Ticket) => wrapDescription(expandedDescription(t), Math.max(10, v.cols - 4)).length + (ticketRuns.has(t.id.toUpperCase()) ? 1 : 0)
   for (const ug of userGroups) {
     lines.push({ key: headKey(ug.id), rows: 1 })
     if (!ug.open) continue
@@ -338,7 +450,7 @@ export function buildModel(v: View): Model {
       lines.push({ key: 'row:' + itemKey, rows: 1 })
       if (chipsOf(t)) lines.push({ key: 'chips:' + itemKey, rows: 1 })
       if (v.expanded === itemKey || v.expanded === t.id) {
-        lines.push({ key: 'raw:' + itemKey, rows: Math.max(1, Math.ceil((t.line.length + 10) / Math.max(10, v.cols))) })
+        lines.push({ key: 'raw:' + itemKey, rows: descRows(t) })
       }
     }
   }
@@ -348,7 +460,7 @@ export function buildModel(v: View): Model {
     for (const t of g.tickets) {
       lines.push({ key: 'row:' + t.id, rows: 1 })
       if (chipsOf(t)) lines.push({ key: 'chips:' + t.id, rows: 1 })
-      if (v.expanded === t.id) lines.push({ key: 'raw:' + t.id, rows: Math.max(1, Math.ceil((t.line.length + 10) / Math.max(10, v.cols))) })
+      if (v.expanded === t.id) lines.push({ key: 'raw:' + t.id, rows: descRows(t) })
     }
   }
   lines.push({ key: 'gap2', rows: 1 }, { key: 'count', rows: 1 }, { key: 'keys', rows: 1 })
@@ -373,7 +485,7 @@ export function buildModel(v: View): Model {
     : `${openT.length} open` + dots.map(d => ` ●${d.n}`).join('') +
       (v.filter.showDone ? (closedN ? ' ·' + closed.map(d => ` ●${d.n}`).join('') + ' closed' : '')
         : (closedN ? ` · ${closedN} done hidden` : ''))
-  const model = { userGroups, groups, rows, items, selected, ticket, lines, count: { open: openT.length, dots, closed, text }, filterActive, notice }
+  const model = { userGroups, groups, rows, items, selected, ticket, lines, count: { open: openT.length, dots, closed, text }, filterActive, notice, ticketRuns }
   if (v.ascii !== undefined) {
     const chrome = chromeRows(v, model, v.ascii ? ASCII : UNI)
     for (const key of ['tabs', 'count', 'keys'] as const) lines.find(l => l.key === key)!.rows = chrome[key]

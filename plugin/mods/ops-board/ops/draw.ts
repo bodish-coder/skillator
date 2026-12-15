@@ -19,7 +19,7 @@ import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { peerTabLines, peersPanel } from '../hooks/lib/peers'
-import { buildModel, chipsOf, documentationRows, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor } from '../hooks/lib/ticketsmodel'
+import { buildModel, chipsOf, documentationRows, expandedDescription, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor, shortTitle, wrapDescription } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
 import { treeLines } from '../hooks/lib/agents'
@@ -596,6 +596,45 @@ function ticketLines(s: State, m: Model): Keyed[] {
   const shown = new Set(m.rows.map(t => t.id))
   const idW = Math.max(4, ...m.rows.map(t => t.id.length + 1), ...userSecs.flatMap(sec => sec.tickets.map(t => t.id.length + 1)))
 
+  const renderTicket = (t: Ticket, itemKey: string, nested: boolean) => {
+    const sel = itemKey === s.selected || t.id === s.selected
+    const lead = (sel ? '› ' : '  ') + (nested ? '  ' : '')
+    const tail = t.parent && !nested ? ` (${t.parent})` : ''
+    const avail = s.cols - cells(lead) - 1
+    const run = m.ticketRuns.get(t.id.toUpperCase()) ?? null
+    let runText = run ? (s.cols >= 64 ? run.label : s.cols >= 44 ? run.shortLabel : null) : null
+    let tag = tagOf(t)
+    const rightLen = () => (runText ? cells(runText) + 2 : 0) + (tag ? cells(tag) + 2 : 0)
+    let room = avail - 1 - idW - cells(tail) - rightLen()
+    if (tag && room < 12) { tag = null; room = avail - 1 - idW - cells(tail) - rightLen() }
+    if (runText && room < 12) { runText = null; room = avail - 1 - idW - cells(tail) - rightLen() }
+    const idStr = ` ${t.id.padEnd(idW)}`
+    const titleStr = `${cut(shortTitle(clean(t.title)), Math.max(4, room))}${tail}`
+    const body = idStr + titleStr
+    const rightWidth = (runText ? cells(runText) : 0) + (runText && tag ? 2 : 0) + (tag ? cells(tag) : 0)
+    const pad = rightWidth ? ' '.repeat(Math.max(2, avail - cells(body) - rightWidth)) : ''
+    const dot: Seg = { text: '●', color: t.priority ? PRIORITIES[t.priority].color : paint(t.box) }
+    const isDimRow = STATE_COLOR[t.box] === 'dim'
+    const idColor = isDimRow ? undefined : paint(t.box) ?? 'suggestion'
+    const rightSegs: Seg[] = []
+    if (pad) rightSegs.push({ text: pad })
+    if (runText) rightSegs.push({ text: runText, color: isDimRow ? undefined : run?.color, dim: isDimRow })
+    if (runText && tag) rightSegs.push({ text: '  ' })
+    if (tag) rightSegs.push({ text: tag, color: isDimRow ? undefined : tagColorOf(tag), dim: isDimRow })
+    const plainRight = pad + (runText ?? '') + (runText && tag ? '  ' : '') + (tag ?? '')
+    out.push({ key: 'row:' + itemKey, segs: sel
+      ? [{ text: lead }, dot, { text: (body + plainRight).padEnd(Math.max(0, avail)), inverse: true }]
+      : [{ text: lead }, dot, { text: idStr, color: idColor, bold: !isDimRow, dim: isDimRow }, { text: titleStr, dim: isDimRow }, ...rightSegs] })
+    if (s.expanded === itemKey || s.expanded === t.id) {
+      if (chipsOf(t)) out.push({ key: 'chips:' + itemKey, segs: chipLine(t) })
+      const wrapped = wrapDescription(clean(expandedDescription(t)), Math.max(10, s.cols - 6))
+      wrapped.forEach((line, i) => out.push({ key: `raw:${itemKey}:${i}`, segs: [dim('      ' + line)] }))
+      if (run) {
+        out.push({ key: 'jump-run:' + itemKey, segs: [{ text: '      ' }, { text: `↗ ${run.label}`, color: run.color, action: { kind: 'jump-run', id: run.id } }] })
+      }
+    }
+  }
+
   for (const sec of userSecs) {
     const hk = headKey(sec.id)
     const on = hk === s.selected
@@ -603,29 +642,7 @@ function ticketLines(s: State, m: Model): Keyed[] {
     out.push({ key: hk, segs: [{ text: on ? '› ' : '  ' },
       { text: `${open ? '▾' : '▸'} ${sec.title} (${sec.tickets.length})`, color: sec.color, bold: true, inverse: on }] })
     if (!open) continue
-    for (const t of sec.tickets) {
-      const itemKey = sec.id + ':' + t.id
-      const sel = itemKey === s.selected || t.id === s.selected
-      const lead = sel ? '› ' : '  '
-      const avail = s.cols - cells(lead) - 1
-      let tag = tagOf(t)
-      let room = avail - 1 - idW - (tag ? cells(tag) + 2 : 0)
-      if (tag && room < 12) { tag = null; room = avail - 1 - idW }
-      const idStr = ` ${t.id.padEnd(idW)}`
-      const titleStr = cut(clean(t.title), Math.max(4, room))
-      const body = idStr + titleStr
-      const tagText = tag ? ' '.repeat(Math.max(2, avail - cells(body) - cells(tag))) + tag : ''
-      const dot: Seg = { text: '●', color: t.priority ? PRIORITIES[t.priority].color : paint(t.box) }
-      const isDimRow = STATE_COLOR[t.box] === 'dim'
-      const idColor = isDimRow ? undefined : paint(t.box) ?? 'suggestion'
-      out.push({ key: 'row:' + itemKey, segs: sel
-        ? [{ text: lead }, dot, { text: (body + tagText).padEnd(Math.max(0, avail)), inverse: true }]
-        : [{ text: lead }, dot, { text: idStr, color: idColor, bold: !isDimRow, dim: isDimRow }, { text: titleStr, dim: isDimRow }, ...(tagText ? [{ text: tagText, color: isDimRow ? undefined : tagColorOf(tag), dim: isDimRow }] : [])] })
-      if (s.expanded === itemKey || s.expanded === t.id) {
-        if (chipsOf(t)) out.push({ key: 'chips:' + itemKey, segs: chipLine(t) })
-        out.push({ key: 'raw:' + itemKey, segs: [dim(`      - [${t.box}] ${t.line}`)] })
-      }
-    }
+    for (const t of sec.tickets) renderTicket(t, sec.id + ':' + t.id, false)
   }
 
   for (const g of m.groups) {
@@ -636,27 +653,7 @@ function ticketLines(s: State, m: Model): Keyed[] {
     if (!g.open) continue
     for (const t of g.tickets) {
       const nested = !!t.parent && shown.has(t.parent) && g.tickets.some(p => p.id === t.parent)
-      const sel = t.id === s.selected
-      const lead = (sel ? '› ' : '  ') + (nested ? '  ' : '')
-      const tail = t.parent && !nested ? ` (${t.parent})` : ''
-      const avail = s.cols - cells(lead) - 1                    // after the dot
-      let tag = tagOf(t)
-      let room = avail - 1 - idW - cells(tail) - (tag ? cells(tag) + 2 : 0)
-      if (tag && room < 12) { tag = null; room = avail - 1 - idW - cells(tail) }
-      const idStr = ` ${t.id.padEnd(idW)}`
-      const titleStr = `${cut(clean(t.title), Math.max(4, room))}${tail}`
-      const body = idStr + titleStr
-      const tagText = tag ? ' '.repeat(Math.max(2, avail - cells(body) - cells(tag))) + tag : ''
-      const dot: Seg = { text: '●', color: t.priority ? PRIORITIES[t.priority].color : paint(t.box) }
-      const isDimRow = STATE_COLOR[t.box] === 'dim'
-      const idColor = isDimRow ? undefined : paint(t.box) ?? 'suggestion'
-      out.push({ key: 'row:' + t.id, segs: sel
-        ? [{ text: lead }, dot, { text: (body + tagText).padEnd(Math.max(0, avail)), inverse: true }]
-        : [{ text: lead }, dot, { text: idStr, color: idColor, bold: !isDimRow, dim: isDimRow }, { text: titleStr, dim: isDimRow }, ...(tagText ? [{ text: tagText, color: isDimRow ? undefined : tagColorOf(tag), dim: isDimRow }] : [])] })
-      if (s.expanded === t.id) {
-        if (chipsOf(t)) out.push({ key: 'chips:' + t.id, segs: chipLine(t) })
-        out.push({ key: 'raw:' + t.id, segs: [dim(`      - [${t.box}] ${t.line}`)] })
-      }
+      renderTicket(t, t.id, nested)
     }
   }
   return out
