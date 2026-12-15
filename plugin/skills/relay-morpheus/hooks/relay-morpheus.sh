@@ -24,6 +24,8 @@
 #                                                      the flip committed at once (`board: <ID> [<mark>]`)
 #   relay-morpheus.sh [<id>] owner @handle | -        F44: the run's owner, an @handle from
 #                                                      .skillator/team.md (`-` clears it)
+#   relay-morpheus.sh [<id>] publish [--remote origin] F284: commit & push TICKETS.md + run files
+#                                                      with union merge & colliding run-ID renumber
 #   relay-morpheus.sh selftest
 #
 # Run queue and landing (F38) - one file, <main checkout>/.skillator/queue.md:
@@ -4126,6 +4128,32 @@ marathon_selftest() {
   unset RELAY_LEVEL_CMD
 }
 
+# F284: commit & push TICKETS.md + run files (.md + .workflow.js) with
+# ticket-style union merge and colliding run-ID renumbering.
+cmd_publish() {
+  _pb_id=; _pb_rem=origin
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --remote) [ "$#" -ge 2 ] || die "publish: --remote needs a value"; _pb_rem=$2; shift 2 ;;
+      --remote=*) _pb_rem=${1#--remote=}; shift ;;
+      -*) die "publish: unknown flag $1" ;;
+      *) [ -z "$_pb_id" ] || die "usage: relay-morpheus.sh [<id>] publish [<id>] [--remote origin]"; _pb_id=$1; shift ;;
+    esac
+  done
+  if [ -n "$_pb_id" ]; then
+    RUN=$(resolve "$_pb_id") || die "no run matching '$_pb_id' - see: relay-morpheus.sh list"
+  else
+    need_run
+  fi
+  _pb_js="$HERE/publish-plan.mjs"
+  [ -f "$_pb_js" ] || die "publish-plan.mjs not found beside relay-morpheus.sh"
+  if ! command -v node >/dev/null 2>&1; then
+    echo "note: run committed locally; push skipped (node not found)"
+    return 0
+  fi
+  node "$_pb_js" --run "$RUN" --remote "$_pb_rem"
+}
+
 c="${1:-}"; [ "$#" -gt 0 ] && shift || true
 
 # An id may lead: `relay-morpheus.sh 3 status`. Checked before the command names so
@@ -4157,6 +4185,7 @@ case "$c" in
   answer)    cmd_answer "$@" ;;
   queue)     cmd_queue "$@" ;;
   owner)     cmd_owner "$@" ;;
+  publish)   cmd_publish "$@" ;;
   watchdog)  cmd_watchdog "$@" ;;
   *) sed -n '2,72p' "$0" >&2; exit 1 ;;
 esac

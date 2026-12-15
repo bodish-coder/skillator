@@ -387,7 +387,15 @@ For an eligible legacy selection, use Legacy recovery above and stop; steps
    `PLAN` (mode normalized as above, `sequential` when none; `runWorktree` = what `init` printed; per ticket: stage, code from
    `chain plan`, ID, files, Done line, the prompt file's text verbatim as a
    JS string); `owners` = the owner handles the command was given (F212), `[]` when none. Nothing below `PLAN` is edited.
-6. Show it: the run file's stages, each phase with its tickets, codes and files,
+6. Publish the plan (F284): run `RM publish RUN-<0000>` (PowerShell:
+   `-Mode publish -Id RUN-<0000>`) to commit and push `TICKETS.md`,
+   `.skillator/run-<0000>-<slug>.md`, and `.skillator/run-<0000>-<slug>.workflow.js`.
+   On pull/merge, disjoint run/ticket additions merge as a union; if a remote run
+   collides on `RUN-<old>`, the remote/receiving branch keeps its ID and the local
+   run is renumbered to the next free `RUN-<new>` (renaming `.md`/`.workflow.js`,
+   updating `PLAN.run` and `# RUN-<new> (was RUN-<old>)`, never dropping either
+   side). Offline or without a remote, it commits locally and prints a note.
+7. Show it: the run file's stages, each phase with its tickets, codes and files,
    tickets left out and why, the base agent count (an implementer and code
    reviewer per accepted ticket, with extra seats selected after build) plus the Verify phase's (F213: one verify-shifu verifier per planned ticket that lands in Coded), the
    script's path, and the line `run it: /gauntlet-run RUN-<0000>` with what runs

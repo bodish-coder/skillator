@@ -1,0 +1,455 @@
+#!/usr/bin/env node
+// F284: Auto-commit and push planned run files + TICKETS.md with ticket-style
+// union merge and colliding run-ID / ticket-ID renumbering (`(was RUN-<old>)`).
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+
+function die(msg, code = 1) {
+  process.stderr.write(`publish-plan.mjs: ${msg}\n`);
+  process.exit(code);
+}
+
+function parseArgs(argv) {
+  const out = { run: '', remote: 'origin' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--run' && i + 1 < argv.length) out.run = argv[++i];
+    else if (a === '--remote' && i + 1 < argv.length) out.remote = argv[++i];
+    else if (!a.startsWith('-') && !out.run) out.run = a;
+    else die(`unknown argument: ${a}`, 2);
+  }
+  if (!out.run) die('usage: publish-plan.mjs --run <path> [--remote origin]', 2);
+  return out;
+}
+
+function git(cwd, args, { allowFail = false } = {}) {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  const stdout = (r.stdout || '').replace(/\r\n/g, '\n');
+  const stderr = (r.stderr || '').replace(/\r\n/g, '\n');
+  if (r.status !== 0 && !allowFail) {
+    die(`git ${args.join(' ')} failed (${r.status}): ${stderr.trim() || stdout.trim()}`);
+  }
+  return { status: r.status ?? 1, stdout, stderr };
+}
+
+function repoRootOf(startDir) {
+  const common = git(startDir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { allowFail: true });
+  if (common.status === 0) {
+    const c = common.stdout.trim().replace(/\\/g, '/');
+    if (c.endsWith('/.git')) return c.slice(0, -5);
+  }
+  const top = git(startDir, ['rev-parse', '--show-toplevel'], { allowFail: true });
+  if (top.status === 0) return top.stdout.trim().replace(/\\/g, '/');
+  return null;
+}
+
+function toPosixRel(root, absPath) {
+  return relative(root, absPath).replace(/\\/g, '/');
+}
+
+function pad4(n) {
+  return String(n).padStart(4, '0');
+}
+
+function parseRunBasename(name) {
+  const m = /^run-(\d+)(?:-(.+))?\.md$/i.exec(name);
+  if (!m) return null;
+  const num = Number.parseInt(m[1], 10);
+  if (!Number.isSafeInteger(num) || num < 0) return null;
+  return { num, pad: pad4(num), tag: `RUN-${pad4(num)}`, slug: m[2] || '' };
+}
+
+function listRunFilesInRef(root, ref) {
+  const r = git(root, ['ls-tree', '-r', '--name-only', ref, '--', '.skillator'], { allowFail: true });
+  if (r.status !== 0) return [];
+  const out = [];
+  for (const p of r.stdout.split('\n').map(s => s.trim()).filter(Boolean)) {
+    if (!p.startsWith('.skillator/')) continue;
+    const base = p.slice('.skillator/'.length);
+    if (base.includes('/')) continue;
+    const info = parseRunBasename(base);
+    if (info) out.push({ rel: p, ...info });
+  }
+  return out;
+}
+
+function blobHash(root, ref, rel) {
+  const r = git(root, ['rev-parse', '-q', '--verify', `${ref}:${rel}`], { allowFail: true });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+function rewriteRunMarkdown(text, oldNum, oldTag, newTag) {
+  const lines = text.split('\n');
+  const reTag = new RegExp(`\\bRUN-0*${oldNum}\\b`, 'g');
+  let headerDone = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (!headerDone && /^#\s+(?:Relay:\s*)?RUN-0*\d+\b/.test(lines[i])) {
+      lines[i] = lines[i].replace(
+        new RegExp(`^(#\\s+(?:Relay:\\s*)?)RUN-0*${oldNum}\\b`),
+        `$1${newTag} (was ${oldTag})`
+      );
+      headerDone = true;
+    } else {
+      lines[i] = replaceOutsideWas(lines[i], reTag, newTag);
+    }
+  }
+  return lines.join('\n');
+}
+
+function replaceOutsideWas(line, re, replacement) {
+  const tokens = [];
+  const masked = line.replace(/\(was [^)]+\)/g, m => {
+    const idx = tokens.length;
+    tokens.push(m);
+    return `\u0000WAS${idx}\u0000`;
+  });
+  const replaced = masked.replace(re, replacement);
+  return replaced.replace(/\u0000WAS(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
+}
+
+function rewriteWorkflowJs(text, oldNum, newTag) {
+  const reTag = new RegExp(`\\bRUN-0*${oldNum}\\b`, 'g');
+  return text.split('\n').map(l => replaceOutsideWas(l, reTag, newTag)).join('\n');
+}
+
+function rewriteLocalAddedLines(root, baseRef, remoteRef, relPath, re, replacement) {
+  const abs = join(root, relPath);
+  if (!existsSync(abs)) return false;
+  const oldSet = new Set();
+  for (const ref of [baseRef, remoteRef]) {
+    const r = git(root, ['show', `${ref}:${relPath}`], { allowFail: true });
+    if (r.status === 0) for (const l of r.stdout.split('\n')) oldSet.add(l);
+  }
+  const orig = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+  let changed = false;
+  const next = orig.split('\n').map(l => {
+    if (oldSet.has(l)) return l;
+    const upd = replaceOutsideWas(l, re, replacement);
+    if (upd !== l) changed = true;
+    return upd;
+  }).join('\n');
+  if (changed) {
+    writeFileSync(abs, next, 'utf8');
+    git(root, ['add', '--', relPath]);
+  }
+  return changed;
+}
+
+// Ticket-ID helpers matching renumber-tickets.sh semantics.
+const TICKET_LINE_RE = /^(\s*- \[.\]\s*)([A-Z]+[0-9]+[a-z]*)(\s.*)$/;
+
+function ticketIdsFromText(text) {
+  const ids = [];
+  for (const line of text.split('\n')) {
+    const m = TICKET_LINE_RE.exec(line);
+    if (m) ids.push({ id: m[2], line });
+  }
+  return ids;
+}
+
+function resolveTicketsUnion(root) {
+  const unmerged = git(root, ['diff', '--name-only', '--diff-filter=U']).stdout
+    .split('\n').map(s => s.trim()).filter(Boolean);
+  if (!unmerged.includes('TICKETS.md')) return true;
+
+  const tmp = mkdtempSync(join(tmpdir(), 'relay-pub-'));
+  try {
+    const o = git(root, ['show', ':1:TICKETS.md'], { allowFail: true }).stdout;
+    const ours = git(root, ['show', ':2:TICKETS.md'], { allowFail: true }).stdout;
+    const theirs = git(root, ['show', ':3:TICKETS.md'], { allowFail: true }).stdout;
+    const fo = join(tmp, 'base'), fa = join(tmp, 'theirs'), fb = join(tmp, 'ours');
+    writeFileSync(fo, o, 'utf8');
+    writeFileSync(fa, theirs, 'utf8');
+    writeFileSync(fb, ours, 'utf8');
+
+    // Check that every conflicting hunk is pure append (empty base section in diff3).
+    const diff3 = git(root, ['merge-file', '-p', '--diff3', fa, fo, fb], { allowFail: true });
+    let inBase = false;
+    let baseEdited = false;
+    for (const line of diff3.stdout.split('\n')) {
+      if (/^\|\|\|\|\|\|\|( |$)/.test(line)) { inBase = true; continue; }
+      if (/^=======$/.test(line)) { inBase = false; continue; }
+      if (inBase) { baseEdited = true; break; }
+    }
+    if (baseEdited) return false;
+
+    const union = git(root, ['merge-file', '-p', '--union', fa, fo, fb], { allowFail: true }).stdout;
+    const baseIds = new Set(ticketIdsFromText(o).map(x => x.id));
+    const counts = new Map();
+    for (const { id } of ticketIdsFromText(union)) counts.set(id, (counts.get(id) || 0) + 1);
+    for (const [id, c] of counts) {
+      if (c > 1 && baseIds.has(id)) return false;
+    }
+    writeFileSync(join(root, 'TICKETS.md'), union, 'utf8');
+    git(root, ['add', '--', 'TICKETS.md']);
+    return true;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function renumberCollidingTickets(root, baseRef, remoteRef, localRef, localRunRel, localWfRel) {
+  const absBoard = join(root, 'TICKETS.md');
+  if (!existsSync(absBoard)) return [];
+  const baseText = git(root, ['show', `${baseRef}:TICKETS.md`], { allowFail: true }).stdout;
+  const remoteText = git(root, ['show', `${remoteRef}:TICKETS.md`], { allowFail: true }).stdout;
+  const localText = git(root, ['show', `${localRef}:TICKETS.md`], { allowFail: true }).stdout;
+  const workText = readFileSync(absBoard, 'utf8').replace(/\r\n/g, '\n');
+
+  const baseIds = new Set(ticketIdsFromText(baseText).map(x => x.id));
+  const remoteLines = new Map(ticketIdsFromText(remoteText).map(x => [x.id, x.line]));
+  const workCounts = new Map();
+  const maxByKind = new Map();
+  for (const { id } of ticketIdsFromText(workText)) {
+    workCounts.set(id, (workCounts.get(id) || 0) + 1);
+    const m = /^([A-Z]+)(\d+)/.exec(id);
+    if (m) {
+      const n = Number.parseInt(m[2], 10);
+      if (n > (maxByKind.get(m[1]) || 0)) maxByKind.set(m[1], n);
+    }
+  }
+
+  const colliding = [];
+  const seen = new Set();
+  for (const { id, line } of ticketIdsFromText(localText)) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (baseIds.has(id)) continue;
+    if (!remoteLines.has(id)) continue;
+    if (remoteLines.get(id) === line) continue;
+    if ((workCounts.get(id) || 0) < 2) continue;
+    colliding.push(id);
+  }
+  if (!colliding.length) return [];
+
+  const map = new Map();
+  for (const oldId of colliding) {
+    if (/[a-z]$/.test(oldId)) continue;
+    const m = /^([A-Z]+)(\d+)$/.exec(oldId);
+    if (!m) continue;
+    const next = (maxByKind.get(m[1]) || 0) + 1;
+    maxByKind.set(m[1], next);
+    map.set(oldId, `${m[1]}${next}`);
+  }
+  if (!map.size) return [];
+
+  const remoteLineSet = new Set(remoteText.split('\n'));
+  const baseLineSet = new Set(baseText.split('\n'));
+  const rewriteToken = (str) => str.replace(/\b([A-Z]+\d+)([a-z]*)\b/g, (full, par, suf) => {
+    if (map.has(full)) return map.get(full);
+    if (map.has(par)) return map.get(par) + suf;
+    return full;
+  });
+
+  const nextBoard = workText.split('\n').map(line => {
+    if (remoteLineSet.has(line) || baseLineSet.has(line)) return line;
+    const m = TICKET_LINE_RE.exec(line);
+    if (m) {
+      const id = m[2];
+      const par = id.replace(/[a-z]+$/, '');
+      if (map.has(id) || map.has(par)) {
+        const nid = map.has(id) ? map.get(id) : map.get(par) + id.slice(par.length);
+        return `${m[1]}${nid} (was ${id})${replaceOutsideWas(m[3], /\b([A-Z]+\d+)([a-z]*)\b/g, (f, p, s) => (map.has(f) ? map.get(f) : map.has(p) ? map.get(p) + s : f))}`;
+      }
+    }
+    return replaceOutsideWas(line, /\b([A-Z]+\d+)([a-z]*)\b/g, (f, p, s) => (map.has(f) ? map.get(f) : map.has(p) ? map.get(p) + s : f));
+  }).join('\n');
+
+  writeFileSync(absBoard, nextBoard, 'utf8');
+  git(root, ['add', '--', 'TICKETS.md']);
+
+  for (const rel of [localRunRel, localWfRel].filter(Boolean)) {
+    const abs = join(root, rel);
+    if (!existsSync(abs)) continue;
+    const orig = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+    const upd = orig.split('\n').map(l => rewriteToken(l)).join('\n');
+    if (upd !== orig) {
+      writeFileSync(abs, upd, 'utf8');
+      git(root, ['add', '--', rel]);
+    }
+  }
+  return [...map.entries()];
+}
+
+function main() {
+  const { run: runArg, remote } = parseArgs(process.argv.slice(2));
+  const absRun = resolve(runArg);
+  if (!existsSync(absRun)) die(`run file not found: ${absRun}`);
+
+  const root = repoRootOf(dirname(absRun));
+  if (!root) {
+    process.stdout.write('note: run not in a git repository; commit/push skipped\n');
+    return;
+  }
+
+  let runRel = toPosixRel(root, absRun);
+  let info = parseRunBasename(basename(runRel));
+  if (!info) die(`not a numbered run file: ${runRel}`);
+  let wfRel = runRel.replace(/\.md$/i, '.workflow.js');
+  if (!existsSync(join(root, wfRel))) wfRel = '';
+
+  const pathsToCommit = [runRel];
+  if (wfRel) pathsToCommit.push(wfRel);
+  if (existsSync(join(root, 'TICKETS.md'))) pathsToCommit.push('TICKETS.md');
+
+  // 1. Stage and commit the run files + TICKETS.md locally (only these paths).
+  const hasHead = git(root, ['rev-parse', '-q', '--verify', 'HEAD'], { allowFail: true }).status === 0;
+  const st = git(root, ['status', '--porcelain', '--', ...pathsToCommit]).stdout.trim();
+  if (st) {
+    git(root, ['add', '--', ...pathsToCommit]);
+    const commitArgs = hasHead
+      ? ['commit', '--only', '-q', '-m', `plan: ${info.tag}${info.slug ? ` (${info.slug})` : ''}`, '--', ...pathsToCommit]
+      : ['commit', '-q', '-m', `plan: ${info.tag}${info.slug ? ` (${info.slug})` : ''}`];
+    const cr = git(root, commitArgs, { allowFail: true });
+    if (cr.status !== 0 && !/nothing to commit/i.test(cr.stdout + cr.stderr)) {
+      die(`local commit failed: ${(cr.stderr || cr.stdout).trim()}`);
+    }
+  }
+
+  // 2. Check branch and remote.
+  const brRes = git(root, ['symbolic-ref', '--short', 'HEAD'], { allowFail: true });
+  if (brRes.status !== 0 || !brRes.stdout.trim()) {
+    process.stdout.write('note: run committed locally; push skipped (detached HEAD)\n');
+    return;
+  }
+  const branch = brRes.stdout.trim();
+
+  const remRes = git(root, ['remote', 'get-url', remote], { allowFail: true });
+  if (remRes.status !== 0 || !remRes.stdout.trim()) {
+    process.stdout.write(`note: run committed locally; push skipped (no remote '${remote}')\n`);
+    return;
+  }
+
+  // 3. Fetch, sync/renumber on collision, merge, and push (retry once on push race).
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const fetchRes = git(root, ['fetch', '-q', remote], { allowFail: true });
+    if (fetchRes.status !== 0) {
+      const reason = (fetchRes.stderr || fetchRes.stdout).trim().split('\n')[0] || 'fetch failed';
+      process.stdout.write(`note: run committed locally; push skipped (${reason})\n`);
+      return;
+    }
+
+    const remoteRef = `refs/remotes/${remote}/${branch}`;
+    const hasRemoteBranch = git(root, ['rev-parse', '-q', '--verify', remoteRef], { allowFail: true }).status === 0;
+
+    if (hasRemoteBranch) {
+      const isAnc = git(root, ['merge-base', '--is-ancestor', remoteRef, 'HEAD'], { allowFail: true }).status === 0;
+      if (!isAnc) {
+        const baseRes = git(root, ['merge-base', 'HEAD', remoteRef], { allowFail: true });
+        const baseRef = baseRes.status === 0 ? baseRes.stdout.trim() : '';
+        const baseRuns = baseRef ? listRunFilesInRef(root, baseRef) : [];
+        const remoteRuns = listRunFilesInRef(root, remoteRef);
+        const localRuns = listRunFilesInRef(root, 'HEAD');
+
+        const baseRelSet = new Set(baseRuns.map(r => r.rel));
+        const remoteByNum = new Map();
+        for (const r of remoteRuns) remoteByNum.set(r.num, r);
+
+        let maxNum = 0;
+        for (const r of [...baseRuns, ...remoteRuns, ...localRuns]) {
+          if (r.num > maxNum) maxNum = r.num;
+        }
+
+        // Detect colliding locally-added runs and renumber them BEFORE merging so
+        // both same-slug and different-slug collisions resolve with zero loss.
+        const runRenames = [];
+        for (const lr of localRuns) {
+          if (baseRelSet.has(lr.rel)) continue;
+          const rr = remoteByNum.get(lr.num);
+          if (!rr) continue;
+          if (rr.rel === lr.rel && blobHash(root, remoteRef, rr.rel) === blobHash(root, 'HEAD', lr.rel)) {
+            continue;
+          }
+          maxNum += 1;
+          const newPad = pad4(maxNum);
+          const newTag = `RUN-${newPad}`;
+          const newRel = `.skillator/run-${newPad}${lr.slug ? `-${lr.slug}` : ''}.md`;
+          const oldWf = lr.rel.replace(/\.md$/i, '.workflow.js');
+          const hasWf = existsSync(join(root, oldWf));
+          const newWf = newRel.replace(/\.md$/i, '.workflow.js');
+
+          git(root, ['mv', '--', lr.rel, newRel]);
+          const mdText = readFileSync(join(root, newRel), 'utf8').replace(/\r\n/g, '\n');
+          writeFileSync(join(root, newRel), rewriteRunMarkdown(mdText, lr.num, lr.tag, newTag), 'utf8');
+          git(root, ['add', '--', newRel]);
+
+          const moved = [newRel];
+          if (hasWf) {
+            git(root, ['mv', '--', oldWf, newWf]);
+            const wfText = readFileSync(join(root, newWf), 'utf8').replace(/\r\n/g, '\n');
+            writeFileSync(join(root, newWf), rewriteWorkflowJs(wfText, lr.num, newTag), 'utf8');
+            git(root, ['add', '--', newWf]);
+            moved.push(newWf);
+          }
+
+          if (baseRef) {
+            const reTag = new RegExp(`\\bRUN-0*${lr.num}\\b`, 'g');
+            if (rewriteLocalAddedLines(root, baseRef, remoteRef, 'TICKETS.md', reTag, newTag)) {
+              moved.push('TICKETS.md');
+            }
+          }
+
+          runRenames.push({ oldTag: lr.tag, newTag, oldRel: lr.rel, newRel, newWf: hasWf ? newWf : '' });
+          if (lr.rel === runRel) {
+            runRel = newRel;
+            wfRel = hasWf ? newWf : '';
+            info = parseRunBasename(basename(runRel));
+          }
+        }
+
+        if (runRenames.length) {
+          const summary = runRenames.map(x => `${x.newTag} (was ${x.oldTag})`).join(', ');
+          git(root, ['commit', '-q', '-m', `plan: renumber ${summary}`]);
+          for (const r of runRenames) {
+            process.stdout.write(`map: ${r.oldTag} -> ${r.newTag}\n`);
+          }
+        }
+
+        // Merge remote into local (keeping remote's IDs as receiving branch).
+        const localBeforeMerge = git(root, ['rev-parse', 'HEAD']).stdout.trim();
+        const mr = git(root, ['merge', '--no-ff', '--no-commit', remoteRef], { allowFail: true });
+        if (mr.status !== 0) {
+          const okTickets = resolveTicketsUnion(root);
+          const stillUnmerged = git(root, ['diff', '--name-only', '--diff-filter=U']).stdout
+            .split('\n').map(s => s.trim()).filter(Boolean);
+          if (!okTickets || stillUnmerged.length > 0) {
+            git(root, ['merge', '--abort'], { allowFail: true });
+            die(`merge conflict with ${remote}/${branch} in: ${stillUnmerged.join(', ') || 'TICKETS.md'} - resolve manually`);
+          }
+        }
+
+        if (baseRef) {
+          const ticketMaps = renumberCollidingTickets(root, baseRef, remoteRef, localBeforeMerge, runRel, wfRel);
+          for (const [oldT, newT] of ticketMaps) {
+            process.stdout.write(`map: ${oldT} -> ${newT}\n`);
+          }
+        }
+
+        const mergeMsg = `merge: sync ${info.tag} with ${remote}/${branch}`;
+        const mc = git(root, ['commit', '-q', '-m', mergeMsg], { allowFail: true });
+        if (mc.status !== 0 && !/nothing to commit/i.test(mc.stdout + mc.stderr)) {
+          die(`merge commit failed: ${(mc.stderr || mc.stdout).trim()}`);
+        }
+      }
+    }
+
+    // 4. Push to remote.
+    const pushRes = git(root, ['push', '-q', remote, branch], { allowFail: true });
+    if (pushRes.status === 0) {
+      process.stdout.write(`published: ${info.tag} (${runRel}) -> ${remote}/${branch}\n`);
+      return;
+    }
+    const pushErr = (pushRes.stderr || pushRes.stdout).trim();
+    if (attempt < maxAttempts && /non-fast-forward|fetch first|rejected/i.test(pushErr)) {
+      continue;
+    }
+    const reason = pushErr.split('\n')[0] || 'push failed';
+    process.stdout.write(`note: run committed locally; push skipped (${reason})\n`);
+    return;
+  }
+}
+
+main();

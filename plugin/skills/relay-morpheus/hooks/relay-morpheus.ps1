@@ -15,6 +15,8 @@
 #   relay-morpheus.ps1 -Mode orphans [-Minutes 20]
 #   relay-morpheus.ps1 -Mode owner [-Id 12] -Text @handle | -   F44: the run's owner, an @handle
 #                                                      from .skillator/team.md (`-` clears it)
+#   relay-morpheus.ps1 -Mode publish [-Id 12] [-Remote origin]  F284: commit & push TICKETS.md + run files
+#                                                      with union merge & colliding run-ID renumber
 #   relay-morpheus.ps1 -Mode selftest
 #
 # Chain (F31) - stages that are ticket workflows, each started by the last:
@@ -70,7 +72,7 @@
 # state is spelled `pending` rather than ''.
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('init','add','stage','heartbeat','status','report','orphans','list','resume','chain','park','answer','queue','board','queue-run','land','away','owner','watchdog','selftest')][string]$Mode,
+  [Parameter(Mandatory = $true)][ValidateSet('init','add','stage','heartbeat','status','report','orphans','list','resume','chain','park','answer','queue','board','queue-run','land','away','owner','publish','watchdog','selftest')][string]$Mode,
   [ValidateSet('plan','dispatch','hold','release','wait','status','decide','next','on','off','merge','edge','triage','assign','unassign','drive')][string]$Action = 'status',
   [string]$Ticket = '',
   [string]$Reason = '',
@@ -142,6 +144,7 @@ param(
   [int]$Minutes = 20,
   [string]$Run = '',
   [string]$Id = '',
+  [string]$Remote = 'origin',
   [string]$Dir = ''
 )
 
@@ -4482,6 +4485,27 @@ function F80Selftest($d) {
   }
 }
 
+# F284: commit & push TICKETS.md + run files (.md + .workflow.js) with
+# ticket-style union merge and colliding run-ID renumbering.
+function DoPublish {
+  NeedRun
+  $js = Join-Path $PSScriptRoot 'publish-plan.mjs'
+  if (-not (Test-Path -LiteralPath $js -PathType Leaf)) { Die 'publish-plan.mjs not found beside relay-morpheus.ps1' }
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Write-Output 'note: run committed locally; push skipped (node not found)'
+    return
+  }
+  $rem = if ($Remote) { $Remote } else { 'origin' }
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    & node $js --run $Run --remote $rem
+    $rc = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+  if ($rc -ne 0) { exit $rc }
+}
+
 try {
   # -Id names the run for every mode that touches one.
   if ($Id) {
@@ -4538,6 +4562,7 @@ try {
     'answer'    { DoAnswer }
     'queue'     { DoQueue }
     'owner'     { DoOwner }
+    'publish'   { DoPublish }
     'watchdog'  { DoWatchdog }
     'selftest'  { DoSelftest }
     default     { Die "unknown mode: $Mode (init|add|stage|heartbeat|status|orphans|chain|park|answer|queue|owner|watchdog|selftest)" }
