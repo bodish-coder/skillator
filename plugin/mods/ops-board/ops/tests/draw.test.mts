@@ -402,7 +402,7 @@ test('F76: a status dot on every run and stage row, coloured as the Tickets tab'
   const dot = (re: RegExp) => line(re)?.find(x => x.text === '●')?.color
   assert.equal(dot(/RUN-0012  board sweep/), HEX.yellow)     // dispatched, not all landed: in progress
   assert.equal(dot(/RUN-0011  older run/), HEX.green)       // all landed: completed
-  assert.equal(dot(/RUN-0014  planned one/), HEX.orange)      // planned: not started, pending orange
+  assert.equal(dot(/RUN-0014  planned one/), HEX.yellow)      // F281: planned run dot is yellow (active); stage dots keep orange
   assert.equal(dot(/s1 F1/), HEX.green)
   assert.equal(dot(/s2 F2/), HEX.red)                // failed keeps its red
   assert.equal(dot(/s3 F3/), HEX.yellow)
@@ -1249,4 +1249,71 @@ test('F216 the count line names coded only when there is one; a [c] row carries 
   assert.match(f, /F8 .*Landed.*@cc-bb22/)
   const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
   assert.doesNotMatch(plain, /coded/)
+})
+
+// F281: run dot lifecycle SGR colors (yellow 178, blue 69, green 71, white 231), stage dots preserved, --no-color/--ascii across widths
+test('F281: standalone frame emits exact xterm-256 SGR codes for all 4 run dot lifecycles while stage dots keep stage colors', () => {
+  const list = [
+    'RUN-0021  planned one  0/2 done',
+    'RUN-0022  running one  1/4 done  (stage 3 open)',
+    'RUN-0023  complete one  2/2 done',
+    'RUN-0024  merged one  2/2 done',
+    'RUN-0025  pushed one  2/2 done',
+    '',
+  ].join('\n')
+  const chain21 = '## Chain\n### P1 - stage 1 - F1 one\ntickets: F1\n### P2 - stage 2 - F2 two\ntickets: F2\n'
+  const chain22 = [
+    '## Stages',
+    '| # | stage | state | owner | heartbeat | landed |',
+    '|---|---|---|---|---|---|',
+    '| 1 | S1 F1 | x | b | - | a1 |',
+    '| 2 | S2 F2 | ! | b | - | |',
+    '| 3 | S3 F3 | ~ | b | - | |',
+    '| 4 | S4 B2 | pending | b | - | |',
+    '',
+    '## Chain',
+    '### S1 - stage 1 - F1 one', 'tickets: F1',
+    '### S2 - stage 2 - F2 two', 'tickets: F2',
+    '### S3 - stage 3 - F3 three', 'tickets: F3',
+    '### S4 - stage 4 - B2 four', 'tickets: B2',
+    '',
+  ].join('\n')
+  const lifecycles = {
+    'RUN-0023': 'complete' as const,
+    'RUN-0024': 'merged' as const,
+    'RUN-0025': 'pushed' as const,
+  }
+  const base = reduce(onRuns(s, list, { 'RUN-0021': chain21, 'RUN-0022': chain22 }, {}, lifecycles), { name: '8' }).state
+  // Select the Runs header so none of the run rows are inverse-highlighted, and open RUN-0022 to inspect stage dots
+  const st: State = { ...base, rows: 40, cols: 120, runsSelected: 'head:runs', openRunIds: ['RUN-0022'] }
+  const colored = frame(st, { color: true, ascii: false })
+  const findLine = (re: RegExp) => colored.find(l => re.test(l.replace(/\x1b\[[0-9;]*m/g, ''))) ?? ''
+
+  // Run dots: yellow (178), blue (69), green (71), white (231)
+  assert.ok(findLine(/RUN-0021  planned one/).includes('\x1b[38;5;178m●\x1b[0m'), findLine(/RUN-0021/))
+  assert.ok(findLine(/RUN-0022  running one/).includes('\x1b[38;5;178m●\x1b[0m'), findLine(/RUN-0022/))
+  assert.ok(findLine(/RUN-0023  complete one/).includes('\x1b[38;5;69m●\x1b[0m'), findLine(/RUN-0023/))
+  assert.ok(findLine(/RUN-0024  merged one/).includes('\x1b[38;5;71m●\x1b[0m'), findLine(/RUN-0024/))
+  assert.ok(findLine(/RUN-0025  pushed one/).includes('\x1b[38;5;231m●\x1b[0m'), findLine(/RUN-0025/))
+
+  // Opened stage dots keep their own SGR codes (71 green, 203 red, 178 yellow, 208 orange)
+  assert.ok(findLine(/s1 F1/).includes('\x1b[38;5;71m●\x1b[0m'), findLine(/s1 F1/))
+  assert.ok(findLine(/s2 F2/).includes('\x1b[38;5;203m●\x1b[0m'), findLine(/s2 F2/))
+  assert.ok(findLine(/s3 F3/).includes('\x1b[38;5;178m●\x1b[0m'), findLine(/s3 F3/))
+  assert.ok(findLine(/s4 B2/).includes('\x1b[38;5;208m●\x1b[0m'), findLine(/s4 B2/))
+
+  // --no-color and --ascii stay clean across 60/80/100/120 cols
+  for (const cols of [60, 80, 100, 120]) {
+    const noColor = frame({ ...st, cols }, { color: false, ascii: false, plain: true })
+    for (const l of noColor) {
+      assert.doesNotMatch(l, /\x1b\[/)
+      assert.ok(cells(l) <= cols, `${cols}: ${cells(l)} > ${cols}`)
+    }
+    const ascii = frame({ ...st, cols }, { color: false, ascii: true, plain: true })
+    for (const l of ascii) {
+      assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: non-ASCII in ${l}`)
+      assert.ok(cells(l) <= cols, `${cols} ascii: ${cells(l)} > ${cols}`)
+    }
+    assert.ok(ascii.some(l => /\* RUN-0025/.test(l)), `${cols} ascii should map ● to *`)
+  }
 })

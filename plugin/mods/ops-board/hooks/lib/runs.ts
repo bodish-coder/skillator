@@ -1,4 +1,4 @@
-import type { Flight, PlanItem, RunView, SeatUsage, Stage } from '../../types'
+import type { Flight, PlanItem, RunLifecycle, RunView, SeatUsage, Stage } from '../../types'
 
 // Pure: `relay-morpheus list` plus, per run, `relay-morpheus resume <id>` (F85: the run
 // file whole - before it, `chain status`, its `## Chain` and `## Decisions` only). A text
@@ -11,7 +11,7 @@ const BLOCK = /^### (\S+) - stage (\d+) - (.*)$/
 const TABLE_ROW = /^\|\s*(\d+)\s*\|([^|]*)\|([^|]*)\|/
 
 type Parsed = { stages: Stage[]; hasChain: boolean; states: Map<number, string>; landed: Map<number, string>; decisions: string[]
-  mode: string | null; driver: string | null; flights: Flight[] }
+  mode: string | null; driver: string | null; flights: Flight[]; branch: string | null }
 
 // F85: the Chain header is
 // `driver: <cell>     hold: <cell>     mode: <mode>` (relay-morpheus.sh chain_hdr); an
@@ -40,12 +40,17 @@ function parseChain(text: string): Parsed {
   const qs: Q[] = []
   const flights: Flight[] = []
   let section = '', cur: Stage | null = null, hasChain = false, q: Q | null = null
-  let mode: string | null = null, driver: string | null = null
+  let mode: string | null = null, driver: string | null = null, branch: string | null = null
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '')
     if (line.startsWith('## ')) {
       section = line.slice(3).trim(); cur = null; q = null
       if (section === 'Chain') hasChain = true
+      continue
+    }
+    if (!section) {
+      const br = /^branch: (\S+)\s*$/.exec(line)
+      if (br && !br[1]!.startsWith('-')) branch = br[1]!
       continue
     }
     if (section === 'Decisions') {
@@ -121,7 +126,7 @@ function parseChain(text: string): Parsed {
     }
   }
   const decisions = qs.map(decisionText).filter((d): d is string => d !== null)
-  return { stages, hasChain, states, landed, decisions, mode, driver, flights }
+  return { stages, hasChain, states, landed, decisions, mode, driver, flights, branch }
 }
 
 // F85: a /gauntlet-plan script's PLAN, read as data - never imported or run. The template
@@ -173,7 +178,7 @@ export function parseRuns(list: string, chains: Record<string, string>, scripts:
     run.planned = p.hasChain && p.stages.length > 0 && run.done === 0 && openSet.size === 0 &&
       [...p.states.values()].every(s => s === 'pending')
     run.decisions = p.decisions
-    Object.assign(run, { mode: p.mode, driver: p.driver, flights: p.flights })
+    Object.assign(run, { mode: p.mode, driver: p.driver, flights: p.flights, branch: p.branch })
     const js = scripts[run.id]
     if (js !== undefined) run.phases = parsePlan(js)
     run.stages = p.stages.map(s => ({
@@ -182,5 +187,237 @@ export function parseRuns(list: string, chains: Record<string, string>, scripts:
       ...(p.landed.has(s.n) ? { landed: p.landed.get(s.n)! } : {}),   // F99: only when the cell has a sha
     }))
   }
+  return out
+}
+
+// F281: git-derived lifecycle for finished runs ('complete' | 'merged' | 'pushed').
+const IS_SHA = /^[0-9a-f]{4,40}$/i
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export function extractRunGitMeta(text: string): { branch: string | null; shas: string[] } {
+  let branch: string | null = null
+  const shas: string[] = []
+  const seen = new Set<string>()
+  let section = ''
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (line.startsWith('## ')) {
+      section = line.slice(3).trim()
+      continue
+    }
+    if (!section) {
+      const br = /^branch: (\S+)\s*$/.exec(line)
+      if (br && !br[1]!.startsWith('-')) branch = br[1]!
+      continue
+    }
+    if (section === 'Stages' && TABLE_ROW.test(line)) {
+      const la = line.split('|')[6]?.trim() ?? ''
+      if (IS_SHA.test(la)) {
+        const key = la.toLowerCase()
+        if (!seen.has(key)) { seen.add(key); shas.push(la) }
+      }
+    }
+  }
+  return { branch, shas }
+}
+
+export type LifecycleIO = {
+  repoRoot: string
+  git(args: string[]): Promise<{ code: number; out: string } | null>
+  listDir?(dir: string): Promise<string[]>
+  readFile?(path: string): Promise<string>
+}
+
+function buildShaIndex(out: string): Map<string, string[]> {
+  const index = new Map<string, string[]>()
+  for (const raw of out.split('\n')) {
+    const sha = raw.trim().toLowerCase()
+    if (!IS_SHA.test(sha)) continue
+    const prefix = sha.slice(0, 4)
+    const bucket = index.get(prefix)
+    if (bucket) bucket.push(sha)
+    else index.set(prefix, [sha])
+  }
+  return index
+}
+
+function inShaIndex(index: Map<string, string[]>, probe: string): boolean {
+  const low = probe.toLowerCase()
+  const bucket = index.get(low.slice(0, 4))
+  return !!bucket && bucket.some(full => full.startsWith(low))
+}
+
+export async function resolveRunLifecycles(
+  runs: readonly RunView[],
+  io: LifecycleIO,
+): Promise<Record<string, RunLifecycle>> {
+  const finished = runs.filter(r => r.total > 0 && r.done >= r.total)
+  if (!finished.length) return {}
+
+  // Call 1: read all local and remote refs in a single git invocation.
+  const refRes = await io.git([
+    'for-each-ref',
+    '--format=%(refname)%09%(objectname)%09%(upstream)%09%(symref)',
+    'refs/heads',
+    'refs/remotes',
+  ])
+  if (!refRes || refRes.code !== 0) return {}
+
+  const localBranches = new Map<string, { sha: string; upstream: string }>()
+  const remoteRefs = new Set<string>()
+  let originHeadSymref: string | null = null
+  for (const raw of refRes.out.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (!line) continue
+    const [refname = '', sha = '', upstream = '', symref = ''] = line.split('\t')
+    if (refname.startsWith('refs/heads/')) {
+      localBranches.set(refname.slice('refs/heads/'.length), { sha, upstream })
+    } else if (refname.startsWith('refs/remotes/')) {
+      remoteRefs.add(refname)
+      if (refname === 'refs/remotes/origin/HEAD' && symref) originHeadSymref = symref
+    }
+  }
+
+  // Determine main working branch and its remote tracking ref.
+  let mainName: string | null = null
+  let mainRef = 'HEAD'
+  const originMatch = originHeadSymref ? /^refs\/remotes\/[^/]+\/(.+)$/.exec(originHeadSymref) : null
+  if (originMatch && localBranches.has(originMatch[1]!)) {
+    mainName = originMatch[1]!
+    mainRef = 'refs/heads/' + mainName
+  } else if (localBranches.has('main')) {
+    mainName = 'main'
+    mainRef = 'refs/heads/main'
+  } else if (localBranches.has('master')) {
+    mainName = 'master'
+    mainRef = 'refs/heads/master'
+  } else {
+    const headRes = await io.git(['symbolic-ref', '--quiet', 'HEAD'])
+    const headRef = headRes && headRes.code === 0 ? headRes.out.trim() : ''
+    if (headRef.startsWith('refs/heads/')) {
+      const name = headRef.slice('refs/heads/'.length)
+      if (localBranches.has(name)) {
+        mainName = name
+        mainRef = headRef
+      }
+    }
+  }
+
+  let remoteRef: string | null = null
+  if (mainName) {
+    const up = localBranches.get(mainName)?.upstream ?? ''
+    if (up && remoteRefs.has(up)) remoteRef = up
+    else if (remoteRefs.has('refs/remotes/origin/' + mainName)) remoteRef = 'refs/remotes/origin/' + mainName
+  }
+
+  // Calls 2 & 3: batch recent ancestry for mainRef and remoteRef.
+  const mainListRes = await io.git(['rev-list', '-n', '2000', mainRef])
+  const mainIndex = mainListRes && mainListRes.code === 0 ? buildShaIndex(mainListRes.out) : new Map<string, string[]>()
+  const remListRes = remoteRef ? await io.git(['rev-list', '-n', '2000', remoteRef]) : null
+  const remoteIndex = remListRes && remListRes.code === 0 ? buildShaIndex(remListRes.out) : new Map<string, string[]>()
+
+  const ancestorCache = new Map<string, 'yes' | 'no' | 'unknown'>()
+  const isAncestor = async (probe: string, target: 'main' | 'remote'): Promise<'yes' | 'no' | 'unknown'> => {
+    if (!IS_SHA.test(probe)) return 'unknown'
+    if (target === 'main' && inShaIndex(mainIndex, probe)) return 'yes'
+    if (target === 'remote' && inShaIndex(remoteIndex, probe)) return 'yes'
+    const ref = target === 'main' ? mainRef : remoteRef
+    if (!ref) return 'no'
+    const key = probe.toLowerCase() + '->' + target
+    const cached = ancestorCache.get(key)
+    if (cached !== undefined) return cached
+    const res = await io.git(['merge-base', '--is-ancestor', probe, ref])
+    const verdict: 'yes' | 'no' | 'unknown' = !res ? 'unknown' : res.code === 0 ? 'yes' : res.code === 1 ? 'no' : 'unknown'
+    ancestorCache.set(key, verdict)
+    return verdict
+  }
+
+  // Lazily list .skillator/ once only if at least one finished run needs file metadata.
+  const skillatorDir = io.repoRoot.replace(/[\\/]+$/, '') + '/.skillator'
+  let dirEntries: string[] | null = null
+  const getDirEntries = async (): Promise<string[]> => {
+    if (dirEntries !== null) return dirEntries
+    if (!io.listDir) { dirEntries = []; return dirEntries }
+    try { dirEntries = await io.listDir(skillatorDir) } catch { dirEntries = [] }
+    return dirEntries
+  }
+
+  const out: Record<string, RunLifecycle> = {}
+  const mainSha = mainName ? localBranches.get(mainName)?.sha ?? null : null
+  let mainPushed: boolean | null = null
+  const isMainPushed = async (): Promise<boolean> => {
+    if (mainPushed !== null) return mainPushed
+    mainPushed = !!(remoteRef && mainSha && (await isAncestor(mainSha, 'remote')) === 'yes')
+    return mainPushed
+  }
+
+  for (const r of finished) {
+    let branch: string | null = null
+    let shas: string[] = []
+    if (r.branch !== undefined || r.stages.length > 0) {
+      branch = r.branch && !r.branch.startsWith('-') ? r.branch : null
+      const seen = new Set<string>()
+      for (const s of r.stages) {
+        const la = s.landed?.trim() ?? ''
+        if (IS_SHA.test(la) && !seen.has(la.toLowerCase())) {
+          seen.add(la.toLowerCase())
+          shas.push(la)
+        }
+      }
+    } else if (io.listDir && io.readFile) {
+      const entries = await getDirEntries()
+      const num = r.id.startsWith('RUN-') ? r.id.slice(4) : r.id
+      const re = new RegExp(`^run-${escapeRe(num)}(?:-.*)?\\.md$`, 'i')
+      const match = entries.find(name => re.test(name))
+      if (match) {
+        try {
+          const text = await io.readFile(skillatorDir + '/' + match)
+          const meta = extractRunGitMeta(text)
+          branch = meta.branch
+          shas = meta.shas
+        } catch { /* unreadable run file falls through to Case C */ }
+      }
+    }
+
+    // Case A — Local run branch exists
+    if (branch && localBranches.has(branch)) {
+      const tip = localBranches.get(branch)!.sha
+      if ((await isAncestor(tip, 'main')) !== 'yes') out[r.id] = 'complete'
+      else if (remoteRef && (await isAncestor(tip, 'remote')) === 'yes') out[r.id] = 'pushed'
+      else out[r.id] = 'merged'
+      continue
+    }
+
+    // Case B — No local run branch, valid landed SHAs exist
+    if (shas.length > 0) {
+      let hasUnmerged = false
+      const validMain: string[] = []
+      for (const sha of shas) {
+        const st = await isAncestor(sha, 'main')
+        if (st === 'no') { hasUnmerged = true; break }
+        if (st === 'yes') validMain.push(sha)
+      }
+      if (hasUnmerged) {
+        out[r.id] = 'complete'
+        continue
+      }
+      if (validMain.length > 0) {
+        if (!remoteRef) {
+          out[r.id] = 'merged'
+        } else {
+          let allPushed = true
+          for (const sha of validMain) {
+            if ((await isAncestor(sha, 'remote')) !== 'yes') { allPushed = false; break }
+          }
+          out[r.id] = allPushed ? 'pushed' : 'merged'
+        }
+        continue
+      }
+    }
+
+    // Case C — No local run branch and no resolvable SHAs
+    out[r.id] = (await isMainPushed()) ? 'pushed' : 'merged'
+  }
+
   return out
 }

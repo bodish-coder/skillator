@@ -7,7 +7,7 @@ import { documentationArtifacts } from './documents'
 // board draws them as 256-colour SGR - each is an exact xterm-256 cube colour (draw.ts sgrOf).
 export const HEX = {
   orange: '#ff8700', yellow: '#d7af00', violet: '#af5fff', cyan: '#00afd7',
-  blue: '#5f87ff', teal: '#5fd7af', red: '#ff5f5f', pink: '#ff5fd7', green: '#5faf5f',
+  blue: '#5f87ff', teal: '#5fd7af', red: '#ff5f5f', pink: '#ff5fd7', green: '#5faf5f', white: '#ffffff',
 } as const
 // F232: the Dashboard's one heading colour - no element is drawn in it
 export const HEADING: Color = '#87afd7'   // owner 2026-12-03: a subtle steel blue, not white - reads on dark and light

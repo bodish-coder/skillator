@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseRuns } from '../../hooks/lib/runs'
-import { stageAfterLabel, stageModelLabel, stageStatusLabel, stageSummaryLine, stageSummaryParts } from '../../hooks/lib/runlines'
+import { extractRunGitMeta, parseRuns, resolveRunLifecycles } from '../../hooks/lib/runs'
+import type { LifecycleIO } from '../../hooks/lib/runs'
+import { finishedLine, LIFECYCLE_COLOR, runCollapseHead, runDotColor, runLifecycle, runLines, stageAfterLabel, stageModelLabel, stageStatusLabel, stageSummaryLine, stageSummaryParts } from '../../hooks/lib/runlines'
+import { HEX } from '../../hooks/lib/board'
+import type { RunView } from '../../types'
 import { initial, onRuns, reduce, runsItems } from '../state'
 import type { State } from '../state'
+import { makeEngine } from '../engine'
+import type { Host } from '../nodehost'
 import { cells, screen } from '../draw'
 import { headKey } from '../../hooks/lib/ticketsmodel'
 
@@ -150,4 +155,276 @@ test('F275: the Workflows frame fits at 60, 80, 100 and 120 columns on every cur
       assert.deepEqual(bad, [], `${cols} ${sel}: ascii fallback leaked ${bad.slice(0, 5).join('')}`)
     }
   }
+})
+
+// F281: run dot lifecycle colors (yellow active/planned, blue complete/unmerged, green merged/unpushed, white pushed)
+const mkRun = (over: Partial<RunView>): RunView => ({
+  id: 'RUN-0100', title: 'test run', done: 0, total: 2, owner: null, stages: [], planned: false,
+  decisions: [], mode: null, driver: null, flights: [], phases: null, ...over,
+})
+
+test('F281: runLifecycle, runDotColor, runCollapseHead, finishedLine, runLines cover all 4 lifecycle states while stage dots keep stage colors', () => {
+  assert.equal(HEX.white, '#ffffff')
+  assert.deepEqual(LIFECYCLE_COLOR, {
+    active: HEX.yellow,
+    complete: HEX.blue,
+    merged: HEX.green,
+    pushed: HEX.white,
+  })
+
+  const planned = mkRun({ id: 'RUN-0101', done: 0, total: 2, planned: true })
+  const running = mkRun({ id: 'RUN-0102', done: 1, total: 2, planned: false })
+  const complete = mkRun({ id: 'RUN-0103', done: 2, total: 2, lifecycle: 'complete' })
+  const merged = mkRun({ id: 'RUN-0104', done: 2, total: 2, lifecycle: 'merged' })
+  const pushed = mkRun({ id: 'RUN-0105', done: 2, total: 2, lifecycle: 'pushed' })
+  const defaultFin = mkRun({ id: 'RUN-0106', done: 2, total: 2 })
+
+  assert.equal(runLifecycle(planned), 'active')
+  assert.equal(runLifecycle(running), 'active')
+  assert.equal(runLifecycle(complete), 'complete')
+  assert.equal(runLifecycle(merged), 'merged')
+  assert.equal(runLifecycle(pushed), 'pushed')
+  assert.equal(runLifecycle(defaultFin), 'merged')
+
+  assert.equal(runDotColor(planned), HEX.yellow)
+  assert.equal(runDotColor(running), HEX.yellow)
+  assert.equal(runDotColor(complete), HEX.blue)
+  assert.equal(runDotColor(merged), HEX.green)
+  assert.equal(runDotColor(pushed), HEX.white)
+  assert.equal(runDotColor(defaultFin), HEX.green)
+
+  for (const [run, expected] of [
+    [planned, HEX.yellow],
+    [running, HEX.yellow],
+    [complete, HEX.blue],
+    [merged, HEX.green],
+    [pushed, HEX.white],
+  ] as const) {
+    const head = runCollapseHead(run, false)
+    assert.equal(head.segs[1]?.text, '●')
+    assert.equal(head.segs[1]?.color, expected)
+    assert.equal(head.segs[1]?.dim, undefined)
+    const rl = runLines(run, null)[0]!
+    assert.equal(rl.segs[0]?.text, '●')
+    assert.equal(rl.segs[0]?.color, expected)
+  }
+
+  assert.equal(finishedLine(complete).segs[1]?.color, HEX.blue)
+  assert.equal(finishedLine(merged).segs[1]?.color, HEX.green)
+  assert.equal(finishedLine(pushed).segs[1]?.color, HEX.white)
+
+  // Stage dots keep their own colors (green landed, red failed, yellow in flight, orange pending)
+  const stageRun = mkRun({
+    id: 'RUN-0107', done: 1, total: 4, planned: false,
+    stages: [
+      { n: 1, code: 'S1', ticket: 'F1', title: 'one', after: '-', files: '-', state: 'x' },
+      { n: 2, code: 'S2', ticket: 'F2', title: 'two', after: '-', files: '-', state: '!' },
+      { n: 3, code: 'S3', ticket: 'F3', title: 'three', after: '-', files: '-', state: '~' },
+      { n: 4, code: 'S4', ticket: 'F4', title: 'four', after: '-', files: '-', state: 'pending' },
+    ],
+  })
+  assert.equal(stageSummaryParts(stageRun, stageRun.stages[0]!, null).left[0]?.color, HEX.green)
+  assert.equal(stageSummaryParts(stageRun, stageRun.stages[1]!, null).left[0]?.color, HEX.red)
+  assert.equal(stageSummaryParts(stageRun, stageRun.stages[2]!, null).left[0]?.color, HEX.yellow)
+  assert.equal(stageSummaryParts(stageRun, stageRun.stages[3]!, null).left[0]?.color, HEX.orange)
+})
+
+test('F281: parseChain captures branch (ignoring - prefix) and extractRunGitMeta parses branch and valid SHAs', () => {
+  const txt = [
+    '# Run 0200',
+    'branch: relay/run-0200',
+    '## Stages',
+    '| # | stage | state | owner | heartbeat | landed |',
+    '|---|---|---|---|---|---|',
+    '| 1 | S1 F1 | x | b | - | a1b2c3d |',
+    '| 2 | S2 F2 | x | b | - | docs/out.md |',
+    '| 3 | S3 F3 | x | b | - | blocked B15 (926eaad) |',
+    '| 4 | S4 F4 | x | b | - | a1b2c3d |',
+    '| 5 | S5 F5 | x | b | - | deadbeef |',
+  ].join('\n')
+  const meta = extractRunGitMeta(txt)
+  assert.equal(meta.branch, 'relay/run-0200')
+  assert.deepEqual(meta.shas, ['a1b2c3d', 'deadbeef'])
+
+  const badBranch = extractRunGitMeta('branch: --evil\n## Stages\n')
+  assert.equal(badBranch.branch, null)
+
+  const parsed = parseRuns('RUN-0200  with branch  2/2 done\n', { 'RUN-0200': txt })[0]!
+  assert.equal(parsed.branch, 'relay/run-0200')
+})
+
+test('F281: resolveRunLifecycles handles zero finished runs, git unavailable, and all lifecycle cases', async () => {
+  // Zero finished runs => 0 git calls
+  let calls = 0
+  const zeroIo: LifecycleIO = {
+    repoRoot: '/repo',
+    git: async () => { calls++; return { code: 0, out: '' } },
+  }
+  const activeOnly = [mkRun({ id: 'RUN-0001', done: 0, total: 2, planned: true }), mkRun({ id: 'RUN-0002', done: 1, total: 2 })]
+  assert.deepEqual(await resolveRunLifecycles(activeOnly, zeroIo), {})
+  assert.equal(calls, 0)
+
+  // Git unavailable => graceful {}
+  const noGitIo: LifecycleIO = {
+    repoRoot: '/repo',
+    git: async () => null,
+  }
+  assert.deepEqual(await resolveRunLifecycles([mkRun({ id: 'RUN-0003', done: 2, total: 2 })], noGitIo), {})
+
+  // Full matrix:
+  // - RUN-0010: local unmerged branch => 'complete'
+  // - RUN-0011: local branch merged to main, ahead of origin/main => 'merged'
+  // - RUN-0012: local branch merged to main and on origin/main => 'pushed'
+  // - RUN-0013: deleted branch (via run file), landed SHA on main, not on origin/main => 'merged'
+  // - RUN-0014: deleted branch (via run file), landed SHA on main and origin/main => 'pushed'
+  // - RUN-0015: --here run with unmerged SHA (not on main) => 'complete'
+  const MAIN_SHA = '1111111111111111111111111111111111111111'
+  const REM_SHA = '2222222222222222222222222222222222222222'
+  const UNMERGED_TIP = 'aaaa111111111111111111111111111111111111'
+  const MERGED_TIP = 'bbbb111111111111111111111111111111111111'
+  const PUSHED_TIP = 'cccc111111111111111111111111111111111111'
+  const SHA_MERGED = 'dddd111111111111111111111111111111111111'
+  const SHA_PUSHED = 'eeee111111111111111111111111111111111111'
+  const SHA_UNMERGED = 'ffff111111111111111111111111111111111111'
+
+  const forEachRef = [
+    `refs/heads/main\t${MAIN_SHA}\trefs/remotes/origin/main\t`,
+    `refs/heads/relay/run-0010\t${UNMERGED_TIP}\t\t`,
+    `refs/heads/relay/run-0011\t${MERGED_TIP}\t\t`,
+    `refs/heads/relay/run-0012\t${PUSHED_TIP}\t\t`,
+    `refs/remotes/origin/HEAD\t${REM_SHA}\t\trefs/remotes/origin/main`,
+    `refs/remotes/origin/main\t${REM_SHA}\t\t`,
+  ].join('\n')
+
+  const mainRevList = [MAIN_SHA, MERGED_TIP, SHA_MERGED, REM_SHA, PUSHED_TIP, SHA_PUSHED].join('\n')
+  const remRevList = [REM_SHA, PUSHED_TIP, SHA_PUSHED].join('\n')
+
+  const files: Record<string, string> = {
+    '/repo/.skillator/run-0013-merged.md': ST(['| 1 | S1 F1 | x | b | - | dddd111 |']),
+    '/repo/.skillator/run-0014-pushed.md': ST(['| 1 | S1 F2 | x | b | - | eeee111 |']),
+    '/repo/.skillator/run-0015-here.md': ST(['| 1 | S1 F3 | x | b | - | ffff111 |']),
+  }
+  const gitCalls: string[][] = []
+  const io: LifecycleIO = {
+    repoRoot: '/repo',
+    git: async args => {
+      gitCalls.push(args)
+      if (args[0] === 'for-each-ref') return { code: 0, out: forEachRef }
+      if (args[0] === 'rev-list' && args[3] === 'refs/heads/main') return { code: 0, out: mainRevList }
+      if (args[0] === 'rev-list' && args[3] === 'refs/remotes/origin/main') return { code: 0, out: remRevList }
+      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+        const [, , probe, target] = args
+        if (target === 'refs/heads/main') return { code: mainRevList.includes(probe!) ? 0 : 1, out: '' }
+        if (target === 'refs/remotes/origin/main') return { code: remRevList.includes(probe!) ? 0 : 1, out: '' }
+      }
+      return { code: 1, out: '' }
+    },
+    listDir: async dir => (dir === '/repo/.skillator' ? ['run-0013-merged.md', 'run-0014-pushed.md', 'run-0015-here.md'] : []),
+    readFile: async p => files[p] ?? '',
+  }
+
+  const runs = [
+    mkRun({ id: 'RUN-0010', done: 1, total: 1, branch: 'relay/run-0010' }),
+    mkRun({ id: 'RUN-0011', done: 1, total: 1, branch: 'relay/run-0011' }),
+    mkRun({ id: 'RUN-0012', done: 1, total: 1, branch: 'relay/run-0012' }),
+    mkRun({ id: 'RUN-0013', done: 1, total: 1 }),
+    mkRun({ id: 'RUN-0014', done: 1, total: 1 }),
+    mkRun({ id: 'RUN-0015', done: 1, total: 1 }),
+  ]
+
+  const res = await resolveRunLifecycles(runs, io)
+  assert.deepEqual(res, {
+    'RUN-0010': 'complete',
+    'RUN-0011': 'merged',
+    'RUN-0012': 'pushed',
+    'RUN-0013': 'merged',
+    'RUN-0014': 'pushed',
+    'RUN-0015': 'complete',
+  })
+
+  // Also test no remote configured => merged stays 'merged'
+  const noRemoteIo: LifecycleIO = {
+    repoRoot: '/repo',
+    git: async args => {
+      if (args[0] === 'for-each-ref') return { code: 0, out: `refs/heads/main\t${MAIN_SHA}\t\t\n` }
+      if (args[0] === 'rev-list' && args[3] === 'refs/heads/main') return { code: 0, out: `${MAIN_SHA}\n${SHA_MERGED}\n` }
+      return { code: 1, out: '' }
+    },
+    listDir: async () => ['run-0013-merged.md'],
+    readFile: async p => files[p] ?? '',
+  }
+  assert.deepEqual(await resolveRunLifecycles([mkRun({ id: 'RUN-0013', done: 1, total: 1 })], noRemoteIo), { 'RUN-0013': 'merged' })
+})
+
+test('F281: makeEngine readAll() on --tab runs populates all 4 lifecycles end-to-end and preserves them across pollSlow', async () => {
+  const MAIN_SHA = '1111111111111111111111111111111111111111'
+  const REM_SHA = '2222222222222222222222222222222222222222'
+  const UNMERGED_TIP = 'aaaa111111111111111111111111111111111111'
+  const SHA_MERGED = 'dddd111111111111111111111111111111111111'
+  const SHA_PUSHED = 'eeee111111111111111111111111111111111111'
+
+  const listOut = [
+    'RUN-0031  running one  1/2 done  (stage 2 open)',
+    'RUN-0032  complete one  2/2 done',
+    'RUN-0033  merged one  2/2 done',
+    'RUN-0034  pushed one  2/2 done',
+    '',
+  ].join('\n')
+
+  const files: Record<string, string> = {
+    '/repo/.skillator/run-0032-complete.md': 'branch: relay/run-0032\n' + ST(['| 1 | S1 F1 | x | b | - | aaaa111 |']),
+    '/repo/.skillator/run-0033-merged.md': ST(['| 1 | S1 F2 | x | b | - | dddd111 |']),
+    '/repo/.skillator/run-0034-pushed.md': ST(['| 1 | S1 F3 | x | b | - | eeee111 |']),
+  }
+  const forEachRef = [
+    `refs/heads/main\t${MAIN_SHA}\trefs/remotes/origin/main\t`,
+    `refs/heads/relay/run-0032\t${UNMERGED_TIP}\t\t`,
+    `refs/remotes/origin/HEAD\t${REM_SHA}\t\trefs/remotes/origin/main`,
+    `refs/remotes/origin/main\t${REM_SHA}\t\t`,
+  ].join('\n')
+  const mainRevList = [MAIN_SHA, SHA_MERGED, REM_SHA, SHA_PUSHED].join('\n')
+  const remRevList = [REM_SHA, SHA_PUSHED].join('\n')
+
+  const host: Host = {
+    repoRoot: '/repo',
+    stat: async () => null,
+    read: async p => {
+      if (files[p] !== undefined) return files[p]!
+      throw new Error('ENOENT: ' + p)
+    },
+    list: async dir => (dir === '/repo/.skillator' ? ['run-0032-complete.md', 'run-0033-merged.md', 'run-0034-pushed.md'] : []),
+    run: async (call, args) => {
+      if (call === 'relay-list') return { code: 0, out: listOut, err: '', argv: [] }
+      if (call === 'relay-resume' && args[0] === 'RUN-0031') return { code: 0, out: CHAIN, err: '', argv: [] }
+      return { code: 1, out: '', err: '', argv: [] }
+    },
+    git: async args => {
+      if (args[0] === 'for-each-ref') return { code: 0, out: forEachRef, err: '', argv: args }
+      if (args[0] === 'rev-list' && args[3] === 'refs/heads/main') return { code: 0, out: mainRevList, err: '', argv: args }
+      if (args[0] === 'rev-list' && args[3] === 'refs/remotes/origin/main') return { code: 0, out: remRevList, err: '', argv: args }
+      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+        const [, , probe, target] = args
+        const ok = target === 'refs/heads/main' ? mainRevList.includes(probe!) : remRevList.includes(probe!)
+        return { code: ok ? 0 : 1, out: '', err: '', argv: args }
+      }
+      return { code: 1, out: '', err: '', argv: args }
+    },
+  }
+
+  const s0: State = { ...initial(100, 30, NOW), tab: 'runs' }
+  const eng = makeEngine({ host, state: s0, email: null, once: true, onChange: () => {}, onQuit: () => {} })
+  await eng.readAll()
+
+  const byId = new Map(eng.state.runs.map(r => [r.id, r]))
+  assert.equal(runLifecycle(byId.get('RUN-0031')!), 'active')
+  assert.equal(byId.get('RUN-0032')?.lifecycle, 'complete')
+  assert.equal(byId.get('RUN-0033')?.lifecycle, 'merged')
+  assert.equal(byId.get('RUN-0034')?.lifecycle, 'pushed')
+
+  // Preserved across pollSlow (when onRuns is called without lifecycles)
+  const afterSlow = onRuns(eng.state, listOut, { 'RUN-0031': CHAIN })
+  const slowById = new Map(afterSlow.runs.map(r => [r.id, r]))
+  assert.equal(slowById.get('RUN-0032')?.lifecycle, 'complete')
+  assert.equal(slowById.get('RUN-0033')?.lifecycle, 'merged')
+  assert.equal(slowById.get('RUN-0034')?.lifecycle, 'pushed')
 })

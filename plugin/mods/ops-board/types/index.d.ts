@@ -46,6 +46,7 @@ export type SeatUsage = { id: string; seat: string; elapsedMs: number | null; us
 export type Stage = { n: number; code: string; ticket: string; title: string; after: string; files: string; state: string
                       model?: string | null   // F273: seat/model tokens after the ticket id on the `tickets:` line
                       landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string }   // F99: the run file's landed cell (a sha), when it has one
+export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed'
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched
                         decisions: string[]                   // F50: parked `## Decisions` still unanswered, "Q1 F49 <question> - <what> waits on it"
@@ -53,7 +54,9 @@ export type RunView = { id: string; title: string; done: number; total: number; 
                         mode: string | null                   // the Chain header's mode (agents / workflow); null: no chain
                         driver: string | null                 // the Chain header's driver cell `<tag> <YYYY-MM-DDTHH:MMZ>`; null: '-'
                         flights: Flight[]                     // the In-flight blocks
-                        phases: PlanItem[][] | null }         // the script's PLAN phases (read as data, never run); null: no script
+                        phases: PlanItem[][] | null           // the script's PLAN phases (read as data, never run); null: no script
+                        branch?: string | null                // F281: `branch: <name>` header from the run file
+                        lifecycle?: RunLifecycle }            // F281: git-derived lifecycle for finished runs
 export type Flight = { n: number; by: string | null; run: string | null }   // its dispatcher's tag, its `run:` id
 export type PlanItem = { n: number; ticket: string }
 // F85: the engage confirm in the pane - what goes, and whether relay queue-run add goes first.

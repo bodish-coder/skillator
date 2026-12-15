@@ -115,6 +115,8 @@ type World = {
   reflog?: string                         // the run branch's reflog, newest first; unset: no reflog
   stageWrites: (readonly string[])[]      // relay-morpheus ... stage argv
   stageResult?: ProcessRunResult
+  forEachRef?: string                     // F281: git for-each-ref stdout; unset => exit 1
+  revList?: Record<string, string>        // F281: git rev-list -n 2000 <ref> stdout per ref
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -143,7 +145,17 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     const f = w.files[at(e.path)]
     return f !== undefined ? { value: f } : { deny: 'ENOENT ' + e.path }
   })
-  on('fs.list', ($, e) => ({ deny: 'ENOENT ' + e.path }))
+  on('fs.list', ($, e) => {
+    const dir = at(e.path).replace(/\/+$/, '') + '/'
+    const names = [...new Set(
+      Object.keys(w.files)
+        .filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/'))
+        .map(k => k.slice(dir.length)),
+    )]
+    return names.length
+      ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[dir + name]!.length, mtimeMs: 1000, isLink: false })) }
+      : { deny: 'ENOENT ' + e.path }
+  })
   on('process.run', async ($, e) => {
     const a = e.argv
     if (a.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
@@ -164,6 +176,11 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     // F99: Diagnose's git reads (F104: git by absolute path on Windows)
     const isGit = a[0] === 'git' || a[0]!.endsWith('/git.exe')
     if (isGit && w.gitDown) return { deny: w.gitDown }
+    if (isGit && a[1] === 'for-each-ref') return { value: w.forEachRef !== undefined ? ran(w.forEachRef) : ran('', 1) }
+    if (isGit && a[1] === 'rev-list' && a[2] === '-n' && a[3] === '2000') {
+      const ref = a[4] ?? ''
+      return { value: w.revList?.[ref] !== undefined ? ran(w.revList[ref]!) : ran('', 1) }
+    }
     if (isGit && a[1] === 'rev-parse') return { value: w.branches[a[4]!] ? ran('9a9a\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === '--fork-point') return { value: w.fork ? ran(w.fork + '\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === 'HEAD') return { value: w.base ? ran(w.base + '\n') : ran('', 1) }
@@ -373,7 +390,7 @@ for (const surface of SURFACES) {
     expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 done')
     await openRun(ui, 'RUN-0013'); await openRun(ui, 'RUN-0014')   // F273: stage rows show under an open run
     expect(await dot('run:RUN-0012')).toBe(HEX.yellow)          // dispatched, not all landed: in progress
-    expect(await dot('run:RUN-0014')).toBe(HEX.orange)           // planned, not started: pending
+    expect(await dot('run:RUN-0014')).toBe(HEX.yellow)           // F281: planned run dot is yellow (active); stage dots keep orange
     expect(await dot('stage:RUN-0013:1')).toBe(HEX.green)      // landed
     expect(await dot('stage:RUN-0013:2')).toBe(HEX.red)        // failed keeps its red
     expect(await dot('stage:RUN-0013:3')).toBe(HEX.yellow)      // in flight
@@ -1300,3 +1317,73 @@ test('F275 review: the aim set by opening run A survives focus passing over run 
   expect(w.submits).toEqual([])
   await ui.unmount()
 })
+
+// F281: run dot lifecycle colours in the pane (terminal + desktop) — yellow planned/running,
+// blue complete/unmerged, green merged/unpushed, white pushed; stage dots keep stage colours.
+for (const surface of SURFACES) {
+  test(`${surface}: F281 run dot colors reflect lifecycle while stage dots keep stage colors`, async ($, on) => {
+    const MAIN_SHA = '1111111111111111111111111111111111111111'
+    const REM_SHA = '2222222222222222222222222222222222222222'
+    const UNMERGED_TIP = 'aaaa111111111111111111111111111111111111'
+    const SHA_MERGED = 'dddd111111111111111111111111111111111111'
+    const SHA_PUSHED = 'eeee111111111111111111111111111111111111'
+
+    const [w, clock] = world(on)
+    w.list = [
+      row('0014', 'planned run', 0, 3),
+      row('0013', 'running run', 1, 4, '3'),
+      row('0021', 'complete unmerged', 2, 2),
+      row('0022', 'merged unpushed', 2, 2),
+      row('0023', 'pushed done', 2, 2),
+      '',
+    ].join('\n')
+    w.files['/r/.skillator/run-0021-complete.md'] = [
+      'branch: relay/run-0021',
+      '## Stages',
+      '| # | stage | state | owner | heartbeat | landed |',
+      '|---|---|---|---|---|---|',
+      '| 1 | S1 F46 | x | build | - | aaaa111 |',
+    ].join('\n')
+    w.files['/r/.skillator/run-0022-merged.md'] = [
+      '## Stages',
+      '| # | stage | state | owner | heartbeat | landed |',
+      '|---|---|---|---|---|---|',
+      '| 1 | S1 F47 | x | build | - | dddd111 |',
+    ].join('\n')
+    w.files['/r/.skillator/run-0023-pushed.md'] = [
+      '## Stages',
+      '| # | stage | state | owner | heartbeat | landed |',
+      '|---|---|---|---|---|---|',
+      '| 1 | S1 F48 | x | build | - | eeee111 |',
+    ].join('\n')
+    w.forEachRef = [
+      `refs/heads/main\t${MAIN_SHA}\trefs/remotes/origin/main\t`,
+      `refs/heads/relay/run-0021\t${UNMERGED_TIP}\t\t`,
+      `refs/remotes/origin/HEAD\t${REM_SHA}\t\trefs/remotes/origin/main`,
+      `refs/remotes/origin/main\t${REM_SHA}\t\t`,
+    ].join('\n')
+    w.revList = {
+      'refs/heads/main': [MAIN_SHA, SHA_MERGED, REM_SHA, SHA_PUSHED].join('\n'),
+      'refs/remotes/origin/main': [REM_SHA, SHA_PUSHED].join('\n'),
+    }
+
+    await start($, clock)
+    const ui = await runsTab($, surface)
+    const dot = async (key: string) => dotColor(await ui.find({ key }))
+    await openRun(ui, 'RUN-0013')
+
+    // Run dots: yellow (planned/running), blue (complete), green (merged), white (pushed)
+    expect(await dot('run:RUN-0014')).toBe(HEX.yellow)
+    expect(await dot('run:RUN-0013')).toBe(HEX.yellow)
+    expect(await dot('run:RUN-0021')).toBe(HEX.blue)
+    expect(await dot('run:RUN-0022')).toBe(HEX.green)
+    expect(await dot('run:RUN-0023')).toBe(HEX.white)
+
+    // Stage dots keep their own colors
+    expect(await dot('stage:RUN-0013:1')).toBe(HEX.green)
+    expect(await dot('stage:RUN-0013:2')).toBe(HEX.red)
+    expect(await dot('stage:RUN-0013:3')).toBe(HEX.yellow)
+    expect(await dot('stage:RUN-0013:4')).toBe(HEX.orange)
+    await ui.unmount()
+  })
+}

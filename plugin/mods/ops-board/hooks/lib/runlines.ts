@@ -1,8 +1,8 @@
 import type { Color } from 'claude-code'
-import type { Board, Box, RunView, SeatUsage, Stage, Ticket } from '../../types'
+import type { Board, Box, RunLifecycle, RunView, SeatUsage, Stage, Ticket } from '../../types'
 import type { Seg } from './bandlines'
 import type { Line } from './healthlines'
-import { isDocumentationId, paint } from './board'
+import { HEX, isDocumentationId, paint } from './board'
 
 // F50, design §8: the Runs tab's lines (mock m-plan) and the continue prompt.
 // Ticket state is a coloured dot from the board, never a bracket code. Pure;
@@ -29,8 +29,19 @@ export const sectionHead = (sec: RunsSection, open: boolean, n: number | null) =
 export type RunStatus = 'completed' | 'running' | 'pending' | 'failed' | 'rejected'
 const STATUS_BOX: Record<RunStatus, Box> = { completed: 'x', running: '~', pending: ' ', failed: '!', rejected: '-' }
 export const statusColor = (st: RunStatus): Color => paint(STATUS_BOX[st])
+// F281: run dot lifecycle colours — yellow while planned/running, blue when all stages are
+// complete but unmerged, green when merged/committed to main but unpushed, white when pushed.
+export const LIFECYCLE_COLOR: Record<RunLifecycle, Color> = {
+  active: HEX.yellow,
+  complete: HEX.blue,
+  merged: HEX.green,
+  pushed: HEX.white,
+}
 // Relay counts landed, re-planned and rejected stages as closed.
 export const isFinished = (r: RunView) => r.total > 0 && r.done >= r.total
+export const runLifecycle = (r: RunView): RunLifecycle =>
+  !isFinished(r) ? 'active' : (r.lifecycle ?? 'merged')
+export const runDotColor = (r: RunView): Color => LIFECYCLE_COLOR[runLifecycle(r)]
 // Active runs in list order, then the finished ones - a finished run sorts below every active one.
 export const orderRuns = (runs: RunView[]) => [...runs.filter(r => !isFinished(r)), ...runs.filter(isFinished)]
 // A run: all landed = completed, planned (nothing dispatched) = pending, else running -
@@ -98,7 +109,7 @@ export function runCollapseHead(run: RunView, open: boolean): Line {
     key: 'run:' + run.id,
     segs: [
       { text: (open ? '▾' : '▸') + ' ', dim: true },
-      { text: '●', color: statusColor(runStatus(run)) },
+      { text: '●', color: runDotColor(run) },
       { text: ` ${run.id}  ${run.title}${owner}  ${tail}`, dim: fin },
     ],
   }
@@ -177,7 +188,7 @@ export function stageDetailLines(run: RunView, s: Stage): Line[] {
 
 // Finished runs use a dim header and no Engage.
 export const finishedLine = (r: RunView): Line =>
-  ({ key: 'run:' + r.id, segs: [{ text: '▸ ', dim: true }, { text: '●', color: statusColor('completed') }, { text: ` ${r.id}  ${r.title}  ${r.done}/${r.total} done`, dim: true }] })
+  ({ key: 'run:' + r.id, segs: [{ text: '▸ ', dim: true }, { text: '●', color: runDotColor(r) }, { text: ` ${r.id}  ${r.title}  ${r.done}/${r.total} done`, dim: true }] })
 // The lead of a row serving stage n of a run: `s137 B10 Muse marketplace add installs nothing`.
 export function stageLead(r: RunView, n: number, board: Board | null): string {
   const st = r.stages.find(s => s.n === n)
@@ -281,7 +292,7 @@ export function runLines(run: RunView, board: Board | null): Line[] {
   const tail = modeOf(run) + ' · ' + (run.planned
     ? `planned · ${ids.length} ticket${ids.length === 1 ? '' : 's'} → ${run.stages.length} stage${run.stages.length === 1 ? '' : 's'}`
     : `${run.done}/${run.total} done`)
-  lines.push({ key: 'run:' + run.id, segs: [{ text: '●', color: statusColor(runStatus(run)) }, { text: ' ' }, { text: run.id, color: 'suggestion' }, { text: '  ' + run.title }, ...owner, { text: '  ' + tail, dim: run.planned }] })
+  lines.push({ key: 'run:' + run.id, segs: [{ text: '●', color: runDotColor(run) }, { text: ' ' }, { text: run.id, color: 'suggestion' }, { text: '  ' + run.title }, ...owner, { text: '  ' + tail, dim: run.planned }] })
   if (!run.stages.length) return lines
   const tw = Math.max(8, ...run.stages.map(s => width(ticketSegs(board, ticketsOf(s))) + 2))
   const head = 'stage'.padEnd(7) + 'ticket'.padEnd(tw) + 'work'.padEnd(26) + 'after'.padEnd(8) + 'files'

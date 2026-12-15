@@ -2,7 +2,7 @@
 // state.ts decides, this runs what it asks through the Host; whoever draws is told on
 // every change (onChange) and reads `state`. The standalone app (app.ts) and the Pi
 // extension (../pi) both run this one loop - neither re-implements a poll.
-import type { Board, Member } from '../types'
+import type { Board, Member, RunLifecycle } from '../types'
 import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
@@ -13,7 +13,7 @@ import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive,
 import type { PeerLive, PeerMsg } from '../types'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
-import { parseRuns, scriptPathOf } from '../hooks/lib/runs'
+import { parseRuns, resolveRunLifecycles, scriptPathOf } from '../hooks/lib/runs'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
 import { readShift } from '../hooks/lib/shift'
 import { parseRunFile, RUN_FILE } from '../hooks/lib/runentries'
@@ -392,6 +392,7 @@ export function makeEngine(o: EngineOpts): Engine {
 
   let chains: Record<string, string> = {}
   let scripts: Record<string, string> = {}     // F85: each run's .workflow.js, read as text
+  let lifecycles: Record<string, RunLifecycle> = {}   // F281: git-derived lifecycle for finished runs
   const relayFailed = (r: { code: number; err: string; out: string }) => {
     if (r.err === NO_SCRIPTS) return
     setNote(isRelayNote, `▲ relay-morpheus list failed: ${errorText(r.err.trim() || r.out.trim() || `exit ${r.code}`)}`)
@@ -417,9 +418,27 @@ export function makeEngine(o: EngineOpts): Engine {
       }))
     }
     if (stopped) return
+    let nextLifecycles: Record<string, RunLifecycle> = {}
+    if (host.git) {
+      const preview = parseRuns(r.out, next, js)
+      nextLifecycles = await resolveRunLifecycles(preview, {
+        repoRoot: host.repoRoot,
+        git: async args => {
+          if (stopped) return null
+          try {
+            const g = await host.git!(args)
+            return { code: g.code, out: g.out }
+          } catch { return null }
+        },
+        ...(host.list ? { listDir: async (dir: string) => (stopped ? [] : host.list!(dir)) } : {}),
+        readFile: async (path: string) => (stopped ? '' : host.read(path)),
+      })
+    }
+    if (stopped) return
     chains = next
     scripts = js
-    state = onRuns(state, r.out, chains, scripts)
+    lifecycles = nextLifecycles
+    state = onRuns(state, r.out, chains, scripts, lifecycles)
     draw()
   }
 

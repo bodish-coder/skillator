@@ -3,7 +3,7 @@
 // one table, and its `then` folds the result back in. No process, terminal or fs here -
 // app.ts executes the effects, the tests drive reduce without any process, and F56 takes
 // it as is.
-import type { AssignDraft, Board, Box, Engage, Filter, Machine, Member, Msg, PeersView, PersonDraft, Priority, Reconcile, RunView, TeamsCfgView, ArmView, Ticket, Usage, Watch } from '../types'
+import type { AssignDraft, Board, Box, Engage, Filter, Machine, Member, Msg, PeersView, PersonDraft, Priority, Reconcile, RunLifecycle, RunView, TeamsCfgView, ArmView, Ticket, Usage, Watch } from '../types'
 import type { Call } from '../hooks/lib/calls'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from '../hooks/lib/intake'
 import type { Draft, IntakePaths } from '../hooks/lib/intake'
@@ -1239,8 +1239,13 @@ export function onUsage(s: State, levelOut: string, now: number): Step {
 
 // --- runs ---
 
-export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}): State {
-  const runs = orderRuns(parseRuns(list, chains, scripts))   // F99: finished runs after the active ones
+export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}, lifecycles?: Record<string, RunLifecycle>): State {
+  const prevById = new Map(s.runs.map(r => [r.id, r]))
+  const parsed = parseRuns(list, chains, scripts).map(r => {
+    const lc = lifecycles ? lifecycles[r.id] : prevById.get(r.id)?.lifecycle
+    return lc ? { ...r, lifecycle: lc } : r
+  })
+  const runs = orderRuns(parsed)   // F99: finished runs after the active ones
   const first = runs.find(x => x.done < x.total)
   const openRunIds = s.openRunIds.filter(id => runs.some(r => r.id === id))
   const stageDetail = s.stageDetail && runs.some(r => r.id === s.stageDetail.id)

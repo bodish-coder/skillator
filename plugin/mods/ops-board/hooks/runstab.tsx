@@ -5,7 +5,7 @@ import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
-import { parseRuns, scriptPathOf } from './lib/runs'
+import { parseRuns, resolveRunLifecycles, scriptPathOf } from './lib/runs'
 import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryParts, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
 import { treeLines } from './lib/agents'
@@ -71,6 +71,22 @@ export async function pollRuns($: EngineInterface): Promise<void> {
     }
     await Promise.all(Array.from({ length: Math.min(CHAIN_STATUS_AT_ONCE, open.length) }, worker))
     const runs = parseRuns(r.out, chains, scripts)
+    if (runs.some(isFinished)) {
+      const g = await gitAsker($)
+      const lifecycles = await resolveRunLifecycles(runs, {
+        repoRoot: norm(root),
+        git: async args => {
+          const res = await g.ask(args)
+          return res ? { code: res.exitCode, out: res.stdout } : null
+        },
+        listDir: async dir => (await $.fs.list(dir)).map(e => e.name),
+        readFile: path => $.fs.read(path),
+      })
+      for (const run of runs) {
+        const lc = lifecycles[run.id]
+        if (lc) run.lifecycle = lc
+      }
+    }
     await update($, runsA, () => runs)
     const first = runs.find(x => x.done < x.total)
     const text = first ? `${first.id} ${first.done}/${first.total}` : null
