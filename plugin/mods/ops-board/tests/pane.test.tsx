@@ -352,15 +352,23 @@ for (const surface of SURFACES) {
     expect(await head('?')).toBe(await dot('F2'))
     expect(await dot('B2')).not.toBe(await dot('F3'))
     expect(await ui.find({ type: 'Button', text: /\[~\]/ })).toBeUndefined()
-    // chips; the Decided button only on a ticket waiting on a decision
-    expect((await ui.find({ key: 'chips:F3' }))?.text).toBe('    app:web  owner:@vidul  @cc-4ae496')
-    expect((await ui.find({ key: 'chips:F1' }))?.text).toBe('    app:web app:ui  by:@vidul @asha')
+    // chips; the Decided button only on a ticket waiting on a decision. F286: a collapsed row is one line -
+    // its chip line shows once expanded; a [?] ticket with a decide tag keeps it (the Decided button)
+    expect(await ui.find({ key: 'chips:F3' })).toBeUndefined()
+    expect(await ui.find({ key: 'chips:F1' })).toBeUndefined()
     expect(await ui.find({ key: 'decided:F2' })).toBeDefined()
     expect(await ui.find({ key: 'decided:F1' })).toBeUndefined()
     // F170: the decide: chip is F168's decision pink; other chip keys stay violet
     const chipKey = async (k: string) => (await ui.findAll({ type: 'Text' })).find(t => t.text === k)?.props.color
     expect(await chipKey('decide:')).toBe('autoAccept')
+    await ui.press({ key: 'row:F3' })
+    expect((await ui.find({ key: 'chips:F3' }))?.text).toBe('    app:web  owner:@vidul  @cc-4ae496')
     expect(await chipKey('owner:')).toBe('permission')
+    await ui.press({ key: 'row:F1' })
+    expect(await ui.find({ key: 'chips:F3' })).toBeUndefined()
+    expect((await ui.find({ key: 'chips:F1' }))?.text).toBe('    app:web app:ui  by:@vidul @asha')
+    expect(await ui.find({ key: 'decided:F1' })).toBeUndefined()
+    await ui.press({ key: 'row:F1' })
     expect((await ui.find({ key: 'count' }))?.text).toBe('5 open●1●1●1●2●1· 7 done hidden')
     for (const k of ['key:assign', 'key:decide', 'key:filter', 'key:done', 'key:status', 'key:help', 'tab:tickets', 'tab:runs', 'tab:health'])
       expect(await ui.find({ key: k }), k).toBeDefined()
@@ -1165,6 +1173,8 @@ for (const surface of SURFACES) {
     expect((await head())?.endsWith('This session (cc-1ir0) (1)')).toBe(true)
     if (!(await ui.find({ key: 'row:session:B1' }))) await ui.press({ key: 'head:session' })
     expect(await ui.find({ key: 'row:session:B1' })).toBeDefined()
+    expect((await texts(ui)).join(' ')).not.toContain('session:')   // F286: no chip line under a collapsed row
+    await ui.press({ key: 'row:session:B1' })
     expect((await texts(ui)).join(' ')).toContain('session:')
     await ui.unmount()
   })
@@ -1333,6 +1343,9 @@ test('F207 pane: a Live testing group and the live-tester chip', WITH, async ($,
   expect(await heads(ui)).toEqual(['DEV TESTING  1', 'LIVE TESTING  1', 'PENDING  1'])
   expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/^▌  F8  in live test/)
   expect(((await ui.find({ key: 'head:^' }))!.children[0] as { props: { color?: string } }).props.color).toBe(HEX.blue)   // F231: live testing blue, apart from testing (F232: hex)
+  expect(await ui.find({ key: 'chips:F8' })).toBeUndefined()   // F286: collapsed - one line, the live tester at its right
+  expect((await ui.find({ key: 'row:F8' }))?.text).toMatch(/@asha$/)
+  await ui.press({ key: 'row:F8' })
   expect((await ui.find({ key: 'chips:F8' }))?.text).toContain('live-tester:@asha')
   await ui.unmount()
 })

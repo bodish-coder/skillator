@@ -19,11 +19,11 @@ import { documentationText } from '../hooks/lib/documents'
 import { armLines, wrapWords } from '../hooks/lib/teamsarm'
 import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
 import { peerTabLines, peersPanel } from '../hooks/lib/peers'
-import { buildModel, chipsOf, documentationRows, expandedDescription, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor, shortTitle, wrapDescription } from '../hooks/lib/ticketsmodel'
+import { buildModel, chipsShown, documentationRows, expandedDescription, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor, rowPerson, isTestingBox, shortTitle, wrapDescription } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
 import { treeLines } from '../hooks/lib/agents'
-import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, visible } from '../hooks/lib/board'
+import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, testerOf, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
 import type { Limits } from '../hooks/lib/facts'
 import { ticketsOf } from '../hooks/lib/team'
@@ -579,10 +579,9 @@ function chipLine(t: Ticket): Seg[] {
   return out
 }
 
-// The tag a row carries at its right: the session working it (only while [~], [c] or [%] - A143
-// keeps the tag after the box moves on), else its owner or decider. F207: a [^] row: its live tester.
-// F238: a [~] row names its holder ([working:]) - the trailing tag is whoever touched the line last.
-const tagOf = (t: Ticket) => (t.box === '^' && t.liveTester ? 'live ' + t.liveTester : null) ?? (t.box === 'b' && t.benchTester ? 'bench ' + t.benchTester : null) ?? (t.box === '~' && t.workingSession ? '@' + t.workingSession : null) ?? (t.box === '~' || t.box === 'c' || t.box === '%' || t.box === 'b' ? t.session : null) ?? t.owner ?? (t.decide ? 'decide ' + t.decide : null) ?? (t.tester ? 'test ' + t.tester : null)
+// F286: the person a row names at its right - the tester while testing ([%] [b] [^]), else the owner
+// (rowPerson, shared with the pane); a ticket with neither but a decider names the decider.
+const tagOf = (t: Ticket) => rowPerson(t) ?? (t.decide ? 'decide ' + t.decide : null)
 const tagColorOf = (tag: string | null): Color | undefined =>
   !tag ? undefined
   : tag.startsWith('decide ') ? 'autoAccept'
@@ -608,33 +607,37 @@ function ticketLines(s: State, m: Model): Keyed[] {
     const sel = itemKey === s.selected || t.id === s.selected
     const lead = (sel ? '› ' : '  ') + (nested ? '  ' : '')
     const tail = t.parent && !nested ? ` (${t.parent})` : ''
-    const avail = s.cols - cells(lead) - 1
+    const avail = s.cols - cells(lead) - 3   // F286: the priority column ('P2 ' / '●  ')
     const run = m.ticketRuns.get(t.id.toUpperCase()) ?? null
-    let runText = run ? (s.cols >= 64 ? run.label : s.cols >= 44 ? run.shortLabel : null) : null
+    let runText = run ? (s.cols >= 72 ? run.label : s.cols >= 56 ? run.shortLabel : null) : null
     let tag = tagOf(t)
     const rightLen = () => (runText ? cells(runText) + 2 : 0) + (tag ? cells(tag) + 2 : 0)
+    // F286: priority | ID | short title | person | run - narrow widths drop the run first, then the person
     let room = avail - 1 - idW - cells(tail) - rightLen()
-    if (tag && room < 12) { tag = null; room = avail - 1 - idW - cells(tail) - rightLen() }
     if (runText && room < 12) { runText = null; room = avail - 1 - idW - cells(tail) - rightLen() }
+    if (tag && room < 12) { tag = null; room = avail - 1 - idW - cells(tail) - rightLen() }
     const idStr = ` ${t.id.padEnd(idW)}`
     const titleStr = `${cut(shortTitle(clean(t.title)), Math.max(4, room))}${tail}`
     const body = idStr + titleStr
     const rightWidth = (runText ? cells(runText) : 0) + (runText && tag ? 2 : 0) + (tag ? cells(tag) : 0)
     const pad = rightWidth ? ' '.repeat(Math.max(2, avail - cells(body) - rightWidth)) : ''
-    const dot: Seg = { text: '●', color: t.priority ? PRIORITIES[t.priority].color : paint(t.box) }
+    const dot: Seg = t.priority ? { text: t.priority + ' ', color: PRIORITIES[t.priority].color, bold: true }
+      : { text: '●  ', color: paint(t.box) }   // F286: the priority column, three cells
     const isDimRow = STATE_COLOR[t.box] === 'dim'
     const idColor = isDimRow ? undefined : paint(t.box) ?? 'suggestion'
+    const tagColor = tag && isTestingBox(t.box) && testerOf(t) ? 'success' : tagColorOf(tag)   // F286: a tester is green
     const rightSegs: Seg[] = []
     if (pad) rightSegs.push({ text: pad })
-    if (runText) rightSegs.push({ text: runText, color: isDimRow ? undefined : run?.color, dim: isDimRow })
+    if (tag) rightSegs.push({ text: tag, color: isDimRow ? undefined : tagColor, dim: isDimRow })
     if (runText && tag) rightSegs.push({ text: '  ' })
-    if (tag) rightSegs.push({ text: tag, color: isDimRow ? undefined : tagColorOf(tag), dim: isDimRow })
-    const plainRight = pad + (runText ?? '') + (runText && tag ? '  ' : '') + (tag ?? '')
+    if (runText) rightSegs.push({ text: runText, color: isDimRow ? undefined : run?.color, dim: isDimRow })
+    const plainRight = pad + (tag ?? '') + (runText && tag ? '  ' : '') + (runText ?? '')
     out.push({ key: 'row:' + itemKey, segs: sel
       ? [{ text: lead }, dot, { text: (body + plainRight).padEnd(Math.max(0, avail)), inverse: true }]
       : [{ text: lead }, dot, { text: idStr, color: idColor, bold: !isDimRow, dim: isDimRow }, { text: titleStr, dim: isDimRow }, ...rightSegs] })
-    if (s.expanded === itemKey || s.expanded === t.id) {
-      if (chipsOf(t)) out.push({ key: 'chips:' + itemKey, segs: chipLine(t) })
+    const expanded = s.expanded === itemKey || s.expanded === t.id
+    if (chipsShown(t, expanded)) out.push({ key: 'chips:' + itemKey, segs: chipLine(t) })   // F286: same rule as the pane
+    if (expanded) {
       const wrapped = wrapDescription(clean(expandedDescription(t)), Math.max(10, s.cols - 6))
       wrapped.forEach((line, i) => out.push({ key: `raw:${itemKey}:${i}`, segs: [dim('      ' + line)] }))
       if (run) {

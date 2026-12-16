@@ -389,7 +389,10 @@ test('A253: the form reads as a sentence with a live match count; the preview wa
   await pane.press({ key: 'tab:tickets' })
   await clock.settle()
   for (const b of (await pane.findAll({ type: 'Button' })).filter(x => x.key?.startsWith('head:'))) await pane.press({ key: b.key! })
+  expect(await pane.find({ key: 'chips:F3' })).toBeUndefined()   // F286: chips only under an expanded row
+  await pane.press({ key: 'row:F3' })
   expect((await pane.find({ key: 'chips:F3' }))?.text).toContain('rule:2')
+  await pane.press({ key: 'row:B1' })
   expect((await pane.find({ key: 'chips:B1' }))?.text ?? '').not.toContain('rule:')
   await pane.unmount()
 })

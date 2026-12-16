@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, benchTesters, liveTesters, STATE_WORD, canApply, applyOf } from '../hooks/lib/ticketsmodel'
+import { buildModel, lineKey, offsetFor, toggleGroup, packRows, chromeRows, windowOf, headText, rowText, rowPerson, chipsShown, UNI, ASCII, personalGroups, groupKey, closeChoices, closeLabel, closeArgs, benchTesters, liveTesters, STATE_WORD, canApply, applyOf } from '../hooks/lib/ticketsmodel'
 import { missingTags, missingNotice, noticeWidth } from '../hooks/lib/ticketsmodel'
 import type { View } from '../hooks/lib/ticketsmodel'
 import type { Box } from '../types'
@@ -44,7 +44,8 @@ test('F111 headText and rowText: Rails, Mono and owner threshold', () => {
   expect(headText(g, ASCII, true)).toBe('IN PROGRESS (0)')
   expect(headText({ ...g, open: false, title: 'PENDING' }, ASCII, true)).toBe('PENDING (0) +')
   const t = parseBoard('- [~] F101 — Marathon on hosts with no Workflow tool [owner: @sher]', '/r/T', 1, 1).tickets[0]!
-  expect(rowText(t, 40, UNI, false, false)).toEqual({ text: ' F101  Marathon on hosts with no Work…', owner: null })
+  expect(rowText(t, 40, UNI, false, false)).toEqual({ text: ' F101  Marathon on hosts with no Work…', owner: null, runText: null })
+  expect(rowText(t, 44, UNI, false, false).owner).toBe('@sher')   // F286: the person from 44 columns
   expect(rowText(t, 60, UNI, false, false).owner).toBe('@sher')
   expect(rowText(t, 60, UNI, false, false).text.length).toBe(58)
   expect(rowText(t, 40, ASCII, true, false).text).toMatch(/^  wip  F101 /)
@@ -346,4 +347,57 @@ test('F280: missingNotice fits 40 cols - full, then short, then drops from the r
   const w34 = missingNotice([...c], 34)!
   expect(w34.parts.map(p => p.field)).toEqual(['app', 'owner', 'tester'])
   expect(noticeWidth(w34)).toBeLessThanOrEqual(34)
+})
+
+// F286: a collapsed ticket is one line - ID, short title, then the person and the run at the right
+test('F286 rowPerson: the tester while testing ([%] [b] [^], bench-/live-tester first), else the owner', () => {
+  const tk = (line: string) => parseBoard(line, '/r/T', 1, 1).tickets[0]!
+  expect(rowPerson(tk('- [%] F1 — t [owner: @sher] [tester: @asha]'))).toBe('@asha')
+  expect(rowPerson(tk('- [%] F1 — t [owner: @sher]'))).toBe('@sher')
+  expect(rowPerson(tk('- [b] F1 — t [owner: @sher] [tester: @asha] [bench-tester: @ravi]'))).toBe('@ravi')
+  expect(rowPerson(tk('- [b] F1 — t [owner: @sher] [tester: @asha]'))).toBe('@asha')
+  expect(rowPerson(tk('- [^] F1 — t [owner: @sher] [tester: @asha] [live-tester: @lena]'))).toBe('@lena')
+  expect(rowPerson(tk('- [^] F1 — t [owner: @sher] [tester: @asha]'))).toBe('@asha')
+  expect(rowPerson(tk('- [~] F1 — t [owner: @sher] [tester: @asha]'))).toBe('@sher')
+  expect(rowPerson(tk('- [ ] F1 — t'))).toBeNull()
+  expect(rowText(tk('- [%] F1 — t [owner: @sher] [tester: @asha]'), 80, UNI, false, false).owner).toBe('@asha')
+})
+
+test('F286 no chip line under a collapsed row; expanded shows it; a decidable [?] keeps it', () => {
+  const b = parseBoard('- [ ] F1 — one [owner: @sher] [app: web]\n- [?] F2 — two [decide: @sher]\n', '/r/T', 1, 1)
+  const keys = (expanded: string | null) => buildModel(view({ board: b, open: [' ', '?'], expanded })).lines.map(l => l.key)
+  expect(keys(null)).toContain('row:F1')
+  expect(keys(null)).not.toContain('chips:F1')
+  expect(keys(null)).toContain('chips:F2')
+  expect(keys('F1')).toContain('chips:F1')
+  const t1 = b.tickets[0]!
+  expect(chipsShown(t1, false)).toBe(false)
+  expect(chipsShown(t1, true)).toBe(true)
+  expect(chipsShown(b.tickets[1]!, false)).toBe(true)
+})
+
+test('F286 the row fits 40, 54 and 96 columns: person before run; narrow drops the run, then the person', () => {
+  const t = parseBoard('- [%] F286 — Tickets tab: one-line rows. A long description that never shows [owner: @sher] [tester: @asha]', '/r/T', 1, 1).tickets[0]!
+  const run = { id: 'RUN-0056', label: 'RUN-0056 (1/3)', shortLabel: 'RUN-0056', status: 'running', color: 'success' } as unknown as Parameters<typeof rowText>[6]
+  for (const cols of [40, 54, 96]) {
+    const r = rowText(t, cols, UNI, false, false, 3, run)
+    expect([cols, r.text.length <= cols - 2 - 3]).toEqual([cols, true])
+    expect(r.text).not.toContain('\n')
+    expect(r.text).not.toContain('long description')
+  }
+  const wide = rowText(t, 96, UNI, false, false, 3, run)
+  expect(wide.text).toMatch(/@asha  RUN-0056 \(1\/3\)$/)
+  const mid = rowText(t, 54, UNI, false, false, 3, run)
+  expect(mid.runText).toBeNull()
+  expect(mid.text).toMatch(/@asha$/)
+  const narrow = rowText(t, 40, UNI, false, false, 3, run)
+  expect(narrow.owner).toBeNull()
+  expect(narrow.runText).toBeNull()
+  // a long person at a run-width pane: the run goes first, the person stays
+  const who = '@' + 'h'.repeat(39)
+  const long = parseBoard(`- [~] F9 — a fairly long short title here [owner: ${who}]`, '/r/T', 1, 1).tickets[0]!
+  const r = rowText(long, 60, UNI, false, false, 3, run)
+  expect(r.text.length).toBeLessThanOrEqual(60 - 5)
+  expect(r.text.endsWith(who)).toBe(true)
+  expect(r.text).not.toContain('RUN-0056')
 })

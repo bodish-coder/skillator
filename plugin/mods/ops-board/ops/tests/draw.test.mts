@@ -41,11 +41,11 @@ test('a frame is rows × ≤cols, tab bar first, band last, no escapes without c
   assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard  2 Tickets  3 Health  4 Messages  5 Explorer  6 Build  7 Help  8 Workflows  9 Priorities  0 Docs  Peers +ops · skillator2$/)
   assert.match(f[23]!, /^● ops · mem \? · disk \? · 5h \? · 7d \?$/)       // one band line at 80 columns
   assert.match(sized({ ...s, me: '@sher' })[23]!, /^● ops @sher · mem \? · disk \? · 5h \? · 7d \?$/) // F162: session owner in bottom band
-  assert.match(text(s), /  ▾ In progress \(1\)\n› ● B2  CSV export drops the last row/)
+  assert.match(text(s), /  ▾ In progress \(1\)\n› ●   B2  CSV export drops the last row/)   // F286: a three-cell priority column
 })
 test('colour on: dot carries the state colour, selected row highlighted', () => {
   const f = frame(s, { color: true, ascii: false })
-  assert.match(f.find(l => l.includes('B2  CSV'))!, new RegExp(`› \\x1b\\[${rgb(HEX.yellow)}m●\\x1b\\[0m\\x1b\\[1;97;44m`))
+  assert.match(f.find(l => l.includes('B2  CSV'))!, new RegExp(`› \\x1b\\[${rgb(HEX.yellow)}m●  \\x1b\\[0m\\x1b\\[1;97;44m`))
   for (const l of f) assert.ok(cells(l.replace(/\x1b\[[0-9;]*m/g, '')) <= 80, l)
 })
 test('F200: ticket priority dots use the Priorities tab colors', () => {
@@ -53,7 +53,7 @@ test('F200: ticket priority dots use the Priorities tab colors', () => {
   const tickets = { ...s, board }
   assert.equal(board.tickets[0]?.priority, 'P1')
   const row = frameSegs(tickets).find(line => line.some(seg => seg.text.includes('Example ticket')))
-  assert.equal(row?.find(seg => seg.text === '●')?.color, HEX.red)
+  assert.equal(row?.find(seg => seg.text === 'P1 ')?.color, HEX.red)   // F286: the priority itself, in its colour
   const legend = frameSegs({ ...tickets, tab: 'priorities' })
   assert.deepEqual(legend.flat().filter(seg => /^● P[1-5]$/.test(seg.text)).map(seg => [seg.text, seg.color]), [
     ['● P1', HEX.red], ['● P2', HEX.yellow], ['● P3', HEX.cyan], ['● P4', HEX.violet], ['● P5', 'inactive'],
@@ -159,7 +159,7 @@ test('highlights: background + bold with colour; inverse and bold kept under --n
   assert.equal(ansi(segs, { color: true, ascii: false }), '\x1b[33;1ma\x1b[0m\x1b[1;97;44mb\x1b[0m\x1b[1;97;44mc\x1b[0m\x1b[2md\x1b[0m')
   const no = { color: false, ascii: false }
   const f = frame(s, no)
-  assert.match(f.find(l => l.includes('B2  CSV'))!, /^› ●\x1b\[7m B2  CSV/)                     // selected row
+  assert.match(f.find(l => l.includes('B2  CSV'))!, /^› ●  \x1b\[7m B2  CSV/)                     // selected row
   assert.match(f[0]!, / \x1b\[1;7m2 Tickets\x1b\[0m/)                                        // active tab
   assert.match(frame({ ...s, selected: headKey('~') }, no).join('\n'), /› \x1b\[1;7m▾ In progress \(1\)/)  // selected header
   assert.match(frame({ ...s, filterField: 'app' }, no).join('\n'), /app: \x1b\[7mall\x1b\[0m/)   // focused field
@@ -239,7 +239,7 @@ test('the selection scrolls into view in a short terminal; a cut list says so', 
   assert.match(text(x), /\n  …\n/)
   for (let i = 0; i < 9; i++) x = reduce(x, { name: 'down' }).state     // headers are stops too (F61)
   assert.equal(x.selected, 'A1')
-  assert.ok(sized(x).some(l => l.startsWith('› ● A1 ')), text(x))
+  assert.ok(sized(x).some(l => l.startsWith('› ●   A1 ')), text(x))
 })
 test('filter row, tags, expanded chips and raw line, count line, done shown', () => {
   const f = text(s)
@@ -328,9 +328,9 @@ test('Docs displays active and archived documentation and opens each linked arti
 test('[%] testing: group after in progress, its own hex cyan dot (F232), counted open', () => {
   const t = opened(onBoard(initial(80, 24, 0), parseBoard('- [!] B1 — stuck\n- [%] F7 — built thing (testing: owner live check)\n- [~] F8 — working\n', 'T', 1, 1), [], null))
   const f = text(t)
-  assert.match(f, /▾ In progress \(1\)\n[› ] ● F8 +working[^\n]*\n\n?  ▾ Dev testing \(1\)\n[› ] ● F7 +built thing[^\n]*\n\n?  ▾ Blocked \(1\)/)
+  assert.match(f, /▾ In progress \(1\)\n[› ] ● +F8 +working[^\n]*\n\n?  ▾ Dev testing \(1\)\n[› ] ● +F7 +built thing[^\n]*\n\n?  ▾ Blocked \(1\)/)
   assert.match(f, /^3 open \(0 pending · 1 in progress · 1 testing · 1 blocked · 0 decide\)$/m)
-  assert.match(frame(t, { color: true, ascii: false }).find(l => l.includes('built thing'))!, new RegExp(`\\x1b\\[${rgb(HEX.cyan)}m●\\x1b\\[0m\\x1b\\[${rgb(HEX.cyan)};1m F7  \\x1b\\[0mbuilt thing`))
+  assert.match(frame(t, { color: true, ascii: false }).find(l => l.includes('built thing'))!, new RegExp(`\\x1b\\[${rgb(HEX.cyan)}m●  \\x1b\\[0m\\x1b\\[${rgb(HEX.cyan)};1m F7  \\x1b\\[0mbuilt thing`))
   assert.doesNotMatch(text(s), /testing/)          // none under test: the count line stays as it was
 })
 test('toast and the dialog result show; control characters never reach the terminal', () => {
@@ -541,14 +541,15 @@ test('F82: the Health tab says a stale board amber and board-fresh\'s refusal re
   assert.match(col, /\x1b\[[0-9;]*m[^\x1b]*stale: 3 behind/)
   assert.doesNotMatch(text(reduce(onMachine(s, RED_HELD, 0).state, { name: '3' }).state), /Board/)
 })
-test('A143 follow-up: a row shows its session tag only while [~] or [%]; a stale one left on [ ] yields to the owner', () => {
+// F286: the row names a person - the owner, or the tester while testing; session tags live in the expanded chip line
+test('A143 follow-up (F286): a row names its owner, never a session tag; a [%] row with no tester names its owner', () => {
   const b = '# Tickets\n\n- [~] F1 — live work [owner: @vidul] (@cc-aaaaaa)\n- [ ] F2 — handed over [owner: @asha] (@cc-bbbbbb)\n'
     + '- [%] F3 — built (testing: live check) [owner: @asha] (@cc-cccccc)\n'
   const f = text(opened(onBoard(initial(80, 24, 0), parseBoard(b, 'T', 1, 1), [{ handle: '@asha', emails: [] }], null)))
-  assert.match(f, /F1 +live work +@cc-aaaaaa/)
-  assert.match(f, /F3 +built.* +@cc-cccccc/)
+  assert.match(f, /F1 +live work +@vidul/)
+  assert.match(f, /F3 +built.* +@asha/)
   assert.match(f, /F2 +handed over +@asha/)
-  assert.doesNotMatch(f, /F2 .*@cc-bbbbbb/)
+  assert.doesNotMatch(f, /@cc-/)
 })
 
 // ---- F61: collapsible status groups ----
@@ -569,14 +570,14 @@ test('F61: Enter opens a group under its header, ▾; the keys line says what En
   const keys = (x: State) => frame({ ...x, cols: 120 }, P).find(l => l.includes('a assign'))!   // F81: room for c reconcile
   assert.match(keys(fresh), /^\[↑↓ move\] · \[enter open\] · \[a assign\]/)
   const o = reduce(fresh, { name: 'return' }).state
-  assert.match(text(o), /› ▾ In progress \(1\)\n  ● B2  CSV export drops the last row[^\n]*\n  ▸ Blocked \(1\)/)
+  assert.match(text(o), /› ▾ In progress \(1\)\n  ●   B2  CSV export drops the last row[^\n]*\n  ▸ Blocked \(1\)/)
   assert.match(keys(o), /^\[↑↓ move\] · \[enter close\] · \[a assign\]/)
   assert.match(keys(reduce(o, { name: 'down' }).state), /^\[↑↓ move\] · \[enter line\] · \[a assign\]/)
 })
 
 test('F61: ascii draws the headers > and v', () => {
   const a = frame(reduce(fresh, { name: 'return' }).state, { color: false, ascii: true, plain: true }).join('\n')
-  assert.match(a, /> v In progress \(1\)\n  \* B2 /)
+  assert.match(a, /> v In progress \(1\)\n  \*   B2 /)
   assert.match(a, /\n  > Blocked \(1\)/)
   assert.equal(glyph('▸', true), '>')
 })
@@ -1233,20 +1234,21 @@ test('F207 the count line names live only when there is one; a [^] row carries i
   const f = text(t)
   assert.match(f, /3 open \(1 pending · 0 in progress · 1 testing · 1 live · 0 blocked · 0 decide\)/)
   assert.match(f, /Live testing \(1\)/)
-  assert.match(f, /F8 .*In live test.*live @asha/)
+  assert.match(f, /F8 .*In live test +@asha\s*$/m)   // F286: the live tester, plain
   const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
   assert.doesNotMatch(plain, / live/)
 })
 
 // F216: [c] coded - its own group after In progress, named in the count line only when present;
 // a [c] row's right tag is its session, as a [~] row's is.
-test('F216 the count line names coded only when there is one; a [c] row carries its session tag as [~] does', () => {
+test('F216 the count line names coded only when there is one; F286: a [c] or [~] row names no session tag', () => {
   const board = parseBoard('- [~] F7 — Wip (@cc-aa11)\n- [c] F8 — Landed (@cc-bb22)\n- [ ] F9 — Later\n', 'T', 0, 0)
   const f = text({ ...onBoard(initial(100, 24, 0), board, [], null), open: ['~', 'c'] })
   assert.match(f, /3 open \(1 pending · 1 in progress · 1 coded · 0 blocked · 0 decide\)/)
   assert.match(f, /Coded \(1\)/)
-  assert.match(f, /F7 .*Wip.*@cc-aa11/)
-  assert.match(f, /F8 .*Landed.*@cc-bb22/)
+  assert.match(f, /F7 +Wip\s*$/m)
+  assert.match(f, /F8 +Landed\s*$/m)
+  assert.doesNotMatch(f, /@cc-/)
   const plain = text({ ...onBoard(initial(100, 24, 0), parseBoard('- [ ] F9 — Later\n', 'T', 0, 0), [], null) })
   assert.doesNotMatch(plain, /coded/)
 })

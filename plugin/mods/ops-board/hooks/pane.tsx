@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
 import type { Filter, FilterPicker, Ticket } from '../types'
-import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR } from './lib/board'
-import { buildModel, chipsOf, expandedDescription, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode, wrapDescription } from './lib/ticketsmodel'
+import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR, testerOf } from './lib/board'
+import { buildModel, chipsShown, expandedDescription, isTestingBox, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode, wrapDescription } from './lib/ticketsmodel'
 import type { GroupMode, Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
 export type { View, Model } from './lib/ticketsmodel'
@@ -364,15 +364,16 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       if (isSel) return <Text inverse>{body.padEnd(v.cols - (t.priority ? priorityWidth : v.ascii ? 0 : 2) - 3)}</Text>
       const isDim = STATE_COLOR[t.box] === 'dim'
       if (row.runText || row.owner) {
-        const right = [row.runText, row.owner].filter((x): x is string => !!x).join('  ')
+        const right = [row.owner, row.runText].filter((x): x is string => !!x).join('  ')
         if (right && body.endsWith(right)) {
           const left = body.slice(0, -right.length)
+          const testing = isTestingBox(t.box) && !!testerOf(t)   // F286: a tester is green
           return (
             <Text dimColor={isDim}>
               {left}
-              {row.runText && <Text color={v.ascii || isDim ? undefined : run?.color}>{row.runText}</Text>}
+              {row.owner && (testing && !v.ascii && !isDim ? <Text color="success">{row.owner}</Text> : <Text dimColor>{row.owner}</Text>)}
               {row.runText && row.owner ? '  ' : null}
-              {row.owner && <Text dimColor>{row.owner}</Text>}
+              {row.runText && <Text color={v.ascii || isDim ? undefined : run?.color}>{row.runText}</Text>}
             </Text>
           )
         }
@@ -390,7 +391,10 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         {renderBody()}
       </Button>,
     )
-    if (chipsOf(t)) {
+    const expanded = v.expanded === itemKey || v.expanded === t.id
+    // F286: the chip line shows only under an expanded row - the collapsed row is one line; a ticket
+    // waiting on a decision keeps it, as it carries the Decided button
+    if (chipsShown(t, expanded)) {
       const parts: (RenderElement | string)[] = ['    ']
       const groupCount = [t.apps.length, t.owner, ...holderChips(t), t.assignedSession, t.decide, t.tester, t.benchTester, t.liveTester, t.verified, t.by.length, t.rule, t.session].filter(Boolean).length
       let room = v.cols - 4 - (isDecidable(t) ? (isSel ? 13 : 10) : 0) - Math.max(0, groupCount - 1) * 2
@@ -417,7 +421,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         </Box>,
       )
     }
-    if (v.expanded === itemKey || v.expanded === t.id) {   // B36 + F282: wrapped clean description + jump-to-run link
+    if (expanded) {   // B36 + F282: wrapped clean description + jump-to-run link
       const wrapped = wrapDescription(expandedDescription(t), Math.max(10, v.cols - 4))
       const at = list.slice(0, entries.length).reduce((n, l) => n + l.rows, 0)
       const totalRows = wrapped.length + (run ? 1 : 0)

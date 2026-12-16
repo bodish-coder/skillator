@@ -1,7 +1,7 @@
 import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, RunView, Ticket } from '../../types'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
-import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, lineTags, MISSING_FIELDS, PRIORITIES, STATE_NAME, visible } from './board'
+import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, lineTags, MISSING_FIELDS, PRIORITIES, STATE_NAME, testerOf, visible } from './board'
 import type { MissingField } from './board'
 import { documentationArtifacts } from './documents'
 import { sameHandle } from './team'
@@ -252,13 +252,22 @@ export function headText(g: Group, glyphs: Glyphs, ascii: boolean): string {
 
 export const cutTo = (s: string, room: number, cut: string) => s.length <= room ? s : s.slice(0, Math.max(0, room - cut.length)) + cut.slice(0, room)
 
+// F286: the person a collapsed row names - its tester while the ticket is in testing ([%] dev, [b] bench,
+// [^] live; testerOf picks bench-/live-tester first), else its owner
+export const TESTING_BOXES: readonly State[] = ['%', 'b', '^']
+export const isTestingBox = (box: State) => TESTING_BOXES.includes(box)
+export const rowPerson = (t: Ticket): string | null =>
+  (isTestingBox(t.box) ? testerOf(t) : null) ?? t.owner ?? null
+
+// F286: one line - ID, short title, then person and run at the right (priority is the caller's prefix).
+// `owner` in the result is the person shown (the tester while testing). Narrow widths drop the run first.
 export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean, nested: boolean, prefix = 0, run: TicketRun | null = null): { text: string; owner: string | null; runText: string | null } {
   const width = cols - (ascii ? 0 : 2) - prefix
-  const owner = cols >= 56 ? t.owner : null
+  const owner = cols >= 44 ? rowPerson(t) : null
   const lead = ascii ? `  ${STATE_WORD[t.box]} ` : nested ? '   ' : ' '
   const tail = t.parent && !nested ? ` (${t.parent})` : ''
-  const runText = run ? (cols >= 64 ? run.label : cols >= 44 ? run.shortLabel : null) : null
-  const rightParts = [runText, owner].filter((x): x is string => !!x)
+  const runText = run ? (cols >= 72 ? run.label : cols >= 56 ? run.shortLabel : null) : null
+  const rightParts = [owner, runText].filter((x): x is string => !!x)
   const right = rightParts.length ? rightParts.join('  ') : null
   const fixed = lead.length + t.id.length + 2 + tail.length + (right ? right.length + 2 : 0)
   const title = cutTo(shortTitle(t.title), Math.max(0, width - fixed), glyphs.cut)
@@ -266,8 +275,8 @@ export function rowText(t: Ticket, cols: number, glyphs: Glyphs, ascii: boolean,
   if (right && width - text.length >= right.length + 2) {
     text = text.padEnd(Math.max(0, width - right.length)) + right
   } else if (right) {
-    // narrow fallback: drop runText before owner only if owner alone fits, else keep runText
-    const fallbackRight = runText ?? owner
+    // narrow fallback: drop the run first, keep the person (F286)
+    const fallbackRight = owner ?? runText
     if (fallbackRight && width - (lead.length + t.id.length + 2) >= fallbackRight.length + 4) {
       const t2 = cutTo(shortTitle(t.title), Math.max(0, width - lead.length - t.id.length - 2 - tail.length - fallbackRight.length - 2), glyphs.cut)
       text = `${lead}${t.id}  ${t2}${tail}`.padEnd(Math.max(0, width - fallbackRight.length)) + fallbackRight
@@ -367,6 +376,8 @@ export const toggleGroup = <T>(open: readonly T[], b: T): T[] =>
 export const chipsOf = (t: Ticket) =>
   t.apps.length > 0 || !!t.rule || !!t.owner || !!t.decide || !!t.tester || !!t.benchTester || !!t.liveTester || !!t.verified || t.by.length > 0 || !!t.session || !!t.assignedSession || !!t.workingSession || isDecidable(t)
 export const isDecidable = (t: Ticket) => t.box === '?' && !!t.decide
+// F286: the chip line sits under an expanded row only - and always under a ticket waiting on a decision (its Decided button)
+export const chipsShown = (t: Ticket, expanded: boolean) => chipsOf(t) && (expanded || isDecidable(t))
 
 export function buildModel(v: View): Model {
   const shown = v.board ? visible(v.board, v.filter, v.me) : []
@@ -448,10 +459,9 @@ export function buildModel(v: View): Model {
     for (const t of ug.tickets) {
       const itemKey = `${ug.id}:${t.id}`
       lines.push({ key: 'row:' + itemKey, rows: 1 })
-      if (chipsOf(t)) lines.push({ key: 'chips:' + itemKey, rows: 1 })
-      if (v.expanded === itemKey || v.expanded === t.id) {
-        lines.push({ key: 'raw:' + itemKey, rows: descRows(t) })
-      }
+      const open = v.expanded === itemKey || v.expanded === t.id
+      if (chipsShown(t, open)) lines.push({ key: 'chips:' + itemKey, rows: 1 })   // F286
+      if (open) lines.push({ key: 'raw:' + itemKey, rows: descRows(t) })
     }
   }
   for (const g of groups) {
@@ -459,7 +469,7 @@ export function buildModel(v: View): Model {
     if (!g.open || skipGroupTickets(g)) continue
     for (const t of g.tickets) {
       lines.push({ key: 'row:' + t.id, rows: 1 })
-      if (chipsOf(t)) lines.push({ key: 'chips:' + t.id, rows: 1 })
+      if (chipsShown(t, v.expanded === t.id)) lines.push({ key: 'chips:' + t.id, rows: 1 })   // F286
       if (v.expanded === t.id) lines.push({ key: 'raw:' + t.id, rows: descRows(t) })
     }
   }

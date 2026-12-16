@@ -61,9 +61,10 @@ test('F282: rowText shows short title + run across 40, 54, and 96 cols', () => {
   assert.ok(wide.text.includes('RUN-0056 (planned)'))
   assert.equal(wide.runText, 'RUN-0056 (planned)')
 
-  const mid = rowText(t, 54, UNI, false, false, 0, run)
-  assert.ok(mid.text.includes('RUN-0056'))
-  assert.equal(mid.runText, 'RUN-0056')
+  const mid = rowText(t, 54, UNI, false, false, 0, run)   // F286: under 56 columns the run drops, the person stays
+  assert.equal(mid.runText, null)
+  assert.ok(mid.text.endsWith('@sher'))
+  assert.equal(rowText(t, 60, UNI, false, false, 0, run).runText, 'RUN-0056')
 
   const narrow = rowText(t, 40, UNI, false, false, 0, run)
   assert.equal(narrow.runText, null)
