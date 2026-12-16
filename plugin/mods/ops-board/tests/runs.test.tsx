@@ -1495,3 +1495,16 @@ test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Selec
   expect(await ui.find({ key: 'key:engage' })).not.toBeUndefined()
   await ui.unmount()
 })
+
+// B63: two run files sharing a number listed RUN-0025 twice in the run picker; the host refused
+// the Select and the pane drew nothing.
+test('B63: two runs with one id still draw the Workflows tab, the picker listing the id once', async ($, on) => {
+  const [w, clock] = world(on)
+  w.list = [row('0025', 'first of two', 8, 8), '          resume: continue RUN-0025',
+            row('0025', 'second of two', 7, 7), '          resume: continue RUN-0025',
+            row('0012', 'the ops board', 2, 4, '3'), '          resume: continue RUN-0012', ''].join('\n')
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  2/4 done')
+  await ui.unmount()
+})

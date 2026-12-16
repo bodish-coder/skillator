@@ -528,7 +528,9 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
   if (sr) return []
   const { Box, Text, Button, Select } = els
   const [focus, rawPicked, pickerOpen] = await Promise.all([read($, actionFocusA), read($, pickedRunA), read($, runsPickerOpenA)])
-  const runs = orderRuns(v.runs)
+  // B63: two run files can share a number (run-0025-a.md, run-0025-b.md); the host refuses a Select
+  // listing one value twice and then draws nothing, so the picker offers each id once.
+  const runs = orderRuns(v.runs).filter((r, i, all) => all.findIndex(x => x.id === r.id) === i)
   const picked = rawPicked && runs.some(r => r.id === rawPicked) ? rawPicked : null
   const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
   const onKeys = !!focus && (RUN_KEYS.includes(focus) || focus === 'runs:picker' || focus === 'runs:picker-btn')
