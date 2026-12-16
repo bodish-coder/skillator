@@ -20,3 +20,10 @@ __pycache__/
 
 # snap-thanos: last scan, resolved by apply
 .skillator/snap-last.tsv
+
+# B62: local scratch the ops board counted as ~2700 dirty files (caches, baselines, test copies)
+node_modules/
+.skillator/*-npm-cache/
+.skillator/*-type-baseline/
+.skillator/baselines/
+.skillator/*-test/

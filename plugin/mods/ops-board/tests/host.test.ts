@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import type { EngineInterface, ProcessRunInit, ProcessRunResult, FsEntry, SessionRepo, SessionUsage } from 'claude-code'
-import { argvFor, findNode, gitBin, isWindows, skillatorRoot, runCall, readUsage, readSkillDocHost } from '../hooks/lib/host'
+import { argvFor, callTimeoutMs, findNode, gitBin, isWindows, skillatorRoot, runCall, readUsage, readSkillDocHost } from '../hooks/lib/host'
 import type { Call, HostApi } from '../hooks/lib/host'
 
 // Compile-time: the plugin's own `$` is a HostApi, so register passes `$` as is.
@@ -285,8 +285,16 @@ test('runCall: ps1 form on Windows; --machine has a 15 s budget; stderr and exit
 })
 test('runCall: outside a repo the session cwd is used', async () => {
   const [$, seen] = fake({ exists: ['/s/skills' + META], repo: null })
-  await runCall($, 'relay-list', [])
+  await runCall($, 'relay-hold-status', [])
   expect(seen.runs[0]!.init).toEqual({ timeoutMs: 30000 })
+})
+test('B62: relay-list gets 120 s - it reads every run file; other calls keep their budgets', async () => {
+  const [$, seen] = fake({ exists: ['/s/skills' + META], repo: repo('/r') })
+  await runCall($, 'relay-list', [])
+  expect(seen.runs[0]!.init).toEqual({ cwd: '/r', timeoutMs: 120000 })
+  expect(callTimeoutMs('relay-resume', ['RUN-0001'])).toBe(30000)
+  expect(callTimeoutMs('pending-machine', [])).toBe(15000)
+  expect(callTimeoutMs('ops-status', [])).toBe(300000)
 })
 test('runCall: a command that cannot start or times out resolves code -1', async () => {
   const [$] = fake({ exists: ['/s/skills' + META], run: () => { throw new Error('timed out after 30000 ms') } })

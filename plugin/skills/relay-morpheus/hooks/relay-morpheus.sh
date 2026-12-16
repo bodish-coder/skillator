@@ -701,37 +701,53 @@ cmd_heartbeat() {
 }
 
 # One line per run, newest last, with the sentence that resumes it.
+# B62: one awk pass over every run file - the old per-file sed/awk/grep took
+# ~9 processes a run, 37 s for 44 runs under Git Bash, past the board's call
+# timeout. Same output: id as id_of, title/plan/owner/worktree as the sed and
+# hdr_field reads, counts and open stages as before. LC_ALL=C pads by bytes,
+# as sh printf does.
 cmd_list() {
-  any=0
-  _rl=$(runs_sorted); _lifs=$IFS; IFS='
-'
-  for f in $_rl; do
-    IFS=$_lifs
-    [ -f "$f" ] || continue
-    any=1
-    id=$(id_of "$f"); [ -n "$id" ] || id="?"
-    title=$(sed -n '1s/^# RUN[-a-zA-Z0-9]* *- *//p' "$f")
-    plan=$(sed -n '2s/^plan: *//p' "$f")
-    # One awk pass, not `grep -c`: grep prints 0 and ALSO exits 1 when it
-    # finds nothing, so `$(grep -c ... || echo 0)` returns 0 twice. A `>` row
-    # is closed - its work moved to the stage it names - so it counts as done.
-    set -- $(awk 'BEGIN{FS="|"} /^\| *[0-9]+ *\|/{t++; s=$4; gsub(/ /,"",s); if(s=="x"||s==">"||s=="-")d++} END{print t+0, d+0}' "$f")
-    tot=$1; done_n=$2
-    open=$(awk 'BEGIN{FS="|"} /^\| *[0-9]+ *\|/{s=$4;gsub(/ /,"",s); if(s=="~"||s=="!"||s=="?"){n=$2;gsub(/ /,"",n); printf "%s%s", (c++?",":""), n}}' "$f")
-    printf 'RUN-%s  %-42s  %s/%s done' "$id" "$title" "$done_n" "$tot"
-    [ -n "$open" ] && printf '  (stage %s open)' "$open"
-    printf '
-          plan: %s
-' "$plan"
-    if grep -q '^seat: ' "$f"; then printf '          gauntlet-usage: yes\n'; fi
-    ow=$(hdr_field "$f" owner)
-    [ -z "$ow" ] || printf '          owner: %s\n' "$ow"
-    wtl=$(hdr_field "$f" worktree)
-    [ -z "$wtl" ] || printf '          worktree: %s\n' "$wtl"
-    printf '          resume: continue RUN-%s\n' "$id"
-  done
-  IFS=$_lifs
-  [ "$any" = 1 ] || echo "no runs in $DIR"
+  _rl=$(runs_sorted)
+  [ -n "$_rl" ] || { echo "no runs in $DIR"; return 0; }
+  printf '%s\n' "$_rl" | LC_ALL=C awk '
+    function idof(f,   b) {
+      b = f; sub(/.*\//, "", b); if (substr(b, 1, 4) == "run-") b = substr(b, 5)
+      sub(/-.*/, "", b); sub(/\.md$/, "", b)
+      if (b !~ /^[0-9]+$/) return "?"
+      sub(/^0+/, "", b); if (b == "") b = "0"
+      if (length(b) > 9) return "?"
+      while (length(b) < 4) b = "0" b
+      return b
+    }
+    function trim(x) { gsub(/ /, "", x); return x }
+    {
+      f = $0; if ((getline probe < f) < 0) next; close(f)
+      any = 1; title = ""; plan = ""; ow = ""; wt = ""; seat = 0; hdr = 1; owf = 0; wtf = 0; tot = 0; dn = 0; open = ""; ln = 0
+      while ((getline line < f) > 0) {
+        ln++
+        if (ln == 1 && sub(/^# RUN[-a-zA-Z0-9]* *- */, "", line)) title = line
+        else if (ln == 2 && sub(/^plan: */, "", line)) plan = line
+        if (hdr && line ~ /^## /) hdr = 0
+        if (hdr && !owf && index(line, "owner: ") == 1) { owf = 1; ow = substr(line, 8) }
+        if (hdr && !wtf && index(line, "worktree: ") == 1) { wtf = 1; wt = substr(line, 11) }
+        if (index(line, "seat: ") == 1) seat = 1
+        if (line ~ /^\| *[0-9]+ *\|/) {
+          split(line, c, "|"); st = trim(c[4]); tot++
+          if (st == "x" || st == ">" || st == "-") dn++
+          if (st == "~" || st == "!" || st == "?") open = open (open == "" ? "" : ",") trim(c[2])
+        }
+      }
+      close(f)
+      id = idof(f)
+      printf "RUN-%s  %-42s  %s/%s done", id, title, dn, tot
+      if (open != "") printf "  (stage %s open)", open
+      printf "\n          plan: %s\n", plan
+      if (seat) printf "          gauntlet-usage: yes\n"
+      if (ow != "") printf "          owner: %s\n", ow
+      if (wt != "") printf "          worktree: %s\n", wt
+      printf "          resume: continue RUN-%s\n", id
+    }
+    END { if (!any) printf "no runs in %s\n", dir }' dir="$DIR"
 }
 
 # Everything a session that has never seen this work needs, in one paste.
