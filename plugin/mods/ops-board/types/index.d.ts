@@ -45,7 +45,8 @@ export type Watch = { level: Level; reasons: string[] }
 export type SeatUsage = { id: string; seat: string; elapsedMs: number | null; usd?: number; tokens?: number }
 export type Stage = { n: number; code: string; ticket: string; title: string; after: string; files: string; state: string
                       model?: string | null   // F273: seat/model tokens after the ticket id on the `tickets:` line
-                      landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string }   // F99: the run file's landed cell (a sha), when it has one
+                      landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string   // F99: the run file's landed cell (a sha), when it has one
+                      noChainBlock?: boolean }   // B68: a `## Stages` row added mid-run (`relay-morpheus add`) with no `## Chain` block
 export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed'
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched

@@ -1,6 +1,7 @@
 import { test, expect } from 'claude-code/testing'
 import { parseMachine, classify, gb, usageFrom, usageFromFlags, usageFromLevel, levelLine, pctOf, isStale, ageText, STALE_MS } from '../hooks/lib/facts'
 import { parseRuns } from '../hooks/lib/runs'
+import { stageDetailLines } from '../hooks/lib/runlines'
 
 const GB = 1073741824
 const NOW = 1_800_000_000_000
@@ -233,6 +234,34 @@ test('parseRuns: a stage table gives each landed sha', () => {
   const text = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 89 | AA01 B2 cart | x | build | - | abc1234 |\n| 90 | AA02 F3 drawer | ~ | build | - | - |\n\n' + CHAIN_12
   const r = parseRuns(LIST, { 'RUN-0012': text })[0]!
   expect(r.stages.map(s => s.landed)).toEqual(['abc1234', undefined])
+})
+// B68: a `## Stages` row with no `## Chain` block (a stage added mid-run with
+// `relay-morpheus add`, or a verify/main stage that never gets one) is still listed
+// - flagged - so the Workflows pane never hides a real stage of the run.
+const B68_TEXT = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|'
+  + '\n| 89 | AA01 B2 cart | x | build | - | abc |'
+  + '\n| 90 | AA02 F3 drawer | ~ | build | - | |'
+  + '\n| 91 | F81 reconcile | pending | build | - | |\n\n' + CHAIN_12
+test('parseRuns: B68 a stage-table row with no chain block is listed, flagged', () => {
+  const r = parseRuns(LIST, { 'RUN-0012': B68_TEXT })[0]!
+  expect(r.stages.map(s => s.n)).toEqual([89, 90, 91])          // CHAIN_12 has blocks only for 89, 90
+  const added = r.stages.find(s => s.n === 91)!
+  expect(added.noChainBlock).toBe(true)
+  expect(added.state).toBe('pending')                            // the state still comes from the table
+  expect(added.title).toBe('F81 reconcile')
+  expect(added.ticket).toBe('F81')                               // the ticket id is read from the cell, not the stage code
+  expect(r.stages.find(s => s.n === 89)!.noChainBlock).toBeUndefined()   // 89/90 have chain blocks
+})
+test('stageDetailLines: B68 a no-chain-block stage is marked "no chain block"', () => {
+  const r = parseRuns(LIST, { 'RUN-0012': B68_TEXT })[0]!
+  const added = r.stages.find(s => s.n === 91)!
+  expect(stageDetailLines(r, added).some(l => l.segs.some(sg => sg.text === 'no chain block'))).toBe(true)
+})
+test('parseRuns: B68 a stages table with no ## Chain section is left as before - no synthesised stages', () => {
+  // A finished run that kept only its stage table (25 of this repo's runs): hasChain
+  // is false, so nothing is listed - the pre-B68 behaviour, not every row flagged.
+  const text = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 5 | AA05 F1 done | x | build | - | abc |\n'
+  expect(parseRuns(LIST, { 'RUN-0012': text })[0]!.stages).toEqual([])
 })
 test('parseRuns: no runs', () => {
   expect(parseRuns('no runs in /r/.skillator\n', {})).toEqual([])

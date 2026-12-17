@@ -160,6 +160,9 @@ export function stageDetailLines(run: RunView, s: Stage): Line[] {
       segs: [{ text: 'state ' + word, dim: s.state === 'pending', color: (s.state === '!' ? 'error' : s.state === 'x' ? 'success' : undefined) as Color | undefined }],
     })
   }
+  // B68: a `## Stages` row with no `## Chain` block (added mid-run, or a verify/main
+  // stage that never gets one) is listed all the same, marked so it reads as such.
+  if (s.noChainBlock) lines.push({ key: `det:nochain:${run.id}:${s.n}`, segs: [{ text: 'no chain block', dim: true }] })
   if (s.files && s.files !== '-') lines.push({ key: `det:files:${run.id}:${s.n}`, segs: [{ text: 'files ' + s.files, dim: true }] })
   if (s.after && s.after !== '-') lines.push({ key: `det:after:${run.id}:${s.n}`, segs: [{ text: 'after ' + s.after, dim: true }] })
   if (s.seats?.length) lines.push({ key: `det:seats:${run.id}:${s.n}`, segs: [{ text: usageText(s.seats), dim: true }] })

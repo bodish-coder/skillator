@@ -37,6 +37,7 @@ function parseChain(text: string): Parsed {
   const stages: Stage[] = []
   const states = new Map<number, string>()
   const landed = new Map<number, string>()
+  const labels = new Map<number, string>()   // B68: the `## Stages` row's `stage` cell, for rows with no `## Chain` block
   const qs: Q[] = []
   const flights: Flight[] = []
   let section = '', cur: Stage | null = null, hasChain = false, q: Q | null = null
@@ -69,6 +70,8 @@ function parseChain(text: string): Parsed {
       const t = TABLE_ROW.exec(line)
       if (t) {
         states.set(Number(t[1]), t[3]!.trim() || 'pending')
+        const lbl = t[2]!.trim()                        // B68: the `stage` cell, kept for a row with no chain block
+        if (lbl) labels.set(Number(t[1]), lbl)
         const la = line.split('|')[6]?.trim()          // F99: the landed cell, 7th column
         if (la && la !== '-') landed.set(Number(t[1]), la)
       }
@@ -123,6 +126,22 @@ function parseChain(text: string): Parsed {
           (cur.seats ??= []).push(seat)
         }
       } catch { /* Skip malformed ledger rows. */ }
+    }
+  }
+  // B68: in a chained run, a stage added mid-run with `relay-morpheus add` gets a
+  // `## Stages` row but no `## Chain` block (so does a verify/main stage that never
+  // gets one). List it too - flagged - so the Workflows pane never hides a real stage;
+  // its state still comes from the table (via `states`). Gated on hasChain, so a
+  // finished run that kept only its stage table (no `## Chain`) is left exactly as it
+  // was. Each new row is spliced in by number without reordering the chain blocks.
+  if (hasChain) {
+    const chainNs = new Set(stages.map(s => s.n))
+    for (const n of [...states.keys()].filter(k => !chainNs.has(k)).sort((a, b) => a - b)) {
+      const label = labels.get(n) ?? ''
+      const ticket = label.split(/\s+/).filter(w => /^[BFAD]\d+[a-z]?$/.test(w)).join(' ')   // ids in the cell, never the stage code
+      const stage: Stage = { n, code: '', ticket, title: label, after: '-', files: '-', state: '', model: null, noChainBlock: true }
+      const at = stages.findIndex(s => s.n > n)
+      if (at === -1) stages.push(stage); else stages.splice(at, 0, stage)
     }
   }
   const decisions = qs.map(decisionText).filter((d): d is string => d !== null)
