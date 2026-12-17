@@ -22,6 +22,10 @@ test('SKILL.md states visible arming, 7-day expiry, the Shift off button, and th
   const s = read('shift-cortana/SKILL.md')
   for (const t of ['shift armed by @<code>', '7 days', 'Shift off', 'never killed', 'orchestrate on --run']) assert.ok(s.includes(t), t)
 })
+test('SKILL.md: orchestrator lead/switch/lead - and the turn-constraint truth', () => {
+  const s = read('shift-cortana/SKILL.md')
+  for (const t of ['orchestrate lead @<code>', 'orchestrate switch @<code>', 'orchestrate lead -', 'visible note', 'An idle session has no turn', 'listen-loop', 'peers inbox --if-due']) assert.ok(s.includes(t), t)
+})
 test('relay-morpheus documents stage assignment and who lands', () => {
   const s = read('relay-morpheus/SKILL.md') + read('relay-morpheus/references/chain.md')
   for (const t of ['chain assign', 'chain unassign', 'chain drive', '--assignable', 'assigned @', 'only the driver']) assert.ok(s.includes(t), t)

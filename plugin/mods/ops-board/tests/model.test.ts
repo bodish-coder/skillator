@@ -99,7 +99,7 @@ test('B36 personal row raw line for its own key and for the bare id', () => {
 })
 test('F111 unread count participates in tab wrapping', () => {
   const v = view({ cols: 60, ascii: true, unread: 3 })
-  expect(chromeRows(v, buildModel(v), ASCII).tabs).toBe(2)
+  expect(chromeRows(v, buildModel(v), ASCII).tabs).toBe(3)   // F306b: a 13th tab (Orchestrator) wraps to a third row at 60 cols ASCII
 })
 test('tickets model lives in lib', () => {
   const m = buildModel(view({ open: ALL }))

@@ -17,6 +17,21 @@ export function elect(parts) {
   return parts.length ? parts.map(p => p.code).sort(byCode)[0] : null
 }
 
+// F306a: orchestrate.json's owner-pinned lead resolved against the live participants + their
+// headroom. Returns the effective orchestrator and, on fallback, why. The pin is NOT mutated here:
+// an absent/null pin reads as pure auto election (lowest live code), so an old file is unchanged.
+// stale and gone collapse to reason 'gone' (the live set has already dropped stale records - R1).
+export function leadOf(orch, parts, quota, max) {
+  const auto = elect(parts)                                  // lowest live code, or null
+  const pin = orch?.lead ?? null
+  if (!pin) return { code: auto, pinned: false, reason: null, pin: null, to: auto }
+  const p = parts.find(x => x.code === pin)
+  if (!p) return { code: auto, pinned: true, reason: 'gone', pin, to: auto }   // not live/stale
+  const h = headroom(quotaMap(quota).get(profileKey(p.profile_dir)), max)
+  if (h === null || h < 0) return { code: auto, pinned: true, reason: `usage ${h === null ? '?' : max - h}%`, pin, to: auto }
+  return { code: pin, pinned: true, reason: null, pin, to: pin }               // pin leads
+}
+
 // live records (with `owner` from the verified owner file) of this owner, on a discovered profile
 export function participants(live, me, owner, profiles) {
   if (!/^@[A-Za-z0-9_.-]+$/.test(String(owner))) return []
@@ -140,11 +155,19 @@ async function quotaFor(parts, deps, orch) {
 // driver: after a successful `chain assign` the assigner is the chain's driver (assign sets it)
 const stageText = (me, run, n, to, driver) => `orchestrator @${me}: ${run} stage ${n} is assigned to you. Check: relay-morpheus.sh ${run} chain status. Start: relay-morpheus.sh ${run} chain dispatch ${n} --driver @${to} (it works in its own stage worktree). When committed: send @${driver ?? me} reply --re <this id> --text "stage ${n} ready <sha>".`
 
-// The tick owns `assigned` and `quota` only; the pool stays what the file holds now (a
-// concurrent `orchestrate add|drop|off` wins). null: the file is gone - write nothing.
+// The tick owns `assigned`, `quota`, `seen` and `fallback`; the pool and the owner-pinned
+// `lead`/`lead_by`/`lead_at` stay what the file holds now (carried through by `...cur`, so a
+// concurrent `orchestrate add|drop|off|lead` wins). `fallback` is only touched when the caller
+// sends it (the effective lead). null: the file is gone - write nothing.
 export function mergeOrch(cur, mine) {
   if (!cur?.pool) return null
-  return { ...cur, assigned: { ...(cur.assigned ?? {}), ...(mine.assigned ?? {}) }, quota: mine.quota ?? cur.quota ?? {} }
+  return {
+    ...cur,
+    assigned: { ...(cur.assigned ?? {}), ...(mine.assigned ?? {}) },
+    quota: mine.quota ?? cur.quota ?? {},
+    seen: mine.seen ?? cur.seen ?? {},
+    ...(mine.fallback !== undefined ? { fallback: mine.fallback } : {}),
+  }
 }
 
 // One tick. Returns the lines to print (empty = silent). Rate-limited by the tick stamp.
@@ -156,10 +179,29 @@ export async function tick(deps, max = 85) {
   if (!orch?.pool) return []
   const live = deps.live()
   const parts = participants(live, deps.me, deps.owner, deps.profiles())
-  if (elect(parts) !== deps.me) return []
   orch.assigned ??= {}
-  const quota = await quotaFor(parts, deps, orch)
+  const quota = await quotaFor(parts, deps, orch)          // quota is needed before the pin decision
+  const lead = leadOf(orch, parts, quota, max)
+  // write the pool snapshot every tick (code -> cli/profile/headroom) so status + the pane agree
+  // without re-deriving quota. quota record = { five, seven, known }, five/seven are USED % (quota.mjs);
+  // per-window headroom = max - used, or null when the window/quota is unknown.
+  const qm = quotaMap(quota)
+  const seen = Object.fromEntries(parts.map(p => {
+    const q = qm.get(profileKey(p.profile_dir))
+    const hd = w => (q && q.known && q[w] !== null && q[w] !== undefined ? max - q[w] : null)
+    return [p.code, { cli: p.host, profile: profileKey(p.profile_dir), h7: hd('seven'), h5: hd('five'), at: new Date(deps.now()).toISOString() }]
+  }))
+  if (lead.code !== deps.me) { deps.writeOrch({ assigned: orch.assigned, quota: orch.quota, seen }); return [] }
   const lines = []
+  if (lead.pinned && lead.reason) {                        // the effective (auto) lead is me; the pin fell back
+    const note = { pin: lead.pin, to: lead.code, reason: lead.reason, at: new Date(deps.now()).toISOString() }
+    const prev = orch.fallback
+    if (!prev || prev.pin !== note.pin || prev.to !== note.to || prev.reason !== note.reason) {
+      const line = `orchestrate: lead @${lead.pin} unavailable (${lead.reason}) -> auto @${lead.code}`
+      deps.log(line); lines.push(line)                     // the hook prints returned lines (= the toast)
+    }
+    orch.fallback = note
+  } else orch.fallback = null                              // the pin is leading (or there is none): clear the marker
   if (orch.pool.tickets) {
     const board = parseBoard(deps.board())
     for (const { id, to } of plan(orch.pool.tickets.filter(t => TICKET_RE.test(t)), board, parts, quota, max, orch.assigned)) {
@@ -174,9 +216,9 @@ export async function tick(deps, max = 85) {
     const run = orch.pool.run
     const next = deps.relay([run, 'chain', 'next', '--assignable'])
     const st = deps.relay([run, 'status']), cs = deps.relay([run, 'chain', 'status'])
-    if (next.code !== 0 || st.code !== 0 || cs.code !== 0) { deps.log(`orchestrate: ${run} unreadable: ${firstLine([next, st, cs].find(r => r.code !== 0))}`); deps.writeOrch({ assigned: orch.assigned, quota: orch.quota }); return lines }
+    if (next.code !== 0 || st.code !== 0 || cs.code !== 0) { deps.log(`orchestrate: ${run} unreadable: ${firstLine([next, st, cs].find(r => r.code !== 0))}`); deps.writeOrch({ assigned: orch.assigned, quota: orch.quota, seen, fallback: orch.fallback }); return lines }
     const text = st.out + '\n' + cs.out, r = readRun(text)
-    if (r.owner && r.owner !== '-' && r.owner !== deps.owner) { deps.log(`orchestrate: ${run} belongs to ${r.owner} - skipped`); deps.writeOrch({ assigned: orch.assigned, quota: orch.quota }); return lines }
+    if (r.owner && r.owner !== '-' && r.owner !== deps.owner) { deps.log(`orchestrate: ${run} belongs to ${r.owner} - skipped`); deps.writeOrch({ assigned: orch.assigned, quota: orch.quota, seen, fallback: orch.fallback }); return lines }
     const assignedNow = { ...r.assigned }
     for (const s of staleAssignments(text, live, deps.now())) {
       const u = deps.relay([run, 'chain', 'unassign', String(s), '--by', '@' + deps.me, '--why', 'stale'])
@@ -191,6 +233,6 @@ export async function tick(deps, max = 85) {
       lines.push(`orchestrate: ${run} stage ${stage} -> @${to}`)
     }
   }
-  deps.writeOrch({ assigned: orch.assigned, quota: orch.quota })
+  deps.writeOrch({ assigned: orch.assigned, quota: orch.quota, seen, fallback: orch.fallback })
   return lines
 }

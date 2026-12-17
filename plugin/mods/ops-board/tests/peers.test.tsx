@@ -276,8 +276,10 @@ test('F277 UI: the Peers tab button is last in the bar at every width, a whole w
   for (const cols of [40, 60, 80, 100, 120]) {
     const ui = await mount($, cols)
     const tabs = (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('tab:'))
-    expect(tabs[tabs.length - 1]).toBe('tab:peers')
+    // F306b: Orchestrator is appended after Peers; Peers still follows Docs
+    expect(tabs[tabs.length - 1]).toBe('tab:orchestrator')
     expect(tabs.indexOf('tab:peers')).toBe(tabs.indexOf('tab:docs') + 1)
+    expect(tabs.indexOf('tab:orchestrator')).toBe(tabs.indexOf('tab:peers') + 1)
     expect((await ui.find({ key: 'tab:peers' }))?.text).toMatch(/Peers/)
     await ui.unmount()
   }

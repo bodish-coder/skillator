@@ -5,6 +5,8 @@ import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
 import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, plainText, pullToast, READ_FILE, selectedOf, shownMsgs, unreadCount, windowLines } from './lib/inbox'
 import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from './lib/peers'
+import { orchPath, ORCH_READ_MAX, parseOrch } from './lib/orch'
+import type { OrchParsed } from './lib/orch'
 import { armCommandToast, armLines, armToast, parseArm } from './lib/teamsarm'
 import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupError, setupJson, unmask, urlShown } from './lib/teamsconfig'
 import type { SetupValues } from './lib/teamsconfig'
@@ -39,6 +41,7 @@ const armA = atom({ plugin: 'ops-board', key: 'teamsArm' } as const, null)
 const graphCfgA = atom({ plugin: 'ops-board', key: 'graphCfg' } as const, null)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const peersA = atom({ plugin: 'ops-board', key: 'peers' } as const, null)   // F276
+const orchA = atom({ plugin: 'ops-board', key: 'orch' } as const, null)   // F306b: the parsed orchestrate.json, or null
 
 const quote = (a: string) => (/[\s"]/.test(a) || a === '' ? '"' + a.replace(/"/g, '\\"') + '"' : a)
 const ran = (argv: string[]) => 'ran: ' + argv.map(quote).join(' ')
@@ -138,6 +141,30 @@ export async function pollPeers($: EngineInterface, me: string | null = null): P
 
 // F277: the Peers tab and the Dashboard PEERS panel draw from it; null = no peer channel.
 export async function readPeers($: EngineInterface): Promise<PeersView | null> { return read($, peersA) }
+
+// --- F306b: the orchestrator file (shift-cortana orchestrate.json), read-only, beside the peer
+// channel. Re-read only when it moved, like the bus; a file gone -> null. Nothing here writes,
+// arms or clears it: the owner's press shells a fixed shift.mjs command. ---
+
+let orchSig = ''
+// register.tsx calls it after pollPeers, on the same 2 s poll; no inbox dir -> no orchestrator file.
+export async function pollOrch($: EngineInterface): Promise<void> {
+  if (!inboxDirSeen) { orchSig = ''; await update($, orchA, () => null); return }
+  const path = orchPath(inboxDirSeen)
+  let st: { mtimeMs: number; size: number } | null = null
+  try { st = await $.fs.stat(path) } catch { st = null }
+  if (!st) { orchSig = ''; await update($, orchA, () => null); return }
+  const sig = `${path}|${st.mtimeMs}:${st.size}`
+  if (sig === orchSig) return
+  if (st.size > ORCH_READ_MAX) { orchSig = sig; await update($, orchA, () => null); return }
+  let text: string
+  try { text = await $.fs.read(path) } catch { return }
+  orchSig = sig
+  await update($, orchA, () => parseOrch(text))
+}
+
+// F306b: the Orchestrator tab draws from it joined to the live peers; null = no pool / no file.
+export async function readOrch($: EngineInterface): Promise<OrchParsed | null> { return read($, orchA) }
 
 // --- the config view and the setup form ---
 

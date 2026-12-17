@@ -75,6 +75,9 @@ with handoff-cortana, then (4) `node <this skill>/scripts/shift.mjs go --handoff
 | `doctor` | TERMS, each sequence line resolved (`profile <name>: claude <dir>`, `launch unsupported (v1)`, `unknown profile`, bad lines), arm state |
 | `go --handoff <md> [--run RUN-x] [--ticket ID]... [--live-only] [--to @code]` | start a handover job and wait up to 540 s for its result line |
 | `orchestrate on <IDs> \| on --run RUN-x \| add <IDs> \| drop <IDs> \| off \| status` | the orchestrator's pool (owner's word) |
+| `orchestrate lead @<code>` | pin a live same-owner participant as the orchestrator |
+| `orchestrate switch @<code>` | hand the baton to another live participant |
+| `orchestrate lead -` | clear the pin; back to auto lowest-code election |
 | `tick` | one orchestrator tick (the peers Stop hook runs it every 120 s while a pool is on) |
 
 Result lines: `shift: handed <IDs> to @<code> (<profile>|live peer)` (+ `resume:`),
@@ -160,6 +163,13 @@ ticket another session is working and never assigns to another owner.
   and a peers `note`. The assignee dispatches it in its own stage worktree and replies
   `stage <n> ready <sha>`; only the driver merges and marks it `x`. A stale assignee is
   `chain unassign`ed. The orchestrator never dispatches, merges or re-plans.
+
+The owner can pin a lead (`orchestrate lead @<code>`) and hand it over (`orchestrate
+switch @<code>`). A stale or over-quota pinned lead falls back to auto election with a
+visible note; the pin is kept until `orchestrate lead -`. An idle session has no turn,
+so "others listen" means each worker runs a listen-loop (Claude Code hooks, else
+`peers inbox --if-due`); the Orchestrator pane shows who is actually listening and dims
+the rest, rather than assuming a silent session obeys.
 
 ## Files
 

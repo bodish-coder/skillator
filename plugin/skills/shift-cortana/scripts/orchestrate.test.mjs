@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { elect, participants, plan, planRun, staleAssignments, tick, parseBoard, relayArgv, mergeOrch } from './orchestrate.mjs'
+import { elect, participants, plan, planRun, staleAssignments, tick, parseBoard, relayArgv, mergeOrch, leadOf } from './orchestrate.mjs'
 import { main, relayCommand } from './shift.mjs'
 
 const SHIFT = fileURLToPath(new URL('./shift.mjs', import.meta.url))
@@ -54,6 +54,33 @@ test('planRun: NEXT stages to idle participants by headroom; never to the driver
   const parts = [rec('a'), rec('b'), rec('c')]
   const quota = quotaOf({ a: [10, 10], b: [20, 20], c: [5, 5] })
   assert.deepEqual(planRun(next, { 68: 'cc-c' }, parts, quota, 85, 'cc-a'), [{ stage: 66, to: 'cc-b' }])
+})
+
+// ---- F306a: leadOf (the owner-pinned election decision; the pin is never mutated here)
+test('leadOf: a pinned live participant under threshold leads; no fallback', () => {
+  const parts = [rec('a'), rec('b'), rec('c')], quota = quotaOf({ a: [50, 50], b: [70, 70], c: [30, 30] })
+  assert.deepEqual(leadOf({ lead: 'cc-b' }, parts, quota, 85), { code: 'cc-b', pinned: true, reason: null, pin: 'cc-b', to: 'cc-b' })
+})
+
+test('leadOf: a pinned session that is gone falls back to auto, reason gone, pin reported', () => {
+  const parts = [rec('a'), rec('b'), rec('c')], quota = quotaOf({ a: [50, 50], b: [70, 70], c: [30, 30] })
+  assert.deepEqual(leadOf({ lead: 'cc-z' }, parts, quota, 85), { code: 'cc-a', pinned: true, reason: 'gone', pin: 'cc-z', to: 'cc-a' })
+})
+
+test('leadOf: a pinned session over threshold falls back to auto, reason usage NN%', () => {
+  const parts = [rec('a'), rec('b'), rec('c')]
+  const q2 = quotaOf({ a: [50, 50], b: [90, 90], c: [30, 30] })   // b worst 90 > max 85: headroom < 0
+  const r = leadOf({ lead: 'cc-b' }, parts, q2, 85)
+  assert.match(r.reason, /^usage \d+%$/)
+  assert.equal(r.reason, 'usage 90%')
+  assert.equal(r.code, 'cc-a')
+  assert.equal(r.pin, 'cc-b')
+})
+
+test('leadOf: no pin (cleared / old file) is pure auto election', () => {
+  const parts = [rec('a'), rec('b'), rec('c')], quota = quotaOf({ a: [50, 50], b: [70, 70], c: [30, 30] })
+  assert.deepEqual(leadOf({}, parts, quota, 85), { code: elect(parts), pinned: false, reason: null, pin: null, to: elect(parts) })
+  assert.equal(leadOf(null, parts, quota, 85).code, elect(parts))
 })
 
 // ---- tick with fakes
@@ -248,7 +275,7 @@ test('M1: tick writes only the fields it owns; mergeOrch keeps a concurrent add/
   const { deps } = fakes()
   let written = null; deps.writeOrch = x => { written = x }
   await tick(deps)
-  assert.deepEqual(Object.keys(written).sort(), ['assigned', 'quota'])
+  assert.deepEqual(Object.keys(written).sort(), ['assigned', 'fallback', 'quota', 'seen'])
   const cur = { v: 1, pool: { tickets: ['F1', 'F2', 'F3'] }, assigned: { F9: { to: 'cc-x', at: 't' } }, quota: {} }
   const m = mergeOrch(cur, { assigned: { F1: { to: 'cc-b', at: 't2' } }, quota: { k: 1 } })
   assert.deepEqual(m.pool, { tickets: ['F1', 'F2', 'F3'] })
@@ -281,4 +308,43 @@ test('L4: planRun - a participant holding a [working:] row is not idle', () => {
 test('L6: staleAssignments skips landed stages', () => {
   const text = STATUS('@cc-a').replace('| 66 | AAAB a |   | - | - | - |', '| 66 | AAAB a | x | - | 2026-12-14T10:00Z | abc1234 |').replace('### AAAB - stage 66 - a', '### AAAB - stage 66 - a\nassigned: @cc-gone 2026-12-14T09:00Z')
   assert.deepEqual(staleAssignments(text, [rec('a')], Date.parse('2026-12-14T12:00:00Z')), [])
+})
+
+// ---- F306a: the tick keeps the pin across a fallback, and logs the fallback once per reason-change
+test('tick: the pin survives a fallback (tick never writes lead) and the route-around line is emitted', async () => {
+  // cc-z is pinned but not in the live set -> 'gone'; me (cc-a) is the effective auto lead.
+  let file = { v: 1, pool: { tickets: [] }, assigned: {}, quota: {}, lead: 'cc-z', lead_by: '@cc-a', lead_at: 't0' }
+  const h = fakes({ live: [rec('a'), rec('b')] })
+  h.deps.readOrch = () => file
+  h.deps.writeOrch = x => { const m = mergeOrch(file, x); if (m) file = m }
+  const out1 = await tick(h.deps)
+  assert.equal(file.lead, 'cc-z', 'the owner pin is never cleared by a transient fallback')
+  assert.equal(file.lead_by, '@cc-a')
+  assert.ok(out1.some(l => l === 'orchestrate: lead @cc-z unavailable (gone) -> auto @cc-a'), out1.join('|'))
+  assert.deepEqual(file.fallback, { pin: 'cc-z', to: 'cc-a', reason: 'gone', at: file.fallback.at })
+  // a second tick with the same reason does not re-log (the change-guard); pin still kept
+  h.state.stampAge = 200e3
+  const out2 = await tick(h.deps)
+  assert.ok(!out2.some(l => /unavailable/.test(l)), 'same (pin,to,reason) is logged once, not every tick')
+  assert.equal(file.lead, 'cc-z')
+})
+
+test('tick: when the pin recovers (leads again) the fallback marker is cleared', async () => {
+  // cc-b is pinned, live and under threshold -> it is the lead; me (cc-a) is NOT the lead, so I
+  // only write the seen snapshot and never touch fallback.
+  let file = { v: 1, pool: { tickets: [] }, assigned: {}, quota: {}, lead: 'cc-b', fallback: { pin: 'cc-b', to: 'cc-a', reason: 'gone', at: 't' } }
+  const h = fakes({ me: 'cc-a', live: [rec('a'), rec('b')], quota: { a: [50, 50], b: [10, 10], c: [30, 30] } })
+  h.deps.readOrch = () => file
+  h.deps.writeOrch = x => { const m = mergeOrch(file, x); if (m) file = m }
+  const out = await tick(h.deps)
+  assert.deepEqual(out, [], 'a non-lead session assigns nothing')
+  assert.equal(file.lead, 'cc-b')
+  assert.ok(file.seen['cc-b'], 'the seen snapshot is written every tick')
+  // the lead (cc-b) running its own tick clears the stale fallback marker
+  let fileB = { v: 1, pool: { tickets: [] }, assigned: {}, quota: {}, lead: 'cc-b', fallback: { pin: 'cc-b', to: 'cc-a', reason: 'gone', at: 't' } }
+  const hb = fakes({ me: 'cc-b', live: [rec('a'), rec('b')], quota: { a: [50, 50], b: [10, 10], c: [30, 30] } })
+  hb.deps.readOrch = () => fileB
+  hb.deps.writeOrch = x => { const m = mergeOrch(fileB, x); if (m) fileB = m }
+  await tick(hb.deps)
+  assert.equal(fileB.fallback, null, 'the effective lead clears the marker when the pin leads again')
 })

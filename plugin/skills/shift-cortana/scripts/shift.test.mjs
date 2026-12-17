@@ -531,3 +531,65 @@ test('(5) realDeps release removes the target lock only when owner.json names th
   assert.equal(d1.lock.take(p, j1), false, 'j2 still holds it')
   d2.lock.release(p); assert.equal(d1.lock.take(p, j1), true)
 })
+
+// ---- F306a: orchestrate lead / switch / lead - (the owner-pinned manual lead)
+async function cliD(cwd, env, argv, deps = {}) {
+  let out = '', err = ''
+  const code = await main(argv, { env: { SKILLATOR_PEERS_KEEPALIVE: 'off', HOME: cwd, USERPROFILE: cwd, ...env }, cwd, stdout: s => { out += s }, stderr: s => { err += s } }, { anchor: () => null, home: cwd, ...deps })
+  return { code, out, err }
+}
+const orchFile = d => join(d, '.git', 'skillator', 'shift-cortana', 'orchestrate.json')
+const orchOf = d => JSON.parse(readFileSync(orchFile(d), 'utf8'))
+
+test('orchestrate lead @code pins a live same-owner participant; switch re-pins; lead - clears', async t => {
+  const r = repo(t)
+  mkdirSync(join(r, '.claude-b')); mkdirSync(join(r, '.claude-c'))
+  const owner = '@sher'
+  const peer = (code, dir, o = owner) => ({ code, sid: 's-' + code, host: 'claude', state: 'live', ticket: null, owner: o, profile_dir: join(r, dir) })
+  const peers = [peer('cc-bbbb', '.claude-b'), peer('cc-cccc', '.claude-c')]
+  const deps = { livePeers: () => peers, owner }
+  assert.equal((await cliD(r, ME, ['orchestrate', 'on', 'F1'], deps)).code, 0)
+
+  const lead = await cliD(r, ME, ['orchestrate', 'lead', '@cc-bbbb'], deps)
+  assert.equal(lead.code, 0, lead.err)
+  assert.match(lead.out, /orchestrate: lead @cc-bbbb \(pinned by @cc-aaaa\)/)
+  let o = orchOf(r)
+  assert.equal(o.lead, 'cc-bbbb'); assert.equal(o.lead_by, '@cc-aaaa'); assert.ok(o.lead_at)
+  assert.deepEqual(o.pool, { tickets: ['F1'] }, 'the pool is preserved through the pin write')
+
+  const sw = await cliD(r, ME, ['orchestrate', 'switch', '@cc-cccc'], deps)
+  assert.equal(sw.code, 0, sw.err)
+  o = orchOf(r); assert.equal(o.lead, 'cc-cccc')
+  const sd = join(r, '.git', 'skillator', 'shift-cortana')
+  assert.match(readFileSync(join(sd, 'log'), 'utf8'), /orchestrate lead switched @cc-bbbb -> @cc-cccc by @cc-aaaa/)
+
+  const clr = await cliD(r, ME, ['orchestrate', 'lead', '-'], deps)
+  assert.equal(clr.code, 0, clr.err)
+  assert.match(clr.out, /lead cleared - auto lowest-code election/)
+  o = orchOf(r); assert.equal(o.lead, null); assert.equal(o.lead_by, null); assert.equal(o.fallback, null)
+})
+
+test('orchestrate lead refuses a non-participant and another owner\'s session; the shift law', async t => {
+  const r = repo(t)
+  mkdirSync(join(r, '.claude-b'))
+  const owner = '@sher'
+  const peers = [
+    { code: 'cc-bbbb', sid: 's-b', host: 'claude', state: 'live', ticket: null, owner, profile_dir: join(r, '.claude-b') },
+    { code: 'cc-xxxx', sid: 's-x', host: 'claude', state: 'live', ticket: null, owner: '@other', profile_dir: join(r, '.claude-b') },
+  ]
+  const deps = { livePeers: () => peers, owner }
+  assert.equal((await cliD(r, ME, ['orchestrate', 'on', 'F1'], deps)).code, 0)
+
+  const gone = await cliD(r, ME, ['orchestrate', 'lead', '@cc-dddd'], deps)
+  assert.equal(gone.code, 2); assert.match(gone.err, /@cc-dddd is not a live participant/)
+
+  const other = await cliD(r, ME, ['orchestrate', 'lead', '@cc-xxxx'], deps)
+  assert.equal(other.code, 2); assert.match(other.err, /@cc-xxxx is another owner's session/)
+
+  assert.equal(orchOf(r).lead ?? null, null, 'a refused pin never writes lead')
+
+  // lead with no pool at all is refused
+  const r2 = repo(t)
+  const noPool = await cliD(r2, ME, ['orchestrate', 'lead', '@cc-bbbb'], deps)
+  assert.equal(noPool.code, 2); assert.match(noPool.err, /no pool - orchestrate on/)
+})

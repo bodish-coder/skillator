@@ -26,6 +26,7 @@ import { treeLines, workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
 import { enterMessages, MessagesTab, readArm, readPeers, refreshArm, renderSetup, unreadOf } from './messagestab'
 import { clearHandover, PeersTab } from './peerstab'
+import { OrchestratorTab } from './orchestratortab'
 import { peersPanel } from './lib/peers'
 import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab, isActionBusy, markGitSeen, openAction, openCommitView, pollGitActivity, readCommitView, readExplorer, readExplorerAction, readGitActivity, setAutoFetch, toggleExplorer } from './explorertab'
@@ -934,6 +935,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {bar}
         <Text> </Text>
         {await PeersTab($, els, cols)}
+      </Box>
+    )
+  }
+  if (tab === 'orchestrator') {
+    return (
+      <Box flexDirection="column">
+        {bar}
+        <Text> </Text>
+        {await OrchestratorTab($, els, cols)}
       </Box>
     )
   }

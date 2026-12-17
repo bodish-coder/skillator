@@ -21,7 +21,7 @@ import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, pollPeers, unreadOf } from './messagestab'
+import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
@@ -227,6 +227,7 @@ async function poll($: EngineInterface, force = false) {
   }
   await pollInbox($).catch(() => {})       // F66: the Teams inbox, re-read when it moved
   await pollPeers($, tag).catch(() => {})  // F276: the read-only peer channel, beside the inbox; F277: tag marks (you)
+  await pollOrch($).catch(() => {})        // F306b: the orchestrator file, beside the peer channel (read-only)
   await updateStatus($)
 }
 
@@ -545,13 +546,13 @@ async function openPane($: EngineInterface, asked: boolean) {
   return r
 }
 
-const TAB_NAME: Record<Tab, string> = { tickets: 'Tickets', runs: 'Workflows', health: 'Health', messages: 'Messages', explorer: 'Explorer', run: 'Build', help: 'Help', log: 'Log', dashboard: 'Dashboard', priorities: 'Priorities', docs: 'Docs', peers: 'Peers' }
+const TAB_NAME: Record<Tab, string> = { tickets: 'Tickets', runs: 'Workflows', health: 'Health', messages: 'Messages', explorer: 'Explorer', run: 'Build', help: 'Help', log: 'Log', dashboard: 'Dashboard', priorities: 'Priorities', docs: 'Docs', peers: 'Peers', orchestrator: 'Orchestrator' }
 // F76: /ops workflows opens the Workflows tab (id runs) with its Workflows section open; /ops runs is
 // an alias that opens it with its Runs section open. F93: /ops agents opens it with its Agents section
 // open; /ops build opens tab run, /ops run an alias. F160: /ops help and /ops guide open tab help.
-const WORDS = ['tickets', 'workflows', 'runs', 'health', 'messages', 'agents', 'explorer', 'build', 'run', 'help', 'guide', 'log', 'dashboard', 'priorities', 'docs', 'peers']
+const WORDS = ['tickets', 'workflows', 'runs', 'health', 'messages', 'agents', 'explorer', 'build', 'run', 'help', 'guide', 'log', 'dashboard', 'priorities', 'docs', 'peers', 'orchestrator', 'orch']
 const SECTION_OF: Record<string, 'runs' | 'workflows' | 'agents'> = { runs: 'runs', workflows: 'workflows', agents: 'agents' }
-const OPS_ARGS = '[tickets|workflows|health|messages|peers|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status]'
+const OPS_ARGS = '[tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status]'
 const USAGE = `usage: /ops ${OPS_ARGS} - runs and agents open Workflows too, run opens Build, guide opens Help;`
   + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)'
 
@@ -639,7 +640,7 @@ export const register: Register = on => {
     }
     if (word && !WORDS.includes(word)) return { text: USAGE }
     if (await isActionBusy($)) return { text: 'git action is still running; wait for its result' }
-    const tab: Tab | null = word ? (SECTION_OF[word] ? 'runs' : word === 'build' ? 'run' : word === 'guide' ? 'help' : word as Tab) : null
+    const tab: Tab | null = word ? (SECTION_OF[word] ? 'runs' : word === 'build' ? 'run' : word === 'guide' ? 'help' : word === 'orch' ? 'orchestrator' : word as Tab) : null
     const sec = SECTION_OF[word]
     // A form draws only on Tickets: leaving it drops the form, or a later Esc / close
     // on that tab would be taken as the hidden form's Cancel.

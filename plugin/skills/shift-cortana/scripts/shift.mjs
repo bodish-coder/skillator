@@ -15,7 +15,7 @@ import { arm, disarm, readArm, logLine, shiftDir } from './arm.mjs'
 import { TERMS, discover, readSequence, sequenceFile, profileKey } from './sequence.mjs'
 import { readProfile as quotaRead, maxPct, eligible, rankPeers } from './quota.mjs'
 import { launchSpec, launch as openLaunch, held as heldOf, resumeLine, PROMPT } from './launch.mjs'
-import { tick, relayArgv, mergeOrch } from './orchestrate.mjs'
+import { tick, relayArgv, mergeOrch, participants } from './orchestrate.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 const SKILLS = resolve(dirname(SELF), '..', '..')
@@ -586,7 +586,11 @@ export async function main(argv, { env = process.env, cwd = process.cwd(), stdou
       const bad = m => { stderr(`shift: ${m}\n`); return 2 }
       const cur = readJson(f)
       const save = x => { withOrchLock(sd, () => writeJson(f, x)); logLine(loc.common, `orchestrate ${sub} ${x.pool.run ?? x.pool.tickets.join(' ')}`) }
-      for (const t of ids) if (!TICKET_RE.test(t)) return bad(`bad ticket id ${t}`)
+      // D7: only the ticket-pool subs take ticket ids; `lead @code` / `lead -` / `switch @code`
+      // carry a code (or `-`) and reach their own handler below.
+      if (['on', 'add', 'drop'].includes(sub)) {
+        for (const t of ids) if (!TICKET_RE.test(t)) return bad(`bad ticket id ${t}`)
+      }
       switch (sub) {
         case 'on': {
           if (ids.length && o.run !== undefined) return bad('name the tickets or --run RUN-x, not both - one pool per repo')
@@ -621,13 +625,49 @@ export async function main(argv, { env = process.env, cwd = process.cwd(), stdou
           return 0
         }
         case 'off': rmSync(f, { force: true }); logLine(loc.common, 'orchestrate off'); say('orchestrate: off'); return 0
+        case 'lead': case 'switch': {
+          const raw = ids[0]
+          if (!cur?.pool) return bad('no pool - orchestrate on <IDs | --run RUN-x> first')
+          if (sub === 'lead' && raw === '-') {                 // clear the pin -> auto election
+            const old = cur.lead
+            withOrchLock(sd, () => { const c = readJson(f); if (c) writeJson(f, { ...c, lead: null, lead_by: null, lead_at: null, fallback: null }) })
+            logLine(loc.common, `orchestrate lead - (cleared${old ? ' @' + old : ''})`)
+            say('orchestrate: lead cleared - auto lowest-code election'); return 0
+          }
+          const code = String(raw ?? '').replace(/^@/, '')
+          if (!P.CODE_RE.test(code)) return bad('usage: orchestrate lead @<code> | lead - | switch @<code>')
+          // validate: a LIVE participant of THIS owner on a discovered profile (the shift law) -
+          // never pin another owner's session, never pin a stale/absent one.
+          const w = who(); if (!w.code) return bad('no session code')
+          const owner = deps.owner ?? ownerFileOf(loc.main, { code: w.code, sid: w.sid })
+          const staleS = (() => { try { return P.readConfig(loc.peers, { main: loc.main }).stale_after_s } catch { return P.DEFAULTS.stale_after_s } })()
+          const live = deps.livePeers ? deps.livePeers() : P.livePeers(loc.peers, Date.now(), staleS).map(r => ({ ...r, owner: ownerFileOf(loc.main, r) }))
+          const parts = participants(live, w.code, owner, discover(home))
+          if (!parts.some(p => p.code === code)) {
+            const other = live.find(r => r.code === code)
+            return bad(other && other.owner !== owner ? `@${code} is another owner's session` : `@${code} is not a live participant of the pool`)
+          }
+          const old = cur.lead ?? null
+          withOrchLock(sd, () => { const c = readJson(f); if (c) writeJson(f, { ...c, lead: code, lead_by: '@' + w.code, lead_at: new Date().toISOString(), fallback: null }) })
+          logLine(loc.common, sub === 'switch' ? `orchestrate lead switched ${old ? '@' + old : '-'} -> @${code} by @${w.code}` : `orchestrate lead pinned @${code} by @${w.code}`)
+          say(`orchestrate: lead @${code} (pinned by @${w.code})`); return 0
+        }
         case 'status': {
           if (!cur?.pool) { say('orchestrate: off'); return 0 }
           say(`orchestrate: on - pool: ${cur.pool.run ?? cur.pool.tickets.join(' ')}`)
+          const seen = cur.seen ?? {}
+          // the lead line: a fallback shows the route-around; else a pin; else the auto lowest code.
+          if (cur.fallback) say(`  lead: @${cur.fallback.to} (auto; pin @${cur.fallback.pin} unavailable - ${cur.fallback.reason})`)
+          else if (cur.lead) say(`  lead: @${cur.lead} (pinned by owner)`)
+          else { const first = Object.keys(seen).sort()[0]; say(`  lead: ${first ? '@' + first : '-'} (auto lowest-code)`) }
+          for (const [code, s] of Object.entries(seen)) {
+            const a = Object.entries(cur.assigned ?? {}).find(([, v]) => v.to === code)
+            say(`  @${code} | ${s.cli} | ${String(s.profile).split('/').pop()} | 7d ${s.h7 ?? '-'}% 5h ${s.h5 ?? '-'}% | ${a ? a[0] : 'idle'}`)
+          }
           for (const [k, v] of Object.entries(cur.assigned ?? {})) say(`  ${k} -> @${v.to} at ${v.at}`)
           return 0
         }
-        default: return bad('usage: orchestrate on [IDs | --run RUN-x] | add IDs | drop IDs | off | status')
+        default: return bad('usage: orchestrate on [IDs | --run RUN-x] | add IDs | drop IDs | lead @code | lead - | switch @code | off | status')
       }
     }
     // Stop-hook tick (peers-hook.sh): silent unless it assigned something; any failure silent

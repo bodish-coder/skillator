@@ -16,6 +16,7 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'team-setup-check' | 'team-setup-walk' | 'team-login' | 'team-login-status' | 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack'
   | 'run-scan' | 'run-rename'
   | 'shift-off'
+  | 'orchestrate-lead' | 'orchestrate-switch' | 'orchestrate-clear' | 'orchestrate-off'
 
 // Exists under a skills dir: what marks a directory as one.
 export const MARKER = 'tickets-zordon/scripts/ticket-meta.sh'
@@ -43,7 +44,8 @@ export const up = (p: string, n: number) => {
 // relay-queue-add [RUN-id]; relay-push-pending [RUN-id, mode?]; relay-hold [reason]; relay-decide [level line]; relay-stage-landed [RUN-id, n, sha];
 // run-rename [id, name]; team-setup-check / team-setup-walk none; team-arm / team-disarm / team-arm-status none; team-url-ack [url copied] or none; others none.
 type ScriptCall = Exclude<Call, 'holo-ticket' | 'intake-files' | 'queue-priority' | 'documentation-open' | 'team-mark-read' | 'team-config-show' | 'team-config-save' | 'team-config-clear' | 'team-inbox-tail' | 'team-pull' | 'team-graph-show' | 'team-graph-save' | 'team-graph-signin' | 'team-graph-wait' | 'team-graph-cancel' | 'team-login' | 'team-login-status'
-  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto' | 'shift-off'>
+  | 'team-graph-teams' | 'team-graph-channels' | 'team-graph-link' | 'team-graph-signin-open' | 'team-graph-signin-admin' | 'team-graph-open-setup' | 'team-pull-auto' | 'shift-off'
+  | 'orchestrate-lead' | 'orchestrate-switch' | 'orchestrate-clear' | 'orchestrate-off'>
 const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[]; ps: (a: string[]) => string[] }> = {
   'pending':            { script: PENDING, sh: a => a, ps: a => a },
   'pending-kv':         { script: PENDING, sh: a => ['--kv', ...a], ps: a => ['--kv', ...a] },
@@ -102,6 +104,7 @@ const TABLE: Record<ScriptCall, { script: string; sh: (a: string[]) => string[];
 // the setup form's values on stdin (runCall / Host.run's stdin) - never argv, where
 // another process could read them; the others no args.
 const TEAM_JS = 'teams-uhura/scripts/team.mjs'
+const SHIFT_JS = 'shift-cortana/scripts/shift.mjs'   // F279/F306b: the band's shift-off and the Orchestrator presses
 const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string[] }>> = {
   'queue-priority': { script: 'queue-jarvis/scripts/queue.mjs', args: a => a },
   'intake-files': { script: 'tickets-zordon/scripts/intake-files.mjs', args: a => a },
@@ -131,7 +134,14 @@ const NODE: Partial<Record<Call, { script: string; args: (a: string[]) => string
   'documentation-open': { script: 'tickets-zordon/scripts/open-document.mjs', args: a => a },
   // F279: the one shift-cortana command the board runs - disarm only, from the owner's press (band button, ops key O);
   // fixed args, never a poll, a tab entry or --once. The board never arms and never touches `on` itself.
-  'shift-off': { script: 'shift-cortana/scripts/shift.mjs', args: () => ['off', '--by', 'ops-board'] },
+  'shift-off': { script: SHIFT_JS, args: () => ['off', '--by', 'ops-board'] },
+  // F306b: the Orchestrator pane's four fixed owner presses (shift.mjs re-validates every one
+  // against the shift law). The code comes from a CODE_RE-validated peer row, re-checked with
+  // isPeerCode at the press; the board never writes, arms or clears orchestrate.json itself.
+  'orchestrate-lead': { script: SHIFT_JS, args: a => ['orchestrate', 'lead', '@' + (a[0] ?? '')] },
+  'orchestrate-switch': { script: SHIFT_JS, args: a => ['orchestrate', 'switch', '@' + (a[0] ?? '')] },
+  'orchestrate-clear': { script: SHIFT_JS, args: () => ['orchestrate', 'lead', '-'] },
+  'orchestrate-off': { script: SHIFT_JS, args: () => ['orchestrate', 'off'] },
 }
 
 export const holoTicketCmd = (id: string) =>

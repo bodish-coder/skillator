@@ -158,26 +158,29 @@ for (const ascii of [false, true]) {
     const many = Array.from({ length: 30 }, (_, i) => `- [ ] F${i + 1} — ticket ${i + 1}`).join('\n')
     const [w, clock] = world(on, { '/r/TICKETS.md': many }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
     await start($, clock)
-    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: ROWS } })
+    // F306b: the Orchestrator tab adds one more tab-wrap row in ASCII at 40 cols; give the
+    // viewport that one extra row so the fixed-chrome paging invariant holds as before.
+    const cap = ROWS + (ascii ? 1 : 0)
+    const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 40, scroll: { offset: 0, bodyRows: cap } })
     await ui.press({ key: 'head: ' })
     await $.ui.focus({ component: 'Pane', requestId: PANE_ID, plugin: 'ops-board', element: 'row:F1', origin: { kind: 'person' } })
     const seen = new Set(await rowKeys(ui))
     for (let i = 0; i < 16; i++) {   // F280: notice row - one list row fewer per page, more pages to reach F30
-      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: ROWS, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
+      await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: cap, bodyRows: cap, contentRows: cap, origin: { kind: 'person' } })
       for (const key of await rowKeys(ui)) seen.add(key)
-      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(ROWS)
+      expect(await frameRows(ui, 40)).toBeLessThanOrEqual(cap)
     }
     expect(await ui.find({ key: 'row:F30' })).toBeDefined()
     expect(seen.size).toBe(30)
     expect(await state($, 'selected')).toBe('F1')
     expect(w.offsets.every(offset => offset === 0)).toBe(true)
-    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: ROWS, contentRows: ROWS, origin: { kind: 'person' } })
+    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 0, by: 1, bodyRows: cap, contentRows: cap, origin: { kind: 'person' } })
     expect(await state($, 'selected')).toBe('F2')
     expect(await ui.find({ key: 'row:F2' })).toBeDefined()
     await ui.press({ key: 'key:assign' })
     expect((await ui.find({ key: 'form:title' }))?.text).toContain('Assign F2')
     const before = w.scrolls
-    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 2, by: ROWS, bodyRows: ROWS, contentRows: ROWS + 2, origin: { kind: 'person' } })
+    await $.ui.scroll({ component: 'Pane', requestId: PANE_ID, offset: 2, by: cap, bodyRows: cap, contentRows: cap + 2, origin: { kind: 'person' } })
     expect(w.scrolls).toBe(before + 1)
     expect(w.offsets.at(-1)).toBe(2)
     await ui.press({ key: 'cancel' })
@@ -235,7 +238,9 @@ for (const cols of [40, 60, 80, 120]) {
       const many = OPEN + Array.from({ length: 40 }, (_, i) => `- [ ] F${i + 10} — pending ticket number ${i + 10}`).join('\n') + CLOSED
       const [, clock] = world(on, { '/r/TICKETS.md': many, '/r/.skillator/team.md': TEAM }, true, undefined, ascii ? { SKILLATOR_ASCII: '1' } : {})
       await start($, clock)
-      const rows = cols === 40 ? ROWS : cols === 60 ? 15 : 14   // F280: notice row - the fixture's rows lack tags, one more chrome row at 60
+      // F280: notice row - the fixture's rows lack tags, one more chrome row at 60.
+      // F306b: a 13th tab (Orchestrator) adds one more tab-wrap row in ASCII mode at 40/60 cols.
+      const rows = (cols === 40 ? ROWS : cols === 60 ? 15 : 14) + (ascii && cols <= 60 ? 1 : 0)
       const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: cols, scroll: { offset: 0, bodyRows: rows } })
       await ui.press({ key: 'head:~' })
       for (const el of await everyText(ui)) {
@@ -711,7 +716,7 @@ test('/ops runs switches the tab; an unknown word says how to use it', WITH, asy
   const run = (args: string) => $.command.run({ command: 'ops', args, ...RUN })
   expect((await run('runs')).text).toBe('ops board opened on Workflows, Runs open.')   // F76: runs is an alias
   expect(await state($, 'tab')).toBe('runs')
-  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|peers|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
+  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
     + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)')
 })
 

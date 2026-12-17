@@ -216,6 +216,7 @@ export const PANE_TABS = [
   { id: 'log', label: 'Log' }, { id: 'help', label: 'Help' }, { id: 'runs', label: 'Workflows' },
   { id: 'priorities', label: 'Priorities' }, { id: 'docs', label: 'Docs' },
   { id: 'peers', label: 'Peers' },   // F277: appended last - every other tab keeps its place
+  { id: 'orchestrator', label: 'Orchestrator' },   // F306b: the manual orchestrator pane
 ] as const
 export const paneTabs = (cols: number) => PANE_TABS.map(tab =>
   cols <= 40 && tab.id === 'priorities' ? { ...tab, label: 'Prio' }

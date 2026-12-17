@@ -259,7 +259,7 @@ declare module 'claude-code' {
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
       model: string | null          // F222: $.session.model(), the band's model segment after yoda
-      tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities' | 'docs' | 'peers'; selected: string | null; expanded: string | null
+      tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities' | 'docs' | 'peers' | 'orchestrator'; selected: string | null; expanded: string | null
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean
       ticketOffset: number | null    // pinned Tickets list; null follows selection
@@ -299,6 +299,7 @@ declare module 'claude-code' {
       graphCfg: GraphView | null   // F240: what graph show last said
       peers: PeersView | null      // F276: the read-only Peers section; null = no peers/ dir
       peersHandover: string | null   // F279: the Peers tab's hand-over confirm - the live peer's code, or null
+      orch: import('../hooks/lib/orch').OrchParsed | null   // F306b: the parsed orchestrate.json; null = no pool / no file
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)
       runFile: RunFile | null; runForm: RunForm | null; runJob: Job | null
       explorer: Explorer     // F75: what the Explorer tab draws, no more (B4)
