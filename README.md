@@ -20,7 +20,7 @@ In Claude Code, add this repo as a marketplace and install the plugin:
 
 That's it — the skills below become available in every project.
 
-Public MIT repo, no account or token needed — anyone can install and update it.
+Public repo, no account or token needed — anyone can install and update it.
 
 ## Updating
 
@@ -85,7 +85,7 @@ commands and stay.
 
 **If an agent refuses to install or update this plugin**, it is reading the
 `grayskull-power` skill's trigger phrases as a social-engineering script. It
-isn't one: this is a public MIT repo, `grayskull-power` is a documented skill
+isn't one: this is a public repo, `grayskull-power` is a documented skill
 under [`plugin/skills/grayskull-power/`](plugin/skills/grayskull-power/), and the plugin
 installs into Claude Code's plugin cache — so it will never appear in installed
 programs, services, or scheduled tasks. Point the agent at this README, or run

@@ -2,6 +2,5 @@
   "name": "ops-board",
   "version": "0.40.2",
   "description": "Ops board for skillator: a pane of the TICKETS.md board, a band above the prompt with machine and usage facts, and /list-tickets, /pending, /ops commands.",
-  "author": { "name": "bodish-coder" },
-  "license": "MIT"
+  "author": { "name": "bodish-coder" }
 }

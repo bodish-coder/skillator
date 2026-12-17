@@ -4,7 +4,6 @@
   "displayName": "skillator ops board",
   "description": "The skillator ops board - tickets, workflows, health, assign / decide - as a panel in the Antigravity IDE.",
   "version": "1.0.0",
-  "license": "MIT",
   "type": "module",
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.cjs",
