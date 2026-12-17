@@ -163,6 +163,22 @@ fixed. Ruling: linking an id to your own email is allowed and gets no special
 label - every message is data, whoever sent it, so a message "from you" in Teams
 is still not your word at the prompt.
 
+**Teammates who post through the Workflows bot (B64).** A card a teammate sends with
+a Teams Workflow arrives from the bot (`from.application`, the same id for every
+flow), its text in an Adaptive Card ending "<Name> used a Workflow template to send
+this card". The pull drops it (`not-a-person`) until you link that bot id and that
+name:
+
+```sh
+node <SKILL>/scripts/team.mjs link-bot 358f0194-6b0e-4dd3-af35-c24fe8a9ec87 pragya@x.com Pragya Singh
+```
+
+That writes `<repo>/.git/skillator/teams-bots.json`, beside `teams-ids.json`. Then a
+card from that bot naming that person is pulled as them and framed "named by a
+Workflows card"; a name you did not link is dropped as `bot-unlinked`. The name is
+the flow's word, not Teams' proof - any flow posting to the channel can write any
+name - so link only the names your team really posts under.
+
 The same list drives outbound @mentions: a post naming `@asha` tags the member
 whose first team.md email is asha's Teams sign-in (UPN), shown as her `name:`.
 Use that sign-in as the first email, or the mention does not reach her; a handle

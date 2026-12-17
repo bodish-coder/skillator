@@ -42,7 +42,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS } from './inbox.mjs'
+import { mainRoot, inboxDir, readInbox, after, readMarker, writeMarker, appendRecord, frameMessages, cleanRecord, linesOf, HANDLE_RE, ID_RE, INBOX, READ, TEAM, IDS, BOTS } from './inbox.mjs'
 import { graphSettings, validateGraph, mergeGraph, graphView, accessToken, deviceSignIn, deviceStart, devicePoll, channelMessages, parseChannelLink, onGraph, DEFAULT_CLIENT_ID,
   LOGIN, SIGNIN_SCOPE, FULL_SCOPE, VERIFY_URI, validateSignin, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { browserSignIn } from './graph-browser.mjs'
@@ -244,6 +244,34 @@ export function readIds(box) {
     if (/^[0-9A-Za-z][0-9A-Za-z-]{7,}$/.test(k) && typeof v === 'string' && /^[^\s@]+@[^\s@]+$/.test(v)) out.set(k.toLowerCase(), v.toLowerCase())
   }
   return out
+}
+
+// B64: the bot links: <git dir>/skillator/teams-bots.json, { "<bot app id>": { "<name on the card>": "email" } },
+// written only by `link-bot` (the owner's act). Teams' Workflows bot posts every teammate's card under
+// one app id; only the card's "<Name> used a Workflow template" line tells them apart, and any flow can
+// write any name - so a name counts only when the owner linked it. Map of id -> Map of name -> email, lower-cased.
+const APP_RE = /^[0-9A-Za-z][0-9A-Za-z-]{7,}$/
+const EMAIL_RE = /^[^\s@]+@[^\s@]+$/
+export const cardName = n => String(n ?? '').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} .'-]/gu, '').replace(/ +/g, ' ').trim().toLowerCase().slice(0, 80)
+export function readBots(box) {
+  const out = new Map()
+  let j = null
+  try { j = JSON.parse(readFileSync(join(box, BOTS), 'utf8')) } catch { return out }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return out
+  for (const [app, names] of Object.entries(j)) {
+    if (!APP_RE.test(app) || !names || typeof names !== 'object' || Array.isArray(names)) continue
+    const m = new Map()
+    for (const [n, v] of Object.entries(names)) if (cardName(n) && typeof v === 'string' && EMAIL_RE.test(v)) m.set(cardName(n), v.toLowerCase())
+    if (m.size) out.set(app.toLowerCase(), m)
+  }
+  return out
+}
+function writeBots(box, bots) {
+  const p = join(box, BOTS), tmp = p + '.' + process.pid + '.tmp'
+  mkdirSync(box, { recursive: true })
+  writeFileSync(tmp, JSON.stringify(Object.fromEntries([...bots].map(([a, m]) => [a, Object.fromEntries(m)])), null, 2) + '\n')
+  renameSync(tmp, p)
+  return p
 }
 
 export function senderOf(activity, team, ids) {
@@ -752,6 +780,40 @@ export function graphText(m) {
   return markupText(s, true).replace(/[\u2060-\u2064]/g, '')
 }
 
+// B64: an Adaptive Card's text (every TextBlock, in order) and the name its Workflows footer
+// gives ("<Name> used a Workflow template to send this card"), the footer itself left out.
+// Untrusted like the body: a card that does not parse gives no text and no name.
+const FOOTER_RE = /^\s*(.{1,80}?) used a Workflow template to send this card\b/
+export function cardText(m) {
+  const texts = []
+  let name = '', forged = false
+  for (const a of Array.isArray(m?.attachments) ? m.attachments : []) {
+    if (a?.contentType !== 'application/vnd.microsoft.card.adaptive' || typeof a.content !== 'string' || a.content.length > 256 * 1024) continue
+    let card
+    try { card = JSON.parse(a.content) } catch { continue }
+    // the footer Teams appends is the card's last top-level block; a footer-shaped line
+    // anywhere else is the flow's own text, and a card with two such lines names nobody
+    const top = Array.isArray(card?.body) ? card.body : []
+    const last = top[top.length - 1]
+    const footers = []
+    const walk = (x, depth, inLast) => {
+      if (!x || typeof x !== 'object' || depth > 20) return
+      if (Array.isArray(x)) { for (const y of x) walk(y, depth + 1, inLast || y === last); return }
+      if (x.type === 'TextBlock' && typeof x.text === 'string') {
+        const f = FOOTER_RE.exec(x.text)
+        if (f) footers.push({ name: f[1], inLast }); else texts.push(x.text)
+      }
+      for (const k of ['body', 'items', 'columns']) walk(x[k], depth + 1, inLast)
+    }
+    walk(card, 0, false)
+    if (footers.length === 1 && footers[0].inLast && !name) name = footers[0].name
+    else if (footers.length) forged = true   // a forged or doubled footer: no name from this message
+  }
+  if (forged) name = ''
+  const text = tidyPlain(texts.join('\n\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2060-\u2064]/g, ' '))
+  return { text, name }
+}
+
 // { rec } for the inbox, or { drop: reason } - the listener's reasons where they apply.
 // F245: the owner's own AAD ids - the ids linked to the emails of the member resolveSender names. None known = empty.
 export function ownerIds(root, team, ids, env = process.env) {
@@ -772,21 +834,32 @@ function mentionsInbox(m, mine, webhookName) {
   })
 }
 
-export function graphRecord(m, team, ids, mine = new Set(), webhookName = DEFAULT_WEBHOOK_NAME) {
+export function graphRecord(m, team, ids, mine = new Set(), webhookName = DEFAULT_WEBHOOK_NAME, bots = new Map()) {
   if (m?.messageType !== 'message') return { drop: 'not-a-message' }
   if (m.deletedDateTime) return { drop: 'deleted' }
   const aad = m?.from?.user?.id
-  if (typeof aad !== 'string' || !aad) return { drop: 'not-a-person' }   // a bot, an app, a webhook
-  const who = senderOf({ from: { aadObjectId: aad } }, team, ids)
+  let who, card = null
+  if (typeof aad === 'string' && aad) who = senderOf({ from: { aadObjectId: aad } }, team, ids)
+  else {
+    // B64: a bot's post counts only when the owner linked that bot and the name on its card
+    const app = m?.from?.application?.id
+    const names = typeof app === 'string' ? bots.get(app.toLowerCase()) : undefined
+    if (!names) return { drop: 'not-a-person' }                          // a bot, an app, a webhook
+    card = cardText(m)
+    const email = card.name ? names.get(cardName(card.name)) : undefined
+    if (!email) return { drop: 'bot-unlinked' }
+    const member = team.find(x => x.emails.includes(email))
+    who = member ? { ok: true, handle: member.handle, email } : { ok: false, reason: 'sender-not-on-team' }
+  }
   if (!who.ok) return { drop: who.reason }
   if (isBoardPost(m)) return { drop: 'board-post' }                    // F245 r3: a member's board-sent post, not a message to the owner
   const id = typeof m.id === 'string' || typeof m.id === 'number' ? String(m.id) : ''
   if (!ID_RE.test(id)) return { drop: 'bad-id' }
-  const full = graphText(m)
+  const full = card ? (graphText(m) || card.text) : graphText(m)
   const text = full.length > MSG_TEXT_MAX ? full.slice(0, MSG_TEXT_MAX - 1) + '…' : full
   if (!text) return { drop: 'empty' }
   const t = Date.parse(m.createdDateTime ?? '')
-  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, ...(mentionsInbox(m, mine, webhookName) ? { mention: true } : {}), text, id } }
+  return { rec: { ts: Number.isFinite(t) ? new Date(t).toISOString() : iso(), from: who.handle, email: who.email, ...(mentionsInbox(m, mine, webhookName) ? { mention: true } : {}), ...(card ? { via: 'card' } : {}), text, id } }
 }
 
 const oneLine = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200)
@@ -969,6 +1042,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   }
   const team = membersAt(root)
   const ids = readIds(box)
+  const bots = readBots(box)   // B64
   const owner = ownerIds(root, team, ids, env)   // F245 Q-3: who a mention must name
   const webhookName = env.TEAMS_WEBHOOK_NAME?.trim().toLowerCase() || DEFAULT_WEBHOOK_NAME
   const own = postedIds(box)   // F245: our own Graph posts, not delivered back as a team message
@@ -978,7 +1052,7 @@ export async function pullInbox({ root, env = process.env, fetch: f = fetch, sle
   for (const m of got.messages) {
     newest = Math.max(newest, Date.parse(m?.createdDateTime ?? '') || 0)
     if (own.has(String(m?.id))) { dropped['own-post'] = (dropped['own-post'] ?? 0) + 1; continue }
-    const r = graphRecord(m, team, ids, owner, webhookName)
+    const r = graphRecord(m, team, ids, owner, webhookName, bots)
     if (r.drop) { dropped[r.drop] = (dropped[r.drop] ?? 0) + 1; continue }
     recs.push(r.rec)
   }
@@ -1260,6 +1334,29 @@ async function cmdLink(argv) {
   ids.set(aad.toLowerCase(), e)
   const p = writeIds(box, ids)
   out(`linked: ${aad} -> ${e} (${member.handle}) in ${p}`)
+  return 0
+}
+
+// B64: link-bot <bot app id> <email on team.md> <name as the card writes it>
+async function cmdLinkBot(argv) {
+  const [app, email, ...words] = argv
+  const name = cardName(words.join(' '))
+  if (!app || !email || !name || !APP_RE.test(app) || !EMAIL_RE.test(email)) { err('usage: link-bot <bot app id> <email on team.md> <name on the card, e.g. Pragya Singh>'); return 2 }
+  const root = rootOrDie()
+  let team = ''
+  try { team = readFileSync(join(root, TEAM), 'utf8') } catch { /* none */ }
+  const e = email.trim().toLowerCase()
+  const member = parseTeam(team).find(m => m.emails.includes(e))
+  if (!member) { err(`${e} is not on .skillator/team.md - add the person there first (ticket-meta team add)`); return 1 }
+  const box = inboxDir(root)
+  if (!box) throw new Error('no git dir - the links live in it')
+  const bots = readBots(box), a = app.toLowerCase()
+  const names = bots.get(a) ?? new Map()
+  if (names.get(name) === e) { out(`already linked: ${app} "${name}" -> ${e} (${member.handle})`); return 0 }
+  names.set(name, e)
+  bots.set(a, names)
+  const p = writeBots(box, bots)
+  out(`linked: ${app} "${name}" -> ${e} (${member.handle}) in ${p} - a card naming "${name}" from this bot now counts as ${member.handle}`)
   return 0
 }
 
@@ -1734,6 +1831,7 @@ export async function main(argv) {
       case 'stop': return await cmdStop(rest, cfg)
       case 'status': return await cmdStatus(rest, cfg)
       case 'link': return await cmdLink(rest)
+      case 'link-bot': return await cmdLinkBot(rest)
       case 'inbox': return await cmdInbox(rest)
       case 'pull': return await cmdPull(rest)
       case 'graph': return await cmdGraph(rest)
@@ -1775,7 +1873,7 @@ export async function main(argv) {
         return r.status ?? 1
       }
       default:
-        err('usage: team.mjs start|listen|stop|status|say|message|post-status|link|inbox|pull|graph|selftest')
+        err('usage: team.mjs start|listen|stop|status|say|message|post-status|link|link-bot|inbox|pull|graph|selftest')
         return 2
     }
   } catch (e) {

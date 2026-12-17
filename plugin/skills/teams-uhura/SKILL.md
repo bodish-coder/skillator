@@ -49,6 +49,11 @@ pasted one, so it waits for the owner at the prompt.
   owner (`team.mjs link <aadObjectId> <email>`, kept in the git dir's
   `skillator/teams-ids.json`, never a repo file) to an email on
   `.skillator/team.md`. Anyone else is dropped and logged with their id.
+  A post through Teams' Workflows bot (one bot id for every teammate's flow, text in
+  an Adaptive Card) counts only when the owner linked that bot and the name its card
+  footer gives (`team.mjs link-bot <bot app id> <email> <name on the card>`, B64, in
+  `skillator/teams-bots.json` in the git dir); it is framed "named by a Workflows card",
+  since any flow can write any name. Unlinked: dropped as `bot-unlinked`.
 - **Inbox.** Accepted messages go to `<repo>/.git/skillator/team-inbox.jsonl`
   (one JSON per line: `ts`, `from`, `email`, `text`, `id`, and `mention: true` when
   Graph's mentions or the webhook name you; deduped on `id`),
@@ -161,6 +166,7 @@ node <SKILL>/scripts/team.mjs start [--port N]       # the listener, detached; p
 node <SKILL>/scripts/team.mjs listen [--port N]      # the same, foreground
 node <SKILL>/scripts/team.mjs status | stop
 node <SKILL>/scripts/team.mjs link <aadObjectId> <email-on-team.md>
+node <SKILL>/scripts/team.mjs link-bot <bot app id> <email-on-team.md> <name on the card>   # B64: a Workflows-bot sender
 node <SKILL>/scripts/team.mjs inbox [--unread] [--mark-read] [all] | inbox mark-read [--upto <id>]
 node <SKILL>/scripts/team.mjs message <@handle> --file <path> | --retry <id> | --status <id> # queue locally and post handoff
 node <SKILL>/scripts/team.mjs say --file <path>     # the text in a file you wrote; --stdin for scripts; never argv

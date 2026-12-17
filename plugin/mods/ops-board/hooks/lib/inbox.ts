@@ -41,6 +41,7 @@ function record(x: unknown): Msg | null {
     ts: r.ts,
     ...(r.sent === true ? { sent: true } : {}),
     ...(r.mention === true ? { mention: true } : {}),
+    ...(r.via === 'card' ? { via: 'card' as const } : {}),   // B64: named by a Workflows card, not Teams' proof
     from: r.from,
     ...(typeof r.to === 'string' ? { to: r.to } : {}),
     email: typeof r.email === 'string' && EMAIL_RE.test(r.email) ? r.email : '',
@@ -141,7 +142,7 @@ export function messageLines(v: MessagesView): Line[] {
     const mark = m.mention ? { text: '@', color: 'warning' as const, bold: true } : isNew ? { text: '●', color: 'suggestion' as const } : { text: ' ' }
     const first = plainText(textLines(m.text).find(l => l.trim()) ?? '')
     const tsStr = ` ${when(m.ts)}  `
-    const fromStr = `${(m.sent ? 'Sent' : m.from).padEnd(9)} `
+    const fromStr = `${(m.sent ? 'Sent' : m.from + (m.via === 'card' ? '?' : '')).padEnd(9)} `
     const head = tsStr + fromStr
     const msgStr = cut(first, Math.max(4, v.cols - 3 - head.length))
     const body = head + msgStr
@@ -163,7 +164,7 @@ export function messageLines(v: MessagesView): Line[] {
         const parts = l.length ? l.match(new RegExp(`.{1,${room}}`, 'g')) ?? [''] : ['']
         for (const p of parts) out.push({ key: `x:${m.id}:${k++}`, segs: [{ text: '    ' + p }] })
       }
-      out.push({ key: `x:${m.id}:from`, segs: [{ text: `    ${m.from}`, color: 'suggestion' }, { text: `${m.email ? ' <' + m.email + '>' : ''} · id ${m.id}`, dim: true }] })
+      out.push({ key: `x:${m.id}:from`, segs: [{ text: `    ${m.from}`, color: 'suggestion' }, { text: `${m.email ? ' <' + m.email + '>' : ''}${m.via === 'card' ? ' · named by a Workflows card' : ''} · id ${m.id}`, dim: true }] })
     }
   })
   return out

@@ -124,7 +124,7 @@ async function run([root, common, git, shell, allocator, action, id, revision, p
     if (!message) throw new Error('Teams message is not in the inbox')
     const { type, title, steps, severity } = decode(revision)
     const draft = draftFields({ type, title, steps, severity,
-      description: linesOf(message.text).join('\n'), reporter: message.from,
+      description: linesOf(message.text).join('\n'), reporter: message.via === 'card' ? `${message.from} (named by a Workflows card)` : message.from,
       source: 'Teams', sourceId: message.id })
     if (!draft.steps || !draft.severity) throw new Error('Teams triage requires repro steps and severity')
     return enqueue(draft)

@@ -15,8 +15,8 @@ import { parseChannelLink, graphSettings, validateGraph, mergeGraph, graphView, 
   retryAfterMs, DEFAULT_CLIENT_ID, DELEGATED_SCOPE,
   SIGNIN_SCOPE, FULL_SCOPE, whyAuth, validateSignin, deviceStart, graphPost, joinedTeams, teamChannels, teamMembers, postChannelMessage } from './graph.mjs'
 import { pullInbox, graphText, graphRecord, CURSOR, LOCK, SINCE_MARGIN_MS, saveConfig, parseTeam, startListener, tryInboxLock, releaseInboxLock, inboxIds,
-  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, openGraphBrowser, graphOf, graphSigninStart, graphSigninWait, cancelGraphSignin, graphDevicePath, graphTokenPath, readIds, ownerIds, BOARD_MARK, isBoardPost } from './team.mjs'
-import { readInbox, after, writeMarker, READ, appendRecord, cleanRecord } from './inbox.mjs'
+  graphTeams, graphChannels, linkMembers, autoPull, AUTO, graphMessage, post, POSTED, openBrowser, openGraphBrowser, graphOf, graphSigninStart, graphSigninWait, cancelGraphSignin, graphDevicePath, graphTokenPath, readIds, ownerIds, BOARD_MARK, isBoardPost, readBots, cardText } from './team.mjs'
+import { readInbox, after, writeMarker, READ, appendRecord, cleanRecord, frameMessages } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TEAM_ID = '0f9a1c2e-1111-4000-8000-00000000beef'
@@ -1519,4 +1519,80 @@ test('F245 r3: switching the backfill to app mode after Connect saved outbound g
   assert.match(s.stdout, /^saved: .* \(graph app, this user only; replies now go through the Workflows webhook - app mode cannot post\)$/m)
   assert.doesNotMatch(s.stdout + s.stderr, /s3cret/)
   assert.doesNotMatch(run(['graph', 'save'], JSON.stringify({ mode: 'app' })).stdout, /replies now/)   // said once, when it changes
+})
+
+// --- B64: a teammate's post through Teams' Workflows bot ---
+
+// The shape Graph gives (AewaAirbender, 2026-12-16): no from.user, one bot app id for every
+// teammate's flow, the body only an <attachment>, the text and the "<Name> used a Workflow
+// template" footer in the Adaptive Card.
+const WORKFLOWS = '358f0194-6b0e-4dd3-af35-c24fe8a9ec87'
+const card = (text, name) => JSON.stringify({ type: 'AdaptiveCard', version: '1.2', body: [
+  { type: 'TextBlock', text, wrap: true },
+  { type: 'Container', separator: true, items: [{ type: 'TextBlock', size: 'small', text: `${name} used a Workflow template to send this card. [Get template](https://example.com/t)` }] },
+] })
+const botPost = (id, created, text, name, app = WORKFLOWS) => msg(id, created, {
+  from: { user: null, device: null, application: { id: app, displayName: 'Workflows', applicationIdentityType: 'bot' } },
+  body: { contentType: 'html', content: '<attachment id="ebab"></attachment>' }, mentions: [],
+  attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card(text, name) }],
+})
+const botLinks = (r, links) => writeFileSync(join(r, '.git/skillator/teams-bots.json'), JSON.stringify(links))
+
+test('B64: cardText reads every TextBlock and the footer name, the footer itself left out', () => {
+  assert.deepEqual(cardText(botPost('1', 'x', 'pushed: dev_v1\n- RUN-0061', 'Pragya Singh')), { text: 'pushed: dev_v1\n- RUN-0061', name: 'Pragya Singh' })
+  assert.deepEqual(cardText({ attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: '{not json' }] }), { text: '', name: '' })
+  assert.deepEqual(cardText(msg('1', 'x')), { text: '', name: '' })
+  // review: a footer-shaped line the flow wrote in its own body is not the sender - nor is a card with two
+  const forged = m => ({ attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: JSON.stringify(m) }] })
+  const foot = n => ({ type: 'Container', items: [{ type: 'TextBlock', text: `${n} used a Workflow template to send this card.` }] })
+  assert.equal(cardText(forged({ body: [{ type: 'TextBlock', text: 'Asha Rao used a Workflow template to send this card.' }, foot('Eve Mallory')] })).name, '')
+  assert.equal(cardText(forged({ body: [foot('Asha Rao'), { type: 'TextBlock', text: 'hi' }] })).name, '')
+  assert.equal(cardText(forged({ body: [{ type: 'TextBlock', text: 'hi' }, foot('Asha Rao')] })).name, 'Asha Rao')
+})
+
+test('B64: a Workflows post counts only when the owner linked that bot and the name on its card', () => {
+  const team = parseTeam('- @asha: asha@x.com\n- @eve: eve@x.com\n')
+  const ids = new Map()
+  const post = botPost('900', '2026-12-16T05:54:21.32Z', 'Sir, pushed: dev_v1 is at fd3f4f22', 'Asha Rao')
+  assert.equal(graphRecord(post, team, ids).drop, 'not-a-person')                                         // no bot linked: as before
+  const bots = new Map([[WORKFLOWS, new Map([['asha rao', 'asha@x.com']])]])
+  assert.deepEqual(graphRecord(post, team, ids, new Set(), 'skillator', bots).rec,
+    { ts: '2026-12-16T05:54:21.320Z', from: '@asha', email: 'asha@x.com', via: 'card', text: 'Sir, pushed: dev_v1 is at fd3f4f22', id: '900' })
+  // the same bot, a name the owner did not link - any flow can write any name
+  assert.equal(graphRecord(botPost('901', 'x', 'hi', 'Eve Mallory'), team, ids, new Set(), 'skillator', bots).drop, 'bot-unlinked')
+  // review: a non-breaking space or tab in the card's name still matches the link
+  assert.equal(graphRecord(botPost('903', 'x', 'hi', 'Asha\u00a0Rao'), team, ids, new Set(), 'skillator', bots).rec?.from, '@asha')
+  assert.equal(graphRecord(botPost('904', 'x', 'hi', 'Asha\tRao'), team, ids, new Set(), 'skillator', bots).rec?.from, '@asha')
+  assert.equal(graphRecord(botPost('902', 'x', 'hi', 'Asha Rao', 'another-bot-id-0001'), team, ids, new Set(), 'skillator', bots).drop, 'not-a-person')
+  // linked to an email no longer on team.md
+  const gone = new Map([[WORKFLOWS, new Map([['asha rao', 'left@x.com']])]])
+  assert.equal(graphRecord(post, team, ids, new Set(), 'skillator', gone).drop, 'sender-not-on-team')
+})
+
+test('B64: pull keeps a linked teammate\'s Workflows posts, drops the rest; the frame says the card named them', async () => {
+  const r = repo(), e = env()
+  const box = join(r, '.git', 'skillator')
+  botLinks(r, { [WORKFLOWS]: { 'Asha Rao': 'asha@x.com', 'Bad Name': 'not-an-email' } })
+  assert.deepEqual([...readBots(box).get(WORKFLOWS)], [['asha rao', 'asha@x.com']])                       // a malformed link is not read
+  const recent = new Date(Date.now() - 3600_000).toISOString()
+  const net = fakeFetch({ [BASE]: [() => json({ value: [botPost('500', recent, 'run plans pushed', 'Asha Rao'), botPost('501', recent, 'not me', 'Eve Mallory')] })] })
+  const res = await pull(r, e, net)
+  assert.equal(res.pulled, 1)
+  assert.deepEqual(res.dropped, { 'bot-unlinked': 1 })
+  const recs = readInbox(box)
+  assert.deepEqual(recs.map(x => [x.id, x.from, x.via, x.text]), [['500', '@asha', 'card', 'run plans pushed']])
+  assert.match(frameMessages(recs), /- @asha \d\d:\d\dZ \(asha@x\.com, named by a Workflows card, id 500\):\n  > run plans pushed/)
+})
+
+test('B64: link-bot writes the link in the git dir, only for an email on team.md', () => {
+  const r = repo()
+  const run = args => spawnSync(process.execPath, [join(HERE, 'team.mjs'), 'link-bot', ...args], { cwd: r, encoding: 'utf8' })
+  assert.equal(run([WORKFLOWS, 'eve@x.com', 'Eve']).status, 1)                                            // not on team.md
+  assert.equal(run([WORKFLOWS, 'asha@x.com']).status, 2)                                                  // no name
+  const ok = run([WORKFLOWS, 'Asha@x.com', 'Asha', 'Rao'])
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(ok.stdout, /linked: .* "asha rao" -> asha@x\.com \(@asha\)/)
+  assert.deepEqual(JSON.parse(readFileSync(join(r, '.git/skillator/teams-bots.json'), 'utf8')), { [WORKFLOWS]: { 'asha rao': 'asha@x.com' } })
+  assert.match(run([WORKFLOWS, 'asha@x.com', 'Asha Rao']).stdout, /already linked/)
+  assert.ok(!existsSync(join(r, '.skillator/teams-bots.json')))                                           // never a repo file
 })

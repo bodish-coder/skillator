@@ -131,7 +131,7 @@ export type WorkflowRow = {
 }
 // F66: the Messages tab. Msg is one line of teams-uhura's inbox (<repo>/.git/skillator/
 // team-inbox.jsonl); TeamsCfgView is what `team.mjs config show` says - never a secret.
-export type Msg = { ts: string; from: string; to?: string; sent?: boolean; mention?: boolean; email: string; text: string; id: string }   // F245: mention = flagged at ingest
+export type Msg = { ts: string; from: string; to?: string; sent?: boolean; mention?: boolean; via?: 'card'; email: string; text: string; id: string }   // F245: mention = flagged at ingest; B64: via card = the sender is the name on a linked Workflows card
 // F276/F277: the read-only Peers tab and Dashboard panel (hooks/lib/peers.ts) - validated, stripped
 // peer-channel records; `first` is a message's first non-blank text line, `flags` its
 // [names: ...] labels; a PeerLive's owner is what is drawn (the claim or '(unverified)').

@@ -119,7 +119,8 @@ test('intake imports spreadsheets, XML and Teams messages and records only expli
     }
     const triage = { type: 'B', title: 'Import fails', steps: 'Open the intake screen', severity: 'High' }
     writeFileSync(join(root, '.git', 'skillator', 'team-inbox.jsonl'), JSON.stringify(message) + '\n'
-      + JSON.stringify({ ...message, id: 'sent:42', sent: true }) + '\n')
+      + JSON.stringify({ ...message, id: 'sent:42', sent: true }) + '\n'
+      + JSON.stringify({ ...message, id: 'teams:43', via: 'card' }) + '\n')
     assert.match(invoke(['teams', 'missing:42', payload(triage)]).stderr, /not in the inbox/)
     assert.match(invoke(['teams', 'sent:42', payload(triage)]).stderr, /not in the inbox/)
     assert.match(invoke(['teams', message.id, payload({ ...triage, severity: '' })]).stderr, /requires repro steps and severity/)
@@ -127,6 +128,8 @@ test('intake imports spreadsheets, XML and Teams messages and records only expli
     assert.deepEqual(stripMetadata(teams), { ...triage, description: message.text,
       reporter: message.from, source: 'Teams', sourceId: message.id })
     assert.equal(JSON.parse(intake(['list'], root)).length, 4)
+    // B64: a sender named only by a Workflows card says so in the reporter
+    assert.equal(JSON.parse(intake(['teams', 'teams:43', payload(triage)])).reporter, '@ada (named by a Workflows card)')
     assert.equal(readFileSync(board, 'utf8'), updated)
 
     const importXml = (...args) => JSON.parse(intake(['xml', ...args]))
@@ -171,7 +174,7 @@ test('intake imports spreadsheets, XML and Teams messages and records only expli
     assert.match(invoke(['xml', external]).stderr, /DTD and entity declarations are forbidden/)
     writeFileSync(external, '<tickets xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="file:///untrusted"/></tickets>')
     assert.match(invoke(['xml', external]).stderr, /XML includes are forbidden/)
-    assert.equal(JSON.parse(intake(['list'], root)).length, 13)
+    assert.equal(JSON.parse(intake(['list'], root)).length, 14)
     assert.equal(readFileSync(board, 'utf8'), updated)
     assert.equal(readFileSync(join(worktree, 'TICKETS.md'), 'utf8'), initial)
     const accepted = intake(['accept', renamed.id, renamed.revision])

@@ -491,6 +491,21 @@ test('an inbox over 4 MiB: the tab shows its newest messages through teams-uhura
   await ui.unmount()
 })
 
+test('B64: a sender named only by a Workflows card is marked on the row and in the detail', async ($, on) => {
+  const [w, clock] = world(on)
+  w.files[BOX + '/team-inbox.jsonl'] = JSON.stringify({ ...JSON.parse(rec('9', '@asha', 'run plans pushed', 30)), via: 'card' }) + '\n' + rec('8', '@vidul', 'hi', 29) + '\n'
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:messages' })
+  await clock.settle()
+  expect((await ui.find({ key: 'row:9' }))?.text).toContain('@asha?')
+  expect((await ui.find({ key: 'row:8' }))?.text).not.toContain('@vidul?')
+  await ui.press({ key: 'row:9' })
+  await clock.settle()
+  expect((await ui.find({ key: 'x:9:from' }))?.text).toContain('named by a Workflows card')
+  await ui.unmount()
+})
+
 test('a message with control characters draws as plain text', async ($, on) => {
   const [w, clock] = world(on)
   w.files[BOX + '/team-inbox.jsonl'] = rec('9', '@asha', 'x\u001b[2J y', 30) + '\n'
