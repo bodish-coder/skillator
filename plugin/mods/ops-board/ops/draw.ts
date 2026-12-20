@@ -167,7 +167,7 @@ function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets'
 
 // --- the fixed lines ---
 
-const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Priorities'], ['docs', '0 Docs'], ['peers', 'Peers']]
+const TABS: [State['tab'], string][] = [['dashboard', '1 Dashboard'], ['tickets', '2 Tickets'], ['health', '3 Health'], ['messages', '4 Messages'], ['explorer', '5 Explorer'], ['run', '6 Build'], ['help', '7 Help'], ['runs', '8 Workflows'], ['priorities', '9 Setup'], ['docs', '0 Docs'], ['peers', 'Peers']]
 
 function tabsLines(s: State): Seg[][] {
   // F66: the unread count rides on the Messages label
@@ -181,7 +181,7 @@ function tabsLines(s: State): Seg[][] {
       if (id === 'dashboard') return '1 Dash'
       if (id === 'explorer') return '5 Exp'
       if (id === 'runs') return '8 Flows'
-      if (id === 'priorities') return '9 Prio'
+      if (id === 'priorities') return '9 Setup'
     }
     return l
   }
@@ -340,7 +340,10 @@ function keysOf(s: State, m: Model): Seg[][] {
     if (s.rules?.confirm) return [h('y delete', 'y'), h('n keep', 'n')]
     const usable = !!s.rules && !s.rules.loading && !s.rules.error
     const has = usable && s.rules!.list.length > 0
-    return [...(has ? [move, h('enter edit', 'return'), h('d delete', 'd')] : []),
+    const g = s.graphCfg
+    return [h('s Teams setup', 's'), h('c connect', 'c'), h('x disconnect', 'x'), h('y copy URL', 'y'),
+      ...(g?.configured && g.inbound !== 'webhook' ? [h(`t every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, 't')] : []),
+      ...(has ? [move, h('enter edit', 'return'), h('d delete', 'd')] : []),
       ...(has && !s.rules!.invalid.length ? [h('p apply rules', 'p')] : []),
       ...(usable ? [h('n new rule', 'n')] : []), h('a Auto-assign', 'a'), h('tab switch', 'tab'), quit]
   }
@@ -359,9 +362,7 @@ function keysOf(s: State, m: Model): Seg[][] {
     ...(s.dashInsights ? [] : [[{ text: '[f force resume]', color: 'suggestion' as Color, action: { kind: 'force-resume' } as PointerAction }]]),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]
   if (s.tab === 'messages') {
-    const g = s.graphCfg   // F245: f mentions only; e every minute, only with Graph inbound
-    return [move, h('enter open', 'return'), h(s.msgMentions ? 'f all messages' : 'f mentions', 'f'), h('c connect', 'c'), h('d disconnect', 'd'), h('y copy URL', 'y'), h('m mark all read', 'm'),
-      ...(g?.configured && g.inbound !== 'webhook' ? [h(`e every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, 'e')] : []), h('p pull', 'p'), h('s setup', 's'), quit]
+    return [move, h('enter open', 'return'), h(s.msgMentions ? 'f all messages' : 'f mentions', 'f'), h('m mark all read', 'm'), h('p pull', 'p'), quit]
   }
   if (s.tab === 'explorer') return [move, h('enter open/close', 'return'), h('r reload', 'r'), quit]
   if (s.tab === 'docs') return [move, h('enter open document', 'return'), h('X complete', 'X'), quit]
@@ -984,6 +985,10 @@ function autoPriorityBody(s: State, room: number): Seg[][] {
 
 // F203: the legend with each level's rules under it; the status lines stay pinned below the list.
 function prioritiesBody(s: State, room: number): Seg[][] {
+  // F177: the Teams lines stay above the list; the list windows in what is left
+  const arm = armLines(s.teamsArm, s.now, s.cols).slice(0, Math.max(0, room - 1))
+    .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
+  room -= arm.length
   const rules = s.rules
   const shown = orderedRules(rules?.list ?? [])
   const lines: Seg[][] = []
@@ -1014,7 +1019,7 @@ function prioritiesBody(s: State, room: number): Seg[][] {
   const tail = status.slice(0, Math.max(0, room - 1))
   const space = Math.max(1, room - tail.length)
   const offset = Math.max(0, Math.min(cursor - Math.floor(space / 2), lines.length - space))
-  return [...lines.slice(offset, offset + space), ...tail].slice(0, room)
+  return [...arm, ...lines.slice(offset, offset + space), ...tail]
 }
 
 // A253: at most max rows; the last one kept becomes … when some are cut
@@ -1141,14 +1146,12 @@ function formBody(s: State): Seg[][] {
 // --- F66: the Messages tab and the Teams setup form ---
 
 function messagesBody(s: State, h: number): Seg[][] {
-  // F177: the Teams lines stay above the list; the list windows in what is left
-  const arm = armLines(s.teamsArm, s.now, s.cols).slice(0, Math.max(0, h - 1))
-    .map(l => fitSegs(l.segs.map(x => ({ ...x, text: clean(x.text) })), s.cols))
+  const hint = s.teamsCfg && s.graphCfg && !s.teamsCfg.token && !s.graphCfg.configured && h > 1 ? [[dim('Connect Teams in 9 Setup')]] : []
   const lines = messageLines({ msgs: s.messages, readId: s.msgRead, selected: s.msgSelected, expanded: s.msgExpanded, cols: s.cols, mentionsOnly: s.msgMentions })
   const sel = selectedOf(shownMsgs(s.messages, s.msgMentions), s.msgSelected)
   // F277: the peers moved to their own tab (peersBody); the list windows in what is left
-  const list = windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - arm.length), 'messages')
-  return [...arm, ...list]
+  const list = windowOf(lines.map(l => ({ key: l.key, segs: l.segs.map(x => ({ ...x, text: clean(x.text) })) })), sel, Math.max(1, h - hint.length), 'messages')
+  return [...hint, ...list]
 }
 
 // F277: the Peers tab - read-only rows (no action, no selection), cut to the body.
@@ -2026,7 +2029,7 @@ export function frameSegs(s: State): Seg[][] {
   const band = bandSegs(s)
   const kLines = keysLines(s, m)
   const tabs = tabsLines(s)
-  const footer: Seg[][] = s.tab === 'dashboard' ? [[]] : [[], countLine(s, m)]
+  const footer: Seg[][] = s.tab === 'health' && s.rows <= 24 ? [] : s.tab === 'dashboard' ? [[]] : [[], countLine(s, m)]
   const sep: Seg[][] = tabs.length === 1 && rows > tabs.length + kLines.length + footer.length + band.length ? [[]] : []
   const fixed = tabs.length + kLines.length + sep.length + footer.length + band.length
   const body = bodyOf(s, m, Math.max(0, rows - fixed))

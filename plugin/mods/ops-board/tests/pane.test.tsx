@@ -716,7 +716,7 @@ test('/ops runs switches the tab; an unknown word says how to use it', WITH, asy
   const run = (args: string) => $.command.run({ command: 'ops', args, ...RUN })
   expect((await run('runs')).text).toBe('ops board opened on Workflows, Runs open.')   // F76: runs is an alias
   expect(await state($, 'tab')).toBe('runs')
-  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
+  expect((await run('bogus')).text).toBe('usage: /ops [tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|setup|docs|resume [force]|watchdog on|watchdog off|watchdog status] - runs and agents open Workflows too, run opens Build, guide opens Help;'
     + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)')
 })
 
@@ -1084,6 +1084,27 @@ test('B14: the tab bar and the key rows wrap whole buttons', WITH, async ($, on)
   expect((await ui.find({ key: 'tabs' }))?.props.flexWrap).toBe('wrap')
   expect((await ui.find({ key: 'keys' }))?.props.flexWrap).toBe('wrap')
   for (const id of ['tickets', 'runs', 'health', 'messages', 'explorer', 'run', 'help']) expect(await ui.find({ key: 'tab:' + id }), id).toBeDefined()
+  await ui.unmount()
+})
+
+test('B67: Help explains skills, commands and all tabs above the catalog', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 96 })
+  await ui.press({ key: 'tab:help' })
+  const lines = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  const overview = lines.slice(0, lines.findIndex(line => line.startsWith('Help Guide'))).join('\n')
+  expect(overview).toContain('A skill is')
+  expect(overview).toContain('A command is')
+  for (const tab of ['Dashboard', 'Tickets', 'Health', 'Messages', 'Explorer', 'Build', 'Log', 'Help', 'Workflows', 'Setup', 'Docs', 'Peers', 'Orchestrator'])
+    expect(overview).toContain(tab + ' — ')
+  expect(overview).toContain('Messages — Read your Teams inbox and pull new messages.')
+  expect(overview).toContain('Setup — Edit priority rules and connect Microsoft Teams.')
+  expect(await ui.find({ key: 'help:filter' })).toBeDefined()
+  await ui.press({ key: 'help:toggle-doc' })
+  await clock.settle()
+  expect(await ui.find({ key: 'help:doc' })).toBeDefined()
+  expect(await ui.find({ key: 'help:overview' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1908,16 +1929,18 @@ test('F283: Tickets command bar is pinned above long list across 40/60/80/120 co
     expect(headIdx).toBeGreaterThan(keysIdx)
     expect(firstRowIdx).toBeGreaterThan(keysIdx)
 
-    // Action buttons carry BUTTON_BG (#2a3340), active tab carries BUTTON_ACTIVE_BG (#354860), rows do not
+    // Action buttons carry BUTTON_BG (#192638), active tab carries BUTTON_ACTIVE_BG (#92ccff), rows do not
     const assignBtn = await ui.find({ key: 'key:assign' })
     const activeTab = await ui.find({ key: 'tab:tickets' })
     const inactiveTab = await ui.find({ key: 'tab:dashboard' })
     const row = await ui.find({ key: 'row:F1' })
     expect(assignBtn?.text).toBe('assign')
-    expect(JSON.stringify(assignBtn)).toContain('"backgroundColor":"#2a3340"')
-    expect(JSON.stringify(activeTab)).toContain('"backgroundColor":"#354860"')
-    expect(JSON.stringify(inactiveTab)).toContain('"backgroundColor":"#2a3340"')
-    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#2a3340"')
+    expect(JSON.stringify(assignBtn)).toContain('"backgroundColor":"#192638"')
+    expect(JSON.stringify(activeTab)).toContain('"backgroundColor":"#92ccff"')
+    expect(JSON.stringify(activeTab)).toContain('"color":"#0b2036"')
+    expect(JSON.stringify(inactiveTab)).toContain('"color":"#dceaff"')
+    expect(JSON.stringify(inactiveTab)).toContain('"backgroundColor":"#192638"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#192638"')
     await ui.unmount()
   }
 })

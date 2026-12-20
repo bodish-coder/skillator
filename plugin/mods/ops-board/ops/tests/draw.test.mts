@@ -34,11 +34,11 @@ test('a frame is rows × ≤cols, tab bar first, band last, no escapes without c
   const f = sized(s)
   assert.equal(f.length, 24)
   assert.match(f[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help$/)
-  // At 80 columns Workflows and Priorities ride the second row.
+  // At 80 columns Workflows and Setup ride the second row.
   assert.match(sized({ ...s, repo: 'skillator2' })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help$/)
-  assert.match(f[1]!, /^ 8 Workflows   9 Priorities/)
-  // F277: with Peers the eleven tabs and the badge fit one row at 140 only at the compact 2-cell gap
-  assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard  2 Tickets  3 Health  4 Messages  5 Explorer  6 Build  7 Help  8 Workflows  9 Priorities  0 Docs  Peers +ops · skillator2$/)
+  assert.match(f[1]!, /^ 8 Workflows   9 Setup/)
+  // F277: with Peers the eleven tabs and the badge fit one row at 140 at the default gap
+  assert.match(sized({ ...s, repo: 'skillator2', cols: 140 })[0]!, /^ 1 Dashboard   2 Tickets   3 Health   4 Messages   5 Explorer   6 Build   7 Help   8 Workflows   9 Setup   0 Docs   Peers +ops · skillator2$/)
   assert.match(f[23]!, /^● ops · mem \? · disk \? · 5h \? · 7d \?$/)       // one band line at 80 columns
   assert.match(sized({ ...s, me: '@sher' })[23]!, /^● ops @sher · mem \? · disk \? · 5h \? · 7d \?$/) // F162: session owner in bottom band
   assert.match(text(s), /  ▾ In progress \(1\)\n› ●   B2  CSV export drops the last row/)   // F286: a three-cell priority column
@@ -737,7 +737,7 @@ test('F123: button badges [Key Label] across all tabs and click hitboxes match b
   // 4. Messages tab
   const scMsgs = screen({ ...reduce(s, { name: '4' }).state, cols: 120 }, P)
   // F230: p pull makes the row wrap at 120
-  assert.match(scMsgs.lines.join('\n'), /\[↑↓ move\] · \[enter open\] · \[f mentions\] · \[c connect\] · \[d disconnect\](?: · |\n)\[y copy URL\] · \[m mark all read\] · \[p pull\] · \[s setup\] · \[q quit\]/)
+  assert.match(scMsgs.lines.join('\n'), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[f mentions\](?: \u00b7 |\n)\[m mark all read\] \u00b7 \[p pull\](?: \u00b7 |\n)\[q quit\]/)
 
   // 5. Explorer tab
   const scExp = screen({ ...reduce(s, { name: '5' }).state, cols: 120 }, P)

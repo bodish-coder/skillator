@@ -226,7 +226,7 @@ test('F277 UI: tab row - Peers last at every width; 40 cols wraps it to a 3rd ro
     for (const l of screen({ ...s, tab: 'dashboard' }, { ...P, ascii: true }).lines) assert.doesNotMatch(l, /[^\x20-\x7e]/, `${cols}: dashboard non-ASCII: ${l}`)
   }
   assert.ok(frame(toPeers(40), P)[2]!.trimStart().startsWith('Peers'), '40: Peers is alone on tab row 3')
-  assert.ok(/^ 8 Workflows {3}9 Priorities {3}0 Docs {3}Peers\b/.test(frame(toPeers(80), P)[1]!), '80: Peers after 0 Docs on row 2')
+  assert.ok(/^ 8 Workflows {3}9 Setup {3}0 Docs {3}Peers\b/.test(frame(toPeers(80), P)[1]!), '80: Peers after 0 Docs on row 2')
 })
 
 test('F277 UI: Dashboard command bar - [f force resume] sits after the quick words, before [i insights], within cols', () => {

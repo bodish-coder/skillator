@@ -361,7 +361,7 @@ const CONNECT_STATES: [string, Partial<Connect>][] = [
 // The frame clips to its rows, so a row count proves nothing: what is drawn must hold the cursor
 // row - the focusable row it stands on, found by its label - and, on the Done page, [ Done ] itself.
 for (const cols of CONNECT_WIDTHS) for (const rows of [24, 30]) test(`F245: the Connect page fits ${cols}x${rows} in every state, plain and ASCII - the cursor row and [ Done ] drawn`, () => {
-  const open = reduce({ ...s, tab: 'messages', cols, rows }, { name: 's' }).state
+  const open = reduce({ ...s, tab: 'priorities', cols, rows }, { name: 's' }).state
   const inner = Math.max(4, Math.min(cols - 2, 67)) - 2
   for (const [name, patch] of CONNECT_STATES) {
     const c: Connect = { ...freshConnect(), ...patch }
@@ -396,7 +396,7 @@ const DONE4: Partial<Connect> = { step: 'done', busy: null, team: { id: 'x', nam
 const flatBox = (lines: string[]) => lines.map(l => l.replace(/^\s*[│|]/, '').replace(/[│|]\s*$/, '')).join(' ').replace(/\s+/g, ' ')
 for (const [cols, rows] of [[40, 24], [80, 24], [60, 24], [40, 30]] as const) for (const [name, patch] of [['done-4-notes', DONE4], ['admin-code', ADMIN_CODE]] as const) {
   test(`F245: the ${name} Connect page at ${cols}x${rows} - PgDn / PgUp reach every line; [ Done ] and the admin line stay`, () => {
-    const open = reduce({ ...s, tab: 'messages', cols, rows }, { name: 's' }).state
+    const open = reduce({ ...s, tab: 'priorities', cols, rows }, { name: 's' }).state
     const c: Connect = { ...freshConnect(), ...patch }
     let st: State = { ...open, setupField: 'connect', setup: { ...open.setup!, page: 'connect', connect: c } }
     const words = new Set(connectRows(c).flatMap(r => r.text.split(/\s+/)).filter(w => w.length > 3))

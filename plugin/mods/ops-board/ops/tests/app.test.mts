@@ -104,7 +104,7 @@ for (const [kind, skip] of launchers) {
     const lines = r.out.replace(/\r?\n$/, '').split(/\r?\n/)
     assert.equal(lines.length, 20, r.out)
     assert.match(lines[0]!, /3 Health   4 Messages(?: \(\d+\))?   5 Explorer   6 Build(?:   7 Help)?$/) // the repo label does not fit at 80 beside seven tabs
-    assert.match(r.out, /› ● RUN-0099  fixture run +agents · 1\/2 done/)
+    assert.match(r.out, /› ▸ ● RUN-0099  fixture run +1\/2 done/)
     assert.match(lines.at(-1)!, /RUN-0099|mem 8\.4 GB/)
     assert.deepEqual(files.map(f => (existsSync(f) ? `${statSync(f).mtimeMs}:${readFileSync(f, 'utf8')}` : 'none')), before)
     assert.doesNotMatch(readFileSync(s.log, 'utf8'), /ticket-meta|watchdog|hold|release|queue/)
@@ -241,7 +241,7 @@ for (const cols of [40, 60, 80, 100, 120]) {
       }
       const latest = bare(out.split('\x1b[H').at(-1) ?? '')
       if (sent && !dashboard && latest.split('\r\n').length === 24 &&
-        latest.includes('0 unread') && latest.includes('RUN-0099 1/2 stages') &&
+        latest.includes('0 unread') && (cols < 80 ? /Running +1 .*Planned +0 .*Completed +0/.test(latest) : latest.includes('RUN-0099 1/2 stages')) &&
         /Open 2|TICKETS {2}2 open/.test(latest)) {   // F224: the board is read - its insights or ticket line drawn
         dashboard = latest
         child.stdin.write('q')
@@ -260,17 +260,17 @@ for (const cols of [40, 60, 80, 100, 120]) {
   })
 }
 
-test('live: Messages login confirmation cancels without launching or saving at 60 columns', async () => {
+test('live: Setup login confirmation cancels without launching or saving at 60 columns', async () => {
   const s = fixtureSkills()
   const child = spawn(process.execPath, ['--import', FAKE_TTY, '--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'),
-    '--cols', '60', '--rows', '24', '--no-color', '--ascii', '--tab', 'messages', '--skills', s.dir], { cwd: fixtureRepo() })
+    '--cols', '60', '--rows', '24', '--no-color', '--ascii', '--tab', 'setup', '--skills', s.dir], { cwd: fixtureRepo() })
   let out = '', err = '', stage = 0
   child.stderr.setEncoding('utf8').on('data', (d: string) => { err += d })
   child.stdout.setEncoding('utf8').on('data', (d: string) => {
     out += d
     const plain = d.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-    if (stage === 0 && plain.includes('Messages')) { stage = 1; child.stdin.write('s') }
-    else if (stage === 1 && plain.includes('Teams setup')) { stage = 2; child.stdin.write('\t\t\t\t\t\r') }
+    if (stage === 0 && plain.includes('Setup')) { stage = 1; child.stdin.write('s') }
+    else if (stage === 1 && plain.includes('Sign in to Dev Tunnels')) { stage = 2; child.stdin.write('\t'.repeat(/>\s*\[ Connect Teams/.test(plain) ? 7 : 5) + '\r') }
     else if (stage === 2 && plain.includes('y sign in')) { stage = 3; child.stdin.write('n') }
     else if (stage === 3 && plain.includes('enter activate/save')) { stage = 4; child.stdin.write('\x1b'); setTimeout(() => child.stdin.write('q'), 700) }
   })
@@ -319,9 +319,11 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   // F76: the Workflows tab (id runs) is --tab workflows; --tab runs stays an alias
   assert.equal(parseArgs(['--tab', 'workflows']).tab, 'runs')
   assert.equal(parseArgs(['--tab', 'runs']).tab, 'runs')
+  assert.equal(parseArgs(['--tab', 'setup']).tab, 'priorities')
+  assert.equal(parseArgs(['--tab', 'priorities']).tab, 'priorities')
   assert.equal(parseArgs(['--tab', 'dashboard']).tab, 'dashboard')
   assert.equal(parseArgs(['--tab', 'docs']).tab, 'docs')
-  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, docs, peers, got bogus')
+  assert.equal(parseArgs(['--tab', 'bogus']).error, 'ops: --tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, setup, docs, peers, got bogus')
   assert.equal(parseArgs(['--tab', 'agents']).tab, 'runs')          // F93: the agents word opens Workflows
   assert.equal(parseArgs(['--tab', 'build']).tab, 'run')            // F93: Build is tab run; run stays an alias
   assert.equal(parseArgs(['--tab', 'explorer']).tab, 'explorer')
@@ -329,7 +331,7 @@ test('flags: sizes, paint, tab, skills; anything else is an error', () => {
   assert.equal(parseArgs(['--tab', 'help']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'guide']).tab, 'help')
   assert.equal(parseArgs(['--tab', 'skills']).tab, 'help')
-  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\|priorities\|docs\|peers\]$/)
+  assert.match(USAGE, /--tab tickets\|workflows\|health\|messages\|explorer\|build\|help\|dashboard\|setup\|docs\|peers\]$/)
   assert.match(parseArgs(['stray']).error ?? '', /unknown flag stray/)
 })
 

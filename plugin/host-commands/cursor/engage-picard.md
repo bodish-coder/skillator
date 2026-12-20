@@ -39,6 +39,12 @@ carry it out. Cannot tell → stop after the rewrite.
    an ambiguity by its most likely reading; never invent a requirement. A gap
    that would change the result and that the repo cannot settle → ask that one
    question first.
+   Use ASD-STE100 Simplified Technical English for the rewritten prompt and
+   the explanation. Use short sentences and active verbs. Use one term for
+   each concept. Give one instruction per step. Start each instruction with
+   a verb. Keep code, commands, quotations, and literal values exact.
+   Preserve the requested language, style, and format. Check the rewrite
+   against the original prompt for lost conditions or changes in meaning.
 3. **Show it.** At most three short lines first: the goal beyond the goal; the
    types picked and skipped; what is missing. Then the rewrite once, under
    `**Engaged prompt:**`, as a quote block. No other commentary.

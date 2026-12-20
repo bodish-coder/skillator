@@ -1429,13 +1429,13 @@ test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+
 
   // Tinted button styling on runs:keys
   const startBtn = await ui.find({ key: 'key:start-run' })
-  expect(JSON.stringify(startBtn)).toContain('"backgroundColor":"#2a3340"')
+  expect(JSON.stringify(startBtn)).toContain('"backgroundColor":"#192638"')
 
   // Selecting __new__ from runs:picker opens StartRunForm with tinted buttons
   await ui.select({ key: 'runs:picker', value: '__new__' })
   await clock.settle()
   expect(await ui.find({ key: 'start:title' })).not.toBeUndefined()
-  expect(JSON.stringify(await ui.find({ key: 'start:go' }))).toContain('"backgroundColor":"#354860"')
+  expect(JSON.stringify(await ui.find({ key: 'start:go' }))).toContain('"backgroundColor":"#92ccff"')
   await ui.press({ key: 'start:cancel' })
   await clock.settle()
 
@@ -1450,7 +1450,7 @@ test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+
   await ui.press({ key: 'key:engage' })
   await clock.settle()
   expect((await ui.find({ key: 'engage:title' }))?.text).toContain('Engage RUN-0014?')
-  expect(JSON.stringify(await ui.find({ key: 'engage:go' }))).toContain('"backgroundColor":"#354860"')
+  expect(JSON.stringify(await ui.find({ key: 'engage:go' }))).toContain('"backgroundColor":"#92ccff"')
   await ui.press({ key: 'engage:cancel' })
   await clock.settle()
 
@@ -1484,7 +1484,7 @@ test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Selec
   expect(await ui.find({ key: 'runs:picker' })).toBeUndefined()
   const btn = await ui.find({ key: 'runs:picker-btn' })
   expect(btn).not.toBeUndefined()
-  expect(JSON.stringify(btn)).toContain('"backgroundColor":"#2a3340"')
+  expect(JSON.stringify(btn)).toContain('"backgroundColor":"#192638"')
 
   await ui.press({ key: 'runs:picker-btn' })
   await clock.settle()

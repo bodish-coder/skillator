@@ -1,4 +1,4 @@
-// F177: connect Teams from the Messages tab - the kv parser, the lines, the keys and the
+// F177: connect Teams from the Setup tab - the kv parser, the lines, the keys and the
 // frames of the shared reducer (the standalone app, pi and Antigravity all draw these).
 // Nothing here starts a tunnel or a listener: a run effect is answered from a fixture.
 import { test } from 'node:test'
@@ -21,7 +21,7 @@ const ok = (out: string) => ({ code: 0, out, err: '', argv: ['/bin/sh', 'setup.s
 const runs = (effs: Effect[]) => effs.filter((e): e is Extract<Effect, { kind: 'run' }> => e.kind === 'run')
 const lines = (v: ReturnType<typeof parseArm>, cols = 80) => armLines(v, NOW, cols).map(l => [l.key, l.segs.map(s => s.text).join('')])
 // F245: c arms only once a webhook token is set - with nothing set up it opens Connect instead
-const tab0 = reduce(onInbox(initial(80, 24, NOW), '', null), { name: '4' })
+const tab0 = reduce(onInbox(initial(80, 24, NOW), '', null), { name: '9' })
 const onTab = { ...tab0, state: { ...tab0.state, teamsCfg: { path: '', token: true, workflowUrl: null, port: 3978, statusPosts: false, tokenOptional: false } } }
 
 test('parseArm: the twelve keys; a URL that is not a devtunnels.ms https URL is dropped; no result = null', () => {
@@ -89,7 +89,7 @@ test('armToast: refusals and failures say why; the URL is never in a toast', () 
     '✗ Teams: the listener did not come up - the tunnel was not hosted')
   assert.equal(armToast(parseArm(KV(ARMED))!), '✓ Teams connected - tunnel hosted, listener up on 127.0.0.1:3978')
   assert.equal(armToast(parseArm(KV({ ...ARMED, url: U2, url_changed: '1' }))!),
-    '✓ Teams connected - tunnel hosted, listener up on 127.0.0.1:3978\n▲ the tunnel URL changed - see the Messages tab, y copies it')
+    '✓ Teams connected - tunnel hosted, listener up on 127.0.0.1:3978\n▲ the tunnel URL changed - see the Setup tab, y copies it')
   assert.equal(armToast(parseArm(KV({ result: 'disarmed' }))!), '✓ Teams disconnected - tunnel stopped, listener stopped')
   assert.equal(armToast(parseArm(KV())!), '')
   assert.equal(armToast(parseArm(KV({ result: 'acked' }))!), '')
@@ -107,18 +107,18 @@ test('the call table: the four modes of setup, both spellings', () => {
   assert.deepEqual(argvFor('team-url-ack', true, 'C:/s/skills/', [U1], 'C:/ps.exe').slice(-2), ['--ack', U1])
 })
 
-test('entering Messages only reads: config show and the status; no key but c arms, no key but d disarms', () => {
-  assert.deepEqual(runs(onTab.effects).map(e => e.call), ['team-config-show', 'team-arm-status', 'team-graph-show'])
+test('entering Setup only reads: config show and the status; no key but c arms, no key but x disarms', () => {
+  assert.deepEqual(runs(onTab.effects).map(e => e.call), ['team-config-show', 'team-arm-status', 'team-graph-show', 'queue-priority'])
   assert.equal(onTab.state.armBusy, false)
   const keys = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 'return', 'space', 'tab', 'escape', 'up', 'down']
   for (const name of keys) {
     const calls = runs(reduce(onTab.state, { name, sequence: name.length === 1 ? name : undefined }).effects).map(e => e.call)
     assert.equal(calls.includes('team-arm'), name === 'c', `team-arm on ${name}`)
-    assert.equal(calls.includes('team-disarm'), name === 'd', `team-disarm on ${name}`)
+    assert.equal(calls.includes('team-disarm'), name === 'x', `team-disarm on ${name}`)
   }
   for (const tab of ['1', '2', '3', '5', '6'] as const) {
     const there = reduce(onTab.state, { name: tab }).state
-    for (const name of ['c', 'd', 'y']) {
+    for (const name of ['c', 'x', 'y']) {
       const calls = runs(reduce(there, { name }).effects).map(e => e.call)
       assert.ok(!calls.includes('team-arm') && !calls.includes('team-disarm'), `tab ${tab} key ${name}`)
     }
@@ -132,7 +132,7 @@ test('c arms once: busy until the result lands, then the status line, the URL an
   assert.deepEqual(runs(c.effects).map(e => [e.call, e.args]), [['team-arm', []]])
   assert.equal(c.state.armBusy, true)
   assert.deepEqual(reduce(c.state, { name: 'c' }).effects, [])          // a second press while busy runs nothing
-  assert.deepEqual(reduce(c.state, { name: 'd' }).effects, [])
+  assert.deepEqual(reduce(c.state, { name: 'x' }).effects, [])
   // a status read that lands while the arm is in flight is the older read: ignored
   assert.equal(afterRun(runs(onTab.effects)[1]!, ok(KV()), c.state, NOW).state.teamsArm, c.state.teamsArm)
   const armed = afterRun(runs(c.effects)[0]!, ok(KV(ARMED)), c.state, NOW).state
@@ -161,7 +161,7 @@ test('c refused: devtunnel missing, not signed in, no token - a toast each, noth
 
 test('d disarms; y copies the URL and, when it changed, acknowledges it', () => {
   const armed: State = { ...onTab.state, teamsArm: parseArm(KV(ARMED)) }
-  const d = reduce(armed, { name: 'd' })
+  const d = reduce(armed, { name: 'x' })
   assert.deepEqual(runs(d.effects).map(e => e.call), ['team-disarm'])
   const off = afterRun(runs(d.effects)[0]!, ok(KV({ result: 'disarmed' })), d.state, NOW).state
   assert.match(text(off), /Teams  ○ tunnel not hosted · ○ listener down · form saved/)
@@ -195,14 +195,14 @@ test('d disarms; y copies the URL and, when it changed, acknowledges it', () => 
 test('c, d and y act only with no modifier: ctrl+d, alt+c, alt+y run nothing', () => {
   const armed: State = { ...onTab.state, teamsArm: parseArm(KV(ARMED)) }
   assert.deepEqual(keyOf('\x1bc', { name: 'c', meta: true })?.meta, true)   // readline: alt+c is c + meta
-  for (const k of [{ name: 'd', ctrl: true }, { name: 'c', meta: true }, { name: 'd', meta: true }, { name: 'y', ctrl: true }, { name: 'y', meta: true }]) {
+  for (const k of [{ name: 'x', ctrl: true }, { name: 'c', meta: true }, { name: 'x', meta: true }, { name: 'y', ctrl: true }, { name: 'y', meta: true }]) {
     const r = reduce(armed, k)
     assert.deepEqual(r.effects, [], JSON.stringify(k))
     assert.equal(r.state.armBusy, armed.armBusy, JSON.stringify(k))
   }
 })
 
-test('width matrix 80 / 110 / 140: the Messages tab with Teams armed and a changed URL fits and shows everything', () => {
+test('width matrix 80 / 110 / 140: the Setup tab with Teams armed and a changed URL fits and shows everything', () => {
   for (const cols of [80, 110, 140]) {
     const s: State = { ...onTab.state, cols, rows: 24, teamsArm: parseArm(KV({ ...ARMED, url: U2, url_changed: '1' })) }
     const f = frame(s, P)
@@ -213,7 +213,7 @@ test('width matrix 80 / 110 / 140: the Messages tab with Teams armed and a chang
     assert.ok(f.some(l => l.startsWith(`  ${U2}  y copies`)), `${cols}: the URL line`)
     assert.ok(f.some(l => l.startsWith('▲ tunnel URL changed - update the Teams outgoing webhook callback to')), `${cols}: the warning`)
     assert.ok(f.some(l => l.trimEnd() === U2 || l.trimEnd().endsWith('callback to ' + U2)), `${cols}: the new URL whole`)
-    for (const k of ['c connect', 'd disconnect', 'y copy URL', 'm mark all read', 'p pull', 's setup']) assert.ok(t.includes(k), `${cols}: ${k}`)
+    for (const k of ['c connect', 'x disconnect', 'y copy URL', 's Teams setup']) assert.ok(t.includes(k), `${cols}: ${k}`)
     assert.doesNotMatch(t, /[\uFFFD]|Γö/, `${cols}: mojibake`)
   }
   // 40 columns: nothing overflows (the status line is cut, the keys wrap)
@@ -279,7 +279,7 @@ test('A235 3: no deferred ack after a disarm', () => {
     const copy = y.effects.find((e): e is Extract<Effect, { kind: 'copy' }> => e.kind === 'copy')!
     return afterRun({ then: copy.then! }, { code: 0, out: '', err: '', argv: [] }, y.state, NOW)
   }
-  const d = reduce(changed, { name: 'd' })
+  const d = reduce(changed, { name: 'x' })
   const off = afterRun(runs(d.effects)[0]!, ok(KV({ result: 'disarmed' })), copied(d.state).state, NOW)
   assert.deepEqual(runs(off.effects), [])
   assert.equal(off.state.ackAfter, null)

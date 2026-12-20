@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, RenderInput, TextProps } from 'claude-code'
 import { HELP_ITEMS, filteredSkills, helpCommand } from '../ops/state'
 import { copyHost, readSkillDocHost } from './lib/host'
-import { cutTo, UNI } from './lib/ticketsmodel'
+import { cutTo, PANE_TABS, UNI } from './lib/ticketsmodel'
 import { say } from './logtab'
 import { tint } from './paint'
 
@@ -17,6 +17,22 @@ const helpExpandedA = atom({ plugin: 'ops-board', key: 'helpExpanded' } as const
 const helpDocA = atom({ plugin: 'ops-board', key: 'helpDoc' } as const, null)
 
 const PANE = 'ops-board'
+
+const tabGuide: Record<typeof PANE_TABS[number]['id'], string> = {
+  dashboard: 'Check project health, runs and messages at a glance.',
+  tickets: 'Find, assign and update tickets.',
+  health: 'Check installed versions and diagnose problems.',
+  messages: 'Read your Teams inbox and pull new messages.',
+  explorer: 'Browse files and review Git changes.',
+  run: 'Choose a task to run and follow its output.',
+  log: 'Review recent board actions and errors.',
+  help: 'Find a skill or command, read its instructions or run it.',
+  runs: 'Track workflows, runs and agents.',
+  priorities: 'Edit priority rules and connect Microsoft Teams.',
+  docs: 'Find documentation tickets and their files.',
+  peers: 'See which sessions are active and what they are working on.',
+  orchestrator: 'Choose a lead session and manage shared tickets.',
+}
 
 type Els = {
   Box: ElementConstructor<BoxProps>
@@ -123,6 +139,19 @@ export async function HelpTab($: EngineInterface, e: RenderInput<'Pane'>, els: E
   }
 
   const out: RenderElement[] = []
+
+  if (!expanded && !filter) {
+    out.push(
+      <Box key="help:overview" flexDirection="column">
+        <Text>A skill is a set of instructions the assistant follows to do a task.</Text>
+        <Text>A command is a shortcut you type. For example, /ops help opens this guide.</Text>
+        <Text bold>Ops board tabs</Text>
+        {PANE_TABS.map(tab => (
+          <Text key={`help:tab:${tab.id}`}>{`${tab.label} — ${tabGuide[tab.id]}`}</Text>
+        ))}
+      </Box>,
+    )
+  }
 
   out.push(
     <Box key="help:header" flexDirection="row" flexWrap="wrap" gap={2}>

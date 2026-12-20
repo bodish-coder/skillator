@@ -2,7 +2,7 @@ import type { ArmView } from '../../types'
 import type { Line } from './healthlines'
 import { plainText } from './inbox'
 
-// F177: connect Teams from the Messages tab. Pure: the mod (hooks/messagestab.tsx) and the
+// F177: connect Teams from the Setup tab. Pure: the mod (hooks/messagestab.tsx) and the
 // ops app (ops/state.ts, ops/draw.ts) both parse and draw with this. The facts come from
 // teams-uhura's setup script (--status | --arm | --disarm | --ack) as key=value lines; they
 // are data: every control character out, the URL kept only when it is a devtunnels.ms
@@ -98,7 +98,7 @@ export function armToast(v: ArmView): string {
   if (v.result === 'failed') return `✗ Teams: ${v.why}`
   if (v.result === 'disarmed') return '✓ Teams disconnected - tunnel stopped, listener stopped'
   if (v.result === 'armed') return `✓ Teams connected - tunnel hosted, listener up on 127.0.0.1:${v.port}`
-    + (v.urlChanged ? '\n▲ the tunnel URL changed - see the Messages tab, y copies it' : '')
+    + (v.urlChanged ? '\n▲ the tunnel URL changed - see the Setup tab, y copies it' : '')
   return ''
 }
 

@@ -24,7 +24,7 @@ import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } fro
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
 import { AgentsTab, pollAgents, readAgents, WorkflowsTab } from './agentstab'
-import { enterMessages, MessagesTab, readArm, readPeers, refreshArm, renderSetup, unreadOf } from './messagestab'
+import { TeamsControls, enterSetup, enterMessages, MessagesTab, readArm, readPeers, refreshArm, renderSetup, unreadOf } from './messagestab'
 import { clearHandover, PeersTab } from './peerstab'
 import { OrchestratorTab } from './orchestratortab'
 import { peersPanel } from './lib/peers'
@@ -621,7 +621,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       void pollGitActivity($).catch(() => {})
     }
     if (id === 'messages' && was !== 'messages') void enterMessages($).catch(() => {})
-    if (id === 'priorities') void loadRules($).catch(() => {})            // F203: the rules list
+    if (id === 'priorities') void Promise.all([loadRules($), enterSetup($)]).catch(() => {})            // F203: the rules list
     if (id === 'explorer') void enterExplorer($).catch(() => {})        // F75: read on entering the tab
     if (id === 'run') void enterRun($).catch(() => {})            // F79: first open scans
     if (id === 'help') void enterHelp($).catch(() => {})          // F160 / A198: load selected skill doc
@@ -631,15 +631,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       {paneTabs(cols).map(x => {
         const label = `${ascii ? (x.id === tab ? '[' : ' ') : x.id === tab ? glyphs.active : ''}${x.id === 'messages' && unread ? `${x.label} ${unread}` : x.id === 'log' && log.length ? `${x.label} ${log.length}` : x.label}${ascii ? (x.id === tab ? ']' : ' ') : ''}`
         return (
-          <Button key={'tab:' + x.id} variant={x.id === tab ? 'primary' : undefined} dimColor={x.id !== tab}
-            onPress={() => switchTab(x.id)}>{tint(Text, label, { active: x.id === tab, dimColor: x.id !== tab })}</Button>
+          <Button key={'tab:' + x.id} variant={x.id === tab ? 'primary' : undefined}
+            onPress={() => switchTab(x.id)}>{tint(Text, label, { active: x.id === tab })}</Button>
         )
       })}
     </Box>
   )
-  // F66: the Teams setup form draws in place of any view, as the assign forms do
-  const setup = await renderSetup($, e)
-  if (setup) return setup
   if (tab === 'dashboard') {
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
@@ -900,12 +897,13 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     )
   }
   if (tab === 'priorities') {
-    const form = (await renderAutoPriority($, e)) ?? (await renderRuleForm($, e))
+    const form = (await renderSetup($, e)) ?? (await renderAutoPriority($, e)) ?? (await renderRuleForm($, e))
     if (form) return form
     return (
       <Box flexDirection="column">
         {bar}
         <Text> </Text>
+        {await TeamsControls($, els, cols)}
         {await renderRules($, e, ascii, glyphs.dot)}
         <Button key="priority:auto-open" plain hotkey="a" onPress={() => { void openAutoPriority($) }}>{tint(Text, 'Auto-assign')}</Button>
       </Box>

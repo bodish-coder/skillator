@@ -2,8 +2,8 @@
 import type { Color, ElementConstructor, RenderElement, TextProps } from 'claude-code'
 export { PAINT, paint } from './lib/board'
 
-export const BUTTON_BG: Color = '#2a3340'
-export const BUTTON_ACTIVE_BG: Color = '#354860'
+export const BUTTON_BG: Color = '#192638'
+export const BUTTON_ACTIVE_BG: Color = '#92ccff'
 
 export function tint(
   Text: ElementConstructor<TextProps>,
@@ -12,9 +12,9 @@ export function tint(
 ): RenderElement {
   return Text({
     backgroundColor: opts?.active ? BUTTON_ACTIVE_BG : BUTTON_BG,
-    color: opts?.color,
+    color: opts?.active ? '#0b2036' : opts?.color ?? '#dceaff',
     dimColor: opts?.dimColor,
-    bold: opts?.bold,
+    bold: opts?.active || opts?.bold,
     children: text,
   })
 }

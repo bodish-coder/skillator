@@ -508,11 +508,15 @@ async function connectKey($: EngineInterface) {
 
 // Entering the tab: the config read and the Teams status (setup --status, a read). Setup
 // opens, and Teams connects, only through their explicit keys.
-export async function enterMessages($: EngineInterface) {
+export async function enterSetup($: EngineInterface) {
   await refreshCfg($, false)
   await runArm($, 'team-arm-status')
   await refreshGraph($)          // F245: the inbound mode, then the automatic pull (view / poll)
-  await autoPull($, false)
+}
+
+export async function enterMessages($: EngineInterface) {
+  await refreshCfg($)
+  await boardPull($)
 }
 
 // F245: the board opening - the inbound mode read, then the automatic pull (view / poll), as the
@@ -683,7 +687,7 @@ async function copyUrl($: EngineInterface) {
   const v = await read($, armA)
   if (!v?.url) { say($, 'no tunnel URL yet - c connects'); return }
   const r = await copyHost($, v.url)
-  if (r.code !== 0) { say($, `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read it on the Messages tab`); return }
+  if (r.code !== 0) { say($, `✗ not copied: ${r.err.trim() || 'clipboard unavailable'} - read it on the Setup tab`); return }
   say($, '✓ tunnel URL copied - paste it as the Teams outgoing webhook callback URL')
   // the ack carries the URL copied, so a newer one is never remembered in its place; under a
   // connect or disconnect in flight it runs once that is done
@@ -718,6 +722,23 @@ async function minuteToggle($: EngineInterface) {
   say($, to === 'poll' ? MINUTE_ON : MINUTE_OFF, { timeoutMs: 8000 })
 }
 
+export async function TeamsControls($: EngineInterface, { Box, Text, Button }: Els, cols: number): Promise<RenderElement[]> {
+  const g = await read($, graphCfgA)
+  const out: RenderElement[] = [
+    <Box key="teams:keys" flexDirection="row" flexWrap="wrap" gap={2}>
+      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain dimColor hotkey="t" onPress={() => { void minuteToggle($) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, { dimColor: true })}</Button>}
+      <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>{tint(Text, 'Teams setup', { dimColor: true })}</Button>
+      <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>{tint(Text, 'connect', { dimColor: true })}</Button>
+      <Button key="key:disconnect" plain dimColor hotkey="x" onPress={() => { void runArm($, 'team-disarm') }}>{tint(Text, 'disconnect', { dimColor: true })}</Button>
+      <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>{tint(Text, 'copy URL', { dimColor: true })}</Button>
+    </Box>,
+  ]
+  for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
+    out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
+  }
+  return out
+}
+
 export async function MessagesTab($: EngineInterface, els: Els, cols: number, bodyRows: number | null): Promise<RenderElement[]> {
   const { Box, Text, Button } = els
   const focus = await read($, actionFocusA)
@@ -729,21 +750,15 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
   const current = shown.find(m => 'row:' + m.id === focus)?.id ?? sel
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>{tint(Text, 'connect', { dimColor: true })}</Button>
-      <Button key="key:disconnect" plain dimColor hotkey="d" onPress={() => { void runArm($, 'team-disarm') }}>{tint(Text, 'disconnect', { dimColor: true })}</Button>
-      <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>{tint(Text, 'copy URL', { dimColor: true })}</Button>
       <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>{tint(Text, 'mark all read', { dimColor: true })}</Button>
       <Button key="key:mentions" plain dimColor hotkey="f" onPress={() => { void (async () => {
         const on = !(await read($, msgMentionsA)); await update($, msgMentionsA, () => on)
         await update($, msgSelectedA, x => selectedOf(shownMsgs(msgs, on), x)); await update($, msgExpandedA, () => null) })() }}>{tint(Text, mentionsOnly ? 'all messages' : 'mentions', { dimColor: true })}</Button>
-      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain dimColor hotkey="e" onPress={() => { void minuteToggle($) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, { dimColor: true })}</Button>}
       <Button key="key:pull" plain dimColor hotkey="p" onPress={() => { void pullNow($) }}>{tint(Text, 'pull', { dimColor: true })}</Button>
-      <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>{tint(Text, 'setup', { dimColor: true })}</Button>
     </Box>,
   ]
-  for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
-    out.push(<Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{plainText(s.text)}</Text>)}</Text></Box>)
-  }
+  const cfg = await read($, teamsCfgA)
+  if (cfg && g && !cfg.token && !g.configured) out.push(<Text key="messages:unconfigured" dimColor>Teams is not configured. Open Setup to connect.</Text>)
   // F277: the peers have their own tab (peerstab.tsx); the list keeps every row
   const w = windowLines(messageLines({ ...view, cols: cols - 3, selected: sel, mentionsOnly }), sel ? 'row:' + sel : null,
     bodyRows === null ? MSG_ROOM : Math.max(3, bodyRows - MSG_CHROME))

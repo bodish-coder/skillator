@@ -1,6 +1,10 @@
 {
   "commands": [
     {
+      "name": "assign-zordon",
+      "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"]
+    },
+    {
       "name": "archive-zordon",
       "hosts": [
         "cursor",

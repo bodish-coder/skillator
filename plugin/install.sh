@@ -914,7 +914,7 @@ $_pcd/$_pn"
 }
 write_commands() {
   _c="$root/host-commands"
-  _cmds="skillator-pending list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run team code-vader skillator-sync message-uhura decision-matrix peers"
+  _cmds="skillator-pending assign-zordon list-ticket-zordon engage-picard archive-zordon sync-zordon skillator-update skillator-update-all team-messages pending-sentinel verify-shifu analyse-shifu gauntlet-plan gauntlet-run team code-vader skillator-sync message-uhura decision-matrix peers"
   _ops_cmds="skillator-ops"
   _file_cmds="$_cmds queue-jarvis"
   case "$1" in
@@ -1422,7 +1422,7 @@ if [ -n "$selftest" ]; then
   for _d in .gemini/antigravity-cli/skills .gemini/config/skills .gemini/skills; do
     has "$T/$_d/peers/SKILL.md" "node $N/$_d/peers-uhura/scripts/peers.mjs inbox" || { echo "FAIL: agy peers skill not substituted in $_d"; exit 1; }
     [ -f "$T/$_d/peers-uhura/scripts/peers.mjs" ] || { echo "FAIL: missing $_d/peers-uhura/scripts/peers.mjs"; exit 1; }
-    has "$T/$_d/grayskull-power/SKILL.md" '**Peers (F276).**' || { echo "FAIL: no peers rule in $_d/grayskull-power/SKILL.md"; exit 1; }
+    has "$T/$_d/grayskull-power/SKILL.md" '**Peers (F276, F285).**' || { echo "FAIL: no peers rule in $_d/grayskull-power/SKILL.md"; exit 1; }
     has "$T/$_d/grayskull-power/SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox' || { echo "FAIL: peers rule in $_d/grayskull-power/SKILL.md does not run peers.mjs inbox"; exit 1; }
   done
   # F276 P4: /peers on the file hosts, each pointing at its own dest's peers.mjs

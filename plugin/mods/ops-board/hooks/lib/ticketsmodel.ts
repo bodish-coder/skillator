@@ -214,7 +214,7 @@ export const PANE_TABS = [
   { id: 'health', label: 'Health' }, { id: 'messages', label: 'Messages' },
   { id: 'explorer', label: 'Explorer' }, { id: 'run', label: 'Build' },
   { id: 'log', label: 'Log' }, { id: 'help', label: 'Help' }, { id: 'runs', label: 'Workflows' },
-  { id: 'priorities', label: 'Priorities' }, { id: 'docs', label: 'Docs' },
+  { id: 'priorities', label: 'Setup' }, { id: 'docs', label: 'Docs' },
   { id: 'peers', label: 'Peers' },   // F277: appended last - every other tab keeps its place
   { id: 'orchestrator', label: 'Orchestrator' },   // F306b: the manual orchestrator pane
 ] as const
@@ -366,7 +366,7 @@ export function windowOf(m: Model, avail: number | null, offset: number | null =
 
 export const HEAD = 'head:'
 export const headKey = (b: string) => HEAD + b       // a group's box; F76: a Workflows tab section
-export const isHead = (item: string | null): item is string => !!item && item.startsWith(HEAD)
+export const isHead = (item: string | null): item is `head:${string}` => !!item && item.startsWith(HEAD)
 // The drawn line an item sits on: a header's own key, a ticket's row.
 export const lineKey = (item: string) => (isHead(item) ? item : 'row:' + item)
 // F76: the Workflows tab's sections open and close by the same rule (their names, not boxes);

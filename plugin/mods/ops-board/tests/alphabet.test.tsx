@@ -187,8 +187,9 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await ui.press({key:'diag:back'}); await seed($,ui,{tab:'health'})
   await bindings(ui, {'key:health-refresh':'r','key:resume':'u','key:resume-cli':'c','key:force':'f'},cols,'Health')
   await seed($,ui,{tab:'messages',messages:[{id:'m1',ts:'2026-10-27',from:'@a',email:'a@x',text:'first message'},{id:'m2',ts:'2026-10-27',from:'@b',email:'b@x',text:'second message'}]})
-  await bindings(ui, {'row:m2':'o','key:markread':'m','key:setup':'s'},cols,'Messages')
+  await bindings(ui, {'row:m2':'o','key:markread':'m'},cols,'Messages')
   await focus($,'row:m1'); await bindings(ui, {'row:m1':'o'},cols,'Messages first'); await ui.press({key:'row:m1'})
+  await ui.press({key:'tab:priorities'})
   await ui.press({key:'key:setup'}); await inactive(ui)
   for(const key of ['setup:token','setup:url','setup:port']) { await focus($,key); await ui.input({key, text:'adscrpyn', kind:'change'}); await inactive(ui) }
   await focus($,undefined); await inactive(ui)

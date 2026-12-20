@@ -51,7 +51,7 @@ test('the tab bar says 4 Messages with the unread count; 4 opens it, newest firs
   assert.match(rows[i2]!, /^  ● 10-23 09:11Z  @vidul +build is red$/)
   assert.doesNotMatch(t, /second line/)                      // collapsed until Enter
   const foot = frame({ ...s0, tab: 'messages' }, P), at = foot.findIndex(l => l.includes('m mark'))   // F177: at 80 the keys wrap to two rows
-  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[f mentions\] \u00b7 \[c connect\] \u00b7 \[d disconnect\] \u00b7 \[y copy URL\] \u00b7 \[m mark all read\] \u00b7 \[p pull\] \u00b7 \[s setup\] \u00b7 \[q quit\]/)
+  assert.match(foot.slice(at - 1, at + 1).join(' · '), /\[\u2191\u2193 move\] \u00b7 \[enter open\] \u00b7 \[f mentions\](?: \u00b7 |\n)\[m mark all read\] \u00b7 \[p pull\](?: \u00b7 |\n)\[q quit\]/)
   for (const l of frame(st.state, P)) assert.ok(cells(l) <= 80, l)
   assert.doesNotMatch(frame(onInbox(s0, INBOX, '3'), P)[0]!, /\(\d+\)/)  // all read: no count
 })
@@ -144,18 +144,24 @@ test('B21: entering Messages shows inbox or unconfigured state, not setup; setup
   assert.match(text(s), /2 unread · 3 messages/)
 
   // explicit s opens setup; escape cancels
-  const withSetup = press(s, 's')
+  for (const key of ['s', 'c', 'x', 'y', 't']) {
+    const ignored = reduce(s, { name: key })
+    assert.equal(ignored.state.setup, null)
+    assert.deepEqual(ignored.effects, [])
+  }
+  const withSetup = press(s, '9', 's')
   assert.ok(withSetup.setup, 'setup opens on explicit s action')
   assert.match(text(withSetup), /Teams setup/)
   const back = press(withSetup, 'escape')
   assert.equal(back.setup, null)
-  assert.match(text(back), /2 unread · 3 messages/)
+  assert.equal(back.tab, 'priorities')
+  assert.match(text(back), /9 Setup/)
 
   // configured state (CFG_SET)
   const set = settle(show!.then(ok(CFG_SET))(st.state)).state
   assert.equal(set.setup, null)
-  assert.ok(press(set, 's').setup)
-  assert.equal(press(press(set, 's'), 'escape').setup, null)
+  assert.ok(press(set, '9', 's').setup)
+  assert.equal(press(press(set, '9', 's'), 'escape').setup, null)
 
   // unconfigured state when inbox is empty: shows empty inbox state, not setup
   const empty = onInbox(initial(80, 24, 0), '', null)
@@ -171,14 +177,14 @@ test('B21: entering Messages shows inbox or unconfigured state, not setup; setup
   const [showPtr] = runs(ptrTab.effects)
   const sPtr = settle(showPtr!.then(ok(CFG_NONE))(ptrTab.state)).state
   assert.equal(sPtr.setup, null)
-  const sPtrOpen = point(sPtr, { kind: 'key', key: { name: 's' } })
+  const sPtrOpen = point(point(sPtr, { kind: 'tab', tab: 'priorities' }).state, { kind: 'key', key: { name: 's' } })
   assert.ok(sPtrOpen.state.setup)
   const sPtrCancel = point(sPtrOpen.state, { kind: 'key', key: { name: 'escape' } })
   assert.equal(sPtrCancel.state.setup, null)
 })
 
 const openSetup = (cfg: string) => {
-  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const st = reduce({ ...s0, tab: 'priorities' }, { name: 's' })
   const [show] = runs(st.effects)
   return show ? settle(show.then(ok(cfg))(st.state)).state : st.state
 }
@@ -468,7 +474,7 @@ const G_DELEGATED = '{"configured":true,"missing":null,"mode":"delegated","tenan
 const SECRET = 'zz-Graph-Secret-zz'
 
 const openGraph = (graph: string) => {
-  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const st = reduce({ ...s0, tab: 'priorities' }, { name: 's' })
   const [show, gshow] = runs(st.effects)
   assert.deepEqual([show?.call, gshow?.call], ['team-config-show', 'team-graph-show'])
   let s = settle(gshow!.then(ok(graph))(settle(show!.then(ok(CFG_SET))(st.state)).state)).state
@@ -607,7 +613,7 @@ const flat = (s: State) => text(s).replace(/ *│\n *│ */g, ' ')
 const one = (effs: Effect[]) => { const r = runs(effs); assert.equal(r.length, 1, r.map(e => e.call).join(',')); return r[0]! }
 
 const openConnect = () => {
-  const st = reduce({ ...s0, tab: 'messages' }, { name: 's' })
+  const st = reduce({ ...s0, tab: 'priorities' }, { name: 's' })
   const [show, gshow] = runs(st.effects)
   const s = settle(gshow!.then(ok(G_NONE))(settle(show!.then(ok(CFG_NONE))(st.state)).state)).state
   assert.match(text(s), /\[ Connect Teams \]/)
@@ -713,10 +719,10 @@ test('F245: a refused list after a good sign-in offers the channel link; refused
 test('F245: c with Graph inbound starts nothing; with nothing set up it opens Connect; the automatic pull effect', () => {
   const g = (inbound: string) => ({ configured: true, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
   const view = { ...s0, tab: 'messages' as const, graphCfg: g('view') }
-  const c = reduce(view, { name: 'c' })
+  const c = reduce({ ...view, tab: 'priorities' }, { name: 'c' })
   assert.deepEqual(c.effects, [])
   assert.match(c.state.toast ?? '', /connected through Graph/)
-  const bare = reduce({ ...s0, tab: 'messages' as const, teamsCfg: parseCfgView(CFG_NONE), graphCfg: parseGraphView(G_NONE) }, { name: 'c' })
+  const bare = reduce({ ...s0, tab: 'priorities' as const, teamsCfg: parseCfgView(CFG_NONE), graphCfg: parseGraphView(G_NONE) }, { name: 'c' })
   assert.equal(bare.state.setup?.page, 'connect')
   assert.equal(autoPullEffect(view, true), null)                                         // view: not on the timer
   assert.equal((autoPullEffect(view, false) as { call?: string }).call, 'team-pull-auto')
@@ -730,12 +736,12 @@ test('F245: c with Graph inbound starts nothing; with nothing set up it opens Co
 test('F245: c before the setup views are read waits - no Connect, no browser; once both are read and empty it starts Connect', () => {
   const none = { cfg: parseCfgView(CFG_NONE), g: parseGraphView(G_NONE) }
   for (const [teamsCfg, graphCfg] of [[null, null], [none.cfg, null], [null, none.g]] as const) {
-    const c = reduce({ ...s0, tab: 'messages' as const, teamsCfg, graphCfg }, { name: 'c' })
+    const c = reduce({ ...s0, tab: 'priorities' as const, teamsCfg, graphCfg }, { name: 'c' })
     assert.equal(c.state.setup, null, 'no setup form opened')
     assert.ok(!runs(c.effects).some(e => /signin|team-graph-teams|team-arm$/.test(e.call)), runs(c.effects).map(e => e.call).join(','))
     assert.match(c.state.toast ?? '', /reading setup/)
   }
-  const ready = reduce({ ...s0, tab: 'messages' as const, teamsCfg: none.cfg, graphCfg: none.g }, { name: 'c' })
+  const ready = reduce({ ...s0, tab: 'priorities' as const, teamsCfg: none.cfg, graphCfg: none.g }, { name: 'c' })
   assert.equal(ready.state.setup?.page, 'connect')
   assert.ok(runs(ready.effects).some(e => e.call === 'team-graph-teams'))
 })
@@ -868,19 +874,19 @@ test('F245 Q-3: the list scrolls - the window follows the selection through 60 m
 
 test('F245 Q-1: e turns every minute on and off through graph save (stdin), says the terms, and needs Graph inbound', () => {
   const g = (inbound: string, configured = true) => ({ configured, missing: null, mode: 'delegated' as const, tenant: 'organizations', clientId: 'c', teamId: 't', channelId: 'c', clientSecret: false, certPath: null, signedIn: true, inbound, outbound: 'graph' }) as State['graphCfg']
-  const on = reduce({ ...sm, graphCfg: g('view') }, { name: 'e' })
+  const on = reduce({ ...sm, tab: 'priorities', graphCfg: g('view') }, { name: 't' })
   const save = runs(on.effects)[0]!
   assert.deepEqual([save.call, save.args, save.stdin], ['team-graph-save', [], '{"inbound":"poll"}'])
   const said = settle(save.then(ok('saved: /h/.skillator/teams.json (graph delegated, this user only)\n'))(on.state))
   assert.match(said.state.toast ?? '', /every minute: on .*once a day/)
   assert.deepEqual(runs(said.effects).map(x => x.call), ['team-graph-show'])
-  const off = reduce({ ...sm, graphCfg: g('poll') }, { name: 'e' })
+  const off = reduce({ ...sm, tab: 'priorities', graphCfg: g('poll') }, { name: 't' })
   assert.equal(runs(off.effects)[0]!.stdin, '{"inbound":"view"}')
   for (const cfg of [g('webhook'), g('view', false), null]) {
-    const no = reduce({ ...sm, graphCfg: cfg }, { name: 'e' })
+    const no = reduce({ ...sm, tab: 'priorities', graphCfg: cfg }, { name: 't' })
     assert.deepEqual(no.effects, []); assert.match(no.state.toast ?? '', /need Graph inbound/)
   }
-  assert.match(text({ ...sm, graphCfg: g('poll') }), /every minute: on/)                 // the key row says the state
+  assert.match(text({ ...sm, tab: 'priorities', graphCfg: g('poll') }), /every minute: on/)                 // the key row says the state
 })
 
 test('F283: Messages command bar stays pinned at top above a 50-message list', () => {
@@ -890,7 +896,7 @@ test('F283: Messages command bar stays pinned at top above a 50-message list', (
   const connectY = rows.findIndex(l => l.includes('[c connect]'))
   const pullY = rows.findIndex(l => l.includes('[p pull]'))
   const firstMsgY = rows.findIndex(l => l.includes('msg body'))
-  assert.ok(connectY >= 0 && pullY >= 0, 'connect and pull commands visible')
+  assert.ok(connectY === -1 && pullY >= 0, 'only pull visible')
   assert.ok(firstMsgY > 0, 'message list visible')
-  assert.ok(connectY < firstMsgY && pullY < firstMsgY, `expected commands (${connectY}, ${pullY}) above first message (${firstMsgY})`)
+  assert.ok(pullY < firstMsgY, `expected commands (${connectY}, ${pullY}) above first message (${firstMsgY})`)
 })

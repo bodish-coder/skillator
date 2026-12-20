@@ -6,6 +6,32 @@ argument-hint: "[list filters | preview P1–P5 filters]"
 
 # Queue Jarvis
 
+## /assign-zordon
+
+Run `node "<this skill directory>/scripts/queue.mjs" assign`. Add `--preview`
+to list changes without writing. This command applies existing rulings directly.
+It skips deferred, cancelled and completed tickets. It keeps existing values.
+If the command reports a gap, ask the named team lead in the conversation.
+Only record rules the lead has supplied. Never infer a default from the driver.
+
+The lead can add lines like these to `.skillator/assignment-rules.md`.
+Replace each example handle with a member of `.skillator/team.md`.
+
+```md
+- owner @alice: app=web type=bug
+- tester @bob: owner=@alice
+- tester @carol: *
+```
+
+The first matching rule for each field wins. Put specific rules first.
+Use `*` only for an explicit fallback. Use the priority rule selectors below.
+The command selects the owner first. Tester and priority rules can use that owner.
+Use `.skillator/priority-rules.md` for ranks, for example `- P2: type=bug`.
+The highest matching priority wins. Critical severity requires P1.
+Rerun the command after the lead adds rules. Report any fields still missing.
+
+## Queue commands
+
 Run `node "<this skill directory>/scripts/queue.mjs"` from the user's repository. Use the script to resolve and update the main checkout's `TICKETS.md`.
 
 - `list [filters...]` shows what to work on next. P1 is highest, then P2 through P5, then tickets without a priority. Ties follow board order. With no arguments, use `list`.

@@ -7,7 +7,7 @@ import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
 import type { Effect, Key, PointerAction, State, Step } from './state'
-import { onBoard, onInbox, onPeers, onShift, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showGraph, autoPull } from './state'
+import { onBoard, onInbox, onPeers, onShift, onMachine, onRuns, onUsage, reduce, afterRun, point, openHelp, onSkillDoc, readProfiles, loadRulesEffect, dashboardArm, releaseCheck, showCfg, showGraph, autoPull } from './state'
 import { INBOX_FILE, READ_FILE } from '../hooks/lib/inbox'
 import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from '../hooks/lib/peers'
 import type { PeerLive, PeerMsg } from '../types'
@@ -544,7 +544,8 @@ export function makeEngine(o: EngineOpts): Engine {
       if (state.tab === 'explorer') void apply(enterExplorer(state))
       if (state.tab === 'run') void runEffect(enterRunEffect())
       if (state.tab === 'priorities') void runEffect(loadRulesEffect())
-      if (state.tab === 'dashboard') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
+      if (state.tab === 'priorities' || state.tab === 'messages') void runEffect(showCfg(false))
+      if (state.tab === 'dashboard' || state.tab === 'priorities') { const e = dashboardArm(state); if (e) void runEffect(e) }   // F229
       if (state.tab === 'dashboard') void runEffect(releaseCheck)   // F206
       if (state.tab === 'dashboard' || state.tab === 'runs') void refreshGit(false)   // F261: read on open, never fetch here
       if (state.tab === 'help') {

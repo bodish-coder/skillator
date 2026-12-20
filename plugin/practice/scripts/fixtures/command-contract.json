@@ -2,6 +2,7 @@
   "outputs": [
     "host-commands/antigravity/analyse-shifu/SKILL.md",
     "host-commands/antigravity/archive-zordon/SKILL.md",
+    "host-commands/antigravity/assign-zordon/SKILL.md",
     "host-commands/antigravity/code-vader/SKILL.md",
     "host-commands/antigravity/decision-matrix/SKILL.md",
     "host-commands/antigravity/engage-picard/SKILL.md",
@@ -22,6 +23,7 @@
     "host-commands/antigravity/verify-shifu/SKILL.md",
     "host-commands/cursor/analyse-shifu.md",
     "host-commands/cursor/archive-zordon.md",
+    "host-commands/cursor/assign-zordon.md",
     "host-commands/cursor/code-vader.md",
     "host-commands/cursor/decision-matrix.md",
     "host-commands/cursor/engage-picard.md",
@@ -42,6 +44,7 @@
     "host-commands/cursor/verify-shifu.md",
     "host-commands/gemini/analyse-shifu.toml",
     "host-commands/gemini/archive-zordon.toml",
+    "host-commands/gemini/assign-zordon.toml",
     "host-commands/gemini/code-vader.toml",
     "host-commands/gemini/decision-matrix.toml",
     "host-commands/gemini/engage-picard.toml",
@@ -62,6 +65,7 @@
     "host-commands/gemini/verify-shifu.toml",
     "host-commands/opencode/analyse-shifu.md",
     "host-commands/opencode/archive-zordon.md",
+    "host-commands/opencode/assign-zordon.md",
     "host-commands/opencode/code-vader.md",
     "host-commands/opencode/decision-matrix.md",
     "host-commands/opencode/engage-picard.md",
@@ -83,6 +87,7 @@
     "host-commands/opencode/verify-shifu.md",
     "host-commands/pi/analyse-shifu.md",
     "host-commands/pi/archive-zordon.md",
+    "host-commands/pi/assign-zordon.md",
     "host-commands/pi/code-vader.md",
     "host-commands/pi/decision-matrix.md",
     "host-commands/pi/engage-picard.md",
@@ -104,23 +109,23 @@
   ],
   "hostFragments": {
     "cursor": [
-      "5. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the Task tool, one Task per agent.",
+      "6. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the Task tool, one Task per agent.",
       "Every eligible ACCEPT stage is `chain dispatch`ed (sequential: no RELAY_CHAIN_PARALLEL; parallel: `RELAY_CHAIN_PARALLEL=<stages in the phase>`; `parallel N`: `RELAY_CHAIN_PARALLEL=<N>`) (row `~`, prompt on disk, driver `@cu-<6>`, `--owner task`) before the agent that runs it exists; a ticket's implementer and reviewers run under its phase, through the Task tool, one Task per agent (a phase's tickets as several Task calls in one turn); each reviewer returns one `REVIEW: <json>` result.\n   A phase's tickets run at once through the Task tool, so the mode is the phase shape."
     ],
     "pi": [
-      "5. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the subagent extension when installed, else the phases in order in this session.",
+      "6. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the subagent extension when installed, else the phases in order in this session.",
       "Every eligible ACCEPT stage is `chain dispatch`ed (sequential: no RELAY_CHAIN_PARALLEL; parallel: `RELAY_CHAIN_PARALLEL=<stages in the phase>`; `parallel N`: `RELAY_CHAIN_PARALLEL=<N>`) (row `~`, prompt on disk, driver `@pi-<6>`, `--owner subagent` with the subagent extension, else `--owner session`) before its work starts; a ticket's implementer and reviewers run under its phase, through the subagent extension when installed, else in this session - the stored prompt done, then the recorded reviewer seats run as read-only passes; each reviewer returns one `REVIEW: <json>` result.\n   With the subagent extension a phase's tickets run at once, so the mode is the phase shape. Otherwise in this session a phase's tickets run one after another - a parallel plan runs serial here, say so in the first line."
     ],
     "opencode": [
-      "5. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the phases in order in this session (no delegate verified here).",
+      "6. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the phases in order in this session (no delegate verified here).",
       "Every eligible ACCEPT stage is `chain dispatch`ed (sequential: no RELAY_CHAIN_PARALLEL; parallel: `RELAY_CHAIN_PARALLEL=<stages in the phase>`; `parallel N`: `RELAY_CHAIN_PARALLEL=<N>`) (row `~`, prompt on disk, driver `@oc-<6>`, `--owner session`) before its work starts; a ticket's implementer and reviewers run under its phase, in this session (no delegate verified here) - the stored prompt done, then the recorded reviewer seats run as read-only passes; each reviewer returns one `REVIEW: <json>` result.\n   In this session a phase's tickets run one after another - a parallel plan runs serial here, say so in the first line."
     ],
     "antigravity": [
-      "5. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with agy: background subagents; codex: subagents; Gemini CLI: in this session.",
+      "6. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with agy: background subagents; codex: subagents; Gemini CLI: in this session.",
       "Every eligible ACCEPT stage is `chain dispatch`ed (sequential: no RELAY_CHAIN_PARALLEL; parallel: `RELAY_CHAIN_PARALLEL=<stages in the phase>`; `parallel N`: `RELAY_CHAIN_PARALLEL=<N>`) (row `~`, prompt on disk; agy: driver `@agy-<6>`, `--owner subagent`; codex: driver `@cx-<6>`, `--owner subagent`; Gemini CLI: driver `@gm-<6>`, `--owner session`) before its work starts; a ticket's implementer and reviewers run under its phase - agy: background subagents; codex: subagents (one subagent per ticket of the phase); Gemini CLI: in this session (no delegate verified there), the stored prompt done, then the recorded reviewer seats run as read-only passes; each reviewer returns one `REVIEW: <json>` result.\n   On agy/codex a phase's tickets run at once through subagents, so the mode is the phase shape. On Gemini CLI a phase's tickets run one after another - a parallel plan runs serial here, say so in the first line."
     ],
     "gemini": [
-      "5. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the phases in order in this session (no delegate verified here).",
+      "6. Plan only: no `chain dispatch`, no agent. End with the stages, the phases, the agent count, the plan's path and `run it: /gauntlet-run RUN-<0000>` - on this host with the phases in order in this session (no delegate verified here).",
       "Every eligible ACCEPT stage is `chain dispatch`ed (sequential: no RELAY_CHAIN_PARALLEL; parallel: `RELAY_CHAIN_PARALLEL=<stages in the phase>`; `parallel N`: `RELAY_CHAIN_PARALLEL=<N>`) (row `~`, prompt on disk, driver `@gm-<6>`, `--owner session`) before its work starts; a ticket's implementer and reviewers run under its phase, in this session (no delegate verified here) - the stored prompt done, then the recorded reviewer seats run as read-only passes; each reviewer returns one `REVIEW: <json>` result.\n   In this session a phase's tickets run one after another - a parallel plan runs serial here, say so in the first line."
     ]
   }

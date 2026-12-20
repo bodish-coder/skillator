@@ -18,6 +18,13 @@ description: >-
 
 Once per session.
 
+Use ASD-STE100 Simplified Technical English as the default style for all
+user-facing CLI replies, including questions, progress updates, and summaries.
+Use short sentences and active verbs. Use one term for each concept.
+Give one instruction per step. Start each instruction with a verb.
+Keep code, commands, paths, identifiers, quotations, and raw output exact.
+Preserve required formats and the user's requested language and style.
+
 One call: **arm** the standing skills, **announce** the state, **route** each
 request — under §3.
 

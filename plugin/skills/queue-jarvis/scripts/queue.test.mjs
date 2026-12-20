@@ -18,6 +18,42 @@ function fixture(t) {
   return { cwd, board };
 }
 
+test('F309: fill gaps by field, keep hand assignments and skip closed rows', t => {
+  const { cwd, board } = fixture(t);
+  const dir = join(cwd, '.skillator');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'team.md'), 'lead: @lead\n- @lead: l@example.org\n- @dev: d@example.org\n');
+  const before = '- [ ] B1 - Bug [app: ui]\r\n- [%] F2 - Check [owner: @lead] [priority: P4]\r\n- [x] B3 - Closed\r\n- [>] B4 - Deferred';
+  writeFileSync(board, before);
+  const gap = run(cwd, 'assign');
+  assert.match(gap.stdout, /@lead, please set owner rules/);
+  assert.match(gap.stdout, /please set priority rules/);
+  assert.match(gap.stdout, /please set tester rules/);
+  assert.equal(readFileSync(board, 'utf8'), before);
+  writeFileSync(join(dir, 'assignment-rules.md'), '- owner @dev: app=ui\n- owner @lead: *\n- tester @lead: owner=@dev\n- tester @dev: *');
+  writeFileSync(join(dir, 'priority-rules.md'), '- P3: type=bug\n- P2: owner=@dev\n- P1: type=feature');
+  assert.match(run(cwd, 'assign', '--preview').stdout, /Preview: 2/);
+  assert.equal(readFileSync(board, 'utf8'), before);
+  const apply = run(cwd, 'assign');
+  assert.equal(apply.status, 0, apply.stderr);
+  const after = before.replace('[app: ui]', '[app: ui] [priority: P2] [priority-rule: 2] [owner: @dev] [tester: @lead]')
+    .replace('Check ', 'Check [tester: @dev] ');
+  assert.equal(readFileSync(board, 'utf8'), after);
+  assert.match(run(cwd, 'assign').stdout, /Updated: 0/);
+  assert.equal(readFileSync(board, 'utf8'), after);
+});
+
+test('F309: reject unknown people, bad flags and locked boards without a partial write', t => {
+  const { cwd, board } = fixture(t);
+  mkdirSync(join(cwd, '.skillator'));
+  writeFileSync(join(cwd, '.skillator', 'assignment-rules.md'), '- owner @ghost: *');
+  assert.match(run(cwd, 'assign').stderr, /team handle/);
+  assert.notEqual(run(cwd, 'assign', '--force').status, 0);
+  writeFileSync(board + '.lock', 'busy');
+  assert.match(run(cwd, 'assign').stderr, /busy/);
+  assert.equal(readFileSync(board, 'utf8'), boardText);
+});
+
 function run(cwd, ...args) {
   const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' });
   assert.ifError(result.error);

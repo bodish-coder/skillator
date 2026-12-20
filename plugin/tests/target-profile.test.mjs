@@ -437,7 +437,7 @@ test('ps: the scoped run reaches no backslash path join', () => {
   const text = readFileSync(join(plugin, 'install.ps1'), 'utf8').replaceAll('\r', '');
   const parts = [
     text.match(/^\$pluginVersion = .*$/m)?.[0],
-    text.match(/^foreach \(\$cli in \$targets\.Keys\)[\s\S]*?^if \(\$TargetHost\) \{ exit 0 \}/m)?.[0],
+    text.match(/^foreach \(\$cli in \$targets\.Keys\)[\s\S]*?^if \(\$TargetHost\) \{\n  Invoke-CodexHookTrust -Would:\$DryRun\n  exit 0\n\}/m)?.[0],
     ...['Remove-Unshipped', 'Write-PiExt', 'Write-AgyExt', 'Write-Commands'].map(f => text.match(new RegExp(`^function ${f}\\([\\s\\S]*?^\\}`, 'm'))?.[0]),
   ];
   assert.ok(parts.every(Boolean), 'install.ps1: a scoped-path section was not found');

@@ -6,7 +6,7 @@ test('login requires confirmation and cancel preserves the form', async ($, on) 
   const [w, clock] = world(on)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await clock.settle()
   expect((await ui.find({ key: 'setup:login' }))?.text).toBe('Sign in to Dev Tunnels')
@@ -143,7 +143,7 @@ test('login and refresh discard the older signed-out setup-check table and walk'
   w.check = ran('login: not signed in', 1)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await ui.input({ key: 'setup:port', text: '4321', kind: 'change' })
   await ui.press({ key: 'setup:run' })
@@ -175,7 +175,7 @@ for (const action of ['login', 'refresh', 'reopen'] as const) test(`late setup c
   w.check = new Promise(resolve => { finish = resolve })
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await ui.press({ key: 'setup:run' })
   await ui.press({ key: 'setup:run-yes' })
@@ -203,7 +203,7 @@ test('login native frames: confirmed launch, pending, refresh, missing tool and 
   const [w, clock] = world(on, CFG_SET, '/r', '/r/.git', true)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await clock.settle()
   await ui.input({ key: 'setup:port', text: '4321', kind: 'change' })
@@ -248,7 +248,7 @@ test('native login cancellation and stale status cannot overwrite reopened form'
   const [w, clock] = world(on, CFG_SET, '/r', '/r/.git', true)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await ui.press({ key: 'setup:login' })
   await clock.settle()
@@ -320,16 +320,19 @@ test('B21: entering Messages shows inbox or unconfigured state; setup opens only
   expect(await ui.find({ key: 'head' })).toBeDefined()
   expect(await ui.find({ key: 'row:1' })).toBeDefined()
 
-  // Explicit action opens setup
+  expect(await ui.find({ key: 'key:setup' })).toBeUndefined()
+  expect(await ui.find({ key: 'key:connect' })).toBeUndefined()
+  expect((await ui.find({ key: 'tab:priorities' }))?.text).toBe('Setup')
+  await ui.press({ key: 'tab:priorities' })
   await ui.press({ key: 'key:setup' })
   await clock.settle()
   expect(await ui.find({ key: 'setup:token' })).toBeDefined()
 
-  // Cancel closes setup and returns to messages
+  // Cancel closes setup and returns to Setup
   await ui.press({ key: 'setup:cancel' })
   await clock.settle()
   expect(await ui.find({ key: 'setup:token' })).toBeUndefined()
-  expect(await ui.find({ key: 'head' })).toBeDefined()
+  expect(await ui.find({ key: 'rule:reload' })).toBeDefined()
 
   // Re-open setup explicitly to complete setup tests
   await ui.press({ key: 'key:setup' })
@@ -370,7 +373,7 @@ test('setup on re-open: the saved token only as set, the URL only as its host; C
   const [w, clock] = world(on, CFG_SET)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   expect(await ui.find({ key: 'setup:token' })).toBeUndefined()      // a token is saved: no auto form
   await ui.press({ key: 'key:setup' })
@@ -395,7 +398,7 @@ test('B29: the setup form says when the saved settings cannot be read, and why',
   w.cfgRun = ran('', 1, 'team: EPERM reading the config')
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -414,7 +417,7 @@ test('B29: a save toasts the file written; no saved line or a refusal is a ✗ t
   const [w, clock] = world(on, CFG_SET)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   const save = async () => {
     await ui.press({ key: 'key:setup' })
@@ -451,7 +454,7 @@ test('F98 Run first-time setup: asks once, No runs nothing, Yes runs setup --che
   const [w, clock] = world(on, CFG_SET)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -579,13 +582,13 @@ test('F177 frames: nothing arms before the key; c connects in one press - status
   const ui = await mount($)
   await clock.advance(4100)                                  // board start and two polls
   expect(modes()).toEqual([])                                // ran no setup mode at all
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   expect(modes()).toEqual(['--status'])                      // entering the tab only reads
   expect((await ui.find({ key: 'arm' }))?.text).toContain('Teams  ○ tunnel not hosted · ○ listener down · form saved')
   expect(await ui.find({ key: 'arm:url' })).toBeUndefined()
   expect((await ui.find({ key: 'key:connect' }))?.props.hotkey).toBe('c')
-  expect((await ui.find({ key: 'key:disconnect' }))?.props.hotkey).toBe('d')
+  expect((await ui.find({ key: 'key:disconnect' }))?.props.hotkey).toBe('x')
   expect((await ui.find({ key: 'key:copyurl' }))?.props.hotkey).toBe('y')
   await ui.press({ key: 'key:connect' })
   await clock.settle()
@@ -613,7 +616,7 @@ test('F177 refusals: devtunnel missing, not signed in, no token - a toast each, 
   const [w, clock] = world(on)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   for (const [why, facts] of [
     ['devtunnel is not installed - s, then First-time setup', { devtunnel: 'missing', login: '-', tunnel: '-' }],
@@ -652,14 +655,14 @@ test('F177 URL guard frames: unchanged URL - no warning; changed - the warning w
   w.arm = { '--status': ran(KV({ ...ARMED, result: 'status' })) }
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   expect(await warns()).toEqual([])                          // the URL last shown: no warning
   // the tunnel was recreated: a new id
   w.arm = { '--status': ran(KV({ ...ARMED, result: 'status', url: U2, url_changed: '1' })), '--ack': ran(KV({ ...ARMED, result: 'acked', url: U2 })) }
   await ui.press({ key: 'tab:tickets' })
   await clock.settle()
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   const shown = await warns()
   expect(shown[0]).toContain('▲ tunnel URL changed - update the Teams outgoing webhook callback to')
@@ -685,7 +688,7 @@ test('F177 URL guard frames: unchanged URL - no warning; changed - the warning w
   w.arm = { '--status': ran(KV({ ...ARMED, result: 'status', url: U2, url_changed: '1' })), '--ack': ran(KV({ ...ARMED, result: 'failed', why: 'no tunnel URL to remember', url: '' })) }
   await ui.press({ key: 'tab:tickets' })
   await clock.settle()
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:copyurl' })
   await clock.settle()
@@ -706,7 +709,7 @@ test('A235 3: no deferred ack after a disarm; an ack reply never overwrites a la
   w.arm = { '--status': ran(KV({ ...ARMED, result: 'status', url: U2, url_changed: '1' })) }
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   // y under d: copied, never acked once the disarm lands
   const [disarm, endDisarm] = later()
@@ -722,7 +725,7 @@ test('A235 3: no deferred ack after a disarm; an ack reply never overwrites a la
   w.arm['--status'] = ran(KV({ ...ARMED, result: 'status', url: U2, url_changed: '1' }))
   await ui.press({ key: 'tab:tickets' })
   await clock.settle()
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   const [arm, endArm] = later()
   const [ack, endAck] = later()
@@ -755,7 +758,7 @@ test('A235 fix 3: the deferred ack is dropped after a refused, failed or unreada
   w.arm = { '--status': ran(KV({ ...ARMED, result: 'status', url: U2, url_changed: '1' })), '--ack': ran(KV({ ...ARMED, result: 'acked', url: U2 })) }
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   const keep = { url: U2, url_changed: '1' }                 // so the next y still has a URL to copy
   for (const reply of [ran(KV({ result: 'refused', why: 'not signed in', ...keep })), ran(KV({ result: 'failed', why: 'the tunnel did not start', ...keep })), ran('result=armed\nresult=armed\n')]) {
@@ -787,7 +790,7 @@ test('A235 8: an exit 0 from config clear without its line is not a clear', asyn
   const [w, clock] = world(on, CFG_SET)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   const clear = async () => {
     await ui.press({ key: 'key:setup' })
@@ -820,7 +823,7 @@ test('F240: Graph from the form - status, app mode saved over stdin with the sec
   w.graph = G_NONE
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -863,7 +866,7 @@ test('F240: sign in from the form - the URL and code shown and copyable while it
   w.waits = [ran('result=waiting\n'), new Promise<ProcessRunResult>(res => { answer = res })]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -900,7 +903,7 @@ test('Graph browser setup opens Entra and saves the two IDs before a channel is 
   w.graph = G_NONE
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -932,7 +935,7 @@ test('F240: closing the form while a sign-in waits cancels it', async ($, on) =>
   w.waits = [new Promise<ProcessRunResult>(res => { answer = res })]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' })
+  await ui.press({ key: 'tab:priorities' })
   await clock.settle()
   await ui.press({ key: 'key:setup' })
   await clock.settle()
@@ -963,7 +966,7 @@ for (const connect of [false, true]) test(`Graph PKCE: ${connect ? 'Connect' : '
   w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await ui.press({ key: connect ? 'setup:connect' : 'setup:g-signin' }); await clock.settle()
   expect((await ui.find({ key: connect ? 'connect:browser' : 'setup:g-signin-message' }))?.text).toContain('Complete Microsoft sign-in in your browser')
@@ -992,7 +995,7 @@ test('F245: Connect - sign in (browser opened, code copied), pick team and chann
   w.pull = ran('result=pulled\npulled=3\ndropped=0\npartial=0\n')
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   expect((await ui.find({ key: 'setup:connect' }))?.text).toBe('Connect Teams')
   let release: (r: ProcessRunResult) => void = () => {}
@@ -1034,7 +1037,7 @@ test('F245: listing refused after a good sign-in falls back to the channel link,
   w.waits = [ran('result=signedin\n')]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await ui.press({ key: 'setup:connect' }); await clock.settle()
   expect((await ui.find({ key: 'connect:error' }))?.text).toContain('Your teams could not be listed (Graph said 403 - Team.ReadBasic.All not granted). Paste the channel link instead')
@@ -1071,7 +1074,7 @@ test('F245: a refresh refused by MFA / Conditional Access (policy) offers the si
   w.waits = [ran('result=signedin\n')]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await ui.press({ key: 'setup:connect' }); await clock.settle()
   expect(w.runs.some(r => r.argv.join(' ').endsWith('graph signin --start --open'))).toBe(true)
@@ -1079,12 +1082,12 @@ test('F245: a refresh refused by MFA / Conditional Access (policy) offers the si
   await ui.unmount()
 })
 
-test('F245: c on Messages before the setup views are read waits - no Connect, no browser; once read and empty it starts Connect', async ($, on) => {
+test('F245: c on Setup before the setup views are read waits - no Connect, no browser; once read and empty it starts Connect', async ($, on) => {
   const [w, clock] = world(on, CFG_NONE)                                                 // graph show fails: its view stays unread
   w.teams = [TEAMS_OK]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   const before = w.runs.length
   await ui.press({ key: 'key:connect' }); await clock.settle()
   expect(w.toasts.at(-1)).toContain('reading setup')
@@ -1109,7 +1112,7 @@ test('F245: the pane Connect Done page draws every row and lets the host scroll 
   w.pull = ran('result=failed\nwhy=ChannelMessage.Read.All is not approved for your account\n', 1)
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await ui.press({ key: 'setup:connect' }); await clock.settle()
   await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
@@ -1137,7 +1140,7 @@ test('F245: the webhook Done step copies the tunnel URL, as its note says and th
   w.teams = [TEAMS_OK]; w.channels = CHANS_OK; w.link = [LINK_OK]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await ui.press({ key: 'setup:connect' }); await clock.settle()
   await ui.press({ key: 'connect:pick:' + C_TEAM }); await clock.settle()
@@ -1180,7 +1183,7 @@ test('F245 r4: Connect with the backfill in app mode asks first - Cancel changes
   w.waits = [new Promise<ProcessRunResult>(res => { release = res })]
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   const saves = () => w.runs.filter(r => r.argv.slice(2).join(' ') === 'graph save')
   const signins = () => w.runs.filter(r => r.argv.join(' ').endsWith('graph signin --start --open'))
@@ -1221,6 +1224,7 @@ test('F245: closing the form during Connect cancels the sign-in; the automatic p
   await clock.advance(61_000); await clock.settle()
   expect(autos()).toBe(2)                                                                // view: no timer pull
   w.graph = G_SIGNED.replace('}', ',"inbound":"poll","outbound":"graph"}')
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()                             // re-reads graph show
   await clock.advance(61_000); await clock.settle()
   expect(autos()).toBe(3)
@@ -1305,20 +1309,22 @@ test('F245 Q-3: the Messages list scrolls - arrows and the wheel move the select
   expect(await ui.find({ key: 'row:n59' })).not.toBeUndefined()
   expect(await ui.find({ key: 'more:above' })).toBeUndefined()
   // the setup form up: arrows are the form's, the list does not move
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   await ui.press({ key: 'key:setup' }); await clock.settle()
   await scrollBy($, 1); await clock.settle()
   await ui.press({ key: 'setup:cancel' }); await clock.settle()
+  await ui.press({ key: 'tab:messages' }); await clock.settle()
   expect(await selected('n59')).toBe(true)
   await ui.unmount()
 })
 
-test('F245 Q-1: every minute is a toggle on Messages - saved over stdin, the terms said, shown only with Graph inbound', async ($, on) => {
+test('F245 Q-1: every minute is a toggle on Setup - saved over stdin, the terms said, shown only with Graph inbound', async ($, on) => {
   const [w, clock] = world(on, CFG_SET)
   w.graph = G_SIGNED.replace('}', ',"inbound":"view","outbound":"graph"}')
   w.graphSave = ran('saved: /h/.skillator/teams.json (graph delegated, this user only)\n')
   await start($, clock)
   const ui = await mount($)
-  await ui.press({ key: 'tab:messages' }); await clock.settle()
+  await ui.press({ key: 'tab:priorities' }); await clock.settle()
   expect((await ui.find({ key: 'key:minute' }))?.text).toBe('every minute: off')
   w.graph = G_SIGNED.replace('}', ',"inbound":"poll","outbound":"graph"}')
   await ui.press({ key: 'key:minute' }); await clock.settle()
@@ -1335,7 +1341,7 @@ test('F245 Q-1: with the webhook inbound there is no every-minute toggle to pres
   w2.graph = G_DELEGATED
   await start($, clock2)
   const ui2 = await mount($)
-  await ui2.press({ key: 'tab:messages' }); await clock2.settle()
+  await ui2.press({ key: 'tab:priorities' }); await clock2.settle()
   expect(await ui2.find({ key: 'key:minute' })).toBeUndefined()
   await ui2.unmount()
 })
@@ -1359,11 +1365,11 @@ test('F283: Messages command bar is pinned above long message list across 40/60/
     expect(keysIdx).toBeGreaterThanOrEqual(0)
     expect(firstRowIdx).toBeGreaterThan(keysIdx)
 
-    const connectBtn = await ui.find({ key: 'key:connect' })
+    const pullBtn = await ui.find({ key: 'key:pull' })
     const row = await ui.find({ key: 'row:n59' })
-    expect(connectBtn?.text).toBe('connect')
-    expect(JSON.stringify(connectBtn)).toContain('"backgroundColor":"#2a3340"')
-    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#2a3340"')
+    expect(pullBtn?.text).toBe('pull')
+    expect(JSON.stringify(pullBtn)).toContain('"backgroundColor":"#192638"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#192638"')
     await ui.unmount()
   }
 })

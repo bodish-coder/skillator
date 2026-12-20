@@ -725,7 +725,7 @@ function Test-CmdWrapper([string]$file, [string]$name) {
 }
 function Write-Commands([string]$cli, [string]$dest) {
   $c = Join-Path $PSScriptRoot 'host-commands'
-  $names = 'skillator-pending', 'list-ticket-zordon', 'engage-picard', 'archive-zordon', 'sync-zordon', 'skillator-update', 'skillator-update-all', 'team-messages', 'pending-sentinel', 'verify-shifu', 'analyse-shifu', 'gauntlet-plan', 'gauntlet-run', 'team',
+  $names = 'skillator-pending', 'assign-zordon', 'list-ticket-zordon', 'engage-picard', 'archive-zordon', 'sync-zordon', 'skillator-update', 'skillator-update-all', 'team-messages', 'pending-sentinel', 'verify-shifu', 'analyse-shifu', 'gauntlet-plan', 'gauntlet-run', 'team',
            'code-vader', 'skillator-sync', 'message-uhura', 'decision-matrix', 'peers'
   $opsNames = @('skillator-ops')
   $fileNames = $names + 'queue-jarvis'
@@ -1154,7 +1154,7 @@ function Invoke-SelfTest([string]$T) {
   foreach ($d in '.gemini\antigravity-cli\skills', '.gemini\config\skills', '.gemini\skills') {
     if (-not (& $has "$d\peers\SKILL.md" "node $T\$d/peers-uhura/scripts/peers.mjs inbox")) { return "agy peers skill not substituted in $d" }
     if (-not (Test-Path -LiteralPath (Join-Path $T "$d\peers-uhura\scripts\peers.mjs") -PathType Leaf)) { return "missing $d\peers-uhura\scripts\peers.mjs" }
-    if (-not (& $has "$d\grayskull-power\SKILL.md" '**Peers (F276).**')) { return "no peers rule in $d\grayskull-power\SKILL.md" }
+    if (-not (& $has "$d\grayskull-power\SKILL.md" '**Peers (F276, F285).**')) { return "no peers rule in $d\grayskull-power\SKILL.md" }
     if (-not (& $has "$d\grayskull-power\SKILL.md" '../peers-uhura/scripts/peers.mjs" inbox')) { return "peers rule in $d\grayskull-power\SKILL.md does not run peers.mjs inbox" }
   }
   # F276 P4: /peers on the file hosts, each pointing at its own dest's peers.mjs
@@ -1753,7 +1753,7 @@ foreach ($cli in $targets.Keys) {
 # change under .codex-bodish while install used a different CODEX_HOME).
 function Invoke-CodexHookTrust {
   param([switch]$Would)
-  $trustScript = Join-Path $PSScriptRoot 'practice\scripts\codex-trust-hooks.mjs'
+  $trustScript = Join-Path $PSScriptRoot 'practice/scripts/codex-trust-hooks.mjs'
   if (-not (Test-Path -LiteralPath $trustScript -PathType Leaf)) { return }
   if ($Would) {
     Write-Host 'hooks Codex: would run practice/scripts/codex-trust-hooks.mjs --all-homes (skillator hooks only)'

@@ -45,6 +45,7 @@ const row = /^(\uFEFF?[ \t]*- \[([ ~!?%v^cbx>-])\][ \t]+([A-Z]{1,3}\d+[a-z]?)(?:
 const levels = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const tokenPattern = /^[a-f0-9]{64}$/;
 const usage = `Queue Jarvis
+  assign [--preview]   Fill missing owners, testers and priorities from team rules.
   list [selector ...]
   preview P1|P2|P3|P4|P5 selector ...
   apply <preview-token> P1|P2|P3|P4|P5 selector ...
@@ -571,10 +572,80 @@ function agingCommand(path) {
   }
 }
 
+// F309. Use explicit team rules only. Never infer people from the session.
+function assignMissing(root, args) {
+  if (args.length && (args.length !== 1 || args[0] !== '--preview')) throw new Error('Usage: assign [--preview]');
+  const preview = args.length === 1;
+  const path = join(root, 'TICKETS.md');
+  const run = () => {
+    const { lines, mode } = boardSnapshot(path);
+    const all = ticketRows(lines);
+    const tickets = all.filter(t => open.has(t.attributes.get('status')));
+    validateMatches(all, tickets);
+    const config = name => rulesSnapshot(join(root, '.skillator', name)).lines.join('');
+    const team = config('team.md');
+    const lead = team.match(/^lead:\s*(@[\w-]+)/m)?.[1];
+    const members = new Set([...team.matchAll(/^-\s+(@[\w-]+):/gm)].map(m => m[1]));
+    const ask = lead && members.has(lead) ? lead : 'Team lead (set lead in .skillator/team.md)';
+    const { rules, invalid, severityRules } = parseRules(rulesSnapshot(rulesPath(root)).lines);
+    if (invalid.length) throw new Error(ask + ', fix priority-rules.md line ' + invalid[0].line + ': ' + invalid[0].reason);
+    const people = [];
+    for (const raw of config('assignment-rules.md').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const match = /^- (owner|tester) (@[\w-]+):\s*(.+)$/.exec(line);
+      if (!match || !members.has(match[2])) throw new Error(ask + ', correct the assignment rule or team handle: ' + clean(line));
+      const conditions = match[3] === '*' ? [] : parseConditions(match[3].split(/\s+(?=[a-z-]+=)/i));
+      people.push({ field: match[1], handle: match[2], conditions });
+    }
+    const missing = { owner: [], tester: [], priority: [] };
+    let changed = 0;
+    const report = [];
+    for (const ticket of tickets) {
+      const { attributes, id } = ticket;
+      const matches = rule => rule.conditions.every(([key, values]) => values.some(value => key === 'words'
+        ? ticket.label.toLowerCase().includes(value) : ruleFieldMatches(attributes, key, value)));
+      if (!attributes.has('severity')) {
+        const severity = severities.find(level => severityRules.some(r => r.level === level && matches(r)));
+        if (severity) attributes.set('severity', severity);
+      }
+      const additions = [];
+      for (const field of ['owner', 'tester']) {
+        if (attributes.has(field)) continue;
+        const rule = people.find(r => r.field === field && matches(r));
+        if (!rule) { missing[field].push(id); continue; }
+        attributes.set(field, rule.handle.toLowerCase());
+        additions.push('[' + field + ': ' + rule.handle + ']');
+      }
+      if (!attributes.has('priority')) {
+        const best = rules.filter(matches).sort((a, b) => a.level.localeCompare(b.level))[0];
+        const rank = criticalFloor(ticket, best);
+        if (rank) additions.unshift('[priority: ' + rank.level + '] [priority-rule: ' + rank.n + ']');
+        else missing.priority.push(id);
+      }
+      if (!additions.length) continue;
+      const tags = additions.join(' ');
+      lines[ticket.index] = ticket.prefix + insertTag(ticket.body, tags);
+      report.push(id + ' ' + tags);
+      changed++;
+    }
+    if (!preview && changed) replaceBoard(path, lines.join(''), mode);
+    console.log((preview ? 'Preview: ' : 'Updated: ') + changed + ' of ' + tickets.length + ' open tickets.');
+    for (const line of report) console.log(line);
+    for (const [field, ids] of Object.entries(missing)) {
+      if (!ids.length) continue;
+      const file = field === 'priority' ? 'priority-rules.md' : 'assignment-rules.md';
+      console.log(ask + ', please set ' + field + ' rules in .skillator/' + file + ' for ' + ids.length + ' ticket(s): ' + ids.join(', '));
+    }
+  };
+  return preview ? run() : withLock(path, 'The board is busy. Retry after the edit finishes.', run);
+}
+
 function main(args) {
   const currentWorktree = args[0] === '--current-worktree';
   if (currentWorktree) args.shift();
   const [mode, ...rest] = args;
+  if (mode === 'assign') return assignMissing(repoRoot(currentWorktree), rest);
   if (!mode || mode === '--help' || mode === '-h') return console.log(usage);
   if (mode === 'rules') return rulesCommand(repoRoot(currentWorktree), rest);
   if (mode === 'auto') return autoCommand(repoRoot(currentWorktree), rest);

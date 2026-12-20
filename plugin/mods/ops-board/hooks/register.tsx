@@ -21,7 +21,7 @@ import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { arrowMessages, autoPull, boardPull, closeSetup, enterMessages, isSetupUp, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
+import { arrowMessages, autoPull, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
@@ -546,13 +546,13 @@ async function openPane($: EngineInterface, asked: boolean) {
   return r
 }
 
-const TAB_NAME: Record<Tab, string> = { tickets: 'Tickets', runs: 'Workflows', health: 'Health', messages: 'Messages', explorer: 'Explorer', run: 'Build', help: 'Help', log: 'Log', dashboard: 'Dashboard', priorities: 'Priorities', docs: 'Docs', peers: 'Peers', orchestrator: 'Orchestrator' }
+const TAB_NAME: Record<Tab, string> = { tickets: 'Tickets', runs: 'Workflows', health: 'Health', messages: 'Messages', explorer: 'Explorer', run: 'Build', help: 'Help', log: 'Log', dashboard: 'Dashboard', priorities: 'Setup', docs: 'Docs', peers: 'Peers', orchestrator: 'Orchestrator' }
 // F76: /ops workflows opens the Workflows tab (id runs) with its Workflows section open; /ops runs is
 // an alias that opens it with its Runs section open. F93: /ops agents opens it with its Agents section
 // open; /ops build opens tab run, /ops run an alias. F160: /ops help and /ops guide open tab help.
-const WORDS = ['tickets', 'workflows', 'runs', 'health', 'messages', 'agents', 'explorer', 'build', 'run', 'help', 'guide', 'log', 'dashboard', 'priorities', 'docs', 'peers', 'orchestrator', 'orch']
+const WORDS = ['tickets', 'workflows', 'runs', 'health', 'messages', 'agents', 'explorer', 'build', 'run', 'help', 'guide', 'log', 'dashboard', 'setup', 'priorities', 'docs', 'peers', 'orchestrator', 'orch']
 const SECTION_OF: Record<string, 'runs' | 'workflows' | 'agents'> = { runs: 'runs', workflows: 'workflows', agents: 'agents' }
-const OPS_ARGS = '[tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|priorities|docs|resume [force]|watchdog on|watchdog off|watchdog status]'
+const OPS_ARGS = '[tickets|workflows|health|messages|peers|orchestrator|explorer|build|log|help|dashboard|setup|docs|resume [force]|watchdog on|watchdog off|watchdog status]'
 const USAGE = `usage: /ops ${OPS_ARGS} - runs and agents open Workflows too, run opens Build, guide opens Help;`
   + ' resume force releases the hold whatever the reading and mutes memory red until it reads green once (watchdog on unmutes)'
 
@@ -640,17 +640,18 @@ export const register: Register = on => {
     }
     if (word && !WORDS.includes(word)) return { text: USAGE }
     if (await isActionBusy($)) return { text: 'git action is still running; wait for its result' }
-    const tab: Tab | null = word ? (SECTION_OF[word] ? 'runs' : word === 'build' ? 'run' : word === 'guide' ? 'help' : word === 'orch' ? 'orchestrator' : word as Tab) : null
+    const tab: Tab | null = word ? (SECTION_OF[word] ? 'runs' : word === 'setup' ? 'priorities' : word === 'build' ? 'run' : word === 'guide' ? 'help' : word === 'orch' ? 'orchestrator' : word as Tab) : null
     const sec = SECTION_OF[word]
     // A form draws only on Tickets: leaving it drops the form, or a later Esc / close
     // on that tab would be taken as the hidden form's Cancel.
     if (tab && (tab !== 'tickets' || (await read($, tabA)) === 'priorities')) await clearForm($)
+    if (tab && tab !== 'priorities' && await isSetupUp($)) await closeSetup($)
     if (tab && tab !== 'run') await dropRunForm($)
     if (tab && tab !== 'runs') await dropEngage($)        // F85: the engage confirm likewise
     if (tab && tab !== 'runs') await dropAction($)
     if (tab === 'tickets' && (await read($, tabA)) !== 'tickets') await collapseTickets($)   // F202
     if (tab) await update($, tabA, () => tab)
-    if (tab === 'priorities') void loadRules($).catch(() => {})   // F203: the rules list loads on /ops priorities
+    if (tab === 'priorities') void Promise.all([loadRules($), enterSetup($)]).catch(() => {})   // F203: the rules list loads on /ops priorities
     if (sec) await update($, runsOpenA, x => (x.includes(sec) ? x : [...x, sec]))
     if (tab === 'runs' || tab === 'dashboard') void pollRuns($).catch(() => {})
     if (tab === 'runs' || tab === 'dashboard') void pollAgents($).catch(() => {})
