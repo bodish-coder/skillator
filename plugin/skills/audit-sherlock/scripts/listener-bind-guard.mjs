@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+/**
+ * Obscura pattern: loopback bind by default; non-loopback needs a bearer/HMAC secret >= 32 bytes.
+ * Shared by teams-uhura and audit-sherlock listener checks.
+ */
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function isLoopbackHost(host) {
+  const h = String(host ?? '').trim().toLowerCase();
+  if (!h) return false;
+  if (LOOPBACK.has(h)) return true;
+  if (h === '::ffff:127.0.0.1') return true;
+  return false;
+}
+
+/** Decoded byte length of a base64 secret (teams HMAC tokens). Plain strings count as UTF-8 bytes. */
+export function secretByteLength(secret) {
+  if (secret == null || secret === '') return 0;
+  const s = String(secret);
+  try {
+    const b = Buffer.from(s, 'base64');
+    if (b.length && /^[A-Za-z0-9+/]+=*$/.test(s.replace(/\s/g, ''))) return b.length;
+  } catch {
+    /* fall through */
+  }
+  return Buffer.byteLength(s, 'utf8');
+}
+
+const MIN_NON_LOOPBACK_BYTES = 32;
+
+/**
+ * @param {{ host?: string, token?: string }} o
+ * @throws {Error} when bind would be unsafe
+ */
+export function assertListenAllowed({ host = '127.0.0.1', token }) {
+  const h = String(host).trim();
+  if (!isLoopbackHost(h)) {
+    const n = secretByteLength(token);
+    if (n < MIN_NON_LOOPBACK_BYTES) {
+      throw new Error(
+        `refused: bind ${h} needs a secret of at least ${MIN_NON_LOOPBACK_BYTES} bytes (got ${n}) — use 127.0.0.1 or a longer token`,
+      );
+    }
+  }
+  return h;
+}
+
+function selftest() {
+  assertListenAllowed({ host: '127.0.0.1', token: 'short' });
+  const tok32 = Buffer.from('a-32-byte-security-token-for-tst').toString('base64');
+  assertListenAllowed({ host: '127.0.0.1', token: tok32 });
+  assertListenAllowed({ host: '0.0.0.0', token: tok32 });
+  try {
+    assertListenAllowed({ host: '0.0.0.0', token: Buffer.from('tooshort').toString('base64') });
+    console.error('selftest fail: expected refuse on short token + non-loopback');
+    process.exit(1);
+  } catch (e) {
+    if (!/refused:/.test(String(e.message))) {
+      console.error('selftest fail: wrong error', e);
+      process.exit(1);
+    }
+  }
+  assertListenAllowed({ host: '192.168.1.1', token: tok32 });
+  console.log('selftest ok: listener-bind-guard');
+}
+
+if (process.argv[2] === '--selftest') {
+  selftest();
+}

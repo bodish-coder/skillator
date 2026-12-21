@@ -39,6 +39,8 @@ guard below goes with every hand-off.
    are compared against, and never ship.
 6. **Test your clone, never theirs.** No load tests, fuzzing or scripts
    against the original's servers. Using it by hand, as a person, is fine.
+7. **No anti-detect or stealth browsers.** No obscura `--stealth`, fingerprint spoofing,
+   or proxy tricks on the original or on third-party sites.
 
 This guard binds every skill the clone passes through: a build-jarvis task for
 F<n> carries it, design-arwen carries it. **REQUIRED:** read

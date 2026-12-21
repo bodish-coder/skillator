@@ -106,6 +106,8 @@ than implying a preview exists.
 
 ## Related
 
+- Optional detect-only smoke of a localhost dev server (never install from a skill):
+  `design-arwen` → [references/verify.md](../design-arwen/references/verify.md) obscura row.
 - `run` — the deeper "launch and drive this project's app" skill; use it when the
   point is to *verify* a change in the running app rather than to expose it early.
   `live-friday` starts things; `run` inspects them.

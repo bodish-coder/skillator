@@ -210,6 +210,15 @@ test('listener: binds 127.0.0.1 only, and refuses to start with no token', async
   await assert.rejects(startListener({ root: r, port: 0, token: '', log: () => {} }), /token/)
 })
 
+test('listener: non-loopback bind refuses a secret shorter than 32 bytes', async () => {
+  const r = repo()
+  const short = Buffer.from('short').toString('base64')
+  await assert.rejects(
+    startListener({ root: r, port: 0, token: short, host: '0.0.0.0', log: () => {} }),
+    /refused:.*32 bytes/,
+  )
+})
+
 test('the log never holds the token, the message text or the HMAC', async t => {
   const r = repo()
   const { post, logs } = await listener(t, r)

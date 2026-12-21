@@ -16,10 +16,17 @@ right". Seen.
    already running and you want screenshots, console, and network in one place.
 2. **`browse`** (gstack's headless daemon) — faster for a screenshot-and-assert loop when
    you don't need to interact.
-3. **`webapp-testing`** — when the check needs real interaction scripted and repeated.
-4. **Native:** the iOS Simulator / Android emulator, or `ios-design-review` when the app
+3. **`obscura`** (detect only, optional) — when `obscura` is already on PATH and you need a
+   quick smoke read of the user's **own** localhost app without installing anything from a
+   skill: `obscura fetch http://127.0.0.1:PORT --allow-private-network --dump text` or
+   `--dump links`, plus console checks if available. **Guards:** never `--stealth`,
+   `--proxy`, or UA spoofing; loopback or user-owned hosts only; this skill never installs
+   obscura; its renderer is not Chromium — obscura screenshots **never** satisfy the visual
+   ship gate (use a Chromium-class driver above for pixels).
+4. **`webapp-testing`** — when the check needs real interaction scripted and repeated.
+5. **Native:** the iOS Simulator / Android emulator, or `ios-design-review` when the app
    runs on real hardware.
-5. **`screenshot-argus`** — when the user is driving and dropping screenshots in for you.
+6. **`screenshot-argus`** — when the user is driving and dropping screenshots in for you.
    Read them, act, delete the consumed ones.
 
 If none is available, **say so explicitly and report in SKILL.md's terminal-state shape**

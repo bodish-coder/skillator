@@ -87,6 +87,12 @@ When the inventory includes fetchers, webhooks, or proxies, run the shared probe
 resolution, redirect re-check, named opt-in only. Record grep evidence and use its
 finding template. `code-vader` sends pre-commit SSRF hits here for depth.
 
+## Local HTTP listeners
+
+When the inventory includes inbound HTTP servers (webhooks, dev tunnels, debug APIs), run
+[references/listener-bind-guard.md](listener-bind-guard.md): loopback default, non-loopback
+only with a secret of at least 32 bytes (`listener-bind-guard.mjs`). Record grep evidence.
+
 ## CI supply chain (GitHub Actions)
 
 When `.github/workflows` exists, assign the `ci-supply-chain` investigator

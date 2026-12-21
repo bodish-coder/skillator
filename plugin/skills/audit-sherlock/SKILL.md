@@ -53,3 +53,4 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | Rules that don't bend | [references/rules-that-dont-bend.md](references/rules-that-dont-bend.md) |
 | CI supply chain | [references/ci-supply-chain.md](references/ci-supply-chain.md) |
 | SSRF / egress guard | [references/ssrf-egress-guard.md](references/ssrf-egress-guard.md) |
+| Listener bind + token | [references/listener-bind-guard.md](references/listener-bind-guard.md) |

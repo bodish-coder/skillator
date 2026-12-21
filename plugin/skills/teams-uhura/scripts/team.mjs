@@ -36,6 +36,7 @@
 // Secrets live in ~/.config/skillator/teams.env (SKILLATOR_TEAMS_CONFIG overrides) or
 // in environment variables of the same names, and are never printed or logged.
 import { createServer } from 'node:http'
+import { assertListenAllowed } from '../../audit-sherlock/scripts/listener-bind-guard.mjs'
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, rmSync, openSync, closeSync, readSync, statSync, renameSync, chmodSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -330,8 +331,13 @@ const reply = (res, status, text) => {
 // Starts the listener on 127.0.0.1 (never another address); resolves with the server
 // once it listens. log(line) gets one metadata line per request: never the body, the
 // text, the token or the signature.
-export function startListener({ root, port, token, log = () => {}, nonce = null }) {
+export function startListener({ root, port, token, log = () => {}, nonce = null, host = '127.0.0.1' }) {
   if (!token || !Buffer.from(token, 'base64').length) return Promise.reject(new Error('no security token (TEAMS_HMAC_TOKEN) - the listener does not run unverified'))
+  try {
+    assertListenAllowed({ host, token })
+  } catch (e) {
+    return Promise.reject(e)
+  }
   const box = inboxDir(root)
   if (!box) return Promise.reject(new Error(`${root} is not a git repo - the inbox lives in its git dir`))
   const seen = new Set(readInbox(box).map(r => r.id))
@@ -416,7 +422,7 @@ export function startListener({ root, port, token, log = () => {}, nonce = null 
   server.headersTimeout = 5_000
   return new Promise((res, rej) => {
     server.once('error', rej)
-    server.listen(port, '127.0.0.1', () => { server.off('error', rej); res(server) })
+    server.listen(port, host, () => { server.off('error', rej); res(server) })
   })
 }
 

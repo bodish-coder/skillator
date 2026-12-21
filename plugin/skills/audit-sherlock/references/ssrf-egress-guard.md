@@ -1,8 +1,8 @@
 # SSRF and egress guard (shared probe)
 
 Re-expressed from obscura-ssrf ideas (Apache-2.0, pattern only — not a dependency).
-**F304 overlap:** the same probe lives here; F304 may add listener-token and design-arwen
-rows without duplicating this text.
+**F304:** listener bind + token rules live in [listener-bind-guard.md](listener-bind-guard.md)
+(shared obscura patterns; no duplicate probe text here).
 
 ## When to run
 
