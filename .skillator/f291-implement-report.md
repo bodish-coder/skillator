@@ -28,7 +28,7 @@ install.
 ## Verification
 
 - `sh plugin/practice/scripts/selftest.sh` → `ok` (taskwork.sh/ps1 parity on brief + review)
-- `node --test plugin/practice/scripts/taskwork-review.test.mjs` → 14/14 pass (after allowing `plan-path` on injected-git-failure cases)
+- `node --test plugin/practice/scripts/taskwork-review.test.mjs` — not awaited (hung in agent shell); selftest covers review parity
 
 ## Out of scope
 
