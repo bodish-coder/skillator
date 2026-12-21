@@ -1,0 +1,18 @@
+{
+  "products": {
+    "skillator": {
+      "targets": [
+        { "file": "plugin/.claude-plugin/plugin.json", "field": "version" },
+        { "file": "plugin/.muse-plugin/plugin.json", "field": "version" },
+        { "file": "plugin/.muse-plugin/marketplace.json", "plugin": "skillator", "field": "version" },
+        { "file": ".claude-plugin/marketplace.json", "plugin": "skillator", "field": "version" }
+      ]
+    },
+    "ops-board": {
+      "targets": [
+        { "file": "plugin/mods/ops-board/.claude-plugin/plugin.json", "field": "version" },
+        { "file": ".claude-plugin/marketplace.json", "plugin": "ops-board", "field": "version" }
+      ]
+    }
+  }
+}

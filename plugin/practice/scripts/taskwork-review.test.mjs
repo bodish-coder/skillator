@@ -45,7 +45,11 @@ function setupRepo() {
 
   writeFileSync(join(repo, 'file.txt'), 'first line\nsecond line\n');
   git(['add', '-A']);
-  git(['commit', '-qm', 'second commit']);
+  writeFileSync(
+    join(repo, 'commit-msg.txt'),
+    'second commit\n\nThis body line must appear in the review packet.\nIt is not part of --oneline output.\n',
+  );
+  git(['commit', '-F', 'commit-msg.txt']);
   const headSha = git(['rev-parse', 'HEAD']);
   const headShort = git(['rev-parse', '--short', 'HEAD']);
 
@@ -113,6 +117,10 @@ test('valid refs produce complete evidence atomically (PowerShell)', () => {
   assert.ok(content.includes(`Head: ${ctx.headSha}\n`));
   assert.ok(content.includes('## Commits\n```\n'));
   assert.ok(content.includes('second commit\n'));
+  assert.ok(
+    content.includes('This body line must appear in the review packet.'),
+    'review must use git log --format=medium (full message), not --oneline',
+  );
   assert.ok(content.includes('## Stat\n```\n'));
   assert.ok(content.includes('file.txt'));
   assert.ok(content.includes('## Diff\n```diff\n'));
