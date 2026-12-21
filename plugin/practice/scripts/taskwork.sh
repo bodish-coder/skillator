@@ -27,10 +27,27 @@ cmd="${1:-}"; design="${2:-}"
 
 # absolute, so a caller that captured the path can use it from any directory
 out="$(CDPATH= cd -- "$(dirname -- "$design")" && pwd)/.taskwork"
+design_abs="$(CDPATH= cd -- "$(dirname -- "$design")" && pwd)/$(basename -- "$design")"
 mkdir -p "$out"
+
+# One .taskwork/ per design directory; plan-path marks which design owns it
+# (superpowers sdd-workspace v7.1). Mismatch means another plan's artifacts.
+ensure_plan_path() {
+  marker="$out/plan-path"
+  if [ -f "$marker" ]; then
+    stored=$(cat "$marker")
+    [ "$stored" = "$design_abs" ] || {
+      echo "taskwork: .taskwork belongs to $stored, not $design_abs" >&2
+      exit 1
+    }
+  else
+    printf '%s\n' "$design_abs" > "$marker"
+  fi
+}
 
 case "$cmd" in
 brief)
+  ensure_plan_path
   n="${3:-}"
   [ -n "$n" ] || usage
   f="$out/task-$n-brief.md"
@@ -82,11 +99,13 @@ brief)
   echo "$f"
   ;;
 report)
+  ensure_plan_path
   n="${3:-}"
   [ -n "$n" ] || usage
   echo "$out/task-$n-report.md"
   ;;
 review)
+  ensure_plan_path
   base="${3:-}"; head="${4:-}"
   [ -n "$base" ] && [ -n "$head" ] || usage
   # A193, as taskwork.ps1: peel each ref to a commit (a blob or tree is a bad
@@ -95,6 +114,12 @@ review)
   b=$(git rev-parse --verify --quiet "$base^{commit}") && [ -n "$b" ] || { echo "bad ref: $base" >&2; exit 1; }
   h=$(git rev-parse --verify --quiet "$head^{commit}") && [ -n "$h" ] || { echo "bad ref: $head" >&2; exit 1; }
   bs=$(git rev-parse --short "$b") && hs=$(git rev-parse --short "$h") || { echo "bad ref: $base $head" >&2; exit 1; }
+  git merge-base --is-ancestor "$b" "$h" || {
+    echo "HEAD is not a descendant of BASE: ${b}..${h}" >&2; exit 1;
+  }
+  [ "$(git rev-list --count "${b}..${h}")" -gt 0 ] || {
+    echo "empty commit range: ${b}..${h}" >&2; exit 1;
+  }
   f="$out/review-$bs-$hs.md"
   tmp="$f.$$.tmp"
   fail() { rm -f "$tmp" "$f"; echo "$1" >&2; exit 1; }
@@ -107,7 +132,7 @@ review)
     echo "## Commits"
     echo '```'
   } > "$tmp" || fail "cannot write $tmp"
-  git log --oneline "$b..$h" >> "$tmp" || fail "git log failed: $b..$h"
+  git log --format=medium "$b..$h" >> "$tmp" || fail "git log failed: $b..$h"
   printf '%s\n' '```' '' '## Stat' '```' >> "$tmp" || fail "cannot write $tmp"
   git diff --stat "$b" "$h" >> "$tmp" || fail "git diff --stat failed: $b $h"
   printf '%s\n' '```' '' '## Diff' '```diff' >> "$tmp" || fail "cannot write $tmp"

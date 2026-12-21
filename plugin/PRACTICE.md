@@ -31,6 +31,8 @@ mechanics sit in `practice/`, read on demand when a section sends you there:
 | [`practice/scripts/taskwork.sh`](practice/scripts/taskwork.sh) (`.ps1`) | Generating a task brief or a review package as a file, so a diff never lands in the controller's context. It lives beside these docs — `<practice>/scripts/`, never in the user's project — so resolve its absolute path first: [`practice/task-loop.md` § Where taskwork.sh lives](practice/task-loop.md#where-taskworksh-lives) |
 | [`practice/tdd.md`](practice/tdd.md) | Writing or changing tests — the cycle, what makes a test honest, the canonical excuse table (§4 below carries nine of its eleven rows verbatim; go there for all of them) |
 | [`practice/debugging.md`](practice/debugging.md) | §7 says *trace it* — backward tracing, defense in depth, flaky tests, test pollution |
+| [`practice/UPSTREAM.md`](practice/UPSTREAM.md) | Drift watch on merged superpowers process sources (`upstream-check`) |
+| [`practice/references/preflight.md`](practice/references/preflight.md) · [`branch-guard`](practice/references/branch-guard.md) · [`cannot-verify`](practice/references/cannot-verify.md) | Task-loop supplements absorbed from superpowers v7.1 |
 
 `PLATFORMS.md` owns host mechanics and `WORKFLOW.md` owns fan-out scripts; this
 file owns *how the work is done*. It is craft, not a phase list — the phases live
@@ -440,6 +442,26 @@ command, a `--worktree` flag) over `git worktree add` — a manual worktree crea
 state the harness can neither see nor clean up. Fall back to git only where there
 is no native tool. Parallel build agents that would touch the same files need
 this; agents on disjoint files do not.
+
+**After a native tool creates a worktree**, verify its base commit includes your
+local work. Some tools start from the remote default branch and leave behind
+unpushed local commits such as a just-written design. In the new worktree (skip
+if `HEAD` is unborn), compare to the `START_HEAD` you recorded in the checkout you
+came from:
+
+```bash
+if [ "$(git rev-parse HEAD)" != "<START_HEAD>" ]; then
+  if git merge-base --is-ancestor HEAD "<START_HEAD>"; then
+    git merge --ff-only "<START_HEAD>"
+  elif ! git merge-base --is-ancestor "<START_HEAD>" HEAD; then
+    echo "DIVERGED: worktree=$(git rev-parse --short HEAD) start=<START_HEAD>"
+  fi
+fi
+```
+
+If it prints `DIVERGED:` or `git merge --ff-only` fails, stop and ask which
+commit to build on before resetting anything. (Ported from superpowers v7.1;
+see `practice/UPSTREAM.md`.)
 
 Falling back to git, pick the directory in this order — an explicit user
 preference always beats observed state: (1) a worktree directory the user has

@@ -48,6 +48,8 @@ Those two ticket-meta calls are the only board writes an implementer makes.
 | You need | Read |
 |---|---|
 | The loop itself — dispatch, report, review, fix, complete | [`practice/task-loop.md`](../../practice/task-loop.md) §Per task 1-5 |
+| Branch guard, conflict pre-flight, cannot-verify resolution | [`practice/references/branch-guard.md`](../../practice/references/branch-guard.md) · [`preflight.md`](../../practice/references/preflight.md) · [`cannot-verify.md`](../../practice/references/cannot-verify.md) |
+| Upstream drift watch on the merged superpowers fork | [`practice/UPSTREAM.md`](../../practice/UPSTREAM.md) + `upstream-check` |
 | The three-round fix cap and its breaker | `practice/task-loop.md` §4 |
 | Setup, batching, context hygiene, the final review | `practice/task-loop.md` |
 | Which tier fills which seat | `practice/task-loop.md` §Model selection, then `PLATFORMS.md` for the slug you type on this host |

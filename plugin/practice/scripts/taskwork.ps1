@@ -21,9 +21,23 @@ if (-not (Test-Path -LiteralPath $DesignFile -PathType Leaf)) {
   Write-Error "no such design file: $DesignFile"; exit 1
 }
 $out = Join-Path (Split-Path -Parent (Resolve-Path $DesignFile)) '.taskwork'
+$designAbs = (Resolve-Path $DesignFile).Path
 New-Item $out -ItemType Directory -Force | Out-Null
 
+function Ensure-PlanPath {
+  $marker = Join-Path $out 'plan-path'
+  if (Test-Path -LiteralPath $marker) {
+    $stored = (Get-Content -LiteralPath $marker -Raw).TrimEnd("`r", "`n")
+    if ($stored -cne $designAbs) {
+      [Console]::Error.WriteLine("taskwork: .taskwork belongs to $stored, not $designAbs"); exit 1
+    }
+  } else {
+    [System.IO.File]::WriteAllText($marker, $designAbs + "`n", (New-Object System.Text.UTF8Encoding $false))
+  }
+}
+
 if ($Command -eq 'brief') {
+  Ensure-PlanPath
   if (-not $A) { Write-Error 'usage: taskwork.ps1 brief <DesignFile> <N>'; exit 2 }
   $f = Join-Path $out "task-$A-brief.md"
   # Keep in sync with taskwork.sh, which carries the full reasoning (A71).
@@ -71,10 +85,12 @@ if ($Command -eq 'brief') {
   $f
 }
 elseif ($Command -eq 'report') {
+  Ensure-PlanPath
   if (-not $A) { Write-Error 'usage: taskwork.ps1 report <DesignFile> <N>'; exit 2 }
   Join-Path $out "task-$A-report.md"
 }
 else {
+  Ensure-PlanPath
   if (-not $A -or -not $B) { Write-Error 'usage: taskwork.ps1 review <DesignFile> <Base> <Head>'; exit 2 }
   $resolved = [System.Collections.Generic.List[string]]::new()
   $shorts = [System.Collections.Generic.List[string]]::new()
@@ -89,7 +105,18 @@ else {
   $baseSha = $resolved[0]; $headSha = $resolved[1]
   $f = Join-Path $out "review-$($shorts[0])-$($shorts[1]).md"
 
-  $commits = @(git log --oneline "$baseSha..$headSha")
+  git merge-base --is-ancestor $baseSha $headSha 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    Write-Error "HEAD is not a descendant of BASE: ${baseSha}..${headSha}"; exit 1
+  }
+  $count = (git rev-list --count "${baseSha}..${headSha}")
+  if ($LASTEXITCODE -ne 0 -or [int]$count -le 0) {
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    Write-Error "empty commit range: ${baseSha}..${headSha}"; exit 1
+  }
+
+  $commits = @(git log --format=medium "$baseSha..$headSha")
   if ($LASTEXITCODE -ne 0) {
     Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
     Write-Error "git log failed: $baseSha..$headSha"; exit 1

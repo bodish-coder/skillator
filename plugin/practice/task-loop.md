@@ -74,13 +74,13 @@ file; `report` only names it, and the implementer writes it.
    confirm it runs; every later step calls it.
 2. **Isolation** — PRACTICE.md §8. If the tasks will collide, get a worktree
    first; if they are disjoint, don't bother.
-2. **Ledger** — a single append-only file beside the design file,
+3. **Ledger** — a single append-only file beside the design file,
    `<design>-ledger.md`. One line per event: task completed, ruling made,
    finding parked. It is how a resumed session knows what already happened.
    Check it before doing anything — a ledger with entries means this design is
    already part-built, so resume rather than restart.
-3. **Read the design in full**, including the tasks you will dispatch last.
-4. **Lift the constraints** — copy the design's `CONSTRAINTS:` block
+4. **Read the design in full**, including the tasks you will dispatch last.
+5. **Lift the constraints** — copy the design's `CONSTRAINTS:` block
    (PRACTICE.md §2) out verbatim and keep it to hand. It is `[GLOBAL_CONSTRAINTS]`
    in every task reviewer dispatch and it goes into every implementer prompt; you
    paste the same text each time, unedited, so the tenth task is held to the same
@@ -88,9 +88,16 @@ file; `report` only names it, and the implementer writes it.
    is a defect in the design, not a licence to invent one: send it back, or write
    the block yourself from the design body and record in the ledger that you did.
    `CONSTRAINTS: none` is a legitimate answer and means you pass "none".
-5. **Pre-flight** — run PRACTICE.md §3's self-review over it now if nobody has.
+6. **Self-review the design** — PRACTICE.md §3, inline, if nobody has yet.
    A placeholder found here costs one edit; found in task 6 it costs six.
-6. **Record BASE** — `git rev-parse HEAD`. Every review package needs it.
+7. **Conflict pre-flight** — read [references/preflight.md](references/preflight.md),
+   run its table scan, write the table and any rulings to the ledger.
+8. **Branch guard** — read [references/branch-guard.md](references/branch-guard.md)
+   and branch off `main`/`master` before Task 1 if needed.
+9. **Workspace marker** — the first `taskwork` call for this design writes
+   `.taskwork/plan-path` beside the design file; do not reuse that directory
+   for a different design path.
+10. **Record BASE** — `git rev-parse HEAD`. Every review package needs it.
 
 ---
 
@@ -207,6 +214,10 @@ context. Dispatch [prompts.md §2](prompts.md#2-task-reviewer) with the brief, t
 that diff file, BASE and HEAD as `[BASE_SHA]` and `[HEAD_SHA]`, and the design's
 `CONSTRAINTS:` block verbatim as `[GLOBAL_CONSTRAINTS]` — the same text you gave
 the implementer, so reviewer and implementer are held to one set of invariants.
+
+If the reviewer lists `⚠️ Cannot verify from diff` items, read
+[references/cannot-verify.md](references/cannot-verify.md) and resolve each
+before you mark the task complete.
 
 Spec ✅ and quality Approved → step 5.
 
