@@ -9,7 +9,7 @@
 - `copy-hermes` — not present (F295); no SKILL.md cite
 
 ## Commit
-sha: 45fa6b35
+sha: 149d4c1a
 
 ## Verification
 ```
