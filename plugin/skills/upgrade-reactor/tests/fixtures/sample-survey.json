@@ -1,0 +1,17 @@
+{
+  "id": "sample-dry-run",
+  "packages": [
+    { "name": "lodash", "from": "4.17.20", "to": "4.17.21", "kind": "patch" },
+    { "name": "eslint", "from": "9.0.0", "to": "9.2.0", "kind": "minor" },
+    { "name": "vite", "from": "7.0.0", "to": "8.0.0", "kind": "major", "changelogUrl": "https://github.com/vitejs/vite/blob/main/packages/vite/CHANGELOG.md" },
+    { "name": "pkg-a", "from": "0.3.2", "to": "0.4.0", "kind": "major" }
+  ],
+  "peerCandidates": [
+    {
+      "name": "react",
+      "declared": "^18.0.0",
+      "satisfiedBy": "19.0.0",
+      "widenTo": "^18.0.0 || ^19.0.0"
+    }
+  ]
+}
