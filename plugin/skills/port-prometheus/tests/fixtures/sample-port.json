@@ -1,0 +1,30 @@
+{
+  "id": "sample-superpowers-preflight",
+  "targetSkill": "practice",
+  "upstream": {
+    "name": "superpowers-preflight",
+    "repo": "obra/superpowers",
+    "paths": [
+      "skills/subagent-driven-development/references/preflight.md"
+    ],
+    "absorbedCommit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "absorbedDate": "2026-12-22",
+    "licence": "MIT"
+  },
+  "lands": [
+    "practice/references/preflight.md",
+    "practice/task-loop.md"
+  ],
+  "verdicts": [
+    {
+      "change": "preflight conflict table",
+      "verdict": "adapt",
+      "local": "practice/references/preflight.md"
+    },
+    {
+      "change": "sdd-workspace marker",
+      "verdict": "adapt",
+      "local": "practice/scripts/taskwork.sh"
+    }
+  ]
+}

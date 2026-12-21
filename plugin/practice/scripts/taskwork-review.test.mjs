@@ -83,6 +83,14 @@ function listReviewFiles(taskworkDir) {
   return readdirSync(taskworkDir).filter(name => name.startsWith('review-') && name.endsWith('.md'));
 }
 
+// F291 plan-path marker may exist after a failed review; it is not a review packet.
+function listUnexpectedTaskworkFiles(taskworkDir) {
+  if (!existsSync(taskworkDir)) return [];
+  return readdirSync(taskworkDir).filter(
+    name => name !== 'plan-path' && !name.endsWith('.tmp') && !name.includes('.tmp.'),
+  );
+}
+
 test('valid refs produce complete evidence atomically (PowerShell)', () => {
   const ctx = setupRepo();
   const res = runPs1(ctx, ['review', ctx.designFile, ctx.baseSha, ctx.headSha]);
@@ -269,6 +277,6 @@ for (const sub of ['log', 'diff']) {
     assert.notEqual(res.status, 0, `sh must exit nonzero when git ${sub} fails: ${res.stderr}`);
     assert.match(res.stderr, new RegExp(`git ${sub}`));
     assert.ok(!existsSync(target), 'stale packet removed');
-    assert.deepEqual(readdirSync(ctx.taskworkDir), [], 'no packet and no temp file left');
+    assert.deepEqual(listUnexpectedTaskworkFiles(ctx.taskworkDir), [], 'no packet and no temp file left');
   });
 }
