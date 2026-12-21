@@ -11,7 +11,10 @@ license: MIT
 
 # Launch Hermes: store screenshots
 Produce listing-ready artwork from real app screens. A storyboard or a render is
-not a submission, and the task does not authorize an upload.
+not a submission, and the task does not authorize an upload. Listing copy and the
+manifest follow `references/plain-prose.md` beside the installed skills
+(`../references/plain-prose.md`, else `../../references/plain-prose.md`; neither
+resolves → say so in one line).
 
 1. **Resolve the target matrix.** Identify store, supported device classes, locales,
    orientation and release build. Use Apple's [screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications)

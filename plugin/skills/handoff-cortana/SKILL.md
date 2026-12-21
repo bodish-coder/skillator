@@ -61,7 +61,10 @@ but not confirmed in repo)**, **IN-PROGRESS (partial / uncommitted)**, or
 ## Writing the document
 
 Fill in `template.md` (in this skill's directory). Read it and follow its
-structure and section-by-section guidance. Rules for the output:
+structure and section-by-section guidance. **Plain prose:** read
+`references/plain-prose.md` beside the installed skills (`../references/plain-prose.md`,
+else `../../references/plain-prose.md`; neither resolves → say so in one line) and
+apply its four passes to the handoff body before finishing. Rules for the output:
 
 - **Self-contained.** The reader has *not* seen this chat. Spell out acronyms,
   link file paths as `path:line`, quote the relevant commit messages. Do not write

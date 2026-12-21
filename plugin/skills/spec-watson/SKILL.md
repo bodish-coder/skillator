@@ -36,7 +36,9 @@ halves can fail independently, it is two requirements.
 Split a spoken or written brief into ids **without paraphrasing away the
 source**: keep the original wording as a block quote in the same file, under a
 heading naming who said it and when. The quote is what you check the ids
-against when an id turns out ambiguous.
+against when an id turns out ambiguous. New prose in `spec.md` follows
+`references/plain-prose.md` beside the installed skills (`../references/plain-prose.md`,
+else `../../references/plain-prose.md`; neither resolves → say so in one line).
 
 ### 2. The trace table — id to evidence
 
