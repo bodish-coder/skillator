@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>canvas-arwen generative viewer (stub)</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; background: #0b0b0b; color: #e8e8e8; }
+    body { margin: 1rem; }
+    #sketch { border: 1px solid #333; }
+    .fixed { font-size: 0.875rem; color: #888; margin-bottom: 0.5rem; }
+  </style>
+  <!-- FIXED region: chrome only. Load vendored p5 — never CDN. -->
+  <script src="../vendor/p5/p5.min.js"></script>
+</head>
+<body>
+  <p class="fixed">FIXED: seed <span id="seed-label">—</span> · vendor p5 at ../vendor/p5/p5.min.js</p>
+  <!-- VARIABLE region: replace the sketch below after p5 is vendored. -->
+  <div id="sketch"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const seed = Number(params.get('seed') || '1');
+    document.getElementById('seed-label').textContent = String(seed);
+    if (typeof window.p5 === 'undefined') {
+      document.getElementById('sketch').innerHTML =
+        '<p>p5 not loaded. Add vendor/p5/p5.min.js per vendor/p5/README.md.</p>';
+    } else {
+      new window.p5((p) => {
+        p.setup = () => {
+          p.createCanvas(800, 500);
+          p.randomSeed(seed);
+          p.noLoop();
+          p.background(12);
+          p.fill(230);
+          p.textSize(16);
+          p.text('canvas-arwen stub — attach sketch in VARIABLE region', 20, 40);
+        };
+        p.draw = () => {};
+      }, 'sketch');
+    }
+  </script>
+</body>
+</html>
