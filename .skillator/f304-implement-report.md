@@ -2,6 +2,7 @@
 
 ## Commit
 
+- **sha:** `b77afea5`
 - **message:** F304: Obscura SSRF token detect-only [cu-pend21]
 
 ## Deliverables
@@ -21,7 +22,7 @@ SSRF egress probe text unchanged in `ssrf-egress-guard.md`. Listener bind is sep
 ```text
 node plugin/skills/audit-sherlock/scripts/listener-bind-guard.mjs --selftest
 node --test plugin/skills/teams-uhura/scripts/team.test.mjs   # 54 pass
-node --test plugin/skills/design-arwen/tests/handoff.test.mjs
+node --test plugin/skills/design-arwen/tests/handoff.test.mjs   # 16/17 pass; 1 pre-existing F150 SKILL handoff link fail (unrelated)
 ```
 
 ## Left
