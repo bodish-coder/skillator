@@ -1,0 +1,18 @@
+{
+  "schema": "holo-r2d2/architecture-isomorphism/1",
+  "sourcePath": "docs/plans/skill-landscape-2026-12-17.md",
+  "renderPath": ".skillator/holo/fixture-architecture.svg",
+  "patternId": "layered",
+  "nodes": [
+    { "id": "process", "label": "Process: strong" },
+    { "id": "measure", "label": "Measure" },
+    { "id": "design", "label": "Design" }
+  ],
+  "edges": [
+    { "from": "process", "to": "measure", "label": "ports evals" },
+    { "from": "measure", "to": "design", "label": "closes gaps" }
+  ],
+  "acceptedGaps": [],
+  "verdict": "pass",
+  "gaps": []
+}

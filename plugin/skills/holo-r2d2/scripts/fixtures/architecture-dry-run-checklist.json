@@ -1,0 +1,24 @@
+{
+  "schema": "holo-r2d2/architecture-dry-run/1",
+  "mode": "architecture-diagram",
+  "patternId": "request-flow",
+  "sections": [
+    { "id": "S0", "title": "Claim", "done": true },
+    { "id": "S1", "title": "Nodes", "done": true },
+    { "id": "S2", "title": "Edges", "done": true },
+    { "id": "S3", "title": "Pattern", "done": true },
+    { "id": "S4", "title": "Render", "done": false },
+    { "id": "S5", "title": "Render-and-look", "done": false },
+    { "id": "S6", "title": "Isomorphism", "done": false }
+  ],
+  "renderLoopSteps": [
+    "render-to-file",
+    "open-viewer",
+    "list-defects",
+    "fix-top-defect",
+    "re-render"
+  ],
+  "sourcePath": "docs/plans/skill-landscape-2026-12-17.md",
+  "renderPath": null,
+  "notes": "MVP dry-run fixture — set renderPath after holo.mjs --design run"
+}

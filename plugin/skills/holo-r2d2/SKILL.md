@@ -5,7 +5,8 @@ description: >-
   wan kenobi" - alone, with a run (RUN-12) or ticket (F39); "draw it";
   or to show a run, its decisions, a
   plan or design diagram: Artifact, HTML file, Markdown with
-  Mermaid or an SVG - or when several owner decisions
+  Mermaid or an SVG; free-form architecture (boxes and arrows) with
+  render-and-look — or when several owner decisions
   need answering - the decision wizard; "check wizard answers" or "r2d2
   answers" finds the wizard's saved answers. NOT for answering or ruling decisions (`relay-morpheus`), NOT the
   ticket board (`tickets-zordon`).
@@ -49,3 +50,7 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | What it never does | [references/what-it-never-does.md](references/what-it-never-does.md) |
 | Script | [references/script.md](references/script.md) |
 | Individual ticket evidence (F116) | [references/individual-ticket-evidence-f116.md](references/individual-ticket-evidence-f116.md) |
+| Architecture / free-form diagrams (F302) | [references/architecture-diagram-mode.md](references/architecture-diagram-mode.md) |
+| Render-and-look (architecture) | [references/render-and-look-architecture.md](references/render-and-look-architecture.md) |
+| Diagram pattern library | [references/pattern-library.md](references/pattern-library.md) |
+| Isomorphism test (diagram vs prose) | [references/isomorphism-test.md](references/isomorphism-test.md) |
