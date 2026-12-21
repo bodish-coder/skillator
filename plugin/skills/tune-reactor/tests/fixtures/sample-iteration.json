@@ -1,0 +1,7 @@
+{
+  "id": "sample-coverage-up",
+  "baseline": 72.0,
+  "after": 74.5,
+  "direction": "higher",
+  "guard": "pass"
+}
