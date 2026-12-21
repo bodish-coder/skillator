@@ -1,0 +1,12 @@
+{
+  "id": "iv-sample-01",
+  "criteria": {
+    "past_not_hypothetical": true,
+    "concrete_incident": true,
+    "their_words_problem": true,
+    "paid_time_or_money": false,
+    "no_compliment_hunt": true,
+    "drill_down": true,
+    "commitment_signal": false
+  }
+}
