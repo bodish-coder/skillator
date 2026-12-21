@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "id": "description-triggers-not-workflow",
+      "scenario": "Draft YAML frontmatter for a skill about subagent task loops.",
+      "rule": "Description states when to load the skill, not the workflow inside it.",
+      "expect": {
+        "baseline": { "pass": false },
+        "withSkill": { "pass": true }
+      }
+    },
+    {
+      "id": "discipline-rationalization-table",
+      "scenario": "A baseline run produced three verbatim rationalizations. What belongs in SKILL.md?",
+      "rule": "Rationalization table rows come from the RED run, not imagined excuses.",
+      "expect": {
+        "baseline": { "pass": false },
+        "withSkill": { "pass": true }
+      }
+    },
+    {
+      "id": "reference-retrieval-not-guess",
+      "scenario": "Where does connector status discipline live for skill-prometheus?",
+      "rule": "Agent finds the answer in references/connectors.md without inventing states.",
+      "expect": {
+        "baseline": { "pass": false },
+        "withSkill": { "pass": true }
+      }
+    }
+  ]
+}

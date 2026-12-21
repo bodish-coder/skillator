@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "holdout": {
+    "ratio": 0.25,
+    "seed": "skill-prometheus"
+  },
+  "cases": [
+    {
+      "id": "positive-skill-not-triggering",
+      "user": "My skill is not triggering — the agent ignored the description. Help me fix it.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-write-skill",
+      "user": "Write a new agent skill for flaky async tests.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-skillify",
+      "user": "Skillify this debugging checklist into a reusable SKILL.md.",
+      "expectLoad": true
+    },
+    {
+      "id": "negative-run-merge",
+      "user": "Use skillator:merge-smith to review this pull request.",
+      "expectLoad": false,
+      "stubPredictLoad": false
+    },
+    {
+      "id": "negative-install-skill",
+      "user": "Install this third-party skill from GitHub into my project.",
+      "expectLoad": false,
+      "split": "holdout",
+      "stubPredictLoad": false
+    },
+    {
+      "id": "positive-edit-skill",
+      "user": "Edit my existing skill — the body is too long and agents skip the rule.",
+      "expectLoad": true,
+      "split": "holdout"
+    }
+  ]
+}
