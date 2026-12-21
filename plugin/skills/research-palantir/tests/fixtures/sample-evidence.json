@@ -1,0 +1,13 @@
+{
+  "slug": "fixture",
+  "updated": "2026-12-22",
+  "items": [
+    {
+      "id": "ev-01",
+      "url": "https://example.com/a",
+      "title": "Example A",
+      "fetched_at": "2026-12-22",
+      "snippet": "Skillator ports deep research as evidence-backed docs in docs/research."
+    }
+  ]
+}

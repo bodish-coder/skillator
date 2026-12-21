@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "id": "c1",
+      "text": "Research outputs use docs/research.",
+      "evidence_ids": ["ev-01"],
+      "anchor_quote": "docs/research",
+      "confidence": "supported"
+    }
+  ]
+}
