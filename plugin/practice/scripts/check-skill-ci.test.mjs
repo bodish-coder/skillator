@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkSkillSizes, findSkillMdFiles } from './check-skill-size.mjs';
+import { findLayoutViolations, FORBIDDEN_ROOT_NAMES } from './check-skill-layout.mjs';
+import { scanText, checkHiddenContent, listSkillMarkdown } from './check-hidden-content.mjs';
+
+test('checkSkillSizes fails new oversize SKILL.md and respects grandfather', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-size-'));
+  const skill = join(root, 'plugin/skills/demo');
+  mkdirSync(skill, { recursive: true });
+  const file = join(skill, 'SKILL.md');
+  writeFileSync(file, 'x'.repeat(25_000), 'utf8');
+  const rel = 'plugin/skills/demo/SKILL.md';
+  assert.equal(checkSkillSizes({ root, limit: 20_000 }).violations.length, 1);
+  assert.equal(checkSkillSizes({ root, limit: 20_000, grandfather: [rel] }).violations.length, 0);
+});
+
+test('findSkillMdFiles lists one SKILL.md per skill folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-list-'));
+  mkdirSync(join(root, 'plugin/skills/a'), { recursive: true });
+  mkdirSync(join(root, 'plugin/skills/b'), { recursive: true });
+  writeFileSync(join(root, 'plugin/skills/a/SKILL.md'), '# a\n', 'utf8');
+  writeFileSync(join(root, 'plugin/skills/b/SKILL.md'), '# b\n', 'utf8');
+  assert.equal(findSkillMdFiles(join(root, 'plugin/skills')).length, 2);
+});
+
+test('layout flags forbidden root names under a skill', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-layout-'));
+  const skill = join(root, 'plugin/skills/demo');
+  mkdirSync(join(skill, 'node_modules'), { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '# ok\n', 'utf8');
+  const hits = findLayoutViolations({ root });
+  assert.ok(hits.some(h => h.path.endsWith('demo/node_modules')));
+  assert.ok(FORBIDDEN_ROOT_NAMES.has('node_modules'));
+});
+
+test('hidden scan detects HTML comments and zero-width characters', () => {
+  const text = 'clean line\n<!-- secret -->\nhas\u200Bwidth\n';
+  const findings = scanText(text);
+  assert.deepEqual(findings.map(f => f.id), ['html-comment', 'zero-width']);
+});
+
+test('hidden scan walks fixture skills tree', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-hidden-'));
+  const skill = join(root, 'plugin/skills/demo');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '# visible\n<!-- hidden instruction -->\n', 'utf8');
+  const violations = checkHiddenContent({ root });
+  assert.equal(violations.length, 1);
+  assert.equal(listSkillMarkdown({ root }).length, 1);
+  assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /hidden instruction/);
+});

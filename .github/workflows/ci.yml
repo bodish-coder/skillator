@@ -1,0 +1,41 @@
+name: skillator-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    name: ubuntu + windows matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: SKILL.md size gate
+        run: >
+          node plugin/practice/scripts/check-skill-size.mjs
+          --grandfather-file plugin/practice/baselines/skill-size-grandfather.json
+
+      - name: Skill layout (no dev files at skill root)
+        run: node plugin/practice/scripts/check-skill-layout.mjs
+
+      - name: Hidden content scan
+        run: node plugin/practice/scripts/check-hidden-content.mjs
+
+      - name: Bounded node --test (practice)
+        run: node plugin/practice/scripts/ci-node-test.mjs
+
+      - name: validate.mjs (SKILLATOR_CI fast set)
+        env:
+          SKILLATOR_CI: '1'
+        run: node plugin/practice/scripts/validate.mjs

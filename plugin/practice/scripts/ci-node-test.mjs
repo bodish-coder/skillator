@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+// F289: bounded node --test bundle for CI (fast practice tests only, under ~5 min).
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = fileURLToPath(new URL('../../../', import.meta.url));
+
+// validate.test.mjs runs under validate.mjs (validator-selftest) in the same workflow.
+const CI_TEST_FILES = [
+  'plugin/practice/scripts/check-skill-ci.test.mjs',
+  'plugin/practice/scripts/ste100.test.mjs',
+  'plugin/practice/scripts/prose-lint.test.mjs',
+];
+
+const files = CI_TEST_FILES.map(rel => resolve(repo, rel));
+const result = spawnSync(process.execPath, ['--test', ...files], { cwd: repo, stdio: 'inherit', env: process.env });
+process.exit(result.status ?? 1);

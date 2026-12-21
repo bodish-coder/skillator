@@ -30,6 +30,13 @@ export function childEnvironment(source = process.env, platform = process.platfo
   return { env };
 }
 
+// Fast offline checks only — excludes long installers and env-specific codex/grayskull gates.
+const ciCheckIds = new Set(['routing', 'manifests', 'board', 'validator-selftest', 'generated-commands']);
+
+export function registryForCi(root, evidence) {
+  return registry(root, evidence).filter(check => ciCheckIds.has(check.id));
+}
+
 export function registry(root, evidence) {
   const ps = process.platform === 'win32' ? 'powershell' : 'pwsh';
   const script = 'plugin/practice/scripts/';
@@ -149,7 +156,7 @@ async function execute(check, evidence, signal, log, env) {
 export async function runValidation({ checks, reportPath, evidenceDirectory, signal, log = console.log, env = process.env } = {}) {
   const evidence = evidenceDirectory || mkdtempSync(join(tmpdir(), 'skillator-validation-'));
   const output = resolve(reportPath || join(evidence, 'report.json'));
-  const table = checks || registry(repo, evidence);
+  const table = checks || (process.env.SKILLATOR_CI ? registryForCi(repo, evidence) : registry(repo, evidence));
   const report = { code: 2, complete: false, interrupted: false, evidenceDirectory: evidence, summary: {}, entries: [] };
   const persist = () => {
     report.summary = Object.fromEntries(statuses.map(status => [status, report.entries.filter(e => e.status === status).length]));
