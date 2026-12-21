@@ -156,6 +156,7 @@ Verify; never assume.
 | The request is… | Load |
 |---|---|
 | Over-engineering review of a diff — "what can we delete", "is this over-engineered" | [references/review.md](references/review.md) |
+| Ablation — delete it, run tests, keep what breaks | [references/ablation.md](references/ablation.md) |
 | The same, whole repo — "find bloat", "audit for over-engineering" | [references/audit.md](references/audit.md) |
 | "What did we defer", "list the shortcuts", the ledger of `shortcut:` / `ponytail:` markers | [references/debt.md](references/debt.md) |
 

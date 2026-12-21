@@ -58,7 +58,8 @@ Audit the diff for real defects that will fail in practice:
 - **Type unsoundness**: unsafe casts, schema/contract drift between producer and
   consumer, string/number coercion traps.
 - **Security vulnerabilities**: command/SQL/path injection, secrets or tokens in
-  the diff, missing auth/permission boundary validation, SSRF/XSS.
+  the diff, missing auth/permission boundary validation, SSRF/XSS (whole-app SSRF depth:
+  `audit-sherlock` [references/ssrf-egress-guard.md](../audit-sherlock/references/ssrf-egress-guard.md)).
 - **Regression risks**: broken callers, removed guards, changed public
   signatures or exit codes without updating callers/tests.
 

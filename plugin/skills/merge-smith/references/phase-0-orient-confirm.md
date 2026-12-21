@@ -1,5 +1,8 @@
 ## Phase 0 — Orient & confirm
 
+**External or fork PR?** Run [malicious-pr-gate.md](malicious-pr-gate.md) before checkout:
+workflow, lifecycle-script, and lockfile-only risk. Log `held` or `clear`, then continue.
+
 Establish, then confirm back before touching anything:
 - **Branches** in scope and the **base/target** (main, develop, a release branch).
 - **Mode:** `consolidate` (many → one integration branch) · `into-base` (one

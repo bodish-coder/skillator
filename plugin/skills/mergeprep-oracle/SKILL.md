@@ -245,6 +245,22 @@ commit. Then **ask at run time**: hand off locally (the user / `merge-smith` tar
 branch), or — only on an explicit yes — push it (normal push, never force). `merge-smith`
 can now integrate a branch that carries only its real changes and documents why.
 
+### Evidence-based PR body (when opening or updating the PR)
+
+Re-expressed from antfu-create-pr (MIT, pattern only). If the user wants a PR opened or the
+description refreshed, draft markdown that a reviewer can verify without the transcript:
+
+1. **Summary** — one paragraph: what changed and why (ticket ID if any).
+2. **Evidence** — commands run and outcomes (`npm test`, `verify-shifu`, screenshots).
+3. **Before / after** — attach or link before-and-after screenshots for UI-visible work;
+   for CLI-only work, paste short before/after log excerpts or file snippets.
+4. **Scope** — link the prep document path; list dropped paths from the prep table.
+5. **Risk** — merge-smith direction line (`merging <source> INTO <destination>`) and any
+   `malicious-pr-gate` or reconcile notes.
+
+Use `gh pr create` / `gh pr edit --body-file` when `gh` is available; otherwise hand the
+markdown to the user. Do not claim checks you did not run.
+
 ## Rules
 
 - **In place, append-only.** No side branch, no rebase, no history rewrite, no

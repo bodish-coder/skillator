@@ -247,6 +247,7 @@ its code and exact prompt before the first dispatch; `chain decide` (on
 `usage-watch level`) before every stage, the first included; `chain hold` at 80 % and a `chain wait` listener instead
 of a new stage; `mode:` in the run file naming what was actually dispatched.
 Read that file before the first `chain` command.
+Open PR sweeps use [references/pr-sweep.md](references/pr-sweep.md) (metadata first; trusted comment bodies only).
 
 Every chain is a **marathon**: a question only the user can answer is parked
 on disk (`park`), the chain goes on with every stage that does not wait on it

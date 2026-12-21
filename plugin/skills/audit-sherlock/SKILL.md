@@ -51,3 +51,5 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | Phase 4 — the PR, if there is one | [references/phase-4-the-pr-if-there-is-one.md](references/phase-4-the-pr-if-there-is-one.md) |
 | The voice | [references/the-voice.md](references/the-voice.md) |
 | Rules that don't bend | [references/rules-that-dont-bend.md](references/rules-that-dont-bend.md) |
+| CI supply chain | [references/ci-supply-chain.md](references/ci-supply-chain.md) |
+| SSRF / egress guard | [references/ssrf-egress-guard.md](references/ssrf-egress-guard.md) |

@@ -61,6 +61,7 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | Topic | Read |
 |---|---|
 | Phase 0 — Orient & confirm | [references/phase-0-orient-confirm.md](references/phase-0-orient-confirm.md) |
+| Malicious-PR gate (Phase 0) | [references/malicious-pr-gate.md](references/malicious-pr-gate.md) |
 | Phase 1 — Analyse the branches (Sonnet, in parallel) | [references/phase-1-analyse-the-branches-sonnet-in-parallel.md](references/phase-1-analyse-the-branches-sonnet-in-parallel.md) |
 | Phase 2 — Set up the integration branch | [references/phase-2-set-up-the-integration-branch.md](references/phase-2-set-up-the-integration-branch.md) |
 | Phase 3 — Merge by risk | [references/phase-3-merge-by-risk.md](references/phase-3-merge-by-risk.md) |

@@ -66,6 +66,12 @@ Not like this: "This EmailValidator class might be more complex than necessary;
 have you considered whether all these rules are needed at this stage?" A line
 with no replacement is a hedge, not a finding.
 
+## Ablation (optional second pass)
+
+When the user asks to simplify by deletion, or the diff is large and test-backed,
+run [ablation.md](ablation.md): delete a candidate, run checks, keep only what breaks.
+Add the `ablation:` footer line after `net:` when you ran the table.
+
 ## Scope
 
 - Complexity only. A correctness bug, a security hole, a performance problem

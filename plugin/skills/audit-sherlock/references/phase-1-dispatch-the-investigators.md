@@ -22,6 +22,7 @@ pad the report:
 | `conventions` | `CLAUDE.md`/`AGENTS.md`, lint and type config, and code comments that state a rule — code that violates a rule the project wrote down for itself. Quote the rule and its file |
 | `history` | Trace ticket acceptance criteria and fixes through commits to current behavior. Use churn, reverted fixes and changed contracts to choose what to inspect |
 | `delivery and operations` | Build and packaging paths, CI and release gates, upgrade and rollback, deployment configuration, detection and recovery. Trace what the shipped artifact or operator actually uses |
+| `ci-supply-chain` | GitHub Actions on PRs and forks: `pull_request_target`, permissions, unpinned actions, script injection, self-hosted runners, cache isolation — [references/ci-supply-chain.md](ci-supply-chain.md) |
 
 Give every investigator the same contract:
 

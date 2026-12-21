@@ -80,6 +80,19 @@ each observation to an actual behavior, decision, check or gap.
 | Delivery and change | Does the built package, migration, installer or upgrade invoke the same implementation? Trace CI, manifests, configuration and compatibility with previously supported data or clients. |
 | Operation and maintenance | How would an operator notice and recover from the particular failure? Read log and metric emission, retry bounds, backup/restore and rollback procedures where relevant. |
 
+## SSRF and egress (user-supplied URLs)
+
+When the inventory includes fetchers, webhooks, or proxies, run the shared probe in
+[references/ssrf-egress-guard.md](ssrf-egress-guard.md): private-network deny at DNS
+resolution, redirect re-check, named opt-in only. Record grep evidence and use its
+finding template. `code-vader` sends pre-commit SSRF hits here for depth.
+
+## CI supply chain (GitHub Actions)
+
+When `.github/workflows` exists, assign the `ci-supply-chain` investigator
+[references/ci-supply-chain.md](ci-supply-chain.md). Optional local scan:
+`node plugin/skills/audit-sherlock/scripts/ci-supply-chain-grep.mjs`.
+
 For a strength, identify the mechanism, its current evidence and the concrete
 benefit. For example, an interrupted write that leaves the previous snapshot
 readable, confirmed by the relevant fixture, is a strength worth preserving.
