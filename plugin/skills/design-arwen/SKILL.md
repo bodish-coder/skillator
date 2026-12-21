@@ -24,7 +24,8 @@ not have guessed from the category alone.
 
 It treats **web, iOS, Android, and React Native as equal citizens** — one design
 identity, expressed idiomatically per platform, never lowest-common-denominator.
-No setup, no scripts.
+No setup ritual. Palette engineering → [references/color.md](references/color.md);
+token contrast → `scripts/gamut-safe-contrast.mjs` (`.ps1` twin).
 
 ---
 
@@ -65,6 +66,10 @@ A routine UI pass still uses the normal craft and verification references.
 **Measured palette or color-role review → [references/color-critique.md](references/color-critique.md)**
 when the brief calls for evidence about emphasis, palette or contrast. Routine UI work
 stays on the normal craft reference and ship gate.
+
+**OKLCH ramps, gamut, derived tokens → [references/color.md](references/color.md)** when
+you define or refactor the palette, semantic colour roles, or chart edges. Run
+`scripts/gamut-safe-contrast` on token pairs before render.
 
 **Every mode that writes code ends in [references/verify.md](references/verify.md)** —
 the ship gate, executed with a real browser or simulator. Not a checklist you assert.

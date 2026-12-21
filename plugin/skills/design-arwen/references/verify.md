@@ -197,10 +197,18 @@ the report must still be able to overturn each choice. Attended run: drop the li
 
 Phase 1 mandates OKLCH tokens; the DOM snippets above need `[r,g,b]`. Without this you
 cannot check gate items 1-2 until something renders, which is exactly when it is too late
-and too expensive to change a palette. Run it on the token values themselves:
+and too expensive to change a palette. Prefer the shipped checker (clips to sRGB and flags
+gamut loss):
+
+```bash
+node plugin/skills/design-arwen/scripts/gamut-safe-contrast.mjs 'oklch(0.215 0.012 240)' 'oklch(0.985 0.003 240)'
+# --json for CI · --large for large text (3:1)
+```
+
+Inline snippet (same math, no gamut flag) when you cannot run the script:
 
 ```js
-// node contrast.mjs — oklch(L C H) with L as 0..1, plus WCAG ratio.
+// oklch(L C H) with L as 0..1, plus WCAG ratio.
 const f=(n)=>n<=0.0031308?12.92*n:1.055*Math.pow(n,1/2.4)-0.055;
 const oklch2rgb=(L,C,H)=>{const h=H*Math.PI/180,a=C*Math.cos(h),b=C*Math.sin(h);
   const l=(L+0.3963377774*a+0.2158037573*b)**3, m=(L-0.1055613458*a-0.0638541728*b)**3,

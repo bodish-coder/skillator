@@ -8,6 +8,8 @@ you spend creativity on; none of this is where you get inventive.
 
 ## Color & type
 
+- **Engineering:** gamut mapping, ramp tests, derived tokens, and the chart-border trick
+  → [color.md](color.md). Static WCAG on tokens → `scripts/gamut-safe-contrast`.
 - **Contrast is law:** body ≥4.5:1, placeholders 4.5:1 (not the muted-gray default),
   large text ≥3:1 — and **large means ≥24px, or ≥18.67px bold**. WCAG defines it as 18pt
   / 14pt bold and a CSS px is 3/4 of a pt; "18px / 14px" is a unit slip that lets a 20px

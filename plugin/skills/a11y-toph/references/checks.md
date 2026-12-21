@@ -242,6 +242,17 @@ Then force the states the default render never shows and re-run `check`:
 **Report the numbers.** "Contrast checked" is not a check. Disabled text is
 exempt from WCAG and still a finding — say so and let the owner decide.
 
+### APCA advisory (not the legal floor)
+
+WCAG 2.x relative luminance remains the pass/fail bar for this skill and for CI.
+**APCA** (Accessible Perceptual Contrast Algorithm) can inform large display type,
+marketing hero copy, and light-on-vivid-accent pairs where WCAG alone feels harsh or
+too lenient. Treat APCA as **advisory evidence**: cite a score when it changes a design
+decision, never as a substitute for WCAG AA on product UI body text. When APCA and WCAG
+disagree, ship WCAG for compliance and note the APCA delta in the finding. Palette
+engineering that prevents gamut clip → `skillator:design-arwen` `references/color.md` and
+`scripts/gamut-safe-contrast`.
+
 ## 7. Motion
 
 ```js
