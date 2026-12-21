@@ -1,0 +1,13 @@
+{
+  "id": "sample-skillator-handoff",
+  "one_liner": "Solo developers who lose session context between agents can store one verified handoff file so the next worker resumes in minutes without re-reading the whole chat.",
+  "criteria": {
+    "character_named": true,
+    "external_problem": true,
+    "guide_positioned": true,
+    "plan_stated": true,
+    "cta_clear": false,
+    "failure_stakes": true,
+    "success_picture": true
+  }
+}
