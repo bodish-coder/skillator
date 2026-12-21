@@ -269,6 +269,11 @@ it is where the overrule matters most.
 - **Handoff before context loss.** About to `/compact` or `/clear` → run
   `handoff-cortana` first.
 
+## MCP server features
+
+When the deliverable is an MCP server, read [references/mcp-server.md](references/mcp-server.md)
+(four phases, ten Q/A eval). Stub gate: `node plugin/skills/build-jarvis/scripts/mcp-eval.mjs selftest`.
+
 ## Other hosts
 
 `PLATFORMS.md` turns tiers into slugs and dispatch into the host's delegate

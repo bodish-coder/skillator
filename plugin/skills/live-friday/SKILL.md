@@ -106,6 +106,8 @@ than implying a preview exists.
 
 ## Related
 
+- Scripted tests behind a dev server (start, wait on port, run, teardown):
+  [references/with-server.md](references/with-server.md) — `scripts/with-server.mjs`.
 - Optional detect-only smoke of a localhost dev server (never install from a skill):
   `design-arwen` → [references/verify.md](../design-arwen/references/verify.md) obscura row.
 - `run` — the deeper "launch and drive this project's app" skill; use it when the

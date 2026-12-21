@@ -116,3 +116,8 @@ other kind of work, and restating them here is how they drift:
 | Turning findings into tickets | `skillator:tickets-zordon` |
 
 Templates and the worked example: [references/artifacts.md](references/artifacts.md).
+
+## Reader test
+
+After `spec.md` and the trace table exist, run the cold-reader gate:
+[references/cold-reader.md](references/cold-reader.md) → `practice/scripts/cold-reader.mjs`.

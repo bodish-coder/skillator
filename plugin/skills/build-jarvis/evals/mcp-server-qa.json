@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "description": "F305 stub Q/A harness for MCP server builds (mcp-builder pattern)",
+  "pairs": [
+    {
+      "id": "list-tools",
+      "question": "What tools does this server expose?",
+      "mustInclude": ["tools", "name"]
+    },
+    {
+      "id": "schema",
+      "question": "What inputs does the primary write tool accept?",
+      "mustInclude": ["input_schema", "properties"]
+    },
+    {
+      "id": "auth",
+      "question": "How is the server authenticated?",
+      "mustInclude": ["token", "env"]
+    },
+    {
+      "id": "errors",
+      "question": "What happens when a tool call fails validation?",
+      "mustInclude": ["error", "invalid"]
+    },
+    {
+      "id": "idempotent-read",
+      "question": "Which tools are safe to retry?",
+      "mustInclude": ["read", "idempotent"]
+    },
+    {
+      "id": "rate-limit",
+      "question": "How are rate limits surfaced to the client?",
+      "mustInclude": ["rate", "limit"]
+    },
+    {
+      "id": "health",
+      "question": "How do you check the server is up?",
+      "mustInclude": ["health", "ok"]
+    },
+    {
+      "id": "version",
+      "question": "What version is running?",
+      "mustInclude": ["version"]
+    },
+    {
+      "id": "scope",
+      "question": "What hosts or paths are allowed?",
+      "mustInclude": ["allow", "127.0.0.1"]
+    },
+    {
+      "id": "cleanup",
+      "question": "What runs on shutdown?",
+      "mustInclude": ["close", "cleanup"]
+    }
+  ]
+}

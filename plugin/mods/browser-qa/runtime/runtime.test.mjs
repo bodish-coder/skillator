@@ -39,6 +39,24 @@ async function fixture(t, handler = (_request, response) => {
   return `http://127.0.0.1:${server.address().port}`
 }
 
+test('ariaSnapshot lists refs and clickRef drives the control', async t => {
+  const origin = await fixture(t)
+  const runtime = createBrowserRuntime()
+  t.after(() => runtime.close())
+  const session = await runtime.open()
+  await session.goto(origin)
+  const snap = await session.ariaSnapshot()
+  assert.match(snap, /\[ref=e\d+\]/)
+  assert.match(snap, /Save/)
+  const saveLine = snap.split('\n').find(line => line.includes('Save'))
+  const saveRef = saveLine?.match(/\[ref=(e\d+)\]/)?.[1]
+  assert.ok(saveRef)
+  await session.fill('#name', 'Robin')
+  await session.clickRef(saveRef)
+  assert.equal(await session.text('#status'), 'Robin / saved=yes')
+  await session.close()
+})
+
 test('disposable browser sessions isolate cookies and local storage and capture screenshots in memory', async t => {
   const origin = await fixture(t)
   const runtime = createBrowserRuntime()

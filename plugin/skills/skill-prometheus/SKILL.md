@@ -47,3 +47,4 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | 7. Structure and token cost | [references/7-structure-and-token-cost.md](references/7-structure-and-token-cost.md) |
 | Checklist | [references/checklist.md](references/checklist.md) |
 | Related | [references/related.md](references/related.md) |
+| Reference index (cited search) | [references/reference-index.md](references/reference-index.md) — `scripts/reference-index.mjs` |

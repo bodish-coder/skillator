@@ -53,4 +53,5 @@ origin. In that mode, routing restricts requests to the origin, redirects,
 WebSockets, and service workers are blocked, and Chromium resolves no host
 except `127.0.0.1`. Run each trust boundary in its own worker. Do not point
 this runtime at untrusted pages or publish it for remote clients until that
-worker boundary is the one in front of the browser.
+worker boundary is the one in front of the browser. For authenticated remote
+CDP access on loopback, use `../remote/` (F256).

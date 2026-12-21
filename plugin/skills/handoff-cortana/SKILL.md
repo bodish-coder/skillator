@@ -92,6 +92,11 @@ scratchpad, honor that. Confirm the location in your reply.
 Optional args: treat any argument as the output path or a focus hint
 (e.g. `/handoff docs/notes/handoff.md` or `/handoff mosaic tracks`).
 
+## Reader test
+
+Before calling the handoff done, run the cold-reader gate:
+[references/cold-reader.md](references/cold-reader.md) → `practice/scripts/cold-reader.mjs`.
+
 ## Finish
 
 After writing, reply with: the file path, a 3–5 line summary of the current state

@@ -1,4 +1,5 @@
 import { chromium } from 'playwright'
+import { captureAriaRefs, refSelector } from './aria-refs.mjs'
 import { createArtifactDir, discardArtifactDir, sandboxArgs, sandboxEnv } from './sandbox.mjs'
 
 function boundedInteger(value, name, maximum) {
@@ -133,6 +134,8 @@ function createSession(options, callerSignal, release) {
     }
 
     const timeout = actionTimeoutMs
+    /** @type {Record<string, string>} */
+    let refMap = {}
     return Object.freeze({
       async goto(value) {
         const url = httpUrl(value)
@@ -143,8 +146,14 @@ function createSession(options, callerSignal, release) {
         return { url: page.url(), status: response?.status() ?? null }
       },
       click: selector => action(() => page.locator(selector).click({ timeout })),
+      clickRef: ref => action(() => page.locator(refSelector(ref, refMap)).click({ timeout })),
       fill: (selector, value) => action(() => page.locator(selector).fill(value, { timeout })),
       text: selector => action(() => page.locator(selector).innerText({ timeout })),
+      async ariaSnapshot() {
+        const snap = await action(() => captureAriaRefs(page))
+        refMap = snap.refs
+        return snap.text
+      },
       screenshot: () => action(() => page.screenshot({ timeout })),
       close: () => close(),
     })
