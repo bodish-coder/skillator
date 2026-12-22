@@ -15,7 +15,7 @@ import { runCall } from './lib/host'
 import { openDecide, openStatus, renderStatus } from './status'
 import { openReconcile, renderReconcile } from './reconcile'
 import { openIntake, renderIntake } from './intake'
-import { BUTTON_BG, paint, tint } from './paint'
+import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
 import { hostingProfileName } from './lib/healthlines'
@@ -196,12 +196,12 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
   const cycleGroupMode = () => setGroupMode(nextGroupMode(mode))
   const groupButtons = (
     <>
-      <Button key="key:group-state" plain dimColor={mode !== 'state'} variant={mode === 'state' ? 'primary' : undefined}
-        onPress={() => setGroupMode('state')}>{tint(Text, 'by state', { active: mode === 'state', dimColor: mode !== 'state' })}</Button>
-      <Button key="key:group-priority" plain dimColor={mode !== 'priority'} variant={mode === 'priority' ? 'primary' : undefined}
-        onPress={() => setGroupMode('priority')}>{tint(Text, 'by priority', { active: mode === 'priority', dimColor: mode !== 'priority' })}</Button>
-      <Button key="key:group-both" hotkey="g" plain dimColor={mode !== 'both'} variant={mode === 'both' ? 'primary' : undefined}
-        onPress={() => cycleGroupMode()}>{tint(Text, 'both', { active: mode === 'both', dimColor: mode !== 'both' })}</Button>
+      <Button key="key:group-state" plain variant={mode === 'state' ? 'primary' : undefined}
+        onPress={() => setGroupMode('state')}>{tint(Text, 'by state', { active: mode === 'state' })}</Button>
+      <Button key="key:group-priority" plain variant={mode === 'priority' ? 'primary' : undefined}
+        onPress={() => setGroupMode('priority')}>{tint(Text, 'by priority', { active: mode === 'priority' })}</Button>
+      <Button key="key:group-both" hotkey="g" plain variant={mode === 'both' ? 'primary' : undefined}
+        onPress={() => cycleGroupMode()}>{tint(Text, 'both', { active: mode === 'both' })}</Button>
     </>
   )
   const choices = {
@@ -212,7 +212,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     ? { ...x, app: val === 'all' ? null : val } : { ...x, who: val === 'all' ? null : val, mine: false })
   const setPicker = (p: FilterPicker) => { void update($, filterPickerA, () => p) }
   const reset = !viewIsDefault(v) && (
-    <Button key="key:reset" plain dimColor hotkey="v" onPress={() => { void resetView($) }}>{tint(Text, 'reset view', { dimColor: true })}</Button>
+    <Button key="key:reset" plain hotkey="v" onPress={() => { void resetView($) }}>{tint(Text, 'reset view')}</Button>
   )
   // B35: past 64 choices the filter pages in place of the list, as B33's Auto-assign filters do
   const pk = v.filterOpen ? v.filterPicker : null
@@ -224,7 +224,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Box key="filter:title" flexDirection="row" gap={2}><Text bold>{pk.key}</Text>{reset}</Box>,
       ...values.slice(start, start + pageSize).map(value =>
         <Button key={'filter:option:' + value} plain variant={(pk.key === 'who' && f.mine ? v.me : (f[pk.key] ?? 'all')) === value ? 'primary' : undefined}
-          onPress={() => { setPicker(null); pick(pk.key, value) }}>{value}</Button>),
+          onPress={() => { setPicker(null); pick(pk.key, value) }}>{tint(Text, value, { active: (pk.key === 'who' && f.mine ? v.me : (f[pk.key] ?? 'all')) === value })}</Button>),
       <Box key="filter:pages" flexDirection="row" flexWrap="wrap" gap={2}>
         {start > 0 && <Button key="filter:previous" plain onPress={() => setPicker({ ...pk, page: page - 1 })}>{tint(Text, 'Previous')}</Button>}
         {start + pageSize < values.length && <Button key="filter:next" plain onPress={() => setPicker({ ...pk, page: page + 1 })}>{tint(Text, 'Next')}</Button>}
@@ -288,7 +288,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     out.push(
       <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{v.filterOpen ? null : groupButtons}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{tint(Text, only)}</Button> : null}
-        {shown.map(p => <Button key={p.key} plain dimColor onPress={p.press}>{tint(Text, p.text, { dimColor: true })}</Button>)}</Box>,
+        {shown.map(p => <Button key={p.key} plain onPress={p.press}>{tint(Text, p.text)}</Button>)}</Box>,
     )
   }
   // F280: how many open tickets lack each tag; a count filters to them (the groups opened, the mode kept),
@@ -314,28 +314,28 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
   out.push(
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={v.cols <= 40 ? 0 : 1}>
       <Text dimColor>{glyphs.move + ' move'}</Text>
-      <Button key="key:assign" plain dimColor hotkey="a" onPress={() => { void openAssign($, 'owner', m.ticket, els.canType) }}>{tint(Text, 'assign', { dimColor: true })}</Button>
-      {m.ticket && <Button key="key:priority" plain dimColor hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>{tint(Text, 'priority', { dimColor: true })}</Button>}
-      <Button key="key:decide" plain dimColor hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>{tint(Text, 'decide', { dimColor: true })}</Button>
-      <Button key="key:filter" plain dimColor hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>{tint(Text, 'filter', { dimColor: true })}</Button>
+      <Button key="key:assign" plain hotkey="a" onPress={() => { void openAssign($, 'owner', m.ticket, els.canType) }}>{tint(Text, 'assign')}</Button>
+      {m.ticket && <Button key="key:priority" plain hotkey="p" onPress={() => { void openPriority($, m.ticket) }}>{tint(Text, 'priority')}</Button>}
+      <Button key="key:decide" plain hotkey="d" onPress={() => { void openDecide($, m.ticket, els.canType) }}>{tint(Text, 'decide')}</Button>
+      <Button key="key:filter" plain hotkey="f" onPress={() => { void update($, filterOpenA, x => !x) }}>{tint(Text, 'filter')}</Button>
       {v.filterOpen && groupButtons}
-      <Button key="key:done" plain dimColor hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
-        ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>{tint(Text, 'done', { dimColor: true })}</Button>
+      <Button key="key:done" plain hotkey="x" onPress={() => setFilter(x => ({ ...x, showDone: !x.showDone,
+        ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>{tint(Text, 'done')}</Button>
       {reset}
-      <Button key="key:team" plain dimColor hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>{tint(Text, 'team', { dimColor: true })}</Button>
-      <Button key="key:reconcile" plain dimColor hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>{tint(Text, 'reconcile', { dimColor: true })}</Button>
-      <Button key="key:intake" plain dimColor hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>{tint(Text, 'intake', { dimColor: true })}</Button>
-      <Button key="key:questions" plain dimColor hotkey="u" onPress={() => {
+      <Button key="key:team" plain hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>{tint(Text, 'team')}</Button>
+      <Button key="key:reconcile" plain hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>{tint(Text, 'reconcile')}</Button>
+      <Button key="key:intake" plain hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>{tint(Text, 'intake')}</Button>
+      <Button key="key:questions" plain hotkey="u" onPress={() => {
         const text = decideQuestionsPrompt()
         void $.prompt.submit({ text }).then(
           () => { say($, `✓ Sent to session: ${text}`, { timeoutMs: 8000 }) },
           err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
         )
-      }}>{tint(Text, 'ask', { dimColor: true })}</Button>
-      <Button key="key:status" plain dimColor hotkey="s" onPress={() => { void openStatus($, m.ticket, els.canType, 'status') }}>{tint(Text, 'status', { dimColor: true })}</Button>
-      <Button key="key:help" plain dimColor hotkey="h" onPress={() => { void openStatus($, m.ticket, els.canType, 'help') }}>{tint(Text, 'help', { dimColor: true })}</Button>
+      }}>{tint(Text, 'ask')}</Button>
+      <Button key="key:status" plain hotkey="s" onPress={() => { void openStatus($, m.ticket, els.canType, 'status') }}>{tint(Text, 'status')}</Button>
+      <Button key="key:help" plain hotkey="h" onPress={() => { void openStatus($, m.ticket, els.canType, 'help') }}>{tint(Text, 'help')}</Button>
       {/* F78: register.tsx takes this press (ui.press) - the forced poll lives there */}
-      <Button key="key:refresh" plain dimColor hotkey="r" onPress={() => {}}>{tint(Text, 'refresh', { dimColor: true })}</Button>
+      <Button key="key:refresh" plain hotkey="r" onPress={() => {}}>{tint(Text, 'refresh')}</Button>
       {v.me && <Text key="key:me" color="suggestion">{v.me}</Text>}
     </Box>,
   )
@@ -434,7 +434,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
           {descSlice.map((line, i) => <Text key={'d:' + i} dimColor>{'    ' + line}</Text>)}
           {showJump && run && (
             <Button key={'jump-run:' + itemKey} plain onPress={() => jumpToRun(run.id)}>
-              <Text backgroundColor={BUTTON_BG} color={v.ascii ? undefined : run.color}>{`    ${v.ascii ? '->' : '↗'} ${run.label}`}</Text>
+              <Text backgroundColor={BUTTON_BG} color={BUTTON_FG}>{`    ${v.ascii ? '->' : '↗'} ${run.label}`}</Text>
             </Button>
           )}
         </Box>,
@@ -565,8 +565,8 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
     ...(g.error ? [<Text key="git:error" color="warning" wrap="truncate-end">{g.error}</Text>] : []),
     ...(g.stale ? [<Text key="git:stale" color="warning">Stale tracking data</Text>] : []),
     <Box key="git:views" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="git:view:local" plain variant={side === 'local' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'local') }}>Local</Button>
-      <Button key="git:view:incoming" plain variant={side === 'incoming' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'incoming') }}>Incoming</Button>
+      <Button key="git:view:local" plain variant={side === 'local' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'local') }}>{tint(Text, 'Local', { active: side === 'local' })}</Button>
+      <Button key="git:view:incoming" plain variant={side === 'incoming' ? 'primary' : undefined} onPress={() => { void openCommitView($, 'incoming') }}>{tint(Text, 'Incoming', { active: side === 'incoming' })}</Button>
     </Box>,
     ...shown.map(l => {
       const body = <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold} inverse={s.inverse}>{s.text}</Text>)}</Text>
@@ -577,16 +577,16 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
       }}>{body}</Button>
         : <Box key={l.key}>{body}</Box>
     }),
-    <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>Refresh checkout</Button>,
+    <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>{tint(Text, 'Refresh checkout')}</Button>,
     ...(['fetch', 'commit', 'pull', 'push', 'merge', 'revert', 'switch'] as const)
       .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind =>
-        <Button key={'key:' + kind} plain onPress={() => { void openAction($, kind).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{ACTION_KEYS.find(([name]) => name === kind)![2]}</Button>),
+        <Button key={'key:' + kind} plain onPress={() => { void openAction($, kind).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, ACTION_KEYS.find(([name]) => name === kind)![2])}</Button>),
     ...(x.worktree?.some(f => f.staged !== null) ? [] : [<Text key="git:stage" dimColor>Stage files in Explorer before Commit</Text>]),
-    <Button key="git:auto" plain onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{`Auto-fetch ${a.autoFetch ? 'on' : 'off'}`}</Button>,
+    <Button key="git:auto" plain onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>,
     ...(preview ? [
       <Text key="git:auto:preview" wrap="wrap">{`Fetch only · git fetch --prune · ${x.upstream && x.upstream !== 'none' ? x.upstream.name : 'remote not checked'} · every 5 min. No pull.`}</Text>,
-      <Button key="git:auto:confirm" plain onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>Enable auto-fetch</Button>,
-      <Button key="git:auto:cancel" plain onPress={() => { void update($, autoPreviewA, () => false) }}>Cancel</Button>,
+      <Button key="git:auto:confirm" plain onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>{tint(Text, 'Enable auto-fetch', { active: true })}</Button>,
+      <Button key="git:auto:cancel" plain onPress={() => { void update($, autoPreviewA, () => false) }}>{tint(Text, 'Cancel')}</Button>,
     ] : []),
   ]
   return out
@@ -632,7 +632,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         const label = `${ascii ? (x.id === tab ? '[' : ' ') : x.id === tab ? glyphs.active : ''}${x.id === 'messages' && unread ? `${x.label} ${unread}` : x.id === 'log' && log.length ? `${x.label} ${log.length}` : x.label}${ascii ? (x.id === tab ? ']' : ' ') : ''}`
         return (
           <Button key={'tab:' + x.id} variant={x.id === tab ? 'primary' : undefined}
-            onPress={() => switchTab(x.id)}>{tint(Text, label, { active: x.id === tab })}</Button>
+            onPress={() => switchTab(x.id)}>{tabTint(Text, label, { active: x.id === tab })}</Button>
         )
       })}
     </Box>
@@ -655,7 +655,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>
     const gitHealth = (room: number) => (
       <Box key="git:health" flexDirection="column" width={room}>
-        <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text backgroundColor={BUTTON_BG} bold color={HEADING}>{'GIT  '}</Text><Text backgroundColor={BUTTON_BG} wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
+        <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text backgroundColor={BUTTON_BG} bold color={BUTTON_FG}>{'GIT  '}</Text><Text backgroundColor={BUTTON_BG} color={BUTTON_FG} wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
         {git.notice && <Text key="git:notice" color="warning">{`Local HEAD: ${git.notice}`}</Text>}
         {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>{tint(Text, 'Mark seen')}</Button>}
         <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{tint(Text, git.local)}</Button>
@@ -673,7 +673,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Box key={panel.title} width={room} flexDirection="column">
         <Box key="title" flexDirection="row" gap={2}>
           <Button key={'panel:' + DASHBOARD_TABS[i]} plain onPress={() => switchTab(DASHBOARD_TABS[i]!)}>
-            <Text backgroundColor={BUTTON_BG} bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
+            <Text backgroundColor={BUTTON_BG} bold underline color={BUTTON_FG}>{panel.title.toUpperCase()}</Text></Button>
           {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
         </Box>
         {panel.lines
@@ -693,7 +693,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Box key={panel.title} flexDirection="column" width={cols}>
           <Box key="title" flexDirection="row" gap={2}>
             <Button key={'panel:' + DASHBOARD_TABS[0]} plain onPress={() => switchTab('health')}>
-              <Text backgroundColor={BUTTON_BG} bold underline color={panel.color ?? HEADING}>{panel.title.toUpperCase()}</Text></Button>
+              <Text backgroundColor={BUTTON_BG} bold underline color={BUTTON_FG}>{panel.title.toUpperCase()}</Text></Button>
             {panel.note && <Text key="note" wrap="truncate-end" dimColor>{panel.note}</Text>}
           </Box>
           {fullWidth.map((l, j) => lineRow(l, cols, j))}
@@ -715,7 +715,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       return (
         <Box key="Peers" flexDirection="column" width={room}>
           <Box key="title" flexDirection="row" gap={2}>
-            <Button key="panel:peers" plain onPress={() => switchTab('peers')}><Text backgroundColor={BUTTON_BG} bold underline color={HEADING}>PEERS</Text></Button>
+            <Button key="panel:peers" plain onPress={() => switchTab('peers')}><Text backgroundColor={BUTTON_BG} bold underline color={BUTTON_FG}>PEERS</Text></Button>
             {p.note && <Text key="note" wrap="truncate-end" dimColor>{p.note}</Text>}
           </Box>
           {p.lines.map(l => <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text></Box>)}
@@ -733,10 +733,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
         {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
-          <Button key={'quick:' + word} plain dimColor hotkey={hotkey} onPress={() => sendQuick($, word)}>{tint(Text, word, { dimColor: true })}</Button>
+          <Button key={'quick:' + word} plain hotkey={hotkey} onPress={() => sendQuick($, word)}>{tint(Text, word)}</Button>
         ))}
         {/* F277: register.tsx answers dash:force by key; not a quick word - it sends no text */}
-        <Button key="dash:force" plain dimColor onPress={() => {}}>{tint(Text, 'Force resume', { dimColor: true })}</Button>
+        <Button key="dash:force" plain onPress={() => {}}>{tint(Text, 'Force resume')}</Button>
       </Box>
     )
     // F215: ticket insights under the panels. A press takes only the row's own key from this
@@ -768,7 +768,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F232: the board's numbers under their own panel heading, as Health, Workflows and Messages - a link to
     // the Tickets tab as theirs are (F195), kept over an unread or broken board too (as ops/draw.ts)
     const bar1 = ascii ? '|' : '│'
-    const recentHint = <Button key="insight:recent" plain dimColor hotkey="d" onPress={() => openRecentList($)}>{tint(Text, 'recently closed', { dimColor: true })}</Button>
+    const recentHint = <Button key="insight:recent" plain hotkey="d" onPress={() => openRecentList($)}>{tint(Text, 'recently closed')}</Button>
     // F223: the Owner priority grid under the bands, once there is an open ticket to place; F237: the Testers
     // grid below it. F234: the title with, dim beside it, the date its closed counts run from; `foot` under it
     const gridBlock = (g: InsightGrid, id: string, foot: RenderElement[]) => {
@@ -797,7 +797,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       )
     }
     const fails = insights ? failNote(insights.testers) : ''
-    const ticketsHeading = <Box key="insight:heading"><Button key="insight:tickets" plain onPress={() => switchTab('tickets')}><Text backgroundColor={BUTTON_BG} bold underline color={HEADING}>TICKETS</Text></Button></Box>
+    const ticketsHeading = <Box key="insight:heading"><Button key="insight:tickets" plain onPress={() => switchTab('tickets')}><Text backgroundColor={BUTTON_BG} bold underline color={BUTTON_FG}>TICKETS</Text></Button></Box>
     const insightBlock = insights && (
       <Box key="insights" flexDirection="column" gap={1}>
         <Box key="insight:top" flexDirection="column">
@@ -823,7 +823,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {/* F246: the view on its own line above the Testers title - 'View - <view>' and the t toggle */}
         {bands.length > 0 && <Box key="insight:testers:viewline" flexDirection="row" flexWrap="wrap" gap={2}>
           <Box key="insight:testers:viewname"><Text>{'View - ' + TESTER_VIEW[testerView]}</Text></Box>
-          <Button key="insight:testers:view" plain dimColor hotkey="t" onPress={() => update($, testerViewA, v => nextTesterView(v))}>{tint(Text, 'toggle view', { dimColor: true })}</Button>
+          <Button key="insight:testers:view" plain hotkey="t" onPress={() => update($, testerViewA, v => nextTesterView(v))}>{tint(Text, 'toggle view')}</Button>
         </Box>}
         {bands.length > 0 && gridBlock(insights.testers, 'testers', [
           ...(fails ? [<Box key="insight:testers:fails"><Text dimColor>{fails}</Text></Box>] : []),
@@ -860,8 +860,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         <Box key="recent:head" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text bold color={HEADING}>Recently closed</Text>
           <Text dimColor>{recentNote(recentDays, recent.length)}</Text>
-          <Button key="recent:back" plain dimColor hotkey="d" onPress={() => { void closeRecentList($) }}>{tint(Text, 'back', { dimColor: true })}</Button>
-          <Button key="recent:window" plain dimColor hotkey="w" onPress={() => openRecentList($, RECENT_WINDOWS.find(x => x !== recentDays) ?? RECENT_WINDOWS[0])}>{tint(Text, `${recentDays === 7 ? 30 : 7} days`, { dimColor: true })}</Button>
+          <Button key="recent:back" plain hotkey="d" onPress={() => { void closeRecentList($) }}>{tint(Text, 'back')}</Button>
+          <Button key="recent:window" plain hotkey="w" onPress={() => openRecentList($, RECENT_WINDOWS.find(x => x !== recentDays) ?? RECENT_WINDOWS[0])}>{tint(Text, `${recentDays === 7 ? 30 : 7} days`)}</Button>
         </Box>
         {!recent.length && <Box key="recent:none"><Text dimColor>{`Nothing closed with a Done date in the last ${recentDays} days`}</Text></Box>}
         {window.map((t, i) => {
@@ -966,11 +966,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {bar}
         {/* F87: register.tsx takes this press (ui.press) - /ops resume force */}
         <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-          <Button key="key:health-refresh" plain dimColor hotkey="r" onPress={() => {}}>{tint(Text, 'refresh', { dimColor: true })}</Button>
-          <Button key="key:resume" plain dimColor hotkey="u" onPress={() => {}}>{tint(Text, 'resume', { dimColor: true })}</Button>
-          <Button key="key:resume-cli" plain dimColor hotkey="c" onPress={() => {}}>{tint(Text, 'resume CLI', { dimColor: true })}</Button>
-          <Button key="key:force" plain dimColor hotkey="f" onPress={() => {}}>{tint(Text, 'force resume', { dimColor: true })}</Button>
-          <Button key="key:health-profiles" plain dimColor hotkey="p" onPress={() => {}}>{tint(Text, 'profiles', { dimColor: true })}</Button>
+          <Button key="key:health-refresh" plain hotkey="r" onPress={() => {}}>{tint(Text, 'refresh')}</Button>
+          <Button key="key:resume" plain hotkey="u" onPress={() => {}}>{tint(Text, 'resume')}</Button>
+          <Button key="key:resume-cli" plain hotkey="c" onPress={() => {}}>{tint(Text, 'resume CLI')}</Button>
+          <Button key="key:force" plain hotkey="f" onPress={() => {}}>{tint(Text, 'force resume')}</Button>
+          <Button key="key:health-profiles" plain hotkey="p" onPress={() => {}}>{tint(Text, 'profiles')}</Button>
         </Box>
         <Text> </Text>
         {await HealthTab($, els, { ...(await readHealth($, { models: true })), profile: { name: profile }, versions: await readVersions($) })}
@@ -1034,7 +1034,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
               <Button key={'doc:open:' + ticket.id + ':' + artifact.path} plain onPress={async () => {
                 const result = await runCall($, 'documentation-open', [artifact.path])
                 if (result.code !== 0) await say($, result.err.trim() || 'Could not open the document.')
-              }}><Text backgroundColor={BUTTON_BG} wrap="wrap">{'  Open ' + artifact.label}</Text></Button>
+              }}>{tint(Text, '  Open ' + artifact.label)}</Button>
             ))}
             {!ticket.archived && canCompleteDocumentation(ticket) &&
               <Button key={'doc:complete:' + ticket.id} plain onPress={() => openStatus($, ticket.id, els.canType)}>{tint(Text, 'Mark documentation complete')}</Button>}

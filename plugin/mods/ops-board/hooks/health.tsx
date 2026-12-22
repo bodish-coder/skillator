@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, SelectProps, TextProps } from 'claude-code'
 import { runSkill } from './helptab'
 import { healthLines } from './lib/healthlines'
+import { tint } from './paint'
 import type { HealthView } from './lib/healthlines'
 export { healthLines, resetsText } from './lib/healthlines'
 export type { HealthView } from './lib/healthlines'
@@ -77,7 +78,7 @@ export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Pr
         <Select key="update:scope" label="Skillator" value={scope}
           options={[{ value: 'profile', label: 'Current profile' }, { value: 'all', label: 'All hosts' }]}
           onSelect={value => update($, updateScopeA, () => value === 'all' ? 'all' : 'profile')} />
-        <Button key="update:run" onPress={() => runSkill($, scope === 'all' ? 'skillator-update-all' : 'skillator-update', '')}>Update</Button>
+        <Button key="update:run" onPress={() => runSkill($, scope === 'all' ? 'skillator-update-all' : 'skillator-update', '')}>{tint(Text, 'Update', { active: true })}</Button>
       </Box>,
     ]
     return l.key

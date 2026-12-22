@@ -5,7 +5,7 @@ import { STATE_NAME } from './lib/board'
 import { runCall } from './lib/host'
 import { appliedHead, appliedLine, applyOf, canApply, parseReconcile } from './lib/ticketsmodel'
 import { closeForm } from './assign'
-import { paint } from './paint'
+import { paint, tint } from './paint'
 import { say } from './logtab'
 
 // F81: `c` on the Tickets tab - ticket-meta reconcile's proposals as a form in the
@@ -80,9 +80,9 @@ export async function renderReconcile($: EngineInterface, e: RenderInput<'Pane'>
       {rows}
       <Text> </Text>
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        {n > 0 && <Button key="reconcile:all" plain hotkey={'a'} variant="primary" onPress={() => {}}>Accept all</Button>}
-        {v.picked.length > 0 && <Button key="reconcile:picked" plain hotkey={'p'} onPress={() => {}}>{`Apply picked (${v.picked.length})`}</Button>}
-        <Button key="reconcile:none" plain hotkey={'n'} onPress={() => { void closeForm($) }}>None</Button>
+        {n > 0 && <Button key="reconcile:all" plain hotkey={'a'} variant="primary" onPress={() => {}}>{tint(Text, 'Accept all', { active: true })}</Button>}
+        {v.picked.length > 0 && <Button key="reconcile:picked" plain hotkey={'p'} onPress={() => {}}>{tint(Text, `Apply picked (${v.picked.length})`)}</Button>}
+        <Button key="reconcile:none" plain hotkey={'n'} onPress={() => { void closeForm($) }}>{tint(Text, 'None')}</Button>
       </Box>
     </Box>
   )

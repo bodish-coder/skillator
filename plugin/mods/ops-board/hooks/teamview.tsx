@@ -3,6 +3,7 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import type { Board, Member, TeamView } from '../types'
 import { makeLead, openAddPerson, removeMember } from './assign'
 import { ticketsOf } from './lib/team'
+import { tint } from './paint'
 export { ticketsOf } from './lib/team'
 
 // F47 team management: `t` in the Tickets tab. Who is on .skillator/team.md, what
@@ -37,7 +38,7 @@ export function TeamTab($: EngineInterface, els: Els, tv: TeamView, team: Member
     )
   }
   out.push(<Text> </Text>)
-  out.push(<Button key="team:add-row" plain onPress={() => { void openAddPerson($, 'team') }}><Text color="success">+ add person</Text></Button>)
+  out.push(<Button key="team:add-row" plain onPress={() => { void openAddPerson($, 'team') }}>{tint(Text, '+ add person')}</Button>)
   if (tv.confirm && sel) {
     out.push(
       <Box key="confirm" flexDirection="row" flexWrap="wrap" gap={2}>
@@ -45,21 +46,21 @@ export function TeamTab($: EngineInterface, els: Els, tv: TeamView, team: Member
         <Button key="team:remove-yes" plain hotkey={'y'} onPress={() => {
           setTv(x => ({ ...x, confirm: false }))
           void removeMember($, sel)
-        }}>Remove</Button>
-        <Button key="team:remove-no" plain hotkey={'n'} onPress={() => setTv(x => ({ ...x, confirm: false }))}>Keep</Button>
+        }}>{tint(Text, 'Remove', { active: true })}</Button>
+        <Button key="team:remove-no" plain hotkey={'n'} onPress={() => setTv(x => ({ ...x, confirm: false }))}>{tint(Text, 'Keep')}</Button>
       </Box>,
     )
   }
   out.push(<Text> </Text>)
   out.push(
     <Box key="team:keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="team:add" plain dimColor hotkey={!tv.confirm ? 'a' : undefined} onPress={() => { void openAddPerson($, 'team') }}>add</Button>
-      {sel && <Button key="team:remove" plain dimColor hotkey={!tv.confirm ? 'r' : undefined} onPress={() => setTv(x => ({ ...x, selected: sel, confirm: true }))}>remove</Button>}
-      {sel && <Button key="team:lead" plain dimColor hotkey={!tv.confirm ? 'l' : undefined} onPress={() => { void makeLead($, sel) }}>make lead</Button>}
-      <Button key="team:back" plain dimColor hotkey={!tv.confirm ? 't' : undefined} onPress={() => {
+      <Button key="team:add" plain hotkey={!tv.confirm ? 'a' : undefined} onPress={() => { void openAddPerson($, 'team') }}>{tint(Text, 'add')}</Button>
+      {sel && <Button key="team:remove" plain hotkey={!tv.confirm ? 'r' : undefined} onPress={() => setTv(x => ({ ...x, selected: sel, confirm: true }))}>{tint(Text, 'remove')}</Button>}
+      {sel && <Button key="team:lead" plain hotkey={!tv.confirm ? 'l' : undefined} onPress={() => { void makeLead($, sel) }}>{tint(Text, 'make lead')}</Button>}
+      <Button key="team:back" plain hotkey={!tv.confirm ? 't' : undefined} onPress={() => {
         if (sel) void update($, meA, () => sel)
         void update($, teamViewA, () => null)
-      }}>back to tickets</Button>
+      }}>{tint(Text, 'back to tickets')}</Button>
       <Text dimColor>.skillator/team.md</Text>
     </Box>,
   )

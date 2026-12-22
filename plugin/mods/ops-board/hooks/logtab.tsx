@@ -45,8 +45,8 @@ export async function LogTab($: EngineInterface, els: Els, cols: number, ascii: 
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Text dimColor>{'enter copy'}</Text>
-      <Button key="key:log-copy" plain dimColor hotkey="y" onPress={press => { const e = entries[sel]; if (e) copyEntry($, e, press.surface) }}>{tint(Text, 'copy', { dimColor: true })}</Button>
-      <Button key="key:log-clear" plain dimColor hotkey="c" onPress={() => { void update($, logA, () => []) }}>{tint(Text, 'clear', { dimColor: true })}</Button>
+      <Button key="key:log-copy" plain hotkey="y" onPress={press => { const e = entries[sel]; if (e) copyEntry($, e, press.surface) }}>{tint(Text, 'copy')}</Button>
+      <Button key="key:log-clear" plain hotkey="c" onPress={() => { void update($, logA, () => []) }}>{tint(Text, 'clear')}</Button>
     </Box>,
     <Text> </Text>,
   ]

@@ -9,7 +9,7 @@ import { sameHandle } from './lib/team'
 import { benchTesters, liveTesters } from './lib/ticketsmodel'
 import type { Call } from './lib/host'
 import { clearStatus } from './status'
-import { paint } from './paint'
+import { paint, tint } from './paint'
 import { say } from './logtab'
 
 // F47: the assign / decide form, the Decided button's call and the Add person
@@ -296,11 +296,11 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         <Text bold>{choosing.label}</Text>
         {values.slice(start, start + pageSize).map(value =>
           <Button key={'priority:auto-option:' + value} plain variant={(draft.selection[picker.key] ?? '-') === value ? 'primary' : undefined}
-            onPress={() => setFilter(picker.key, value)}>{value}</Button>)}
+            onPress={() => setFilter(picker.key, value)}>{tint(Text, value, { active: (draft.selection[picker.key] ?? '-') === value })}</Button>)}
         <Box flexDirection="row" flexWrap="wrap" gap={2}>
-          {start > 0 && <Button key="priority:auto-previous" plain onPress={() => setPicker({ ...picker, page: picker.page - 1 })}>Previous</Button>}
-          {start + pageSize < values.length && <Button key="priority:auto-next" plain onPress={() => setPicker({ ...picker, page: picker.page + 1 })}>Next</Button>}
-          <Button key="priority:auto-back" plain onPress={() => setPicker(null)}>Back</Button>
+          {start > 0 && <Button key="priority:auto-previous" plain onPress={() => setPicker({ ...picker, page: picker.page - 1 })}>{tint(Text, 'Previous')}</Button>}
+          {start + pageSize < values.length && <Button key="priority:auto-next" plain onPress={() => setPicker({ ...picker, page: picker.page + 1 })}>{tint(Text, 'Next')}</Button>}
+          <Button key="priority:auto-back" plain onPress={() => setPicker(null)}>{tint(Text, 'Back')}</Button>
         </Box>
       </Box>
     )
@@ -317,7 +317,7 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         return Select && optionsFor(key, values).length <= 64
           ? <Select key={elementKey} label={label} value={value} options={optionsFor(key, values).map(option => ({ value: option, label: option }))}
               onSelect={option => setFilter(key, option)} />
-          : <Button key={elementKey} plain onPress={() => setPicker({ key, page: 0 })}>{label + ' ' + value}</Button>
+          : <Button key={elementKey} plain onPress={() => setPicker({ key, page: 0 })}>{tint(Text, label + ' ' + value)}</Button>
       })}
       {draft.busy && <Text dimColor>Working…</Text>}
       {draft.error && <Box key="priority:auto-error"><Text color="error" wrap="wrap">{draft.error}</Text></Box>}
@@ -325,9 +325,9 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         <Text>{draft.preview.count}</Text><Text wrap="wrap">{draft.preview.levels}</Text>
       </Box>}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
-        {!draft.busy && <Button key="priority:auto-preview" plain onPress={() => { void runAutoPriority($) }}>Preview</Button>}
-        {draft.preview?.token && <Button key="priority:auto-save" variant="primary" onPress={() => {}}>Save</Button>}
-        <Button key="priority:auto-cancel" plain onPress={() => { void closeForm($) }}>Cancel</Button>
+        {!draft.busy && <Button key="priority:auto-preview" plain onPress={() => { void runAutoPriority($) }}>{tint(Text, 'Preview')}</Button>}
+        {draft.preview?.token && <Button key="priority:auto-save" variant="primary" onPress={() => {}}>{tint(Text, 'Save', { active: true })}</Button>}
+        <Button key="priority:auto-cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>
       {draft.preview?.changes.length ? <Box key="priority:auto-changes"><Text wrap="wrap">{draft.preview.changes.join('\n')}</Text></Box> : null}
     </Box>
@@ -508,15 +508,13 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {heading(`Priority for ${priority.id}`)}
         {(Object.keys(PRIORITIES) as Priority[]).map(value =>
           <Button key={'priority:' + value} plain hotkey={value.slice(1)} variant={value === level ? 'primary' : undefined}
-            onPress={() => { void changePriority($, priority, value) }}>
-            <Text color={PRIORITIES[value].color}>{value}</Text>{'  ' + PRIORITIES[value].label}
-          </Button>)}
+            onPress={() => { void changePriority($, priority, value) }}>{tint(Text, value + '  ' + PRIORITIES[value].label, { active: value === level })}</Button>)}
         {priority.busy && <Text dimColor>Working…</Text>}
         {priority.preview && <Box key="priority:preview"><Text wrap="wrap">{priority.preview.change}</Text></Box>}
         {priority.result && <Box key="priority:result"><Text color="error" wrap="wrap">{priority.result}</Text></Box>}
         <Box flexDirection="row" gap={2}>
-          {priority.preview && level && <Button key="priority:save" variant="primary" onPress={() => { void changePriority($, priority, level, true) }}>Save</Button>}
-          <Button key="priority:cancel" plain onPress={() => { void closeForm($) }}>Cancel</Button>
+          {priority.preview && level && <Button key="priority:save" variant="primary" onPress={() => { void changePriority($, priority, level, true) }}>{tint(Text, 'Save', { active: true })}</Button>}
+          <Button key="priority:cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>
       </Box>
     )
@@ -544,8 +542,8 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {p.result && <Box key="result"><Text color="error" wrap="wrap">{p.result}</Text></Box>}
         <Text> </Text>
         <Box flexDirection="row" flexWrap="wrap" gap={4}>
-          <Button key="add" plain hotkey={armed ? 'a' : undefined} variant="primary" onPress={() => { void addPerson($) }}>Add</Button>
-          <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancelPerson($) }}>Cancel</Button>
+          <Button key="add" plain hotkey={armed ? 'a' : undefined} variant="primary" onPress={() => { void addPerson($) }}>{tint(Text, 'Add', { active: true })}</Button>
+          <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancelPerson($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>
       </Box>
     )
@@ -590,7 +588,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
       // the old ring (a person or session row) may not be drawn under the new kind: keep it on a drawn control
       void (async () => { await $.ui.focus({ requestId: PANE, key: radioKey(kind) }).catch(() => {}); await update($, actionFocusA, () => radioKey(kind)) })()
     }}>
-      <Text color={d.kind === kind ? 'success' : undefined}>{d.kind === kind ? '(•)' : '( )'}</Text>{' ' + text}
+      {tint(Text, (d.kind === kind ? '(•)' : '( )') + ' ' + text, { active: d.kind === kind })}
     </Button>
   )
   const who = people.map(m => {
@@ -655,7 +653,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
           {isBench && team.length > 0 && people.length === 0 && <Box key="nobench"><Text color="warning">no bench tester yet - add "  role: bench-tester" under a member in .skillator/team.md</Text></Box>}
           {isLive && team.length > 0 && people.length === 0 && <Box key="nolive"><Text color="warning">no live tester yet - add "  role: live-tester" under a member in .skillator/team.md</Text></Box>}
           {who}
-          <Button key="who:+add" hotkey={armed ? 'n' : undefined} plain dimColor onPress={() => { void openAddPerson($, 'assign') }}>{'  + add person'}</Button>
+          <Button key="who:+add" hotkey={armed ? 'n' : undefined} plain onPress={() => { void openAddPerson($, 'assign') }}>{tint(Text, '  + add person')}</Button>
         </Box>
       </Box>}
       {noReopen && <Box key="noreopen"><Text color="warning" wrap="wrap">{'! ' + noReopen}</Text></Box>}
@@ -698,8 +696,8 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
       {d.result && <Box key="result"><Text color={isGood ? 'success' : 'error'} wrap="wrap">{d.result}</Text></Box>}
       <Text> </Text>
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        {canGo && <Button key="go" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void confirm($) }}>Assign</Button>}
-        <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeForm($) }}>Cancel</Button>
+        {canGo && <Button key="go" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void confirm($) }}>{tint(Text, 'Assign', { active: true })}</Button>}
+        <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>
     </Box>
   )

@@ -1368,8 +1368,9 @@ test('F283: Messages command bar is pinned above long message list across 40/60/
     const pullBtn = await ui.find({ key: 'key:pull' })
     const row = await ui.find({ key: 'row:n59' })
     expect(pullBtn?.text).toBe('pull')
-    expect(JSON.stringify(pullBtn)).toContain('"backgroundColor":"#192638"')
-    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#192638"')
+    expect(JSON.stringify(pullBtn)).toContain('"backgroundColor":"#7eb6e8"')
+    expect(JSON.stringify(pullBtn)).toContain('"color":"#0b2036"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#7eb6e8"')
     await ui.unmount()
   }
 })

@@ -555,10 +555,10 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
         {picker}
         <Box key="runs:keys" flexDirection="row" flexWrap="wrap" gap={2}>
           {current && <Text key="key:target" dimColor>{`${current.id} ${chev}`}</Text>}
-          <Button key="key:start-run" plain dimColor hotkey="s" onPress={() => { void openStartRun($) }}>{tint(Text, 'start run', { dimColor: true })}</Button>
-          {canEngage && <Button key="key:engage" plain dimColor hotkey="e" onPress={() => { void openEngage($, current!.id) }}>{tint(Text, 'engage', { dimColor: true })}</Button>}
-          {current && <Button key="key:diagnose" plain dimColor hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>{tint(Text, 'diagnose', { dimColor: true })}</Button>}
-          {hasPending && <Button key="key:push-pending" plain dimColor hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>{tint(Text, 'push pending', { dimColor: true })}</Button>}
+          <Button key="key:start-run" plain hotkey="s" onPress={() => { void openStartRun($) }}>{tint(Text, 'start run')}</Button>
+          {canEngage && <Button key="key:engage" plain hotkey="e" onPress={() => { void openEngage($, current!.id) }}>{tint(Text, 'engage')}</Button>}
+          {current && <Button key="key:diagnose" plain hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>{tint(Text, 'diagnose')}</Button>}
+          {hasPending && <Button key="key:push-pending" plain hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>{tint(Text, 'push pending')}</Button>}
         </Box>
       </Box>
       {!useSelect && pickerOpen && (
@@ -596,7 +596,7 @@ export async function StartRunForm($: EngineInterface, els: Els, sr: StartRunDra
         const on = sr.tickets.includes(t.id)
         return (
           <Box key={`start:row:${t.id}`} flexDirection="row" flexWrap="wrap" gap={2}>
-            <Button key={`start:ticket:${t.id}`} plain hotkey={t.id === focusedTicket ? 'o' : undefined} onPress={() => { void toggleStartRunTicket($, t.id) }}>{`${on ? '[x]' : '[ ]'} ${t.id}`}</Button>
+            <Button key={`start:ticket:${t.id}`} plain hotkey={t.id === focusedTicket ? 'o' : undefined} onPress={() => { void toggleStartRunTicket($, t.id) }}>{tint(Text, `${on ? '[x]' : '[ ]'} ${t.id}`, { active: on })}</Button>
             <Text dimColor wrap="truncate-end">{t.title}</Text>
           </Box>
         )

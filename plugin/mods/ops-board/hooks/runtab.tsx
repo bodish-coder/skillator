@@ -274,8 +274,8 @@ export async function RunTab($: EngineInterface, e: RenderInput<'Pane'>, els: El
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Text dimColor>enter run</Text>
-      <Button key="key:rescan" plain dimColor hotkey="r" onPress={() => { void rescan($) }}>{tint(Text, 'rescan', { dimColor: true })}</Button>
-      {job && job.ended === null && <Button key="key:stop" plain dimColor hotkey="s" onPress={() => { void stopJob($) }}>{tint(Text, 'stop', { dimColor: true })}</Button>}
+      <Button key="key:rescan" plain hotkey="r" onPress={() => { void rescan($) }}>{tint(Text, 'rescan')}</Button>
+      {job && job.ended === null && <Button key="key:stop" plain hotkey="s" onPress={() => { void stopJob($) }}>{tint(Text, 'stop')}</Button>}
     </Box>,
     <Text> </Text>,
   ]

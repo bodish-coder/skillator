@@ -2,7 +2,8 @@ import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { INSIGHT_BOARD, TAGS_BOARD } from './fixtures'
-import { HEADING, HEX } from '../hooks/lib/board'
+import { HEX } from '../hooks/lib/board'
+import { BUTTON_FG } from '../hooks/paint'
 import { dayText, isoDay } from '../hooks/lib/insights'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
@@ -763,8 +764,8 @@ test('/ops dashboard shows health, missing relay facts and unread summaries; F22
     expect(await ui.find({ type: 'Text', text: /^5h \S.* {5,}7d \S/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'Relay runs unavailable' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '0 unread' })).toBeDefined()
-    // F232: a TICKETS heading over the counts, in the one heading colour
-    expect((await ui.find({ type: 'Text', text: /^TICKETS$/ }))?.props.color).toBe(HEADING)
+    // F232: a TICKETS heading over the counts. B70: it sits on the button fill, so the label uses BUTTON_FG
+    expect((await ui.find({ type: 'Text', text: /^TICKETS$/ }))?.props.color).toBe(BUTTON_FG)
     // owner 2026-12-03: the plugin versions live on the Health tab, not the Dashboard
     expect(await ui.find({ type: 'Text', text: /skillator \S+ · ops-board|^skillator / })).toBeUndefined()
     await ui.unmount()
@@ -1929,18 +1930,21 @@ test('F283: Tickets command bar is pinned above long list across 40/60/80/120 co
     expect(headIdx).toBeGreaterThan(keysIdx)
     expect(firstRowIdx).toBeGreaterThan(keysIdx)
 
-    // Action buttons carry BUTTON_BG (#192638), active tab carries BUTTON_ACTIVE_BG (#92ccff), rows do not
+    // B70: action buttons share BUTTON_BG (#7eb6e8); tabs use TAB_BG (#8a6828); rows stay untinted
     const assignBtn = await ui.find({ key: 'key:assign' })
     const activeTab = await ui.find({ key: 'tab:tickets' })
     const inactiveTab = await ui.find({ key: 'tab:dashboard' })
     const row = await ui.find({ key: 'row:F1' })
     expect(assignBtn?.text).toBe('assign')
-    expect(JSON.stringify(assignBtn)).toContain('"backgroundColor":"#192638"')
-    expect(JSON.stringify(activeTab)).toContain('"backgroundColor":"#92ccff"')
-    expect(JSON.stringify(activeTab)).toContain('"color":"#0b2036"')
-    expect(JSON.stringify(inactiveTab)).toContain('"color":"#dceaff"')
-    expect(JSON.stringify(inactiveTab)).toContain('"backgroundColor":"#192638"')
-    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#192638"')
+    expect(JSON.stringify(assignBtn)).toContain('"backgroundColor":"#7eb6e8"')
+    expect(JSON.stringify(assignBtn)).toContain('"color":"#0b2036"')
+    expect(JSON.stringify(activeTab)).toContain('"backgroundColor":"#e0b15a"')
+    expect(JSON.stringify(activeTab)).toContain('"color":"#1a1408"')
+    expect(JSON.stringify(inactiveTab)).toContain('"backgroundColor":"#8a6828"')
+    expect(JSON.stringify(inactiveTab)).toContain('"color":"#fff6e0"')
+    expect(JSON.stringify(inactiveTab)).not.toContain('"backgroundColor":"#7eb6e8"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#7eb6e8"')
+    expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#8a6828"')
     await ui.unmount()
   }
 })

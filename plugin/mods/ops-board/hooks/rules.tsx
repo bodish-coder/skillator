@@ -6,6 +6,7 @@ import { runCall } from './lib/host'
 import { hasValue, orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleMatchLine, ruleOptions, ruleReads, ruleSummary, sameRule, toggleValue } from './lib/rules'
 import { clearForm, closeForm, showForm } from './assign'
 import { say } from './logtab'
+import { tint } from './paint'
 
 // F203: the Priorities tab's rules editor. queue-jarvis owns .skillator/priority-rules.md;
 // every read and write here is a `queue-priority` run - the mod writes no file.
@@ -152,10 +153,10 @@ export async function renderRules($: EngineInterface, e: RenderInput<'Pane'>, as
       {usable && view.invalid.length > 0 && <Box key="rule:invalid"><Text color="warning" wrap="wrap">
         {[...view.invalid, 'Fix these lines in .skillator/priority-rules.md. Rules cannot be applied until then.'].join('\n')}</Text></Box>}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
-        {usable && <Button key="rule:add" plain hotkey="n" onPress={() => { void openRule($, null) }}>Add rule</Button>}
+        {usable && <Button key="rule:add" plain hotkey="n" onPress={() => { void openRule($, null) }}>{tint(Text, 'Add rule')}</Button>}
         {usable && shown.length > 0 && !view.invalid.length &&
-          <Button key="rule:preview" plain hotkey="p" onPress={() => { void openRulesPreview($) }}>Apply rules</Button>}
-        <Button key="rule:reload" plain hotkey="r" onPress={() => { void loadRules($) }}>Reload</Button>
+          <Button key="rule:preview" plain hotkey="p" onPress={() => { void openRulesPreview($) }}>{tint(Text, 'Apply rules')}</Button>}
+        <Button key="rule:reload" plain hotkey="r" onPress={() => { void loadRules($) }}>{tint(Text, 'Reload')}</Button>
       </Box>
     </Box>
   )
@@ -179,9 +180,9 @@ export async function renderRuleForm($: EngineInterface, e: RenderInput<'Pane'>)
           {!p.token && <Text dimColor wrap="wrap">No ticket would change: every matching ticket already has its rule's priority, or no open ticket matches a rule.</Text>}
         </Box>}
         <Box flexDirection="row" flexWrap="wrap" gap={2}>
-          {!preview.busy && <Button key="rule:preview-again" plain onPress={() => { void runRulesPreview($) }}>Preview</Button>}
-          {p?.token && !preview.busy && <Button key="rule:apply" variant="primary" onPress={() => {}}>Save</Button>}
-          <Button key="rule:preview-cancel" plain onPress={() => { void closeForm($) }}>Cancel</Button>
+          {!preview.busy && <Button key="rule:preview-again" plain onPress={() => { void runRulesPreview($) }}>{tint(Text, 'Preview')}</Button>}
+          {p?.token && !preview.busy && <Button key="rule:apply" variant="primary" onPress={() => {}}>{tint(Text, 'Save', { active: true })}</Button>}
+          <Button key="rule:preview-cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>
         {p?.changes.length ? <Box key="rule:preview-changes"><Text wrap="wrap">{p.changes.join('\n')}</Text></Box> : null}
       </Box>
@@ -209,12 +210,12 @@ export async function renderRuleForm($: EngineInterface, e: RenderInput<'Pane'>)
         {options.slice(start, start + PAGE).map(value =>
           <Button key={'rule:option:' + value} plain onPress={() => set(d => ({ ...d, error: null,
             values: { ...d.values, [picking.key]: toggleValue(d.values[picking.key] ?? [], value) } }))}>
-            {(hasValue(chosen, value) ? '[x] ' : '[ ] ') + value}</Button>)}
+            {tint(Text, (hasValue(chosen, value) ? '[x] ' : '[ ] ') + value, { active: hasValue(chosen, value) })}</Button>)}
         <Box flexDirection="row" flexWrap="wrap" gap={2}>
-          {start > 0 && <Button key="rule:picker-previous" plain onPress={() => page(-1)}>Previous</Button>}
-          {start + PAGE < options.length && <Button key="rule:picker-next" plain onPress={() => page(1)}>Next</Button>}
-          <Button key="rule:picker-clear" plain onPress={() => set(d => ({ ...d, values: { ...d.values, [picking.key]: [] } }))}>Clear</Button>
-          <Button key="rule:picker-back" plain onPress={() => set(d => ({ ...d, picker: null }))}>Done</Button>
+          {start > 0 && <Button key="rule:picker-previous" plain onPress={() => page(-1)}>{tint(Text, 'Previous')}</Button>}
+          {start + PAGE < options.length && <Button key="rule:picker-next" plain onPress={() => page(1)}>{tint(Text, 'Next')}</Button>}
+          <Button key="rule:picker-clear" plain onPress={() => set(d => ({ ...d, values: { ...d.values, [picking.key]: [] } }))}>{tint(Text, 'Clear')}</Button>
+          <Button key="rule:picker-back" plain onPress={() => set(d => ({ ...d, picker: null }))}>{tint(Text, 'Done')}</Button>
         </Box>
       </Box>
     )
@@ -228,12 +229,12 @@ export async function renderRuleForm($: EngineInterface, e: RenderInput<'Pane'>)
         {LEVELS.map(level => draft.busy
           ? <Text key={'rule:level:' + level} bold={level === draft.level}>{level}</Text>
           : <Button key={'rule:level:' + level} plain variant={level === draft.level ? 'primary' : undefined}
-              onPress={() => set(d => ({ ...d, level, error: null }))}>{level}</Button>)}
+              onPress={() => set(d => ({ ...d, level, error: null }))}>{tint(Text, level, { active: level === draft.level })}</Button>)}
       </Box>
       {fields.map(({ key, label }) => {
         const text = label + ' ' + (draft.values[key]?.length ? draft.values[key]!.join(', ') : 'any')
         return draft.busy ? <Text key={'rule:field:' + key} wrap="wrap">{text}</Text>
-          : <Button key={'rule:field:' + key} plain onPress={() => set(d => ({ ...d, picker: { key, page: 0 }, confirmDelete: false }))}>{text}</Button>
+          : <Button key={'rule:field:' + key} plain onPress={() => set(d => ({ ...d, picker: { key, page: 0 }, confirmDelete: false }))}>{tint(Text, text)}</Button>
       })}
       <Box key="rule:reads" flexDirection="column">
         <Text dimColor>Reads as</Text>
@@ -245,13 +246,13 @@ export async function renderRuleForm($: EngineInterface, e: RenderInput<'Pane'>)
       {draft.confirmDelete && !draft.busy
         ? <Box flexDirection="row" flexWrap="wrap" gap={2}>
             <Text>Delete this rule?</Text>
-            <Button key="rule:delete-yes" plain onPress={() => { void writeRule($, true) }}>Yes, delete</Button>
-            <Button key="rule:delete-no" plain onPress={() => set(d => ({ ...d, confirmDelete: false }))}>No</Button>
+            <Button key="rule:delete-yes" plain onPress={() => { void writeRule($, true) }}>{tint(Text, 'Yes, delete', { active: true })}</Button>
+            <Button key="rule:delete-no" plain onPress={() => set(d => ({ ...d, confirmDelete: false }))}>{tint(Text, 'No')}</Button>
           </Box>
         : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-            {!draft.busy && hasCondition && <Button key="rule:save" variant="primary" onPress={() => { void writeRule($, false) }}>Save</Button>}
-            {!draft.busy && draft.n !== null && <Button key="rule:delete" plain onPress={() => set(d => ({ ...d, confirmDelete: true }))}>Delete</Button>}
-            <Button key="rule:cancel" plain onPress={() => { void closeForm($) }}>Cancel</Button>
+            {!draft.busy && hasCondition && <Button key="rule:save" variant="primary" onPress={() => { void writeRule($, false) }}>{tint(Text, 'Save', { active: true })}</Button>}
+            {!draft.busy && draft.n !== null && <Button key="rule:delete" plain onPress={() => set(d => ({ ...d, confirmDelete: true }))}>{tint(Text, 'Delete')}</Button>}
+            <Button key="rule:cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
           </Box>}
     </Box>
   )

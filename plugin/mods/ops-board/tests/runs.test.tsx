@@ -224,7 +224,7 @@ async function runsTab($: Engine, surface: (typeof SURFACES)[number]) {
   await ui.press({ key: 'tab:runs' })
   return ui
 }
-// F275: the Workflows tab's run actions are one dim lowercase key row under the runs, acting on the
+// F275: the Workflows tab's run actions are one lowercase key row under the runs, acting on the
 // focused run - as the Log and Messages tabs' key rows. Focus a run (or one of its stages) to aim it.
 const focusOn = ($: Engine, element: string | undefined) =>
   $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element, origin: { kind: 'person' } })
@@ -1120,6 +1120,10 @@ test('A196: native RunsTab Start Run form selects runner/mode/tickets, renders c
   expect(await text('start:runner')).toBe('Runner: gauntlet-run')
   expect(await text('start:mode')).toBe('Mode: sequential')
   expect(await text('start:preview')).toBe('Command  /gauntlet-run sequential F46 F47 F48 F49 B2')
+  // B70: Start Run ticket toggles are action buttons, not list rows
+  const startTicket = await ui.find({ key: 'start:ticket:F46' })
+  expect(JSON.stringify(startTicket)).toContain('"backgroundColor":"#92ccff"')
+  expect(JSON.stringify(startTicket)).toContain('"color":"#0b2036"')
 
   // 3. Toggle runner and mode via buttons and their hotkeys
   await ui.press({ key: 'start:runner' })
@@ -1210,9 +1214,10 @@ test('F189: the native Workflows pane shows finished run and ticket usage', asyn
 })
 
 // F275 (owner): "functions/buttons should match other panels" - no Start Run bar on top and no
-// Title-case button column under each run; one dim lowercase key row under the runs, as the Log
+// Title-case button column under each run; one lowercase key row under the runs, as the Log
 // and Messages tabs, acting on the focused run. A label that does not apply is not drawn.
-test('F275: one dim lowercase key row - start run, engage, diagnose, push pending - acting on the focused run', async ($, on) => {
+// B70: those keys stay filled and undimmed.
+test('F275: one lowercase key row - start run, engage, diagnose, push pending - acting on the focused run', async ($, on) => {
   const [w, clock] = world(on)
   await start($, clock)
   const ui = await runsTab($, 'terminal')
@@ -1231,27 +1236,27 @@ test('F275: one dim lowercase key row - start run, engage, diagnose, push pendin
   expect(order.indexOf('runs:keys')).toBeLessThan(order.indexOf('sect:workflows'))
   expect((await ui.find({ key: 'runs:keys' }))?.props.flexWrap).toBe('wrap')
   // nothing focused: no run is targeted - start run alone (F275 review: p never pushes a run nobody picked)
-  expect(await shown()).toEqual([['key:start-run', 's', 'start run', true, true]])
+  expect(await shown()).toEqual([['key:start-run', 's', 'start run', true, undefined]])
   // RUN-0012, driven live: no engage
   await focusOn($, 'run:RUN-0012'); await ui.redraw()
   expect(await shown()).toEqual([
-    ['key:start-run', 's', 'start run', true, true],
-    ['key:diagnose', 'd', 'diagnose', true, true],
-    ['key:push-pending', 'p', 'push pending', true, true],
+    ['key:start-run', 's', 'start run', true, undefined],
+    ['key:diagnose', 'd', 'diagnose', true, undefined],
+    ['key:push-pending', 'p', 'push pending', true, undefined],
   ])
   // a planned run with nothing started: every action applies
   await focusOn($, 'run:RUN-0014'); await ui.redraw()
   expect(await shown()).toEqual([
-    ['key:start-run', 's', 'start run', true, true],
-    ['key:engage', 'e', 'engage', true, true],
-    ['key:diagnose', 'd', 'diagnose', true, true],
-    ['key:push-pending', 'p', 'push pending', true, true],
+    ['key:start-run', 's', 'start run', true, undefined],
+    ['key:engage', 'e', 'engage', true, undefined],
+    ['key:diagnose', 'd', 'diagnose', true, undefined],
+    ['key:push-pending', 'p', 'push pending', true, undefined],
   ])
   // a finished run: diagnose only (and start run)
   await focusOn($, 'run:RUN-0011'); await ui.redraw()
   expect(await shown()).toEqual([
-    ['key:start-run', 's', 'start run', true, true],
-    ['key:diagnose', 'd', 'diagnose', true, true],
+    ['key:start-run', 's', 'start run', true, undefined],
+    ['key:diagnose', 'd', 'diagnose', true, undefined],
   ])
   // the refusal is said under the open run, never as a button
   await ui.press({ key: 'run:RUN-0012' })
@@ -1429,7 +1434,8 @@ test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+
 
   // Tinted button styling on runs:keys
   const startBtn = await ui.find({ key: 'key:start-run' })
-  expect(JSON.stringify(startBtn)).toContain('"backgroundColor":"#192638"')
+  expect(JSON.stringify(startBtn)).toContain('"backgroundColor":"#7eb6e8"')
+  expect(JSON.stringify(startBtn)).toContain('"color":"#0b2036"')
 
   // Selecting __new__ from runs:picker opens StartRunForm with tinted buttons
   await ui.select({ key: 'runs:picker', value: '__new__' })
@@ -1484,7 +1490,7 @@ test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Selec
   expect(await ui.find({ key: 'runs:picker' })).toBeUndefined()
   const btn = await ui.find({ key: 'runs:picker-btn' })
   expect(btn).not.toBeUndefined()
-  expect(JSON.stringify(btn)).toContain('"backgroundColor":"#192638"')
+  expect(JSON.stringify(btn)).toContain('"backgroundColor":"#7eb6e8"')
 
   await ui.press({ key: 'runs:picker-btn' })
   await clock.settle()

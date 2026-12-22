@@ -45,8 +45,8 @@ export async function OrchestratorTab($: EngineInterface, els: Els, cols: number
     // header keys: off, and clear pin only when a pin is set
     out.push(
       <Box key="orch:keys" flexDirection="row" flexWrap="wrap" gap={2}>
-        <Button key="orch:off" plain dimColor hotkey="o" onPress={() => { void press($, 'orchestrate-off', []) }}>{tint(Text, 'off', { dimColor: true })}</Button>
-        {view.lead.pin && <Button key="orch:clear" plain dimColor hotkey="x" onPress={() => { void press($, 'orchestrate-clear', []) }}>{tint(Text, 'clear pin', { dimColor: true })}</Button>}
+        <Button key="orch:off" plain hotkey="o" onPress={() => { void press($, 'orchestrate-off', []) }}>{tint(Text, 'off')}</Button>
+        {view.lead.pin && <Button key="orch:clear" plain hotkey="x" onPress={() => { void press($, 'orchestrate-clear', []) }}>{tint(Text, 'clear pin')}</Button>}
       </Box>,
     )
   }

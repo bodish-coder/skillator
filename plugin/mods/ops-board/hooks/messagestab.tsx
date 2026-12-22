@@ -726,11 +726,11 @@ export async function TeamsControls($: EngineInterface, { Box, Text, Button }: E
   const g = await read($, graphCfgA)
   const out: RenderElement[] = [
     <Box key="teams:keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain dimColor hotkey="t" onPress={() => { void minuteToggle($) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`, { dimColor: true })}</Button>}
-      <Button key="key:setup" plain dimColor hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>{tint(Text, 'Teams setup', { dimColor: true })}</Button>
-      <Button key="key:connect" plain dimColor hotkey="c" onPress={() => { void connectKey($) }}>{tint(Text, 'connect', { dimColor: true })}</Button>
-      <Button key="key:disconnect" plain dimColor hotkey="x" onPress={() => { void runArm($, 'team-disarm') }}>{tint(Text, 'disconnect', { dimColor: true })}</Button>
-      <Button key="key:copyurl" plain dimColor hotkey="y" onPress={() => { void copyUrl($) }}>{tint(Text, 'copy URL', { dimColor: true })}</Button>
+      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain hotkey="t" onPress={() => { void minuteToggle($) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`)}</Button>}
+      <Button key="key:setup" plain hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>{tint(Text, 'Teams setup')}</Button>
+      <Button key="key:connect" plain hotkey="c" onPress={() => { void connectKey($) }}>{tint(Text, 'connect')}</Button>
+      <Button key="key:disconnect" plain hotkey="x" onPress={() => { void runArm($, 'team-disarm') }}>{tint(Text, 'disconnect')}</Button>
+      <Button key="key:copyurl" plain hotkey="y" onPress={() => { void copyUrl($) }}>{tint(Text, 'copy URL')}</Button>
     </Box>,
   ]
   for (const l of armLines(await read($, armA), Date.now(), cols - 3)) {
@@ -750,11 +750,11 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
   const current = shown.find(m => 'row:' + m.id === focus)?.id ?? sel
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="key:markread" plain dimColor hotkey="m" onPress={() => { void markRead($) }}>{tint(Text, 'mark all read', { dimColor: true })}</Button>
-      <Button key="key:mentions" plain dimColor hotkey="f" onPress={() => { void (async () => {
+      <Button key="key:markread" plain hotkey="m" onPress={() => { void markRead($) }}>{tint(Text, 'mark all read')}</Button>
+      <Button key="key:mentions" plain hotkey="f" onPress={() => { void (async () => {
         const on = !(await read($, msgMentionsA)); await update($, msgMentionsA, () => on)
-        await update($, msgSelectedA, x => selectedOf(shownMsgs(msgs, on), x)); await update($, msgExpandedA, () => null) })() }}>{tint(Text, mentionsOnly ? 'all messages' : 'mentions', { dimColor: true })}</Button>
-      <Button key="key:pull" plain dimColor hotkey="p" onPress={() => { void pullNow($) }}>{tint(Text, 'pull', { dimColor: true })}</Button>
+        await update($, msgSelectedA, x => selectedOf(shownMsgs(msgs, on), x)); await update($, msgExpandedA, () => null) })() }}>{tint(Text, mentionsOnly ? 'all messages' : 'mentions')}</Button>
+      <Button key="key:pull" plain hotkey="p" onPress={() => { void pullNow($) }}>{tint(Text, 'pull')}</Button>
     </Box>,
   ]
   const cfg = await read($, teamsCfgA)
@@ -811,7 +811,7 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       <Box key="form:title"><Text bold>Teams setup · Connect</Text><Text dimColor>{'  Esc cancels'}</Text></Box>
       <Text> </Text>
       {connectRows(connect).map(r => r.kind === 'action' || r.kind === 'pick'
-        ? <Button key={r.key} plain onPress={() => { void onConnectRow($, r.key) }}>{plainText(r.text)}</Button>
+        ? <Button key={r.key} plain onPress={() => { void onConnectRow($, r.key) }}>{tint(Text, plainText(r.text))}</Button>
         : <Box key={r.key}><Text wrap="wrap" bold={r.kind === 'title'} dimColor={r.kind === 'note'} color={r.kind === 'error' ? 'error' : undefined}>{plainText(r.text)}</Text></Box>)}
       <Text> </Text>
       <Box key="connect:actions" flexDirection="row" flexWrap="wrap" gap={4}>{cancel}</Box>
@@ -830,19 +830,19 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       <Box key="setup:g-status"><Text dimColor wrap="wrap">{graphRead ? `Graph backfill: status not read - ${graphRead}` : graphStatus(gview)}</Text></Box>
       {!login.confirm && <Box key="g-mode" flexDirection="row" flexWrap="wrap">{label('Mode          ')}
         <Button key="setup:g-mode" plain onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
-          {g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app'}</Button>
+          {tint(Text, g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app')}</Button>
       </Box>}
       {!login.confirm && g.mode === 'delegated' && <Box key="g-browser" flexDirection="row" flexWrap="wrap">
         {label('Sign-in method  ')}
         <Button key="setup:g-browser" plain onPress={() => editGraph($, { browserSignin: !g.browserSignin })}>
-          {browser ? '( ) Device code  (•) Browser (tenant app)' : '(•) Device code  ( ) Browser (tenant app)'}
+          {tint(Text, browser ? '( ) Device code  (•) Browser (tenant app)' : '(•) Device code  ( ) Browser (tenant app)')}
         </Button>
       </Box>}
       {!login.confirm && browser && <Box key="g-browser-links" flexDirection="column">
         <Text dimColor wrap="wrap">1. Open or register a single-tenant desktop app in Entra. Set its redirect URI to http://localhost and copy both IDs from Overview.</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={3}>
-          <Button key="setup:g-entra" plain onPress={() => { void openGraphSetup($, 'entra') }}>Open Entra App registrations</Button>
-          <Button key="setup:g-guide" plain onPress={() => { void openGraphSetup($, 'guide') }}>Open browser setup guide</Button>
+          <Button key="setup:g-entra" plain onPress={() => { void openGraphSetup($, 'entra') }}>{tint(Text, 'Open Entra App registrations')}</Button>
+          <Button key="setup:g-guide" plain onPress={() => { void openGraphSetup($, 'guide') }}>{tint(Text, 'Open browser setup guide')}</Button>
         </Box>
         <Text dimColor wrap="wrap">2. Enter both IDs below and save. 3. Use Connect Teams to sign in and pick a channel.</Text>
       </Box>}
@@ -875,15 +875,15 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
         : <Text dimColor>The Teams setup needs a keyboard surface (terminal or desktop).</Text>}
       {!login.confirm && <Box key="posts" flexDirection="row" flexWrap="wrap">{label('Status posts  ')}
         <Button key="setup:posts" hotkey={armed && !confirming ? 'p' : undefined} plain onPress={() => { if (draft && !login.confirm) { draft = { ...draft, posts: !draft.posts }; touched = true; void bump($, { result: null }) } }}>
-          {d.posts ? '[x] on' : '[ ] off'}</Button>
+          {tint(Text, d.posts ? '[x] on' : '[ ] off', { active: d.posts })}</Button>
       </Box>}
       <Text> </Text>
       <Box key="saves"><Text dimColor wrap="wrap">{`Saves ${cfg?.path || '~/.skillator/teams.json'} - this user only, outside every repo (teams-uhura config save)`}</Text></Box>
       {sv.confirmClear && (
         <Box key="setup:confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning">clear the saved Teams settings?</Text>
-          <Button key="setup:clear-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void clearSaved($) }}>Yes, clear</Button>
-          <Button key="setup:clear-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void bump($, { confirmClear: false }) }}>No</Button>
+          <Button key="setup:clear-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void clearSaved($) }}>{tint(Text, 'Yes, clear', { active: true })}</Button>
+          <Button key="setup:clear-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void bump($, { confirmClear: false }) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}
       {check.out && <Box key="setup:checked"><Text wrap="wrap">{check.out}</Text></Box>}
@@ -891,22 +891,22 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       {check.confirm && (
         <Box key="setup:run-confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning" wrap="wrap">{"run teams-uhura's first-time setup check now? (setup --check: reads node, winget/brew, devtunnel, the tunnel and the listener; changes nothing)"}</Text>
-          <Button key="setup:run-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, false) }}>Yes, run</Button>
-          <Button key="setup:run-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>No</Button>
+          <Button key="setup:run-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, false) }}>{tint(Text, 'Yes, run', { active: true })}</Button>
+          <Button key="setup:run-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}
       {check.walkConfirm && (
         <Box key="setup:walk-confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning" wrap="wrap">{"run teams-uhura's first-time setup now? (launches setup.ps1 / setup.sh and refreshes status)"}</Text>
-          <Button key="setup:walk-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, true) }}>Yes, run setup</Button>
-          <Button key="setup:walk-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>No</Button>
+          <Button key="setup:walk-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, true) }}>{tint(Text, 'Yes, run setup', { active: true })}</Button>
+          <Button key="setup:walk-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}
       <Box key="setup:login-message"><Text wrap="wrap">{login.message}</Text></Box>
       {login.confirm && <Box key="setup:login-confirm" flexDirection="row" flexWrap="wrap" gap={2}>
         <Text color="warning" wrap="wrap">Sign in to Dev Tunnels? A terminal and browser may open. This signs in your local Dev Tunnels account.</Text>
-        <Button key="setup:login-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runLogin($, false) }}>Sign in</Button>
-        <Button key="setup:login-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void cancelLogin($) }}>Cancel</Button>
+        <Button key="setup:login-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runLogin($, false) }}>{tint(Text, 'Sign in', { active: true })}</Button>
+        <Button key="setup:login-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void cancelLogin($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>}
       <Text> </Text>
       {!login.confirm && <Box flexDirection="row" flexWrap="wrap" gap={4}>

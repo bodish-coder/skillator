@@ -7,6 +7,7 @@ import { readShift, shiftKey, shiftOffToast, shiftToast } from './lib/shift'
 import { pendingHandoffOf } from './lib/inbox'
 import { quickWords } from './lib/dashboard'
 import { say } from './logtab'
+import { tint } from './paint'
 export { bandLines, bandSegs, countsOf, NARROW_COLUMNS, statusText } from './lib/bandlines'
 export type { BandInput, Counts, Seg } from './lib/bandlines'
 
@@ -97,7 +98,7 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
   if (sl) lines.push(
     <Box key="band-shift" flexDirection="row">
       <Text wrap="truncate-end">{sl.map(seg)}{shift?.state === 'armed' ? ' ' : ''}</Text>
-      {shift?.state === 'armed' && <Button key="shift-off" plain onPress={() => { void shiftOff($).catch(() => {}) }}>shift off</Button>}
+      {shift?.state === 'armed' && <Button key="shift-off" plain onPress={() => { void shiftOff($).catch(() => {}) }}>{tint(Text, 'shift off')}</Button>}
     </Box>,
   )
   const noteEls = notes.map((n, i) => {
@@ -110,7 +111,7 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
           <Text wrap="wrap"><Text color={color}>{head.slice(0, 1)}</Text>{head.slice(1)}</Text>
           {rows.slice(1).map(r => <Text dimColor={r.startsWith('  ') && !r.startsWith('    ')} wrap="truncate-end">{r}</Text>)}
         </Box>
-        <Button key={'ok:' + i} onPress={() => { void update($, notesA, xs => xs.filter((_, j) => j !== i)) }}>ok</Button>
+        <Button key={'ok:' + i} onPress={() => { void update($, notesA, xs => xs.filter((_, j) => j !== i)) }}>{tint(Text, 'ok')}</Button>
       </Box>
     )
   })
@@ -119,7 +120,7 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
   const quick = (
     <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
       {quickWords(await read($, releaseA)).map(([word]) => (
-        <Button key={'band-quick:' + word} plain dimColor onPress={() => sendQuick($, word)}>{word}</Button>
+        <Button key={'band-quick:' + word} plain onPress={() => sendQuick($, word)}>{tint(Text, word)}</Button>
       ))}
     </Box>
   )

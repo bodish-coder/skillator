@@ -7,6 +7,7 @@ import { closeArgs, closeChoices, closeLabel, CLOSE_KEYS, statusTargets } from '
 import { runCall } from './lib/host'
 import { openAssign } from './assign'
 import { say } from './logtab'
+import { tint } from './paint'
 
 const statusA = atom({ plugin: 'ops-board', key: 'status' } as const, null)
 const flightA = atom({ plugin: 'ops-board', key: 'statusFlight' } as const, null)
@@ -174,10 +175,10 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
       {d.helpPath && <Box key="status:path"><Text wrap="wrap">{d.helpPath}</Text></Box>}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
         {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-          {t && <Button key="decide:assign" plain variant="primary" hotkey={armed ? 'a' : undefined} onPress={() => { void decideStatusAssign($) }}>Assign a decider</Button>}
-          {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>Decision page</Button>}
-          {t && <Button key="decide:questions" plain hotkey={armed ? 'q' : undefined} onPress={() => { void decideStatusQuestions($) }}>MCQ decision</Button>}
-          <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>Cancel</Button>
+          {t && <Button key="decide:assign" plain variant="primary" hotkey={armed ? 'a' : undefined} onPress={() => { void decideStatusAssign($) }}>{tint(Text, 'Assign a decider', { active: true })}</Button>}
+          {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>{tint(Text, 'Decision page')}</Button>}
+          {t && <Button key="decide:questions" plain hotkey={armed ? 'q' : undefined} onPress={() => { void decideStatusQuestions($) }}>{tint(Text, 'MCQ decision')}</Button>}
+          <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>}
       </Box>
     </Box>
@@ -189,11 +190,11 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {Input && !d.busy ? <Input key="status:ticket" label="Ticket " value={d.id} onInput={v => { void setId(v) }} onSubmit={v => { void setId(v) }} /> : <Text wrap="wrap">{'Ticket: ' + (d.id || '(select a ticket first)')}</Text>}
     <Text key="status:current" wrap="wrap">{t ? `${t.id}: ${STATE_NAME[t.box]} - ${t.title}\n${t.line}` : 'Type a unique ticket ID.'}</Text>
     {d.mode === 'status' && eligible(t) && !d.busy && <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {statusTargets(t).map(target => <Button key={'status:' + target} plain hotkey={armed ? target[0] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{`${d.target === target ? '(*)' : '( )'} ${target}`}</Button>)}
+      {statusTargets(t).map(target => <Button key={'status:' + target} plain hotkey={armed ? target[0] : undefined} onPress={() => set(x => ({ ...x, target, result: null }))}>{tint(Text, `${d.target === target ? '(*)' : '( )'} ${target}`, { active: d.target === target })}</Button>)}
     </Box>}
     {d.mode === 'status' && t?.box === '~' && (t.session || t.assignedSession) && <Box key="status:warn"><Text color="warning" wrap="wrap">{`! ${t.id} is in progress under ${t.session ?? t.assignedSession} - tell that session`}</Text></Box>}
     {d.mode === 'status' && t && !d.busy && closeChoices(t).length > 0 && <Box flexDirection="column">
-      {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{`${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`}</Button>)}
+      {closeChoices(t).map(c => <Button key={'status:' + c} plain hotkey={armed ? CLOSE_KEYS[c] : undefined} onPress={() => set(x => ({ ...x, target: c, result: null }))}>{tint(Text, `${d.target === c ? '(*)' : '( )'} ${closeLabel(t, c)}`, { active: d.target === c })}</Button>)}
     </Box>}
     {d.mode === 'status' && t && !eligible(t) && closeChoices(t).length === 0 && <Text wrap="wrap">Use the existing worker, verification, decision or reopen workflow for this state.</Text>}
     {d.target && !isClose(d.target) && d.target !== 'bench' && d.target !== 'to-live' && d.target !== 'pending' && (Input && !d.busy ? <Input key="status:reason" label="Reason " value={d.reason} onInput={v => set(x => ({ ...x, reason: v, result: null }))} onSubmit={v => set(x => ({ ...x, reason: v, result: null }))} /> : <Text wrap="wrap">{d.busy ? d.reason : 'A new wait reason needs a keyboard surface.'}</Text>)}
@@ -205,9 +206,9 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {d.mode === 'help' && <Text wrap="wrap">{`Read-only. Fallback: node <skills>/holo-r2d2/scripts/holo.mjs --ticket ${t?.id ?? '<ID>'} --html`}</Text>}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {d.mode === 'status' && d.target && ((isClose(d.target) || d.target === 'bench' || d.target === 'to-live') ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{d.busy ? 'Applying...' : 'Apply'}</Button>}
-      {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>Help</Button>}
-      <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>Cancel</Button>
+      {d.mode === 'status' && d.target && ((isClose(d.target) || d.target === 'bench' || d.target === 'to-live') ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{tint(Text, d.busy ? 'Applying...' : 'Apply', { active: true })}</Button>}
+      {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>{tint(Text, 'Help')}</Button>}
+      <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>}
     </Box>
   </Box>

@@ -6,6 +6,7 @@ import { runCall } from './lib/host'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from './lib/intake'
 import type { Draft, IntakePaths } from './lib/intake'
 import { say } from './logtab'
+import { tint } from './paint'
 
 const intakeA = atom({ plugin: 'ops-board', key: 'intake' } as const, null)
 
@@ -61,14 +62,14 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
         <Box key={'intake:paths:' + key} flexDirection="row" flexWrap="wrap" gap={1}>
           {Input && <Input key={'intake:path:' + key} label={['Intake file', 'Optional mapping', 'Sample folder'][i]} value={paths[key]} onInput={setPath(key)} onSubmit={setPath(key)} />}
           {!Input && paths[key] && <Text wrap="wrap">{cleanIntakeText(paths[key])}</Text>}
-          {!view.busy && <Button key={'intake:browse:' + key} plain onPress={() => { void fileAction('pick', key) }}>{['Browse files', 'Browse mapping', 'Choose folder'][i]}</Button>}
+          {!view.busy && <Button key={'intake:browse:' + key} plain onPress={() => { void fileAction('pick', key) }}>{tint(Text, ['Browse files', 'Browse mapping', 'Choose folder'][i]!)}</Button>}
         </Box>)}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
         {view.busy && <Text dimColor>{view.picking ? 'Select a path in the Windows dialog.' : 'Working…'}</Text>}
-        {!view.busy && paths.file.trim() && <Button key="intake:import" plain onPress={() => { void fileAction('import') }}>Import drafts</Button>}
-        {!view.busy && paths.folder.trim() && <Button key="intake:samples" plain onPress={() => { void fileAction('samples') }}>Generate samples</Button>}
-        {!view.busy && d && <Button key="intake:review" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: undefined }) }}>Review draft</Button>}
-        <Button key="intake:close" plain onPress={() => { void closeForm($) }}>Close</Button>
+        {!view.busy && paths.file.trim() && <Button key="intake:import" plain onPress={() => { void fileAction('import') }}>{tint(Text, 'Import drafts')}</Button>}
+        {!view.busy && paths.folder.trim() && <Button key="intake:samples" plain onPress={() => { void fileAction('samples') }}>{tint(Text, 'Generate samples')}</Button>}
+        {!view.busy && d && <Button key="intake:review" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: undefined }) }}>{tint(Text, 'Review draft')}</Button>}
+        <Button key="intake:close" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
       </Box>
     </Box>
   }
@@ -99,14 +100,14 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
     {Input && edit && <Input key="intake:description" label="Description" value={edit.description} onInput={set('description')} onSubmit={set('description')} />}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {view.busy && <Text dimColor>Saving intake decision…</Text>}
-      {!view.busy && edit && <Button key="intake:save" plain onPress={() => { void act('edit') }}>Save edit</Button>}
-      {!view.busy && !edit && <Button key="intake:accept" plain hotkey="a" onPress={() => { void act('accept') }}>Accept</Button>}
+      {!view.busy && edit && <Button key="intake:save" plain onPress={() => { void act('edit') }}>{tint(Text, 'Save edit')}</Button>}
+      {!view.busy && !edit && <Button key="intake:accept" plain hotkey="a" onPress={() => { void act('accept') }}>{tint(Text, 'Accept', { active: true })}</Button>}
       {!view.busy && !edit && !d.ticketId && Input && <Button key="intake:edit" plain hotkey="e" onPress={() => {
         void update($, intakeA, v => v && { ...v, edit: { title: d.title, description: d.description ?? '' } })
-      }}>Edit</Button>}
-      {!view.busy && !edit && !d.ticketId && <Button key="intake:reject" plain hotkey="x" onPress={() => { void act('reject') }}>Reject</Button>}
-      {!view.busy && !edit && <Button key="intake:files" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: newIntakePaths() }) }}>Import files</Button>}
-      <Button key="intake:close" plain onPress={() => { void closeForm($) }}>Close</Button>
+      }}>{tint(Text, 'Edit')}</Button>}
+      {!view.busy && !edit && !d.ticketId && <Button key="intake:reject" plain hotkey="x" onPress={() => { void act('reject') }}>{tint(Text, 'Reject')}</Button>}
+      {!view.busy && !edit && <Button key="intake:files" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: newIntakePaths() }) }}>{tint(Text, 'Import files')}</Button>}
+      <Button key="intake:close" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
     </Box>
   </Box>
 }
