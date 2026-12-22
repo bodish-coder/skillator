@@ -2,7 +2,7 @@
 
 ## Setup
 
-1. Vendor p5 into `vendor/p5/p5.min.js` per [vendor/p5/README.md](../vendor/p5/README.md).
+1. Load p5 from `vendor/p5/p5.min.js` ([vendor/p5/README.md](../vendor/p5/README.md)).
 2. Open [templates/viewer.html](../templates/viewer.html) locally (file:// or static
    server). Script tag must point at `../vendor/p5/p5.min.js`, not a CDN.
 3. Implement sketch in the marked VARIABLE region; keep chrome (title, seed

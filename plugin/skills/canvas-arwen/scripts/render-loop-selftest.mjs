@@ -3,7 +3,7 @@
  * canvas-arwen — validate skill layout + render-and-look checklist shape.
  * No network. --selftest for CI-style pass/fail.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +28,8 @@ export const REQUIRED_PATHS = [
   { id: 'p5-readme', rel: 'vendor/p5/README.md' },
   { id: 'fonts-readme', rel: 'assets/fonts/README.md' },
   { id: 'viewer', rel: 'templates/viewer.html' },
+  { id: 'p5-min', rel: 'vendor/p5/p5.min.js' },
+  { id: 'p5-license', rel: 'vendor/p5/LICENSE.txt' },
 ];
 
 /**
@@ -49,6 +51,23 @@ export function validateLayout(root = skillRoot) {
       missing.push({ id: 'render-checklist', rel: 'references/render-and-look.md (checklist)' });
     }
   }
+  const p5 = join(root, 'vendor/p5/p5.min.js');
+  if (existsSync(p5) && statSync(p5).size < 100_000) {
+    missing.push({ id: 'p5-size', rel: 'vendor/p5/p5.min.js' });
+  }
+  const fontsRoot = join(root, 'assets/fonts');
+  let fontFamilies = 0;
+  if (existsSync(fontsRoot)) {
+    for (const entry of readdirSync(fontsRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = join(fontsRoot, entry.name);
+      const files = readdirSync(dir);
+      const hasFont = files.some(name => /\.(ttf|otf|woff2)$/i.test(name));
+      const hasOfl = files.some(name => /^OFL\.txt$/i.test(name));
+      if (hasFont && hasOfl) fontFamilies += 1;
+    }
+  }
+  if (fontFamilies < 3) missing.push({ id: 'ofl-pack', rel: 'assets/fonts/' });
   const viewer = join(root, 'templates/viewer.html');
   if (existsSync(viewer)) {
     const v = readFileSync(viewer, 'utf8');

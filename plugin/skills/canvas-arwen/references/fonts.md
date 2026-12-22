@@ -11,14 +11,21 @@ assets/fonts/
     OFL.txt            # or LICENSE.txt from the foundry
 ```
 
-## Curation (MVP)
+## Curated pack
 
-Skillator does not ship a font pack in this ticket. When you add a face:
+These families ship in `assets/fonts/`:
+
+| Family | Use |
+|---|---|
+| Libre Baskerville | Display and poster titles |
+| Source Sans 3 | Body and OG copy |
+| Source Code Pro | Labels and code |
+
+When you add a face:
 
 1. Confirm SIL Open Font License.
 2. Keep `OFL.txt` in the same folder as the font binary.
-3. Note the family in the art handover and in `UPSTREAM.md` if copied from an
-   upstream skill bundle.
+3. Note the family in the art handover and in `UPSTREAM.md`.
 
 ## CSS
 

@@ -1,20 +1,13 @@
-# Vendored p5 (not bundled in MVP)
+# Vendored p5
 
-F300 ships the **path contract** only. Generative mode expects:
+Generative mode loads this file. Do not load p5 from a CDN.
 
 ```
 plugin/skills/canvas-arwen/vendor/p5/p5.min.js
 ```
 
-## How to vendor (when you need generative output)
+- Version: p5.js v1.11.3 (2025-01-22)
+- License: LGPL-2.1, text in `LICENSE.txt`
+- Source: https://github.com/processing/p5.js/releases/tag/v1.11.3
 
-1. Download a **single-file** build from [p5.js releases](https://github.com/processing/p5.js/releases)
-   (e.g. `p5.min.js`).
-2. Place it at this path. Do not commit multi-megabyte trees unless a ticket
-   explicitly vendors them.
-3. Record version and date in [UPSTREAM.md](../../UPSTREAM.md) under the p5 row.
-4. Open [templates/viewer.html](../../templates/viewer.html) and confirm the
-   script loads with no CDN.
-
-p5.js is LGPL-2.1; skillator keeps the library file and upstream notice as
-required when you add the binary.
+Open [templates/viewer.html](../../templates/viewer.html) and confirm the script loads with no CDN.

@@ -50,7 +50,7 @@ explicitly off-brand art.
    name them in one line each; no mystery mood boards.
 3. **Canvas** — build the artifact (HTML canvas, SVG, or p5 sketch). Use
    `assets/fonts/` for OFL faces; load p5 only from
-   `plugin/skills/canvas-arwen/vendor/p5/p5.min.js` after you vendor it (see
+   `plugin/skills/canvas-arwen/vendor/p5/p5.min.js` (see
    [vendor/p5/README.md](vendor/p5/README.md)).
 4. **Refine** — run the [render-and-look](references/render-and-look.md) loop
    until checklist passes or you document one accepted tradeoff.
@@ -71,8 +71,8 @@ image preview, or `screenshot-argus` when wired). Full steps:
 
 | Piece | Path |
 |---|---|
-| Vendored library (you add) | `vendor/p5/p5.min.js` |
-| Stub / install notes | [vendor/p5/README.md](vendor/p5/README.md) |
+| Vendored library | `vendor/p5/p5.min.js` |
+| Version and license | [vendor/p5/README.md](vendor/p5/README.md) |
 | Local viewer shell | [templates/viewer.html](templates/viewer.html) |
 | FIXED vs VARIABLE regions | [references/generative.md](references/generative.md) |
 

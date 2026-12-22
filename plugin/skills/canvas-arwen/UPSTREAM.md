@@ -20,8 +20,8 @@ Notes on the rows:
   alias `canvas-rapunzel`). Poster + generative modes share one pipeline.
 - **Fonts:** SIL OFL — each family keeps `OFL.txt` beside binaries in
   `assets/fonts/` (landscape licence row).
-- **p5:** LGPL-2.1 when vendored; MVP documents `vendor/p5/p5.min.js` only —
-  no full p5 tree in repo until a follow-up vendors the binary.
+- **p5:** LGPL-2.1. `vendor/p5/p5.min.js` is p5.js v1.11.3; `LICENSE.txt` sits beside it.
+- **Fonts:** Libre Baskerville, Source Sans 3, and Source Code Pro from `google/fonts`, each with `OFL.txt`.
 - **Excluded:** Installing `anthropics/skills` as a plugin; CDN p5 in shipped
   artifacts.
 
