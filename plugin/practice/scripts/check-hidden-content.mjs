@@ -38,16 +38,26 @@ export function listSkillMarkdown({ root = repo, skillsDir = DEFAULT_SKILLS } = 
   return files.sort();
 }
 
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
 export function scanText(text, rules = RULES) {
   const findings = [];
-  const lines = text.split(/\r?\n/);
-  for (let lineNo = 1; lineNo <= lines.length; lineNo++) {
-    const line = lines[lineNo - 1];
-    for (const rule of rules) {
-      if (rule.re.test(line)) {
-        findings.push({ id: rule.id, line: lineNo, message: rule.message, sample: line.trim().slice(0, 120) });
-        rule.re.lastIndex = 0;
-      }
+  for (const rule of rules) {
+    const flags = rule.re.flags.includes('g') ? rule.re.flags : `${rule.re.flags}g`;
+    const re = new RegExp(rule.re.source, flags);
+    let match = re.exec(text);
+    while (match) {
+      const line = lineNumberAt(text, match.index);
+      const sample = match[0].replace(/\s+/g, ' ').trim().slice(0, 120);
+      findings.push({ id: rule.id, line, message: rule.message, sample });
+      if (match.index === re.lastIndex) re.lastIndex++;
+      match = re.exec(text);
     }
   }
   return findings;

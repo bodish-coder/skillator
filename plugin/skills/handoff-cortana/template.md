@@ -1,8 +1,6 @@
-<!--
-Handoff template. Fill every section. Delete a section only if you can write
-"N/A — <reason>" honestly; never delete to hide an unknown. Replace all
-<angle-bracket> placeholders. Keep the status legend and evidence discipline.
--->
+> **Template note:** Fill every section. Delete a section only if you can write
+> "N/A — <reason>" honestly; never delete to hide an unknown. Replace all
+> <angle-bracket> placeholders. Keep the status legend and evidence discipline.
 
 # Handoff — <topic> (<YYYY-MM-DD>)
 

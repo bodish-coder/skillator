@@ -28,14 +28,16 @@ Every handout this skill touches carries one machine-readable marker block,
 inserted immediately **after the H1 title**. It is the single source of truth for
 whether a later run should pick the file up or ignore it:
 
+In real handout files the block is wrapped in an HTML comment; delimiters are
+omitted here so the marker stays visible to scanners:
+
 ```
-<!-- skillator-execute
+skillator-execute
 status: in-progress        # in-progress | complete | blocked
 last-run: <YYYY-MM-DD>
 runs: <n>                  # how many times this skill has processed the file
 remaining: <count>         # pending tasks still open (0 when complete)
 note: <one line — what's left, or why blocked>
--->
 ```
 
 Rules — apply them literally:

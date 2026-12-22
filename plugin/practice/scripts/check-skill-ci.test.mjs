@@ -43,6 +43,19 @@ test('hidden scan detects HTML comments and zero-width characters', () => {
   assert.deepEqual(findings.map(f => f.id), ['html-comment', 'zero-width']);
 });
 
+test('hidden scan detects multiline HTML comments and single-line comments', () => {
+  const multiline = '<!--\nhidden instruction\n-->';
+  const single = '<!-- one line -->';
+  const multiFindings = scanText(multiline);
+  const singleFindings = scanText(single);
+  assert.equal(multiFindings.length, 1);
+  assert.equal(multiFindings[0].id, 'html-comment');
+  assert.equal(multiFindings[0].line, 1);
+  assert.equal(singleFindings.length, 1);
+  assert.equal(singleFindings[0].id, 'html-comment');
+  assert.equal(singleFindings[0].line, 1);
+});
+
 test('hidden scan walks fixture skills tree', () => {
   const root = mkdtempSync(join(tmpdir(), 'skill-hidden-'));
   const skill = join(root, 'plugin/skills/demo');
