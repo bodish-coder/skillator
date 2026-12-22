@@ -161,6 +161,38 @@
       {
         "id": "shift-cortana",
         "path": "skills/shift-cortana/SKILL.md"
+      },
+      {
+        "id": "copy-hermes",
+        "path": "skills/copy-hermes/SKILL.md"
+      },
+      {
+        "id": "port-prometheus",
+        "path": "skills/port-prometheus/SKILL.md"
+      },
+      {
+        "id": "research-palantir",
+        "path": "skills/research-palantir/SKILL.md"
+      },
+      {
+        "id": "discover-palantir",
+        "path": "skills/discover-palantir/SKILL.md"
+      },
+      {
+        "id": "tune-reactor",
+        "path": "skills/tune-reactor/SKILL.md"
+      },
+      {
+        "id": "upgrade-reactor",
+        "path": "skills/upgrade-reactor/SKILL.md"
+      },
+      {
+        "id": "reel-arwen",
+        "path": "skills/reel-arwen/SKILL.md"
+      },
+      {
+        "id": "canvas-arwen",
+        "path": "skills/canvas-arwen/SKILL.md"
       }
     ],
     "commands": [],
