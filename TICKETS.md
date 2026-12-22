@@ -385,6 +385,7 @@ their section.
 - [x] F308 — Apply ASD-STE100 to Engage Picard prompt rewrites and explanations. Keep constraints intact and verify all generated host commands. [app: skillator] [src: owner] [priority: P3] [owner: @sher] [tester: @sher] **Done 2026-12-20: Verified the default rules and generated commands.** (no live test: planned for system test) (@codex-137584:sher:direct)
 
 - [x] F309 — Add /assign-zordon to fill missing owners, testers and priorities from rules. Ask the team lead about gaps. Preserve existing values. [app: skillator] [src: owner] [priority: P2] [owner: @sher] [tester: @sher] **Done 2026-12-20: Verified preview, assignment, missing rules, repeat runs and lock handling.** (no live test: planned for system test) (@codex-137584:sher:direct)
+- [~] F310 — Dashboard and Health tab show this session id. Owner 2026-12-22: 'in dashboard give session id under health and in health tab'. Dashboard HEALTH and the Health tab omit this session's id on the pane and the standalone ops app. PEERS may list other sessions lower on the Dashboard; that does not put this session's id under HEALTH or on the Health tab. Done = pane and standalone Dashboard HEALTH show this session id under HEALTH, the Health tab shows the same id, the id is cut to fit and never wrapped, an unknown session says session unknown, tests pin both surfaces. [app: opbd] [src: owner] [priority: P3] [owner: @sher] [working: cu-pend21] (@cu-pend21:sher:direct)
 
 ## Documentation
 
