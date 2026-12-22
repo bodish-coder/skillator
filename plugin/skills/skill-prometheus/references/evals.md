@@ -73,7 +73,7 @@ MVP fixture uses stub graders. A green benchmark means **with-skill** wins the m
 - `tasks[].rule` — what the grader checks.
 - `tasks[].expect.baseline.pass` / `expect.withSkill.pass` — stub expectations until live agents run.
 
-Copy this pair into `plugin/skills/<name>/evals/` when adding evals to another skill.
+Every `plugin/skills/<name>/` ships this pair under `evals/`. Copy it when you add a skill. The runner loads a skill when the user text names that skill, quotes a phrase from its description, or matches the skill-prometheus needles.
 
 ---
 

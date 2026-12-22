@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "holdout": {
+    "ratio": 0.25,
+    "seed": "teams-uhura"
+  },
+  "cases": [
+    {
+      "id": "positive-named",
+      "user": "Run teams-uhura on this task.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-use",
+      "user": "Please use teams-uhura for this request.",
+      "expectLoad": true,
+      "split": "holdout"
+    },
+    {
+      "id": "negative-unrelated",
+      "user": "Water the office plants this afternoon.",
+      "expectLoad": false,
+      "stubPredictLoad": false
+    },
+    {
+      "id": "negative-neighbour",
+      "user": "Summarise yesterday's meeting notes.",
+      "expectLoad": false,
+      "split": "holdout",
+      "stubPredictLoad": false
+    }
+  ]
+}

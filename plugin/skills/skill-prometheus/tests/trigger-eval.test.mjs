@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
+import { readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   AGENT_ROLES,
@@ -63,4 +64,17 @@ test('F288: full runEval ok on fixture', () => {
   assert.ok(report.trigger.total > 0);
   assert.ok(report.benchmark.total > 0);
   assert.equal(report.ok, true);
+});
+
+test('F288: every plugin skill ships evals and the benchmark loop passes', () => {
+  const skillsRoot = join(SKILL_ROOT, '..');
+  const names = readdirSync(skillsRoot).filter(name => existsSync(join(skillsRoot, name, 'SKILL.md')));
+  assert.ok(names.length >= 46);
+  for (const name of names) {
+    const root = join(skillsRoot, name);
+    assert.ok(existsSync(join(root, 'evals', 'triggers.json')), `${name} missing evals/triggers.json`);
+    const report = runEval(root, { stub: true });
+    assert.equal(report.ok, true, `${name} eval failed`);
+    assert.ok(report.benchmark.total > 0, `${name} benchmark empty`);
+  }
 });

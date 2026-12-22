@@ -74,8 +74,10 @@ export function splitHoldout(cases, opts = {}) {
 }
 
 /** Naive retrieval probe for stub runs and local smoke tests. */
-export function predictLoadFromDescription(userText, description) {
+export function predictLoadFromDescription(userText, description, skillName = '') {
   const text = `${userText}`.toLowerCase();
+  const name = `${skillName}`.toLowerCase();
+  if (name && text.includes(name)) return true;
   const quoted = [...`${description}`.matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase());
   if (quoted.some(q => text.includes(q))) return true;
   const needles = [
@@ -127,7 +129,7 @@ export function runTriggerCases(cases, bundle, { stub }) {
   return cases.map(c => {
     const predicted = stub && c.stubPredictLoad != null
       ? Boolean(c.stubPredictLoad)
-      : predictLoadFromDescription(c.user ?? c.prompt ?? '', bundle.description);
+      : predictLoadFromDescription(c.user ?? c.prompt ?? '', bundle.description, bundle.skillName);
     const pass = predicted === Boolean(c.expectLoad);
     return {
       id: c.id,

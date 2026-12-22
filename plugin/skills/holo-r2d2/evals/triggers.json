@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "holdout": {
+    "ratio": 0.25,
+    "seed": "holo-r2d2"
+  },
+  "cases": [
+    {
+      "id": "positive-named",
+      "user": "Run holo-r2d2 on this task.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-use",
+      "user": "Please use holo-r2d2 for this request.",
+      "expectLoad": true,
+      "split": "holdout"
+    },
+    {
+      "id": "negative-unrelated",
+      "user": "Water the office plants this afternoon.",
+      "expectLoad": false,
+      "stubPredictLoad": false
+    },
+    {
+      "id": "negative-neighbour",
+      "user": "Summarise yesterday's meeting notes.",
+      "expectLoad": false,
+      "split": "holdout",
+      "stubPredictLoad": false
+    }
+  ]
+}
