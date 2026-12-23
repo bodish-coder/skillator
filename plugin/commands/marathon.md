@@ -15,6 +15,9 @@ present: do not `init` or `chain plan`. Follow relay-morpheus
 mode once, with marathon one of the options (already answered this turn -
 don't re-ask).
 
+Plan one Test stage per run with `--after` listing every coding stage,
+before the final verify/review/bump/push stage. Follow chain.md Step 3.
+
 Tickets: $ARGUMENTS
 
 No tickets named: plan the chain over every open ticket on `TICKETS.md`

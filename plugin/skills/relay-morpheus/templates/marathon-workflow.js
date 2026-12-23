@@ -226,14 +226,14 @@ const implement = it => {
     `\nThis stage works and commits in its own worktree: ${wt} - it replaces the run worktree wherever the prompt names it.`
   const { scope, risk } = args.accepted[it.stage]
   return it.prompt + `\n\nTriage ACCEPT (${risk} risk). Scope: ${scope}` + here +
-    '\n\nStop after implementation and local tests, before review or commit. The host runs the deterministic gate and reviewer seats, and resumes this build session for requested changes or to commit the approved diff.'
+    '\n\nTest your change and report the exact command and pass/fail counts. Stop after implementation and local tests, before review or commit. The host runs the deterministic gate and reviewer seats, and resumes this build session for requested changes or to commit the approved diff.'
 }
 
 const row = it => ({ stage: it.stage, code: it.code, ticket: it.ticket, worktree: wtOf(it) })
 if (args.prepare === true) return items.map(it => ({ ...row(it), prompt: implement(it) }))
 
 const focus = {
-  'code-review': 'Check correctness and scope, run the Done check, and quote its output. If the report says PARKED, verify the independent work, confirm the gated files hold no partial guess, and return the existing parked payload with the union of affected files.',
+  'code-review': 'Check correctness and scope, check the reported Done command and pass/fail counts against the diff without repeating the suite. If the report says PARKED, verify the independent work, confirm the gated files hold no partial guess, and return the existing parked payload with the union of affected files.',
   'design-arwen': 'Apply the design-arwen review to the visible UI states, hierarchy, interaction and consistency.',
   'a11y-toph': 'Apply the a11y-toph review to the affected UI, including semantics, keyboard access and focus.',
   'security-review': 'Review the diff defensively for authorization, trust-boundary validation, cryptography and secret handling. Identify corrections without developing exploits or exposing secret values.',

@@ -39,7 +39,10 @@ grep -nE '^\s*- \[[ ~c%v^!?]\]' TICKETS.md
 5. One stage = one Workflow call, at most six items, ordered by dependency
    then age. Stages run one after another. A blocked stage does not stop a
    later stage that does not wait on it; its question is asked once, at the
-   end (`relay-morpheus.sh <id> report`). After the coding stages, one
+   end (`relay-morpheus.sh <id> report`). After all coding stages, plan one driver-owned Test stage. Its
+   `--after` lists every coding stage, including later additions (use `chain edge`).
+   Each implementer tests its own change and reports the exact command and
+   pass/fail counts. After Test, one
    verify-shifu process runs once over the tickets that landed Coded (F264).
    The last stage is always `verify review bump commit push`, owned
    by the main session. A stage that needs another's output gets `--after <n>`.
@@ -50,9 +53,11 @@ Write every stage to the run file, then plan every work stage with its exact
 prompt, **before the first dispatch**:
 
 ```sh
-RM init TICKETS.md "drain the board" "B2+B3 books" "F2+F5 report, F3 cli" "verify review bump commit push"
+RM init TICKETS.md "drain the board" "B2+B3 books" "F2+F5 report, F3 cli" "Test" "verify review bump commit push"
 printf '%s\n' "<the exact per-item prompts the script will send>" > .skillator/chain-66.txt
 RM chain plan 66 --tickets "B2,B3" --fix build --verify build --files shelf/books.py --prompt-file .skillator/chain-66.txt
+# After planning coding stages 66 and 67, save the Step 3 sweep prompt and plan Test:
+RM chain plan 68 --after 66,67 --prompt-file .skillator/chain-68.txt
 ```
 
 `init` printed the run's worktree (`stages work and commit in: ...`): every
@@ -95,6 +100,8 @@ out and why. A request that said "work the board in stages / keep going" is
 the opt-in; "plan" stops here. No "shall I continue?" afterwards.
 
 ## Step 2 — dispatch a stage
+
+If Test is next, go directly to Step 3. Only dispatch coding stages to agents.
 
 Read usage first — before **every** dispatch, the first one included. A
 reading the user gave in the prompt counts too; the higher of the two wins:
@@ -169,16 +176,27 @@ were used is a lie the next session believes — fix it with
 
 ## Step 3 — between stages (the completion notification is the event)
 
-Run every line, in order, before the next dispatch:
+When Test is next, the driver handles it instead of dispatching a ticket.
+For Marathon, start Landing first. Mark Test in flight, then run one full regression sweep on the merged
+run branch before any build, final verification, version bump or push. Record
+the command, counts and tested commit. Fix failures and rerun only what the
+fix affects. Mark Test landed only on success. A failed or skipped sweep
+blocks the push. Continue to the final stage only after Test passes.
+
+For coding stages, run every line in order before the next dispatch:
 
 1. Read the returned array; read `<transcriptDir>/journal.jsonl` before
    believing an empty one. `null` → ticket stays `[~]`, said in the ruling.
    `passed:false` → the ticket stays `[~]`, the `why` in the run file's ruling.
-   `passed:true` → `ticket-meta coded <ID>` (`[c]`) only when the evidence
-   names a check that ran. The main session flips the
+   `passed:true` → `ticket-meta coded <ID>` (`[c]`) only after review and merge
+   with evidence of a passing check. The main session flips the
    board; no agent does. A verdict with `parked` → marathon.md (Park) first:
    `RM park` before anything else; `parked.stop` not `none` is a stop, now.
-2. Regression sweep, then `code-review:code-review` on the staged diff; fix
+2. Read the diff and check the reported command and counts. Do not rerun tests.
+   Run only affected tests if the report is missing or unclear, a failure is
+   unexplained, a merge conflicts in code, or a later stage depends on behaviour
+   the report does not cover. Keep required CLAUDE.md/AGENTS.md guards. Never
+   merge a stage or remove its worktree while tests run there. Run `code-review:code-review` on the staged diff; fix
    findings via a fix agent (3-pass cap). Usage pressure lowers the level,
    never the call: `/code-review low` is the floor. Reading the diff yourself
    is not a review - "to save usage I reviewed it myself" lands nothing.

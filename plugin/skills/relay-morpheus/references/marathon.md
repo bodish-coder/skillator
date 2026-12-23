@@ -210,7 +210,8 @@ halts everything.
 1. `RM land <n> --start` - rebases the run branch onto main in the run's
    worktree (exit 3 on a conflict: nothing moved; a fix stage resolves it on
    the run branch, then `--start` again; exit 2: another run is landing).
-2. Regression sweep, `code-review:code-review` on `main..run/RUN-<n>-...`, the
+2. Run the single Test stage from chain.md Step 3 on the rebased branch.
+   Reuse its recorded pass on resume for the same tested commit. Never repeat it at final review. Then run `code-review:code-review` on `main..run/RUN-<n>-...`, the
    version bump - all committed on the run branch.
 3. `RM land <n> --finish` - fast-forwards main, removes the worktree and the
    branch, marks the run `landed`. Then commit the board on main: run branches
@@ -365,8 +366,10 @@ For an eligible legacy selection, use Legacy recovery above and stop; steps
 1-6 below create a new plan only.
 
 1. When invoked without arguments, run Adaptive marathon-plan (F121) above: analyze eligible tickets from `ticket-meta pick`, compute file disjointness from ticket bodies and git history, identify tickets that can run in parallel worktrees without file conflicts, and suggest the recommended parallel grouping (or sequential) with a confirmation choice before generating the plan. When arguments are given, pick the tickets as [chain.md](chain.md) Step 1 (ids given: only those) and name each one's files. No ticket left → say so, stop.
-2. `RM init TICKETS.md "<title>" "<ID>: <what>" ... "verify review bump commit
-   push"` - one stage per ticket, then the main session's final stage. Numbers
+2. `RM init TICKETS.md "<title>" "<ID>: <what>" ... "Test" "verify review bump commit
+   push"` - one stage per ticket, then Test, then the final stage.
+   Use `chain plan` for Test with a sweep prompt and `--after` listing every
+   coding stage. Keep Test outside `PLAN.phases` and ticket triage. Numbers
    come from `init` (and `RM add` for a ticket found later), never by hand.
 3. Phases follow the mode: sequential - one ticket per phase in pick order,
    each stage `--after` the previous; parallel - a ticket goes in the first phase after every phase holding a ticket
@@ -485,6 +488,8 @@ the recorder can replay that result without duplicating rows.
 
 ### After build: deterministic checks (F187)
 
+Follow chain.md Step 3 for evidence, focused retests and worktree safety.
+Keep the required gate below. Require the exact test command and pass/fail counts.
 At dispatch, tell the builder to return after implementation and local tests,
 before review or commit. Keep its session ID and the full pre-build HEAD SHA
 in the stage's In-flight block. Start from a clean stage worktree, apart
@@ -659,10 +664,10 @@ and stop; none plans every open ticket sequentially and runs.
    stays a separate close (a live test or a `--no-live` reason, F207).
 4. An owner-directed replacement stage (`RM add`, `chain plan`) gets fresh
    triage and the same build, gate and review loop. Keep the saved script intact.
-5. All phases done → `RM chain next` until `FINAL`, then the end batch above
-   (asked once, after the work), then the final stage: `RM stage <final> '~'`,
-   Landing above (`RM land <n> --start`, sweep, `/code-review`, the bump,
-   `--finish`), the push asked alone - headless: `push: waiting for the owner`. After `--finish` and before the push question: **After the last phase: verify-shifu** above, once; its line goes in the end report.
+5. After the coding phases, resolve the end batch and any new coding work.
+   When Test is next, run Landing step 1 before marking Test in flight.
+   Complete Test as in step 2. At `FINAL`, mark the final stage in flight,
+   finish review and bump, then run `RM land <n> --finish`. Ask separately before pushing - headless: `push: waiting for the owner`. After `--finish` and before the push question: **After the last phase: verify-shifu** above, once; its line goes in the end report.
 
 ### Run without the Workflow tool
 

@@ -245,7 +245,7 @@ Standing rules:
 - Before every commit: regression sweep, then `/code-review`
   (`code-review:code-review`) on the staged diff. `skillator:audit-sherlock`
   is the whole-app sweep — pre-release, handover, rot — never per-commit,
-  never inside an implementer.
+  never inside an implementer. In relay runs, implementer tests plus the single run sweep satisfy this rule.
 - Staged work runs to the end, no stop between stages. Six stops: a
   destructive op, a security-sensitive action, a side effect outside this
   worktree (merge, push, publish), the 7-day limit at 97%, a scope-contract

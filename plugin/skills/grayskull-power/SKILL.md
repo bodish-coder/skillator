@@ -96,7 +96,7 @@ the long tail.
 - **Before a commit:** regression sweep the callers you named, then
   `code-review:code-review` over the staged diff. `audit-sherlock` is the
   whole-app / pre-release sweep, **not** a per-commit gate — a Fable fan-out an
-  implementer subagent cannot run.
+  implementer subagent cannot run. In relay runs, implementer tests plus the single run sweep satisfy this rule.
 - **Revert first.** Never stack a fix on a broken fix.
 - **Run to the end.** Six things stop a staged plan — destructive op ·
   security-sensitive action · side effect outside this worktree · 7-day limit

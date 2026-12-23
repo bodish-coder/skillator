@@ -289,7 +289,7 @@ prompt: |
   ## Tests
 
   The implementer already ran the tests and reported results for exactly
-  this code. Do not re-run the suite to confirm their report. Run a test
+  this code. Check the exact command and pass/fail counts. Do not re-run the suite to confirm their report. Run a test
   only when reading the code raises a specific doubt no existing run
   answers — and then a focused test, never a package-wide suite, a race
   detector run, or a high-count loop. If heavy validation seems warranted,

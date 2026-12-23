@@ -29,7 +29,7 @@ option and stop.
    Then skip `[c]` (coded: `/verify-shifu` next), `[%]` (owner checks), `[>]` deferred, `[x]` and `[-]`; say which were skipped
    and why. Nothing left → say so and stop.
 2. **Plan** (relay-morpheus, its chain reference): `init` one run over TICKETS.md - one stage per
-   ticket, then the main session's final verify-review-bump-commit-push stage. `chain plan` each
+   ticket, then one Test stage with `--after` listing every coding stage, then the main session's final verify-review-bump-commit-push stage. `chain plan` each
    ticket stage with `--files` (what the ticket names or will touch) and its exact prompt file
    before the first dispatch; a ticket sharing files with an earlier one gets `--after` it. `chain
    plan` and `chain dispatch` claim each ticket for you (`ticket-meta claim`); a refused claim is
@@ -38,7 +38,7 @@ option and stop.
    the main checkout, never push, never edit TICKETS.md by hand - its first step is the claim (F238)
    `ticket-meta start <ID>` (another session's row: `ticket-meta takeover <ID> --from <code>`, it was
    handed over), and after each commit `ticket-meta progress <ID> <commit - what is left>`; those
-   two are its only board writes.
+   two are its only board writes. Run tests covering the change and report the exact command and pass/fail counts.
    With grayskull-power on (`.skillator/grayskull.md` present) every prompt opens with this line, and without it does not: `Load skillator:code-yoda first (restraint, full): the smallest diff that meets the ticket - no speculative abstraction, no new dependency, no refactor outside the ticket, no ceremony; run its review lens on your diff before /code-review and cut what it flags.`
 3. **Dispatch** - one fresh implementer per ticket (tasks-sentinels): the host's subagent tool (none: run each stored prompt yourself, one at a time, in a fresh context, and say so), given only that
    stage's stored prompt, no session history. `chain decide`, then `chain dispatch <n>` before
@@ -46,13 +46,19 @@ option and stop.
    next`, one stage at a time. Parallel: `RELAY_CHAIN_PARALLEL` from the table above on `chain
    next --all`, one dispatch and one agent per `NEXT` line; refill the
    free slots after each landing. With owners named, every `chain next`, `chain plan` and `chain dispatch` carries `SKILLATOR_PICK_OWNERS` on that one call (F212 above) - never left set after the run.
-4. **Land** each stage when its own agent returns: read the diff, regression sweep, a code review of the staged diff (`/code-review` where the host has it);
+4. **Land** each coding stage after its tests stop. Never merge or remove a worktree during tests.
+   Read the diff and check the reported command and counts. Do not repeat tests. Run only affected
+   tests for missing or unclear evidence, unexplained failures, code conflicts or untested behaviour
+   needed by a later stage. Keep required CLAUDE.md/AGENTS.md guards. Run a code review of the staged diff (`/code-review` where the host has it);
    fix findings through a new implementer. A stage in its own worktree: `chain merge <n>` first
    (exit 3 = conflict: the stage is `!`, a retry stage is planned on the merged branch). Then
    `stage <n> x <sha>` and flip its ticket with `ticket-meta coded <ID>` (tickets-zordon; it edits
    the main checkout's board from any worktree). A failed stage: `!`, its In-flight block kept with the failure.
    A ticket filed for a finding while landing: run queue-jarvis `auto log <ID>` right after logging it (F221).
-5. **Finish**: merge the run branch into main from the main checkout, remove the run worktree and
+5. **Test** once on the merged run branch before any build, final verification, bump or push.
+   Run the full regression suite. Fix failures and rerun only affected tests. A skipped or failing
+   sweep blocks the push.
+6. **Finish**: merge the run branch into main from the main checkout, remove the run worktree and
    branch, bump the version where the repo's rule says so, then ask before the push - never push
    unasked. Headless or no answer: stop there and say `push: waiting for the owner`.
 

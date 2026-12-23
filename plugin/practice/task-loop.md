@@ -285,6 +285,6 @@ Then clean up this design's workspace, and finish the branch per PRACTICE.md §8
 | "I'll skip review on this one, it's obviously fine" | Obviously-fine tasks pass review in one cheap pass. Skipping is how the sixth task inherits the second's mistake. |
 | "One more fix round will do it" | After round three the breaker trips — PRACTICE.md §7's count, same rule. Round four has never once been the answer. |
 | "I'll paste the diff so I can see it too" | Then it is in your context forever. Pass the path. |
-| "I'll let the reviewer re-run the tests to be sure" | The implementer ran them and reported the output. Duplicating a suite per review is how a build costs triple. |
+| "I'll let the reviewer re-run the tests to be sure" | Check the exact command and pass/fail counts. The relay driver runs the full suite once after all coding stages. Duplicating a suite per review is how a build costs triple. |
 | "The implementer can spawn its own reviewer" | Its approval counts for nothing and costs full price. Review is the controller's seat. |
 | "I'll dispatch all six implementers at once" | Only if their files are disjoint. Otherwise you are buying a merge conflict per task. |

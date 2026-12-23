@@ -64,7 +64,7 @@ Every ticket names the files it may touch, before work starts. Then:
 it afterwards. Run the callers you named, plus `codegraph affected <changed
 files>` for the tests that cover them — and, for any changed file codegraph
 does not index, `git grep -l <its file name>` for the tests and scripts that
-run it. Green, or the fix is not done.
+run it. Green, or the fix is not done. In relay runs, implementer tests plus the single run sweep satisfy this rule.
 
 Then **`code-review:code-review` over the staged diff** — the cheap, correct tool
 for a working diff, and the one `audit-sherlock` itself points at for this job.
