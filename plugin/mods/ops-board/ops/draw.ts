@@ -9,7 +9,8 @@ import type { Color } from 'claude-code'
 import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
 import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
 import { shiftText } from '../hooks/lib/shift'
-import { cells, prefix } from '../hooks/lib/cells'
+import { cells, cut, prefix } from '../hooks/lib/cells'
+import { sessionLine } from '../hooks/lib/healthlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
@@ -21,7 +22,7 @@ import { messageLines, pendingHandoffOf, selectedOf, shownMsgs, unreadCount } fr
 import { peerTabLines, peersPanel } from '../hooks/lib/peers'
 import { buildModel, chipsShown, documentationRows, expandedDescription, headKey, HEAD, isDecidable, isHead, isUserHead, isUserSectionOpen, missingNotice, missingTags, offsetFor, rowPerson, isTestingBox, shortTitle, wrapDescription } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { engageOf, isFinished, modeOf, runCollapseHead, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
+import { engageOf, isFinished, modeOf, runCollapseHead, runDetails, runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, stageDetailLines, stageStatus, stageSummaryParts, statusColor } from '../hooks/lib/runlines'
 import { treeLines } from '../hooks/lib/agents'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, isOpen, paint, PRIORITIES, STATE_COLOR, priorityFilterOptions, prioritySelectors, testerOf, visible } from '../hooks/lib/board'
 import { ageText, DISK, figure, GiB, HOLD_UNKNOWN, isStale, MEM, MUTED_HOW, mutedWords } from '../hooks/lib/facts'
@@ -140,7 +141,6 @@ function fitSegs(line: Seg[], cols: number, ell = '…'): Seg[] {
 }
 
 const width = (line: Seg[]) => line.reduce((n, s) => n + cells(s.text), 0)
-const cut = (s: string, room: number) => (cells(s) <= room ? s : prefix(s, Math.max(0, room - 1)) + '…')
 const dim = (text: string): Seg => ({ text, dim: true })
 const join = (parts: Seg[][], sep: string): Seg[] => parts.flatMap((p, i) => (i ? [{ text: sep }, ...p] : p))
 const LEVEL_COLOR: Record<Level, Color> = { green: 'success', amber: 'warning', red: 'error' }
@@ -801,6 +801,7 @@ function runRows(s: State, sel: string): Keyed[] {
         for (const l of stageDetailLines(run, st)) out.push({ ...l, segs: [{ text: '      ' }, ...l.segs] })
       }
     }
+    if (run.metered) out.push(...runDetails(run))
     // F275: the actions are the footer's key row; under the open run only why e would refuse
     const eligible = engageOf(run, s.now)
     if (!fin && 'refused' in eligible) out.push({ key: 'refused:' + run.id, segs: [{ text: '    ' }, { text: eligible.refused, color: 'warning' }] })
@@ -898,6 +899,7 @@ function healthBody(s: State, room: number): Seg[][] {
   const credit = row('Credit', [dim('not available')])
   const out: Seg[][] = [
     [{ text: 'Usage'.padEnd(15), bold: true }, dim('from watch-cortana usage-watch level')],
+    [{ text: '  ' + sessionLine(s.sessionId, s.session, s.cols - 2, cut) }],
     profileRow(s),
     ...(s.versions ? [row('Plugins', [dim(s.versions)])] : []),   // moved here from the Dashboard 2026-12-03
     usageRow('5-hour', u?.five ?? null, FIVE_HOLD_PCT, s.now),
@@ -1651,7 +1653,7 @@ function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[
   const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
   let i = 1
   const fullWidth: Seg[][] = []
-  while (i < health.length && HOLD_WIDE.test(textOf(health[i]!))) {
+  while (i < health.length && (/^session /.test(textOf(health[i]!)) || HOLD_WIDE.test(textOf(health[i]!)))) {
     fullWidth.push(fitSegs(health[i]!, cols))
     i++
   }
@@ -1664,8 +1666,10 @@ function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[
   return { fullWidth, split }
 }
 
-function trimWideOverview(prefix: Seg[][], split: Seg[][], tail: Seg[][], room: number, cols: number): Seg[][] {
+function trimWideOverview(prefixIn: Seg[][], split: Seg[][], tail: Seg[][], room: number, cols: number): Seg[][] {
+  let prefix = prefixIn
   let body = [...prefix, ...split, ...tail]
+  const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
   const dropBlank = () => {
     const blank = body.findIndex(row => row.length === 0)
     if (blank < 0) return false
@@ -1673,12 +1677,17 @@ function trimWideOverview(prefix: Seg[][], split: Seg[][], tail: Seg[][], room: 
     return true
   }
   while (body.length > room && dropBlank()) { /* gaps first */ }
+  while (body.length > room) {
+    const si = prefix.findIndex((row, i) => i > 0 && /^session /.test(textOf(row)))
+    if (si < 0) break
+    prefix = prefix.filter((_, j) => j !== si)
+    body = [...prefix, ...split, ...tail]
+  }
   let bands = split
-  while (body.length > room && bands.length > 1) {
+  while (body.length > room && bands.length > 2) {
     bands = bands.slice(0, -1)
     body = [...prefix, ...bands, ...tail]
   }
-  const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
   while (body.length > room) {
     const i = body.findIndex(row => textOf(row).includes('listener not checked'))
     if (i < 0) break
@@ -1698,10 +1707,11 @@ function overviewBody(s: State, room: number): Seg[][] {
   const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)
   const cellRoom = (i: number) => (wide && i ? half : s.cols)
   const source = dashboardPanels({
-    health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now },
+    health: { usage: s.usage, machine: s.machine, relay: s.relay, now: s.now, sessionId: s.sessionId, session: s.session, cols: s.cols },
     runs: s.runsRead ? s.runs : null,
     unread: unreadCount(s.messages, s.msgRead),
     listener: s.teamsArm,
+    room: s.cols,
     ...(wide ? { cell: half } : {}),
   })
   const titleRow = (panel: typeof source[number], i: number): Seg[] =>
@@ -1734,7 +1744,8 @@ function overviewBody(s: State, room: number): Seg[][] {
   }
   if (room < 4) return placeGit(short.map(panel => fitSegs([...panel[0]!, { text: '  ' }, ...panel[1]!], s.cols)), 1, git, room, s.cols)
   const gitWide = gitBadgeRows(s, half)
-  const cramped = room < panels[0]!.length + Math.max(panels[1]!.length, panels[2]!.length)
+  const healthRows = panels[0]!.length - 1   // F310: cramped short form omits the session body line
+  const cramped = room < healthRows + Math.max(panels[1]!.length, panels[2]!.length) + 1
   const shown = cramped ? short : panels
   const healthTitle = [fitSegs(shown[0]![0]!, s.cols)]
   const { fullWidth, split } = healthSystemGitSplit(shown[0]!, gitWide, s.cols, half)

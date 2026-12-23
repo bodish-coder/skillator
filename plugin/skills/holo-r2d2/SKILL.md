@@ -1,15 +1,12 @@
 ---
 name: holo-r2d2
 description: >-
-  Use when the user says "Help me, Obi-Wan", "help me obiwan" or "help me obi
-  wan kenobi" - alone, with a run (RUN-12) or ticket (F39); "draw it";
-  or to show a run, its decisions, a
-  plan or design diagram: Artifact, HTML file, Markdown with
-  Mermaid or an SVG; free-form architecture (boxes and arrows) with
-  render-and-look — or when several owner decisions
-  need answering - the decision wizard; "check wizard answers" or "r2d2
-  answers" finds the wizard's saved answers. NOT for answering or ruling decisions (`relay-morpheus`), NOT the
-  ticket board (`tickets-zordon`).
+  Use for "Help me, Obi-Wan", "help me obiwan", "help me obi wan kenobi",
+  "draw it", a run (RUN-12), ticket (F39), decisions, plans or architecture
+  diagrams. Render Artifact, HTML, Markdown with Mermaid, or SVG. Use the
+  decision wizard for multiple owner choices. "check wizard answers" or
+  "r2d2 answers" finds saved answers. Route rulings to relay-morpheus and
+  the ticket board to tickets-zordon.
 ---
 
 # holo-r2d2 - the run, projected

@@ -5,7 +5,7 @@ wondelai, and blader/humanizer (MIT). No upstream SKILL.md files are vendored
 wholesale; this manifest records method sources for attribution and optional
 `upstream-check` drift watch.
 
-Keep the table under `## Upstreams` in its current shape if you extend it.
+Move a reference to `## Upstreams` when its absorbed commit is known.
 
 Version numbers are not a signal. The check compares commits, not versions.
 
@@ -13,9 +13,7 @@ Version numbers are not a signal. The check compares commits, not versions.
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | copy-hermes files / sections |
 |---|---|---|---|---|---|
-| marketingskills-copy | `marketingskills/skills` (landscape ref) | `copywriting/SKILL.md`<br>`copy-editing/SKILL.md`<br>`product-marketing/SKILL.md`<br>`offers/SKILL.md`<br>`pricing/SKILL.md` | `pending-watch` | 2026-12-22 | `references/methods.md` surfaces, offer/first price; `references/seven-sweeps.md` sweeps, A/B/C, three-question gate |
 | wondelai-positioning | `wondelai/skills` | `obviously-awesome/SKILL.md`<br>`storybrand/SKILL.md`<br>`hundred-million-offers/SKILL.md` | `0dea03f507c913801c94516e352e6859116a02d5` | 2026-12-22 | `references/methods.md` five-step positioning, SB7 one-liner, value equation |
-| blader-humanizer | `blader/humanizer` | `SKILL.md` | `pending-watch` | 2026-12-22 | Cites `plugin/references/plain-prose.md` (floor absorbs humanizer pass pattern) |
 
 Notes on the rows:
 
@@ -26,6 +24,13 @@ Notes on the rows:
   enforceable floor. copy-hermes applies it on every surface.
 - **marketingskills** and **humanizer** commits are placeholders until
   `absorb-rogue` or `upstream-check` pins them — methods are already re-expressed.
+
+## Unpinned references
+
+| Name | Repo | Watched paths | Absorbed commit | Absorbed | copy-hermes files / sections |
+|---|---|---|---|---|---|
+| marketingskills-copy | `marketingskills/skills` (landscape ref) | `copywriting/SKILL.md`<br>`copy-editing/SKILL.md`<br>`product-marketing/SKILL.md`<br>`offers/SKILL.md`<br>`pricing/SKILL.md` | `pending-watch` | 2026-12-22 | `references/methods.md` surfaces, offer/first price; `references/seven-sweeps.md` sweeps, A/B/C, three-question gate |
+| blader-humanizer | `blader/humanizer` | `SKILL.md` | `pending-watch` | 2026-12-22 | Cites `plugin/references/plain-prose.md` (floor absorbs humanizer pass pattern) |
 
 ## Modifications
 

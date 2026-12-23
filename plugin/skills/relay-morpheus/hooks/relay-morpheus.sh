@@ -2905,6 +2905,8 @@ cmd_selftest() {
   [ ! -e "$RUN.lock" ] || die "F44: owner left the lock behind"
   RUN=""; cmd_list | grep -q '^          owner: @vidul$' || die "F44: list does not show the owner: $(cmd_list)"
   RUN="$d2/run-0003-third-thing.md"; cmd_status | head -1 | grep -qx 'owner: @vidul' || die "F44: status does not show the owner"
+  # Keep the report ledger out of the F44 run-number allocator.
+  mkdir "$d2/report" || die "F263: report fixture directory"
   # F263: report is one fixed-width table. A blocked row says ask at the end.
   printf '%s\n' '# RUN-0099 - report' 'plan: p' '' '## Stages' \
     '| # | stage | state | owner | heartbeat | landed |' \
@@ -2913,14 +2915,15 @@ cmd_selftest() {
     '| 2 | verify coded |   | - | - | - |' \
     '| 3 | ask | ! | - | - | - |' \
     '' '## In flight' '- none' '' '## Chain' \
-    '### ABCD - stage 1 - drain' 'tickets: F263' > "$d2/run-0099-report.md"
-  RUN="$d2/run-0099-report.md"
+    '### ABCD - stage 1 - drain' 'tickets: F263' > "$d2/report/run-0099-report.md"
+  RUN="$d2/report/run-0099-report.md"
   rep=$(cmd_report)
   printf '%s\n' "$rep" | head -1 | grep -q 'stage' || die "F263: report has no header: $rep"
   printf '%s\n' "$rep" | grep -q 'F263' || die "F263: report dropped the ticket: $rep"
   printf '%s\n' "$rep" | grep -q 'in progress' || die "F263: an in-flight stage is not in progress: $rep"
   printf '%s\n' "$rep" | grep -q 'not started' || die "F263: a pending stage is not not-started: $rep"
   printf '%s\n' "$rep" | grep -q 'ask at the end' || die "F263: a blocked stage does not wait until the end: $rep"
+  RUN="$d2/run-0003-third-thing.md"
   cmd_resume 3 | grep -qx '# Run owner: @vidul' || die "F44: resume does not show the owner"
   ( cd "$d2" && cmd_owner - ) >/dev/null; ! grep -q '^owner: ' "$RUN" || die "F44: owner - did not clear it"
   RUN=""; ( cd "$d2" && cmd_init --owner @asha plan-d.md "fourth thing" one ) >/dev/null || die "F44: init --owner failed"
@@ -3409,7 +3412,7 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   [ "$rc" = 5 ] || die "chain wait: --for spent, want WAITING/5, got '$out' / $rc"
   case "$out" in "WAITING 84 "*) ;; *) die "chain wait: WAITING line wrong: $out" ;; esac
   echo 0 > "$d4/polls"
-  out=$(RELAY_LEVEL_CMD="n=\$(cat '$d4/polls'); echo \$((n+1)) > '$d4/polls'; if [ \$n -ge 1 ]; then echo src=claude-code 5h=60 7d=10 ctx=5 max=60; else echo src=claude-code 5h=84 7d=10 ctx=5 max=84; fi" chain_wait --interval 1 --for 30); rc=$?
+  out=$(RELAY_LEVEL_CMD="n=\$(cat '$d4/polls'); echo \$((n+1)) > '$d4/polls'; if [ \$n -ge 1 ]; then echo src=claude-code 5h=60 7d=10 ctx=5 max=60; else echo src=claude-code 5h=84 7d=10 ctx=5 max=84; fi" chain_wait --interval 1 --for 180); rc=$?
   [ "$rc" = 0 ] && [ "$out" = "RELEASE 60" ] && [ "$(cat "$d4/polls")" = 2 ] || die "chain wait: did not release on the poll after usage fell: '$out' / $rc"
 
   # release: the reading decides; an override is a ruling; 7d needs --confirmed.

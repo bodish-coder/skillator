@@ -163,6 +163,11 @@ function Invoke-Check([string]$path) {
     [Console]::Error.WriteLine("${prog}: manifest not found: $path"); return 2
   }
   $rows = @(Get-Rows $path)
+  if ($rows.Count -eq 0 -and (Select-String -LiteralPath $path -Pattern '^## Unpinned references$' -Quiet) -and
+      -not (Select-String -LiteralPath $path -Pattern '^## Upstreams' -Quiet)) {
+    Write-Output 'skipped: reference-only manifest, no absorbed commits'
+    return 0
+  }
   if ($rows.Count -eq 0) { [Console]::Error.WriteLine("${prog}: no rows under '## Upstreams' in $path"); return 2 }
   Select-Backend
   $worst = 0

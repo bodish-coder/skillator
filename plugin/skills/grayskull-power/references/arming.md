@@ -228,39 +228,24 @@ persisted: skip this whole step silently.
 
 code-yoda: full
 
-Load and follow `skillator:grayskull-power` for all work here, before
-anything else. Claude Code: `Skill` tool; Antigravity: `/grayskull-power`;
-Pi: `/skill:grayskull-power`; Codex/Cursor: read that skill's `SKILL.md`.
-Print its banner once per session, then route per table.
+Load and follow `skillator:grayskull-power` before all work.
+Claude Code: `Skill` tool. Antigravity: `/grayskull-power`. Pi: `/skill:grayskull-power`.
+Codex/Cursor: read its `SKILL.md`. Print the banner once per session and route each request.
 
-Standing rules:
-- Use ASD-STE100 Simplified Technical English as the default style for all
-  user-facing CLI replies, including questions, progress updates, and summaries.
-  Use short sentences and active verbs. Use one term for each concept.
-  Give one instruction per step. Start each instruction with a verb.
+- Default to ASD-STE100 Simplified Technical English for user-facing CLI replies, including questions, progress updates, and summaries.
   Keep code, commands, paths, identifiers, quotations, and raw output exact.
   Preserve required formats and the user's requested language and style.
-- `TICKETS.md` is the board — `skillator:tickets-zordon` owns it.
-- Reproduce before fixing; map with `codegraph` first.
-- Before every commit: regression sweep, then `/code-review`
-  (`code-review:code-review`) on the staged diff. `skillator:audit-sherlock`
-  is the whole-app sweep — pre-release, handover, rot — never per-commit,
-  never inside an implementer. In relay runs, implementer tests plus the single run sweep satisfy this rule.
-- Staged work runs to the end, no stop between stages. Six stops: a
-  destructive op, a security-sensitive action, a side effect outside this
-  worktree (merge, push, publish), the 7-day limit at 97%, a scope-contract
-  breach, a failed repro. Else log a `Ruling:` in the run file. With
-  shift-cortana armed, 96% starts the shift (SHIFT NOW); 97% remains the stop.
-  `skillator:relay-morpheus` owns `.skillator/run.md`, updated before
-  dispatch, never after.
-- One task per fresh implementer, own prompt, no session history —
-  `skillator:tasks-sentinels` runs that loop. Same-file tasks do not fan out.
-- Usage watch — before each non-trivial step run
-  `<SKILL_DIR>/../watch-cortana/hooks/usage-watch.sh check`
-  (Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File
-  "<SKILL_DIR>/../watch-cortana/hooks/usage-watch.ps1" -Mode check`).
-  It prints `HANDOFF NOW` plus an order — follow it. Claude Code's `Stop`
-  hook does this already; skip it.
+- Use `skillator:tickets-zordon` for `TICKETS.md`. Reproduce and map with `codegraph` first.
+- Before every commit: regression sweep, then `/code-review` on the staged diff.
+  In relay runs, implementer tests plus the single run sweep satisfy the test rule.
+  Reserve `skillator:audit-sherlock` for whole-app reviews.
+- Follow the six stops. With shift-cortana armed, 96% starts the shift.
+  At 97% weekly, stop all agents and create a handoff.
+  Otherwise continue and record rulings in `.skillator/run.md` before dispatch.
+- Give each task to a fresh implementer. Serialize same-file tasks.
+- Before each nontrivial step run `<SKILL_DIR>/../watch-cortana/hooks/usage-watch.sh check`
+  (Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/../watch-cortana/hooks/usage-watch.ps1" -Mode check`).
+  Follow `HANDOFF NOW`. Claude Code's Stop hook already checks.
 ```
 
 Write that block **verbatim**, with exactly one substitution — `<SKILL_DIR>`,

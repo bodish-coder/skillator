@@ -1,6 +1,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -17,7 +18,10 @@ import { vsixEntries, zip } from '../pack.mjs'
 
 const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(join(tmpdir(), prefix)); tmpDirs.push(d); return d }
-after(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+// Give outstanding host probes time to release their working directory on Windows.
+after(async () => {
+  for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+})
 
 const BOARD = '# Tickets\n\n- [ ] F90 - agy fixture ticket <b>\n- [?] F91 - a decision [decide:@asha]\n'
 const repo = () => { const d = mkTmp('ops-agy-repo-'); writeFileSync(join(d, 'TICKETS.md'), BOARD); return d }
@@ -148,7 +152,7 @@ test('no workspace folder: the frame is of deps.cwd; a wrong flag is an error me
   registerOps(f.api, f.ctx, { appDir, env: {}, cwd: repo() })
   assert.match(await f.cmds.get(ONCE)!(noSkills()) as string, /▸ Pending \(1\)/)
   assert.equal(await f.cmds.get(ONCE)!(['--tab', 'nope']), null)
-  assert.match(f.errors[0]!, /--tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, docs, peers, got nope/)
+  assert.match(f.errors[0]!, /--tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, setup, docs, peers, got nope/)
   assert.match(f.errors[0]!, /^usage: skillator\.ops /m)
   await f.cmds.get(OPEN)!(['--tab', 'bogus'])                  // F76: workflows is a tab word now
   assert.equal(f.created, 0)
@@ -170,7 +174,7 @@ test('the panel: frames at the size the page reports, keys reach the reducer, q 
   f.send({ type: 'key', key: 'ArrowDown' })            // F61: down to the Pending header, Enter opens it
   f.send({ type: 'key', key: 'Enter' })
   await new Promise(r => setTimeout(r, 50))
-  assert.match(f.lastFrame(), /▾ Pending \(1\)\n› ● F90 +agy fixture ticket <b>|▾ Pending \(1\)\n {2}● F90 +agy fixture ticket <b>/)
+  assert.match(f.lastFrame(), /▾ Pending \(1\)\n› ● +F90 +agy fixture ticket <b>|▾ Pending \(1\)\n {2}● +F90 +agy fixture ticket <b>/)
   assert.match(f.posted.at(-1)!.html, /&lt;b&gt;/)        // the title's markup is text, never markup
   // a second open reveals the same panel
   await f.cmds.get(OPEN)!()

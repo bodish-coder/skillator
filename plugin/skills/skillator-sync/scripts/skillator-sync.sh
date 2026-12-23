@@ -312,21 +312,24 @@ EOF
   cat > "$st/real-stub.sh" <<RSTUB
 #!/bin/sh
 case "\$1 \$2" in
-  "latest DietrichGebert/ponytail") echo 2a1fe842d078cf66ec7f3e6096a8ca4279c2cad7 ;;
-  "latest anthropics/claude-code") echo dbdd79cebfae5891f5b0fab6f7773ea520d289a7 ;;
-  "latest emilkowalski/skills") echo 85e8e2363b713506e1d5b6e07a0eb2da66be1bc3 ;;
-  "latest pbakaus/impeccable") echo 71a3341289b86b7b628dd40d5d69c1e686a181b0 ;;
-  "latest nextlevelbuilder/ui-ux-pro-max-skill") echo dcc40ff5133ef78276117db0cc34e7b83cc8aeba ;;
   "latest Jakeschincariol/replica-skill") echo 77c9436fb3d18c3d58169efb8caf4fe906b0dc51 ;;
   "latest anthropics/knowledge-work-plugins") echo 2574e29377c7173d0cecffef29a6ecbd7f8ccb5d ;;
+  "latest DietrichGebert/ponytail") echo df9e89941d50419fd5bcf1de41e28097f1db49b2 ;;
+  "latest wondelai/skills") echo 0dea03f507c913801c94516e352e6859116a02d5 ;;
+  "latest anthropics/claude-plugins-official") echo 44490cccaf6d9f82fdeec9416fbf7c9bd72575dc ;;
+  "latest emilkowalski/skills") echo 0f2e23b32bb1265e84cff8d3e75785fec953fb1b ;;
+  "latest pbakaus/impeccable") echo 96376d862041ae75b72d1dd751907ded25ffe11e ;;
+  "latest nextlevelbuilder/ui-ux-pro-max-skill") echo a3cceff753ff78e86908584bf1c36e4fbfb4365b ;;
+  "latest phuryn/pm-skills") echo 8202bdd7f172f55636102768083461e43b6ec359 ;;
+  "latest uditgoenka/autoresearch") echo 3b18f5e030bb55a46ba4bab3b397e2bf49465cb0 ;;
   *) exit 2 ;;
 esac
 RSTUB
   export UPSTREAM_CHECK_FETCH="sh $st/real-stub.sh"
   out=$(sh "$me" check 2>&1); rc=$?
   assert_ok "$([ $rc = 0 ] && echo 0 || echo 1)" "real manifests sweep exits 0 under matching stub, got $rc: $out"
-  echo "$out" | grep -q "^summary: 16 unchanged, 0 changed, 0 error$"
-  assert_ok $? "real manifests sweep checks all 16 upstream rows across the tracked manifests: $out"
+  echo "$out" | grep -q "^summary: 20 unchanged, 0 changed, 0 error$"
+  assert_ok $? "real manifests sweep checks all 20 pinned upstream rows across the tracked manifests: $out"
 
   [ $fail_cnt -eq 0 ] || exit 1
   echo "ok - skillator-sync.sh selftest ($pass/$pass passed)"

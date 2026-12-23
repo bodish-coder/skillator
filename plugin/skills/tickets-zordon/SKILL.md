@@ -1,14 +1,12 @@
 ---
 name: tickets-zordon
 description: >-
-  Use when the user reports a bug or asks for a feature, says "log this",
-  "what's pending", "ticket", "B3", "F12", "A4", "next ticket number", "mark
-  it done", "block it", "defer it", "cancel it", "list tickets", "list tickets
-  status", "sync tickets", "assign F12 to @asha", "D ticket", a project-related
-  research or documentation question, "ultracode", "use a workflow",
-  mentions TICKETS.md, or when starting work needing the open set. Also
-  at session end, to sync statuses. NOT an issue tracker or Jira/GitHub sync;
-  NOT for harvesting `ponytail:` markers (`code-yoda`).
+  Use for bugs, features, "log this", "what's pending", "ticket", "B3",
+  "F12", "A4", "next ticket number", "mark it done", "block it", "defer it",
+  "cancel it", "list tickets", "list tickets status", "sync tickets",
+  "assign F12 to @asha", "D ticket", project research or documentation,
+  "ultracode", "use a workflow", TICKETS.md, open work and session-end
+  status sync. Excludes Jira/GitHub sync and code-yoda marker harvesting.
 ---
 
 # tickets-zordon — serialised tickets, worked as a workflow

@@ -45,7 +45,7 @@ fi
 grep -q '<SKILL_DIR>' "$live" && die "$live still contains the literal <SKILL_DIR>"
 p=$(sed -n 's|.*`\(.*/\.\./[a-z0-9-]*/hooks/usage-watch\.sh\) check`.*|\1|p' "$live")
 [ -n "$p" ] || die "no usage-watch.sh path found in $live"
-case $p in /*|?:/*) ;; *) p="$root/$p" ;; esac
+case $p in /*|?:/*) ;; *) p="$root/../$p" ;; esac
 [ -f "$p" ] || die "usage-watch path does not resolve to a file: $p"
 
 echo "ok — .skillator/grayskull.md matches the arming.md template"

@@ -7,7 +7,6 @@
 //   {emit: "SIGHUP"|"SIGTERM"}  process.emit(sig) - the handler path, on any OS
 //   {signalSelf: "SIGTERM"}     a real signal (POSIX only)
 //   {throw: true}               an uncaught exception on the next tick
-//   {wedge: true}               a busy loop: alive, but no tick ever runs again
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -24,7 +23,6 @@ process.on("message", (m) => {
   if (m.emit) process.emit(m.emit, m.emit);
   else if (m.signalSelf) process.kill(process.pid, m.signalSelf);
   else if (m.throw) setImmediate(() => { throw new Error("selftest: injected crash"); });
-  else if (m.wedge) setImmediate(() => { for (;;) { /* wedged */ } });
 });
 // The CLI's own loop when the bridge has it; otherwise exactly what `cerebro native`
 // did before runNative existed (so a failing-first run measures the old code).
@@ -35,6 +33,11 @@ const run = br.runNative ?? (async (s, { home: h }) => {
   while (!(await s.tick())) await br.sleep(1000);
   return 0;
 });
+// SEC9: runNative starts the watchdog before the first tick. Block there
+// without racing an IPC message against the supervisor's own TTL check.
+if (process.env.STUB_WEDGE_ON_START === "1") {
+  sup.tick = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
 process.send?.({ up: true });
 const code = await run(sup, { home, tickMs: 200 });
 process.send?.({ done: code });

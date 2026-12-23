@@ -4,7 +4,7 @@ holo-r2d2 projects relay runs and designs. F302 adds **architecture diagram
 mode** references by re-expressing ideas from the landscape port map — not by
 installing upstream skills.
 
-## Upstreams
+## Unpinned references
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | holo-r2d2 files / sections |
 |---|---|---|---|---|---|

@@ -4,9 +4,9 @@ upgrade-reactor re-expresses dependency-upgrade workflow from Anthony Fu's
 `antfu-upgrade-deps` skill (MIT). No upstream SKILL.md is vendored wholesale;
 this manifest records the source for attribution and optional drift watch.
 
-Keep the table under `## Upstreams` in its current shape if you extend it.
+Move a reference to `## Upstreams` when its absorbed commit is known.
 
-## Upstreams
+## Unpinned references
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | upgrade-reactor files / sections |
 |---|---|---|---|---|---|

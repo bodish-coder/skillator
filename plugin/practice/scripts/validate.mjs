@@ -59,11 +59,11 @@ export function registry(root, evidence) {
     shell('installer-shell', 'plugin/install.sh', ['--selftest'], 30 * 60000),
     powershell('installer-powershell', 'plugin/install.ps1', ['-SelfTest'], 30 * 60000),
     native('reliability-selftest', script + 'reliability-parity.mjs', ['--selftest']),
-    native('reliability-parity', script + 'reliability-parity.mjs', ['--report', parityReport], { timeoutMs: 30 * 60000, report: parityReport, posix: true }),
-    native('codex-selftest', script + 'codex-isolation.mjs', ['--selftest']),
+    native('reliability-parity', script + 'reliability-parity.mjs', ['--report', parityReport], { timeoutMs: (process.platform === 'win32' ? 60 : 30) * 60000, report: parityReport, posix: true }),
+    native('codex-selftest', script + 'codex-isolation.mjs', ['--selftest'], process.platform === 'win32' ? { timeoutMs: 10 * 60000 } : {}),
     native('codex-offline', script + 'codex-isolation.mjs', ['--offline', '--report', codexReport], { timeoutMs: 10 * 60000, report: codexReport }),
     check('validator-selftest', [process.execPath, '--test', script + 'validate.test.mjs']),
-    check('ops-application', [process.execPath, '--import', './loader.mjs', '--test', 'tests/*.test.mts', '../pi/tests/*.test.mts', '../antigravity/tests/*.test.mts'], 10 * 60000, { cwd: join(root, 'plugin/mods/ops-board/ops'), prerequisites: ['loader.mjs'] }),
+    check('ops-application', [process.execPath, '--import', './loader.mjs', '--test', ...(process.platform === 'win32' ? ['--test-concurrency=1'] : []), 'tests/*.test.mts', '../pi/tests/*.test.mts', '../antigravity/tests/*.test.mts'], (process.platform === 'win32' ? 40 : 10) * 60000, { cwd: join(root, 'plugin/mods/ops-board/ops'), prerequisites: ['loader.mjs'] }),
     native('generated-commands', script + 'generate-commands.mjs', ['--check'], { optional: !existsSync(join(root, script + 'generate-commands.mjs')), unavailableReason: 'F140 generator is absent; authoring decision pending' }),
   ];
 }

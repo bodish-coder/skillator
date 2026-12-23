@@ -306,13 +306,16 @@ exit 2
     $realStub = @"
 param([string]`$op, [string]`$repo, [string]`$x, [string]`$y)
 switch ("`$op `$repo") {
-  'latest DietrichGebert/ponytail'              { Write-Output '2a1fe842d078cf66ec7f3e6096a8ca4279c2cad7'; exit 0 }
-  'latest anthropics/claude-code'               { Write-Output 'dbdd79cebfae5891f5b0fab6f7773ea520d289a7'; exit 0 }
-  'latest emilkowalski/skills'                  { Write-Output '85e8e2363b713506e1d5b6e07a0eb2da66be1bc3'; exit 0 }
-  'latest pbakaus/impeccable'                   { Write-Output '71a3341289b86b7b628dd40d5d69c1e686a181b0'; exit 0 }
-  'latest nextlevelbuilder/ui-ux-pro-max-skill' { Write-Output 'dcc40ff5133ef78276117db0cc34e7b83cc8aeba'; exit 0 }
-  'latest Jakeschincariol/replica-skill'        { Write-Output '77c9436fb3d18c3d58169efb8caf4fe906b0dc51'; exit 0 }
-  'latest anthropics/knowledge-work-plugins'   { Write-Output '2574e29377c7173d0cecffef29a6ecbd7f8ccb5d'; exit 0 }
+  'latest Jakeschincariol/replica-skill' { Write-Output '77c9436fb3d18c3d58169efb8caf4fe906b0dc51'; exit 0 }
+  'latest anthropics/knowledge-work-plugins' { Write-Output '2574e29377c7173d0cecffef29a6ecbd7f8ccb5d'; exit 0 }
+  'latest DietrichGebert/ponytail' { Write-Output 'df9e89941d50419fd5bcf1de41e28097f1db49b2'; exit 0 }
+  'latest wondelai/skills' { Write-Output '0dea03f507c913801c94516e352e6859116a02d5'; exit 0 }
+  'latest anthropics/claude-plugins-official' { Write-Output '44490cccaf6d9f82fdeec9416fbf7c9bd72575dc'; exit 0 }
+  'latest emilkowalski/skills' { Write-Output '0f2e23b32bb1265e84cff8d3e75785fec953fb1b'; exit 0 }
+  'latest pbakaus/impeccable' { Write-Output '96376d862041ae75b72d1dd751907ded25ffe11e'; exit 0 }
+  'latest nextlevelbuilder/ui-ux-pro-max-skill' { Write-Output 'a3cceff753ff78e86908584bf1c36e4fbfb4365b'; exit 0 }
+  'latest phuryn/pm-skills' { Write-Output '8202bdd7f172f55636102768083461e43b6ec359'; exit 0 }
+  'latest uditgoenka/autoresearch' { Write-Output '3b18f5e030bb55a46ba4bab3b397e2bf49465cb0'; exit 0 }
 }
 exit 2
 "@
@@ -321,7 +324,7 @@ exit 2
     $env:UPSTREAM_CHECK_FETCH = $realStubPath
     $r = Run-Sync @('check')
     Assert-Ok ($r.Rc -eq 0) "real manifests sweep exits 0 under matching stub, got $($r.Rc): $($r.Out)"
-    Assert-Ok ($r.Out -match '(?m)^summary: 16 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 16 upstream rows across the tracked manifests: $($r.Out)"
+    Assert-Ok ($r.Out -match '(?m)^summary: 20 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 20 pinned upstream rows across the tracked manifests: $($r.Out)"
 
     if ($script:failCnt -gt 0) { exit 1 }
     Write-Output "ok - skillator-sync.ps1 selftest ($($script:pass)/$($script:pass) passed)"

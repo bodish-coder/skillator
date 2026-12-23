@@ -2,8 +2,9 @@ import type { Color } from 'claude-code'
 import type { AgentRow, ArmView, Explorer, GitActivity, RunView, WorkflowRow } from '../../types'
 import { HEADING } from './board'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
-import { FIVE_HOLD_PCT, usageColor, WEEKLY_STOP_PCT } from './healthlines'
+import { FIVE_HOLD_PCT, sessionLine, usageColor, WEEKLY_STOP_PCT } from './healthlines'
 import type { HealthView } from './healthlines'
+import { cut } from './cells'
 import { runStatus, statusColor } from './runlines'
 import { workflowStatus } from './agents'
 import { norm, up } from './calls'
@@ -15,6 +16,7 @@ type DashboardView = {
   workflow?: { agents: AgentRow[]; workflows: WorkflowRow[] }
   listener?: ArmView | null   // F229: what teams-uhura setup --status last said; null - not read yet
   cell?: number               // F233: the width Workflows is drawn in when beside Messages - the shared column keeps its pair inside
+  room?: number               // F310: Health full width for sessionLine
 }
 
 export type DashboardPanel = {
@@ -104,7 +106,7 @@ export async function pluginVersions(root: string, read: (path: string) => Promi
   return `skillator ${skillator} · ops-board ${await version(norm(root))}`
 }
 
-export function dashboardPanels({ health, runs, unread, workflow, listener, cell }: DashboardView): DashboardPanel[] {
+export function dashboardPanels({ health, runs, unread, workflow, listener, cell, room }: DashboardView): DashboardPanel[] {
   // F224: no Tickets panel - its counts are the ticket insights' Status rows (insights.ts), drawn under these
   const { machine, usage, now, relay } = health
   const usageText = (w: NonNullable<HealthView['usage']>['five']) =>
@@ -150,12 +152,14 @@ export function dashboardPanels({ health, runs, unread, workflow, listener, cell
   const col = cell ? Math.max(pairCol(runRows), Math.min(shared, cell - runRight)) : shared
   const [mach, use] = pairs(rows, col)
   // summary: the one line a cramped board keeps (draw.ts overviewBody) - the hold or watchdog word, else RAM | Disk
+  const sessionRoom = room ?? health.cols ?? 1e9
   const healthPanel: DashboardPanel = {
     title: 'Health',
     color: HEADING,   // F232: one heading colour; the hold or reason line under it carries the amber
     summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.map(plain).join(' · ') : mach!.text),
     warning: !!hold || machineAmber,
     lines: [
+      line([{ text: sessionLine(health.sessionId, health.session, sessionRoom, cut) }]),
       ...(hold || watchdog ? [{ text: (hold ?? watchdog)!, warning: !!hold || machineAmber }] : []),
       mach!,
       // F227 review: amber for a reason no figure shows (a stale lock, a hold still set) - its words, amber

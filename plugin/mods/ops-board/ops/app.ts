@@ -139,7 +139,8 @@ export async function main(argv: string[]): Promise<number> {
   const paint: Paint = { color: opts.color, ascii: opts.ascii, plain: once && !opts.color }
   const size = () => ({ cols: opts.cols ?? (out.isTTY && out.columns ? out.columns : 80), rows: opts.rows ?? (out.isTTY && out.rows ? out.rows : 24) })
   const sz = size()
-  const baseState: State = { ...initial(sz.cols, sz.rows, Date.now()), tab: opts.tab, repo: repoName(host.repoRoot), profile: ownProfile(process.env)?.name ?? null, session: ownSession(),
+  const baseState: State = { ...initial(sz.cols, sz.rows, Date.now()), tab: opts.tab, repo: repoName(host.repoRoot), profile: ownProfile(process.env)?.name ?? null,
+    sessionId: (process.env.CLAUDE_CODE_SESSION_ID ?? '').trim() || null, session: ownSession(),
     versions: await pluginVersions(resolve(import.meta.dirname, '..'), async p => readFileSync(p, 'utf8'), async d => readdirSync(d)) }
   const state: State = opts.tab === 'help' ? openHelp(baseState).state : baseState
   const email = await host.gitEmail()

@@ -247,7 +247,7 @@ export async function verifyActiveProfile(codexHomeInput, opts = {}) {
 }
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length === 1 && args[0] === '--selftest') return execute(process.execPath, ['--test', join(here, 'codex-isolation.test.mjs')], { stdio: 'inherit' }).status ?? 2;
+  if (args.length === 1 && args[0] === '--selftest') return execute(process.execPath, ['--test', join(here, 'codex-isolation.test.mjs')], { stdio: 'inherit', timeout: process.platform === 'win32' ? 540000 : 180000 }).status ?? 2;
   if (args[0] === '--verify-profile') {
     const codexHome = args[1];
     const reportIdx = args.indexOf('--report');

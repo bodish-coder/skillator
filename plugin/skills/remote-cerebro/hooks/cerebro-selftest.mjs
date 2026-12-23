@@ -836,8 +836,9 @@ export async function run() {
   });
   // A native supervisor in its own process (stubs/native-host.mjs), then: killed, signalled, crashed, wedged.
   const { fork } = await import("node:child_process");
-  async function nativeHost(host, ttlMs) {
+  async function nativeHost(host, ttlMs, wedgeOnStart = false) {
     const h = mkHome(); const env = envFor(h, { STUB_LOG: path.join(root, `nh-${crypto.randomBytes(3).toString("hex")}.jsonl`) });
+    env.STUB_WEDGE_ON_START = wedgeOnStart ? "1" : "0";
     const p = fork(STUB("native-host.mjs"), [host, h, proj, String(ttlMs)], { env, stdio: ["ignore", "ignore", "pipe", "ipc"] });
     let err = ""; p.stderr.on("data", (d) => { err += d; });
     const t0 = Date.now(); let st = null;
@@ -876,9 +877,9 @@ export async function run() {
     } finally { reap(n); }
   });
   await t("SEC9", "native dead-man: a wedged supervisor (alive, never ticks) is torn down at TTL by the watchdog", async () => {
-    const n = await nativeHost("cursor", 4000);
+    const n = await nativeHost("cursor", 4000, true);
     try {
-      n.p.send({ wedge: true }); const s = await settle(n, 15000);
+      const s = await settle(n, 15000);
       assert(!pidAlive(n.child), "worker alive past TTL while the supervisor was wedged"); assert(s && !s.armed && /watchdog/.test(s.reason || ""), `state ${JSON.stringify(s && { armed: s.armed, reason: s.reason })}`);
     } finally { reap(n); }
   });
@@ -1150,12 +1151,39 @@ export async function run() {
     for (let round = 0; round < 3; round++) {
       const h = mkHome(); fs.mkdirSync(stateDir(h), { recursive: true });
       fs.writeFileSync(path.join(stateDir(h), "lock"), JSON.stringify({ pid: 2 ** 22 + 777, kind: "bridge", host: "pi" }));
-      const go = Date.now() + 2500;
-      const code = `const { acquireLock } = await import(${JSON.stringify(url)}); while (Date.now() < ${go}) {} try { acquireLock(${JSON.stringify(h)}, { kind: "bridge", host: "pi" }); process.stdout.write("got"); setTimeout(() => {}, 5000); } catch (e) { process.stdout.write("refused:" + e.kind); }`;
-      const outs = await Promise.all(Array.from({ length: 6 }, () => new Promise((res) => { const p = spawn(NODE, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] }); let o = ""; p.stdout.on("data", (d) => { o += d; if (/^(got|refused)/.test(o)) { res(o); setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 1500); } }); p.on("exit", () => res(o || "exit")); })));
-      const won = outs.filter((o) => o === "got").length;
-      assert(won === 1, `round ${round}: ${won} armings took the lock (${outs.join(",")})`);
-      await sleep(1600);
+      // Synchronize after imports. Keep the winner alive until every contender
+      // has checked it, including slow Windows process-identity probes.
+      const code = `const { acquireLock } = await import(${JSON.stringify(url)});
+        process.on("message", () => {
+          try { acquireLock(${JSON.stringify(h)}, { kind: "bridge", host: "pi" }); process.send("got"); }
+          catch (e) { process.send("refused:" + e.kind); }
+        });
+        process.send("ready");`;
+      const children = Array.from({ length: 6 }, () =>
+        spawn(NODE, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "inherit", "ipc"] }));
+      const receive = (p) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => fail(new Error("lock contender timed out")), 60000);
+        const clear = () => {
+          clearTimeout(timer);
+          p.off("exit", exited); p.off("error", fail); p.off("message", received);
+        };
+        const fail = (e) => { clear(); reject(e); };
+        const exited = () => fail(new Error("lock contender exited early"));
+        const received = (msg) => { clear(); resolve(msg); };
+        p.once("exit", exited); p.once("error", fail); p.once("message", received);
+      });
+      try {
+        const ready = await Promise.all(children.map(receive));
+        assert(ready.every(m => m === "ready"), "lock contender failed to start");
+        const replies = Promise.all(children.map(receive));
+        for (const p of children) p.send("go");
+        const outs = await replies;
+        assert(outs.filter(o => o === "got").length === 1 &&
+          outs.filter(o => o === "refused:refused:lock").length === 5,
+          `round ${round}: expected one winner and five lock refusals (${outs.join(",")})`);
+      } finally {
+        for (const p of children) p.kill();
+      }
     }
     // Deterministic interleaving: right after this process judged the lock stale, a
     // live arming replaces it. That fresh lock must survive and this arming must refuse.

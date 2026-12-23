@@ -106,12 +106,12 @@ test('ascii swaps the glyphs; fit cuts with an ellipsis; a long title never wrap
 })
 test('runs and health tabs as the mock; the assign box overlays the body', () => {
   const h = text(reduce(s, { name: '3' }).state)
-  assert.match(h, /Usage +from watch-cortana usage-watch level\n  Profile       none detected\n  5-hour        not observable here\n  7-day         not observable here\n  Relay         no decision without a reading\n  Credit        not available/)
+  assert.match(h, /Usage +from watch-cortana usage-watch level\n  session unknown\n  Profile       none detected\n  5-hour        not observable here\n  7-day         not observable here\n  Relay         no decision without a reading\n  Credit        not available/)
   assert.match(h, /Machine\n  machine facts not read yet/)
   assert.match(text(reduce(s, { name: '8' }).state), /reading runs…/)
   assert.match(text(reduce(onRuns(s, '', {}), { name: '8' }).state), /no open runs - plan one with relay-morpheus \(plan-runs\)/)
   const d = text(reduce(s, { name: 'a' }).state)
-  assert.match(d, /  ┌─ Assign B2 ─+┐\n  │  Ticket  B2 · \[~\] in progress · CSV export drops the last row +│\n  │  \(•\) implementation   \( \) decision   \( \) tester   \( \) live   a …│\n  │ +│/)
+  assert.match(d, /  ┌─ Assign B2 ─+┐\n  │  Ticket  B2 · \[~\] in progress · CSV export drops the last row +│\n  │  \(•\) implementation   \( \) decision   \( \) tester   \( \) bench   \(…│\n  │ +│/)
   assert.match(d, /  │  › @asha +│/)
   assert.match(d, /  │  Change  \[~\] in progress → \[~\] in progress, owner @asha +│/)   // Q2/O6: assign keeps the box
   assert.match(d, /  └─+┘/)
@@ -241,19 +241,19 @@ test('the selection scrolls into view in a short terminal; a cut list says so', 
   assert.equal(x.selected, 'A1')
   assert.ok(sized(x).some(l => l.startsWith('› ●   A1 ')), text(x))
 })
-test('filter row, tags, expanded chips and raw line, count line, done shown', () => {
+test('filter row, tags, expanded chips and title, count line, done shown', () => {
   const f = text(s)
   assert.match(f, /^filter  app: all · who: all · mine: off +\[f filter\] · \[x show done\]$/m)
-  assert.match(f, /^  ● F3  Pick the chart library +decide @asha$/m)
+  assert.match(f, /^  ●   F3  Pick the chart library +decide @asha$/m)
   assert.match(f, /^7 open \(4 pending · 1 in progress · 1 blocked · 1 decide\) · 1 deferred$/m)
   assert.match(f, /  ▾ Decide \(1\)\n/)
   const ex = text(reduce({ ...s, selected: 'F3' }, { name: 'return' }).state)
-  assert.match(ex, /      decide:@asha   \[D decided\]\n      - \[\?\] F3 — Pick the chart library \[decide: @asha\]/)
+  assert.match(ex, /      decide:@asha   \[D decided\]\n      Pick the chart library/)
   // F170: the decide: chip is the decision pink (95); other chip keys stay violet (35)
   const exCol = frame(reduce({ ...s, selected: 'F3' }, { name: 'return' }).state, { color: true, ascii: false }).join('\n')
   assert.match(exCol, /\x1b\[95mdecide:\x1b\[0m/)
   assert.ok(!/\x1b\[35mdecide:/.test(exCol))
-  const done = text({ ...reduce(s, { name: 'x' }).state, rows: 25 })   // F280: notice row - one more row keeps Done (8) in the window
+  const done = text({ ...reduce(s, { name: 'x' }).state, rows: 40 })
   assert.match(done, /  ▾ Done \(8\)/)
   assert.match(done, /^7 open \(4 pending · 1 in progress · 1 blocked · 1 decide\) · 1 deferred$/m)
   assert.match(text({ ...reduce(s, { name: 'x' }).state, cols: 100 }), /· 1 deferred · 9 closed$/m)
@@ -268,12 +268,12 @@ test('F218 a legacy [v] counts as testing, no verified status anywhere, the veri
   const state = opened(onBoard(initial(80, 24, 0), b, [], null))
   const rendered = text(state)
   assert.match(rendered, /3 open \(1 pending · 0 in progress · 2 testing · 0 blocked · 0 decide\)/)
-  assert.match(rendered, /Testing \(2\)/)
-  assert.match(rendered, /● F2  built\n/)
+  assert.match(rendered, /Dev testing \(2\)/)
+  assert.match(rendered, /●   F2  built\n/)
   assert.doesNotMatch(rendered, /verified/i)
   assert.match(text({ ...state, expanded: 'F2' }), /verified:PASS 2026-11-30/)   // the detail view's chip
   assert.doesNotMatch(rendered, /F4 +done/)
-  assert.match(listView(b, 'status'), /Testing\n  \[%\] F2 [^\n]*\n  \[%\] F3 — legacy/)
+  assert.match(listView(b, 'status'), /Dev testing\n  \[%\] F2 [^\n]*\n  \[%\] F3 — legacy/)
   assert.doesNotMatch(listView(b, 'status'), /Verified|\[v\]/)
   assert.equal(statusText(countsOf(b), null, 0, null), 'ops 1 pending | 0 in progress | 3 total')
   assert.equal(statusText(countsOf(parseBoard('- [c] F1 — a', 'T', 1, 1)), null, 0, null), 'ops 0 pending | 0 in progress | 1 total')   // coded is not pending
@@ -658,7 +658,7 @@ test('F128 draw: Assigned and Decide sections render with fold indicators and ad
   // F170: the personal section header and the [decide: @who] tag paint F168's pink (SGR 95)
   const col = frame(sUser, { color: true, ascii: false }).join('\n')
   assert.match(col, /\x1b\[95;1m▾ Mine to decide \(1\)/)
-  assert.match(col, /\x1b\[95m +decide @asha\x1b\[0m/)
+  assert.match(col, /\x1b\[95mdecide @asha\x1b\[0m/)
 
   // Fold assigned section
   sUser = { ...sUser, open: (sUser.open as string[]).filter(k => k !== 'unfold:assigned') as any }
@@ -1078,18 +1078,18 @@ test('F161: standalone ops board rich semantic colors across tab bar, buttons, t
   const c = frame({ ...s, repo: 'skillator2', cols: 130 }, { color: true, ascii: false })
   // Tab bar: active tab inverse, inactive tabs highlight number prefix in cyan, repo badge in magenta + cyan
   assert.match(c[0]!, / \x1b\[1;97;44m2 Tickets\x1b\[0m/)
-  assert.match(c[0]!, /\x1b\[36m8 \x1b\[0mWorkflows/)
-  assert.match(c[1]!, /\x1b\[35;1mops\x1b\[0m\x1b\[2m · \x1b\[0m\x1b\[36mskillator2\x1b\[0m$/)   // F277: at 130 Peers wraps to row 2 with the badge
+  assert.match(c[0]!, /\x1b\[36;48;5;237m8 \x1b\[0m\x1b\[48;5;237mWorkflows/)
+  assert.match(c[0]!, /\x1b\[35;1mops\x1b\[0m\x1b\[2m · \x1b\[0m\x1b\[36mskillator2\x1b\[0m$/)
 
   // Filter bar: keys in magenta (permission), values in cyan (suggestion), buttons in cyan
   const filterLine = c.find(l => l.startsWith('\x1b[2mfilter'))!
-  assert.match(filterLine, /\x1b\[35mapp: \x1b\[0m\x1b\[36mall\x1b\[0m/)
-  assert.match(filterLine, /\x1b\[36m\[f filter\]\x1b\[0m/)
+  assert.match(filterLine, /\x1b\[35mapp: \x1b\[0m\x1b\[36;48;5;237mall\x1b\[0m/)
+  assert.match(filterLine, /\x1b\[36;48;5;237m\[f filter\]\x1b\[0m/)
 
   // Ticket rows: unselected ticket IDs bold colored, decide tag in pink (F170), owner tag in cyan
   const f3Line = c.find(l => l.includes('Pick the chart library'))!
-  assert.match(f3Line, new RegExp(`\\x1b\\[${rgb(HEX.pink)}m●\\x1b\\[0m\\x1b\\[${rgb(HEX.pink)};1m F3  \\x1b\\[0mPick the chart library`))
-  assert.match(f3Line, /\x1b\[95m +decide @asha\x1b\[0m$/)
+  assert.match(f3Line, new RegExp(`\\x1b\\[${rgb(HEX.pink)}m●  \\x1b\\[0m\\x1b\\[${rgb(HEX.pink)};1m F3  \\x1b\\[0mPick the chart library`))
+  assert.match(f3Line, /\x1b\[95mdecide @asha\x1b\[0m$/)
 
   // Count line: open bold; F232: each state word in its dot's colour (HEX)
   const cntLine = c.find(l => l.includes('7 open'))!
@@ -1102,8 +1102,8 @@ test('F161: standalone ops board rich semantic colors across tab bar, buttons, t
   // Footer keys: cyan button badges
   const keysLine1 = c.find(l => l.includes('[a assign]'))!
   const keysLine2 = c.find(l => l.includes('[q quit]'))!
-  assert.match(keysLine1, /\x1b\[36m\[a assign\]\x1b\[0m/)
-  assert.match(keysLine2, /\x1b\[36m\[q quit\]\x1b\[0m/)
+  assert.match(keysLine1, /\x1b\[36;48;5;237m\[a assign\]\x1b\[0m/)
+  assert.match(keysLine2, /\x1b\[36;48;5;237m\[q quit\]\x1b\[0m/)
 
   // Modal box: cyan border and bold cyan title
   const d = frame(reduce(s, { name: 'a' }).state, { color: true, ascii: false }).join('\n')
@@ -1194,6 +1194,19 @@ test('F174 draw: Decide chooser renders (a) assign, (h) decision page, (q) MCQ d
 })
 
 
+
+test('F310: Health tab frame at 80 contains session unknown on initial()', () => {
+  const health = frame({ ...initial(80, 24, 0), tab: 'health' }, P).join('\n')
+  assert.match(health, /session unknown/)
+})
+
+test('F310: Health tab frame with sessionId and session contains the full id', () => {
+  const health = frame({
+    ...initial(80, 24, 0), tab: 'health',
+    sessionId: '982c2a-ab12-cd34-EF56-session-full', session: 'cu-pend21',
+  }, P).join('\n')
+  assert.match(health, /session 982c2a-ab12-cd34-EF56-session-full · cu-pend21/)
+})
 
 test('F176: the Health tab shows the profile table once read, and how to read it before', () => {
   const h = { ...s, tab: 'health' as const, cols: 100 }

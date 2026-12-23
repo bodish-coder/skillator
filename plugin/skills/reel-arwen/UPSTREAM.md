@@ -4,7 +4,7 @@ reel-arwen re-expresses workflow ideas from `remotion-dev/skills` (router-style
 SKILL, render discipline). No upstream SKILL.md is vendored wholesale. Remotion
 packages are **not** dependencies of the skillator monorepo.
 
-## Upstreams
+## Unpinned references
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | reel-arwen files / sections |
 |---|---|---|---|---|---|

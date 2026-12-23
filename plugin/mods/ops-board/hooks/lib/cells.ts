@@ -13,3 +13,4 @@ export const prefix = (s: string, room: number): string => {
   for (const g of parts(s)) { n += cellWidth(g); if (n > room) break; out += g }
   return out
 }
+export const cut = (s: string, room: number) => (cells(s) <= room ? s : prefix(s, Math.max(0, room - 1)) + '…')

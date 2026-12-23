@@ -649,8 +649,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const wide = cols >= DASHBOARD_WIDE
     const half = wide ? Math.floor((cols - 4) / 2) : cols
     const git = gitSummary(await readGitActivity($), await readExplorer($))
-    const panelSource = dashboardPanels({ health, runs: loaded ? runs : null, unread, workflow, listener, ...(wide ? { cell: half } : {}) })
+    const panelSource = dashboardPanels({ health: { ...health, cols }, runs: loaded ? runs : null, unread, workflow, listener, room: cols, ...(wide ? { cell: half } : {}) })
     const healthHoldWide = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
+    const sessionHoldWide = /^session /
     const lineRow = (l: (typeof panelSource)[number]['lines'] extends (infer U)[] | undefined ? U : never, room: number, j: number) =>
       <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>
     const gitHealth = (room: number) => (
@@ -688,7 +689,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       const panel = panelSource[0]!
       let body = panel.lines ?? []
       const fullWidth: typeof body = []
-      while (body.length && healthHoldWide.test(body[0]!.text)) { fullWidth.push(body[0]!); body = body.slice(1) }
+      while (body.length && (sessionHoldWide.test(body[0]!.text) || healthHoldWide.test(body[0]!.text))) { fullWidth.push(body[0]!); body = body.slice(1) }
       return (
         <Box key={panel.title} flexDirection="column" width={cols}>
           <Box key="title" flexDirection="row" gap={2}>
@@ -973,7 +974,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Button key="key:health-profiles" plain hotkey="p" onPress={() => {}}>{tint(Text, 'profiles')}</Button>
         </Box>
         <Text> </Text>
-        {await HealthTab($, els, { ...(await readHealth($, { models: true })), profile: { name: profile }, versions: await readVersions($) })}
+        {await HealthTab($, els, { ...(await readHealth($, { models: true })), cols, profile: { name: profile }, versions: await readVersions($) })}
       </Box>
     )
   }

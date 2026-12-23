@@ -1,6 +1,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { keyFromPi, OpsView, registerOps, splitArgs } from '../ops'
@@ -31,7 +32,10 @@ const fit = (line: string, width: number) => line   // the frame is already fitt
 
 const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(join(tmpdir(), prefix)); tmpDirs.push(d); return d }
-after(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+// Give outstanding host probes time to release their working directory on Windows.
+after(async () => {
+  for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+})
 
 const BOARD = '# Tickets\n\n- [ ] F90 - pi fixture ticket\n- [?] F91 - a decision [decide:@asha]\n'
 const repo = () => { const d = mkTmp('ops-pi-repo-'); writeFileSync(join(d, 'TICKETS.md'), BOARD); return d }
@@ -183,7 +187,7 @@ test('/ops with a wrong flag says so with the usage, as an error', async () => {
   registerOps(f.pi, opts)
   await f.cmd.handler('--tab bogus', f.ctx(repo()))
   assert.equal(f.notes[0]!.type, 'error')
-  assert.match(f.notes[0]!.msg, /--tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, priorities, docs, peers, got bogus/)
+  assert.match(f.notes[0]!.msg, /--tab is one of tickets, workflows, health, messages, explorer, build, help, dashboard, setup, docs, peers, got bogus/)
   assert.match(f.notes[0]!.msg, /^usage: \/ops /m)
 })
 

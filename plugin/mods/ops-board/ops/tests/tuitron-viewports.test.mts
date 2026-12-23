@@ -129,6 +129,33 @@ test('F261 Git count badges and deep-link hits at 40, 60, 80, 100 and 120', () =
   assert.match(failedText, /Stale tracking data/)
 })
 
+test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100/120', () => {
+  const sid = '982c2a-ab12-cd34-EF56-session-full'
+  for (const cols of VIEWPORT_WIDTHS) {
+    const dash = screen({ ...withRuns, tab: 'dashboard', cols, rows: 36, session: 'cu-pend21', sessionId: sid }, { ...P, ascii: true })
+    const health = screen({ ...withRuns, tab: 'health', cols, rows: 36, session: 'cu-pend21', sessionId: sid }, { ...P, ascii: true })
+    const dBody = dash.lines.join('\n')
+    const hBody = health.lines.join('\n')
+    const healthAt = dash.lines.findIndex(l => /^HEALTH\b/.test(l))
+    assert.ok(healthAt >= 0, `${cols}: no HEALTH`)
+    assert.match(dash.lines[healthAt + 1] ?? '', /^session /, `${cols}: session line not under HEALTH\n${dBody}`)
+    assert.match(dBody, /session /, `${cols}: dashboard missing session`)
+    assert.match(hBody, /session /, `${cols}: health tab missing session`)
+    assert.doesNotMatch(dBody, /session unknown/)
+    for (const l of [...dash.lines, ...health.lines]) assert.ok(cells(l) <= cols, `${cols}: overflow ${l}`)
+    if (cols >= 72) {
+      assert.ok(dash.lines.some(l => /^session /.test(l) && !/\bGIT\b/.test(l)), `${cols}: session line stayed full width`)
+    }
+    if (cols === 40) assert.match(dash.lines[healthAt + 1]!, /\.\.\.$/)
+    if (cols >= 60) assert.match(dash.lines[healthAt + 1]!, /cu-pend21/)
+    if (cols >= 60) assert.match(hBody, /session 982c2a-ab12-cd34-EF56-session-full . cu-pend21/)
+  }
+  const unk = screen({ ...withRuns, tab: 'dashboard', cols: 80, rows: 36, session: null, sessionId: null }, P)
+  assert.match(unk.lines.join('\n'), /session unknown/)
+  const tagOnly = screen({ ...withRuns, tab: 'health', cols: 80, rows: 36, session: 'cu-pend21', sessionId: null }, P)
+  assert.match(tagOnly.lines.join('\n'), /session cu-pend21/)
+})
+
 test('F206: Dashboard quick row copies each word and its badges fit 40 columns', () => {
   const quick = [['n', 'next'], ['c', 'continue'], ['u', 'resume'], ['g', 'go'], ['s', 'status']] as const
   const d: State = { ...withRuns, tab: 'dashboard', cols: 40, rows: 18 }

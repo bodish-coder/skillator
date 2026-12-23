@@ -84,7 +84,10 @@ try {
     Put "$base/claude-selected/quota-cache.json" '{"src":"claude-code","5h":0,"7d":0}'
     Expect $port level '^src=claude-code 5h=0.0 7d=0.0 ctx=- max=0.0$'
     Expect $port check '^watch-cortana: claude-code 0(\.0)?%.*ok$'
+    # F279: a headless session without flags uses its selected profile cache.
     $env:CLAUDE_CODE_SESSION_ID = 'missing'
+    Expect $port level '^src=claude-code 5h=0.0 7d=0.0 ctx=- max=0.0$'
+    $env:SKILLATOR_PROFILE_DIR = "$base/uncached"
     Expect $port level '^src=none '
     $env:CLAUDE_CODE_SESSION_ID = $null
     $env:SKILLATOR_PROFILE_DIR = "$base/claude-watch-cache"

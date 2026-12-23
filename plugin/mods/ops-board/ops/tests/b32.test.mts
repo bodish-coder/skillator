@@ -18,7 +18,8 @@ const MACHINE = 'DRIVE=C:\nDISK_FREE=90000000000\nDISK_TOTAL=1\nMEM_FREE=5000000
 test('B32: Health at 80x24 with the profiles table still shows every Machine row', () => {
   const s: State = { ...onMachine({ ...initial(80, 24, 0), tab: 'health' }, MACHINE, 0).state, profiles: PROFILES }
   const f = frame(s, { color: false, ascii: false, plain: true }).join('\n')
-  assert.match(f, /Gemini/)
+  assert.match(f, /session /)
+  assert.match(f, /\+2 more · ops --status lists every row/, 'the session line leaves one fewer profile row at 80×24')
   assert.match(f, /Stale locks/, 'the Health body is cut off below the profiles table:\n' + f)
 })
 

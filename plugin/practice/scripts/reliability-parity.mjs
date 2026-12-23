@@ -59,7 +59,7 @@ function main() {
   }
   const root = mkdtempSync(join(tmpdir(), 'reliability-parity-'));
   const entries = [];
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_TERMINAL_PROMPT: '0' };
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_TERMINAL_PROMPT: '0', SKILLATOR_PEERS_KEEPALIVE: 'off' };
   for (const key of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/.test(key)) delete env[key];
   writeFileSync(env.GIT_CONFIG_GLOBAL, '[core]\n autocrlf = false\n[commit]\n gpgsign = false\n');
   const probe = (exe, argv) => spawnSync(exe, argv, { env, encoding: 'utf8', windowsHide: true, timeout: 10000 });
@@ -74,7 +74,8 @@ function main() {
       entries.push(entry); return entry;
     }
     console.log('Running ' + id);
-    const r = runFixture(command, { cwd, env, timeout: 180000 }, evidence);
+    // Windows fixtures start many fresh PowerShell and Git processes. Keep a bounded deadline.
+    const r = runFixture(command, { cwd, env, timeout: process.platform === 'win32' ? 900000 : 180000 }, evidence);
     const oversized = statSync(evidence.stdout).size + statSync(evidence.stderr).size > 8 * 1024 * 1024;
     const status = r.error || oversized ? 'blocked' : r.status === 0 ? 'passed' : 'failed';
     const entry = { id, status, reason: r.error?.message || (oversized ? 'Output exceeds 8 MiB inspection limit; see evidence files' : r.status === 0 ? 'Existing focused fixture assertions passed' : 'Fixture exited nonzero'), command, cwd, code: r.status, evidence };
@@ -96,7 +97,7 @@ function main() {
   check('A173-taskwork', [sh || 'sh', 'plugin/practice/scripts/selftest.sh'], both && git, 'Missing executable: ' + missing);
   if (both) {
     const observations = [];
-    // The same Unicode/nested-fence input as A173; only temp paths/newlines in console transport normalize.
+    // Each port writes its own absolute design path. Verify it before comparing portable output.
     const expected = '### Task 3: café\nRequirements: हिन्दी 中文\nFiles: café हिन्दी 中文 path/example.md\n````md\n```sh\nTASKS: café हिन्दी 中文 inside a nested fence\n```\n````\n';
     for (const port of ['sh', 'ps']) {
       const dir = join(root, port + ' path'); mkdirSync(dir);
@@ -106,7 +107,15 @@ function main() {
       if (result.status !== 'passed') continue;
       const shellRoot = port === 'sh' ? spawnSync(sh, ['-c', 'pwd -P'], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 10000 }).stdout?.trim() : null;
       const normalize = text => normalizeBriefOutput(text, dir, shellRoot);
-      observations.push({ code: result.code, stdout: normalize(readFileSync(result.evidence.stdout, 'utf8')), stderr: normalize(readFileSync(result.evidence.stderr, 'utf8')), files: snapshot(dir) });
+      const files = snapshot(dir);
+      const marker = '.taskwork/plan-path';
+      const expectedPath = port === 'sh' ? shellRoot + '/design.md' : join(dir, 'design.md');
+      if (!readFileSync(join(dir, marker)).equals(Buffer.from(expectedPath + '\n'))) {
+        result.status = 'failed'; result.reason = 'Plan marker does not identify the fixture design';
+      } else {
+        files[marker] = '<fixture>/design.md';
+      }
+      observations.push({ code: result.code, stdout: normalize(readFileSync(result.evidence.stdout, 'utf8')), stderr: normalize(readFileSync(result.evidence.stderr, 'utf8')), files });
       if (!readFileSync(join(dir, '.taskwork/task-3-brief.md')).equals(Buffer.from(expected))) {
         result.status = 'failed'; result.reason = 'Brief differs from exact UTF-8 oracle';
       }
@@ -116,7 +125,7 @@ function main() {
   } else entries.push({ id: 'A173-parity', status: 'skipped', reason: 'Missing executable: ' + missing, command: ['sh', 'powershell/pwsh'], code: null, evidence: {} });
   check('A170-shared-application', [process.execPath, 'plugin/skills/remote-cerebro/hooks/cerebro-bridge.mjs', 'selftest']);
   const ops = join(repo, 'plugin/mods/ops-board/ops');
-  check('A174-A175-A176-shared-application', [process.execPath, '--import', './loader.mjs', '--test', '../pi/tests/ops.test.mts', '../antigravity/tests/ops.test.mts', 'tests/teams.test.mts', 'tests/state.test.mts', 'tests/messages.test.mts', 'tests/nodehost.test.mts', 'tests/mod-inbox.test.mts', 'tests/shutdown.test.mts', 'tests/status.test.mts', 'tests/runtab.test.mts', 'tests/app.test.mts'], git, 'Missing executable: git', ops);
+  check('A174-A175-A176-shared-application', [process.execPath, '--import', './loader.mjs', '--test', ...(process.platform === 'win32' ? ['--test-concurrency=1'] : []), '../pi/tests/ops.test.mts', '../antigravity/tests/ops.test.mts', 'tests/teams.test.mts', 'tests/state.test.mts', 'tests/messages.test.mts', 'tests/nodehost.test.mts', 'tests/mod-inbox.test.mts', 'tests/shutdown.test.mts', 'tests/status.test.mts', 'tests/runtab.test.mts', 'tests/app.test.mts'], git, 'Missing executable: git', ops);
   // Missing a shell prevents the required cross-port checks even if shared JS checks passed.
   if (!both || !git) entries.push({ id: 'required-prerequisites', status: 'blocked', reason: 'Required coverage incomplete; missing executable: ' + missing, command: [], code: null, evidence: {} });
   const code = reportCode(entries);

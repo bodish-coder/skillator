@@ -149,6 +149,10 @@ run() {
   manifest=$1
   [ -f "$manifest" ] || { echo "$prog: manifest not found: $manifest" >&2; return 2; }
   rows=$(parse_manifest "$manifest") || { echo "$prog: cannot parse $manifest" >&2; return 2; }
+  if [ -z "$rows" ] && grep -qx '## Unpinned references' "$manifest" && ! grep -q '^## Upstreams' "$manifest"; then
+    echo "skipped: reference-only manifest, no absorbed commits"
+    return 0
+  fi
   [ -n "$rows" ] || { echo "$prog: no rows under '## Upstreams' in $manifest" >&2; return 2; }
   pick_backend
   worst=0

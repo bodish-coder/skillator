@@ -326,7 +326,7 @@ test('Windows: list goes through the ps1', async ($, on) => {
   await ui.unmount()
 })
 
-test('the runs poll: every 30 s on the Runs tab, never on another tab', async ($, on) => {
+test('the runs poll: every 30 s on Runs and Tickets, never on Help', async ($, on) => {
   const [w, clock] = world(on)
   await start($, clock)
   const ui = await runsTab($, 'terminal')
@@ -338,7 +338,11 @@ test('the runs poll: every 30 s on the Runs tab, never on another tab', async ($
   await ui.press({ key: 'tab:tickets' })
   const m = statuses(w).length
   await clock.advance(30_000)
-  expect(statuses(w)).toHaveLength(m)
+  expect(statuses(w).length).toBeGreaterThan(m)
+  await ui.press({ key: 'tab:help' })
+  const stopped = statuses(w).length
+  await clock.advance(30_000)
+  expect(statuses(w)).toHaveLength(stopped)
   await ui.unmount()
 })
 

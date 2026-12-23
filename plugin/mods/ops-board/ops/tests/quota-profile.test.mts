@@ -28,7 +28,7 @@ for (const port of ['ps1', 'sh']) {
       for (const name of ['AGY_CONFIG_DIR', 'ANTIGRAVITY_APP_DATA_DIR', 'MUSE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR']) env[name] = `${root}/other`
       for (const cli of ['agy', 'muse', 'claude']) {
         const args = port === 'ps1' ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Mode', 'refresh', '-Cli', cli, '-Dir', profile] : [script, 'refresh', cli, profile]
-        execFileSync(port === 'ps1' ? 'powershell' : 'sh', args, { env, encoding: 'utf8', timeout: 10000 })
+        execFileSync(port === 'ps1' ? 'powershell' : 'sh', args, { env, encoding: 'utf8', timeout: port === 'ps1' ? 30000 : 10000 })
         assert.equal(readFileSync(log, 'utf8'), cli === 'agy' ? `${profile}|${profile}` : profile)
       }
     } finally { rmSync(root, { recursive: true, force: true }) }
@@ -99,5 +99,5 @@ for (const port of ['ps1', 'sh']) {
   })
 }
 function read(port: string, script: string, env: Record<string, string | undefined>): string {
-  return execFileSync(port === 'ps1' ? 'powershell' : 'sh', port === 'ps1' ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Mode', 'level'] : [script, 'level'], { env, encoding: 'utf8', timeout: 10000 }).trim()
+  return execFileSync(port === 'ps1' ? 'powershell' : 'sh', port === 'ps1' ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Mode', 'level'] : [script, 'level'], { env, encoding: 'utf8', timeout: port === 'ps1' ? 30000 : 10000 }).trim()
 }

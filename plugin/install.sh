@@ -1018,7 +1018,11 @@ if [ -n "$selftest" ] && [ -z "${SKILLATOR_SELFTEST_GUARDED:-}" ]; then
   [ "$_limit" -gt 0 ] 2>/dev/null || { echo "FAIL: SKILLATOR_SELFTEST_TIMEOUT must be a positive integer of seconds, not '${SKILLATOR_SELFTEST_TIMEOUT:-}'"; exit 2; }
   _to=$(gnu_timeout)
   if [ -n "$_to" ]; then
-    _rc=0; SKILLATOR_SELFTEST_GUARDED=1 "$_to" "$_limit" sh "$0" "$@" </dev/null || _rc=$?
+    # The child can be terminated before its EXIT trap finishes on Git Bash.
+    # Keep its scratch directory under a private parent owned by this process.
+    guard_tmp=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$guard_tmp"' EXIT
+    _rc=0; TMPDIR="$guard_tmp" SKILLATOR_SELFTEST_GUARDED=1 "$_to" "$_limit" sh "$0" "$@" </dev/null || _rc=$?
     case $_rc in
       124) echo "FAIL: selftest still running after ${_limit}s (SKILLATOR_SELFTEST_TIMEOUT)" ;;
       125|126|127) echo "FAIL: selftest time limit could not run (rc $_rc)" ;;

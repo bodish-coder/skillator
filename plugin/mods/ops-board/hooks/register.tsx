@@ -43,6 +43,7 @@ const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const meA = atom({ plugin: 'ops-board', key: 'me' } as const, null)
 const asciiA = atom({ plugin: 'ops-board', key: 'ascii' } as const, false)
 const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)
+const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null)
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
 const selectedA = atom({ plugin: 'ops-board', key: 'selected' } as const, null)
 const ticketOffsetA = atom({ plugin: 'ops-board', key: 'ticketOffset' } as const, null)
@@ -186,7 +187,11 @@ async function poll($: EngineInterface, force = false) {
   // F97: the F92 session owner file - ticket-meta iam writes it after the mod armed, so it
   // is stat'ed each poll; the tag follows a /clear (a new session id, no session.start).
   let tag: string | null = null, sid: string | null = null
-  try { sid = await $.session.id(); tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid) } catch { tag = null }
+  try {
+    sid = await $.session.id()
+    tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid)
+  } catch { sid = null; tag = null }
+  await update($, sessionIdA, () => sid)      // F310: full host id for HEALTH
   await update($, sessionA, () => tag)        // F109: the band shows it
   const ownerPath = tag ? `${root}/.skillator/sessions/${tag}.owner` : null
   let oseen = 'none'

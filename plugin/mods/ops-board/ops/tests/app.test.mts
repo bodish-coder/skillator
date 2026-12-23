@@ -263,22 +263,23 @@ for (const cols of [40, 60, 80, 100, 120]) {
 test('live: Setup login confirmation cancels without launching or saving at 60 columns', async () => {
   const s = fixtureSkills()
   const child = spawn(process.execPath, ['--import', FAKE_TTY, '--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'),
-    '--cols', '60', '--rows', '24', '--no-color', '--ascii', '--tab', 'setup', '--skills', s.dir], { cwd: fixtureRepo() })
+    '--cols', '60', '--rows', '40', '--no-color', '--ascii', '--tab', 'setup', '--skills', s.dir], { cwd: fixtureRepo() })
   let out = '', err = '', stage = 0
   child.stderr.setEncoding('utf8').on('data', (d: string) => { err += d })
   child.stdout.setEncoding('utf8').on('data', (d: string) => {
     out += d
     const plain = d.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
     if (stage === 0 && plain.includes('Setup')) { stage = 1; child.stdin.write('s') }
-    else if (stage === 1 && plain.includes('Sign in to Dev Tunnels')) { stage = 2; child.stdin.write('\t'.repeat(/>\s*\[ Connect Teams/.test(plain) ? 7 : 5) + '\r') }
-    else if (stage === 2 && plain.includes('y sign in')) { stage = 3; child.stdin.write('n') }
-    else if (stage === 3 && plain.includes('enter activate/save')) { stage = 4; child.stdin.write('\x1b'); setTimeout(() => child.stdin.write('q'), 700) }
+    else if (stage === 1 && plain.includes('Sign in to Dev Tunnels')) { stage = 2; child.stdin.write('\t'.repeat(/>\s*\[ Connect Teams/.test(plain) ? 7 : 5)) }
+    else if (stage === 2 && />\s*\[ Sign in to Dev Tunnels/.test(plain)) { stage = 3; child.stdin.write('\r') }
+    else if (stage === 3 && plain.includes('y sign in')) { stage = 4; child.stdin.write('n') }
+    else if (stage === 4 && plain.includes('enter activate/save')) { stage = 5; child.stdin.write('\x1b'); setTimeout(() => child.stdin.write('q'), 700) }
   })
   const timer = setTimeout(() => child.kill(), 60000)
   const code = await new Promise<number | null>(resolve => child.on('close', resolve))
   clearTimeout(timer)
-  assert.equal(code, 0, err + out.slice(-1200))
-  assert.equal(stage, 4)
+  assert.equal(code, 0, 'stage ' + stage + err + out.slice(-2600))
+  assert.equal(stage, 5)
   assert.match(out, /Sign in to Dev Tunnels/)
   assert.match(out, /y sign in/)
   assert.doesNotMatch(out, /Opening sign-in terminal|Sign-in terminal opened/)

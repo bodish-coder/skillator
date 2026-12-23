@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { findSkillsDir, gitFor, makeHost, nodeFor, readSkillDoc } from '../nodehost'
 import { parseBoard } from '../../hooks/lib/board'      // proves the loader resolves the lib's own imports
 import { NO_SCRIPTS, NO_SH, powershellExe, shellFor } from '../../hooks/lib/calls'
-import { skills, echoSkills } from './fixtures'
+import { skills, echoSkills } from './fixtures.ts'
 const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(prefix); tmpDirs.push(d); return d }
 after(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })

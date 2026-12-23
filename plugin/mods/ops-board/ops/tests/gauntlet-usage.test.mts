@@ -85,7 +85,7 @@ test('F189: finished Gauntlet records individual Workflow agents and resumed bui
   assert.match(details, /Run total .* min seat time .*\$0\.0025 \+ 160 tokens \(partial usage\)/)
   assert.match(details, /F1 .* min seat time .*\$0\.0025 \+ 120 tokens \(partial usage\)/)
   assert.match(details, /F2 .*0\.50 min seat time .*40 tokens\s*$/)
-  const standalone = frame({ ...initial(140, 28, 0), tab: 'runs', runs }, { color: false, ascii: false, plain: true }).join('\n')
+  const standalone = frame({ ...initial(140, 28, 0), tab: 'runs', runs, openRunIds: [runs[0]!.id] }, { color: false, ascii: false, plain: true }).join('\n')
   assert.match(standalone, /Run total .*160 tokens/)
   assert.match(standalone, /F2 .*REJECT low .*Already covered/)
 })

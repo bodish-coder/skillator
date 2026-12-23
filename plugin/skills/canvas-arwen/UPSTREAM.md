@@ -5,9 +5,9 @@ skills (MIT workflow; OFL fonts when bundled). No upstream SKILL.md is vendored
 wholesale. This manifest records sources for attribution and later
 `upstream-check` pins.
 
-Keep the table under `## Upstreams` in its current shape if you extend it.
+Move a reference to `## Upstreams` when its absorbed commit is known.
 
-## Upstreams
+## Unpinned references
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | canvas-arwen files / sections |
 |---|---|---|---|---|---|

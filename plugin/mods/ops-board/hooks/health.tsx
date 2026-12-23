@@ -20,10 +20,13 @@ const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)   // F21
 const updateScopeA = atom({ plugin: 'ops-board', key: 'updateScope' } as const, 'profile')
 // F176: the last `ops --status --refresh` table (p), and whether one is in flight
 const profilesA = atom({ plugin: 'ops-board', key: 'profiles' } as const, null as { text: string | null; busy: boolean; at?: number } | null)
+const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)
+const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null)
 
 // F225 review: the model rows are the Health tab's alone - the Dashboard's read leaves the cache unread
 export async function readHealth($: EngineInterface, opts: { models?: boolean } = {}): Promise<HealthView> {
-  return { usage: await read($, usageA), machine: await read($, machineA), relay: await read($, relayA), now: await $.clock.now(), profiles: (await read($, profilesA)) ?? { text: null, busy: false }, yoda: await read($, yodaA), ...(opts.models ? { models: await readModels($) } : {}) }
+  return { usage: await read($, usageA), machine: await read($, machineA), relay: await read($, relayA), now: await $.clock.now(), profiles: (await read($, profilesA)) ?? { text: null, busy: false }, yoda: await read($, yodaA),
+    sessionId: await read($, sessionIdA) as string | null, session: await read($, sessionA) as string | null, ...(opts.models ? { models: await readModels($) } : {}) }
 }
 
 // F225: the per-model 7-day windows (Fable, Opus, Sonnet...) watch-cortana's refresh writes to the

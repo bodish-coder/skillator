@@ -39,7 +39,7 @@ const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 const WATCH = '/h/.claude/handoff-watch'
 
-function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
+function world(on: On, env: Record<string, string> = {}, sessionId: 'sid-1' | 'fail' = 'sid-1'): [World, MockClock] {
   const w: World = {
     files: { '/r/TICKETS.md': BOARD, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n' },
     flags: [], machine: GREEN_KV, decide: 'RELEASE 41\n', cost: null, runs: [], relayList: RELAY_LIST, toasts: [],
@@ -51,7 +51,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
-  on('session.id', () => ({ value: 'sid-1' }))
+  on('session.id', () => sessionId === 'fail' ? { deny: 'no session' } : { value: 'sid-1' })
   on('session.measure', ($, e) => ({ changed: e.changed }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: w.rate,
     ...(w.cost === null ? {} : { cost: { usd: w.cost } }) } }))
@@ -168,7 +168,33 @@ for (const surface of SURFACES) {
     expect(await ui.find({ key: 'relay' })).toBeUndefined()
     await ui.unmount()
   })
+
+  test(`${surface}: F310 Health tab shows this session id under USAGE`, async ($, on) => {
+    const [, clock] = world(on)
+    await start($, clock)
+    const ui = await health($, surface)
+    expect(await (await ui.find({ key: 'h:usage' }))?.text).toBe('USAGE')
+    expect(await (await ui.find({ key: 'session' }))?.text).toBe('session sid-1 · cc-icym')
+    expect(await (await ui.find({ key: 'profile' }))?.text).toMatch(/^profile /)
+    await ui.unmount()
+  })
+
+  test(`${surface}: F310 Health tab says session unknown when session.id fails`, async ($, on) => {
+    const [, clock] = world(on, {}, 'fail')
+    await start($, clock)
+    const ui = await health($, surface)
+    expect(await (await ui.find({ key: 'session' }))?.text).toBe('session unknown')
+    await ui.unmount()
+  })
 }
+
+test('F310: Health tab shows sid and SKILLATOR_SESSION tag when both differ', async ($, on) => {
+  const [, clock] = world(on, { SKILLATOR_SESSION: '@cu-pend21' })
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await (await ui.find({ key: 'session' }))?.text).toBe('session sid-1 · cu-pend21')
+  await ui.unmount()
+})
 
 test('HOLD 91 7d: the 7-day stop, waiting for its reset', async ($, on) => {
   const [w, clock] = world(on)

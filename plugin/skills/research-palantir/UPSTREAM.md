@@ -6,11 +6,11 @@ PleasePrompto/notebooklm gap-driven follow-up methods. No upstream SKILL.md file
 vendored wholesale; this manifest records sources for attribution and optional
 `upstream-check` drift watch.
 
-Keep the table under `## Upstreams` in its current shape if you extend it.
+Move a reference to `## Upstreams` when its absorbed commit is known.
 
 Version numbers are not a signal. The check compares commits, not versions.
 
-## Upstreams
+## Unpinned references
 
 | Name | Repo | Watched paths | Absorbed commit | Absorbed | research-palantir files / sections |
 |---|---|---|---|---|---|

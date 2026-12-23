@@ -249,7 +249,8 @@ export type State = {
   tab: Tab
   docsSelected?: string
   board: Board | null; team: Member[]; me: string | null
-  session: string | null                   // F178: this app's session code (SKILLATOR_SESSION / Claude Code's), none null
+  session: string | null                   // F178: F109 tag (SKILLATOR_SESSION / Claude Code's), none null
+  sessionId: string | null                 // F310: full host session id (CLAUDE_CODE_SESSION_ID)
   filter: Filter; filterField: FilterField | null
   selected: string | null; expanded: string | null; showTeam: boolean
   open: string[]                           // F61: the open groups this session; none = all collapsed
@@ -355,7 +356,7 @@ export const afterRun = (e: { then: Then }, r: RunResult, s: State, now: number)
 const TABS: Tab[] = ['dashboard', 'tickets', 'health', 'messages', 'explorer', 'run', 'help', 'runs', 'priorities', 'docs', 'peers']   // F277: Peers last, reached by Tab / a click (no digit)
 
 export const initial = (cols: number, rows: number, now: number): State => ({
-  tab: 'tickets', board: null, team: [], me: null, session: null,
+  tab: 'tickets', board: null, team: [], me: null, session: null, sessionId: null,
   filter: { app: null, who: null, mine: false, showDone: false }, filterField: null,
   selected: null, expanded: null, showTeam: false, open: [],
   machine: null, usage: null, watch: { level: 'green', reasons: [] }, profile: null, relay: null, versions: null,
