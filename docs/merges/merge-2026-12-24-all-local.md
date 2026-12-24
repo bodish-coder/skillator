@@ -53,3 +53,8 @@ Compared the full destination tree by Git object ID and mode. Only the three int
 ## Stage 428
 
 Merge the guide from 3ebb5582. Verify the PDF object and README link.
+Stage 428 merged at 72e6195b. Source reconciliation bd750154..3ebb5582 passed both paths. The guide blob matches and removing its link reproduces the old README exactly. Every other destination entry retained its Git object and mode.
+
+## Verification and local delivery
+
+Approved local verification. Windows Taskwork twin tests passed. Git for Windows sort and Node started in 6.4 s and 5.5 s, exceeding the 3 s validator probe and fixture timeouts. The same CI workflow on a Git archive of 72e6195b passed in local Ubuntu 24.04 with Node 22.23.4. Size, layout and hidden-content gates passed. Node passed 24/24 and validation passed 5/5 with no skipped or blocked checks. No remote push.
