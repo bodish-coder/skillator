@@ -539,7 +539,8 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
   const fin = current ? isFinished(current) : true
   const canEngage = !!current && !fin && !('refused' in engageOf(current, now))
   const hasPending = !!current && !fin && current.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
-  const useSelect = !!Select && runs.length <= 64
+  // Claude counts the placeholder and Start new run toward its 64-option limit.
+  const useSelect = !!Select && runs.length + 2 <= 64
   const arrow = ascii ? 'v' : '▾'
   const chev = ascii ? '>' : '›'
   const picker = useSelect

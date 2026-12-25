@@ -1506,6 +1506,28 @@ test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Selec
   await ui.unmount()
 })
 
+// B72: the terminal refuses the entire pane if Select has more than 64 options.
+for (const count of [62, 63, 64]) {
+  test(`B72: Workflows picker with ${count} distinct runs and a duplicate ID`, async ($, on) => {
+    const [w, clock] = world(on)
+    const ids = Array.from({ length: count }, (_, i) => String(i + 1).padStart(4, '0'))
+    ids.push('0025') // Airbender has two files for this run number.
+    w.list = ids.flatMap(id => [row(id, 'sample', 2, 2), '          resume: continue RUN-' + id]).concat('').join('\n')
+    await start($, clock)
+    const ui = await runsTab($, 'terminal')
+    expect(await ui.find({ key: 'runs:bar' })).toBeDefined()
+    if (count === 62) {
+      expect(await ui.find({ key: 'runs:picker' })).toBeDefined()
+    } else {
+      expect(await ui.find({ key: 'runs:picker' })).toBeUndefined()
+      await ui.press({ key: 'runs:picker-btn' })
+      await clock.settle()
+      expect(await ui.find({ key: 'runs:pick:__new__' })).toBeDefined()
+    }
+    await ui.unmount()
+  })
+}
+
 // B63: two run files sharing a number listed RUN-0025 twice in the run picker; the host refused
 // the Select and the pane drew nothing.
 test('B63: two runs with one id still draw the Workflows tab, the picker listing the id once', async ($, on) => {
