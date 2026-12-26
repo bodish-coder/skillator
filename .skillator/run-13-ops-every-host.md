@@ -17,7 +17,7 @@ grade: architectural · critical no · design deep=fable · build build=opus · 
 10. T10 F54 command texts + install.sh selftest (build=opus) [x]
 11. T11 install.ps1 mirror (build=opus) [x]
 12. T12 PLATFORMS row + probe (cheap=sonnet) [x]
-13. T9 live run - owner + controller (after T7a; the owner's) [ ]
+13. T9 live run - owner + controller (after T7a; the owner's) [x]
 Then: whole-diff review (verify deep=fable), commit per ticket, no push without asking.
 
 ## Log
@@ -47,3 +47,4 @@ Then: whole-diff review (verify deep=fable), commit per ticket, no push without 
 - 2026-10-20 - Fix round (one agent, opus): findings 1-6 fixed, each red then green (4 seen red in scratch, not in the selftest; UTF-16 BE untested). My re-run: node 58/58, mod 189/189, tsc 0, validate ok, sh + ps1 selftests ok, both ps1 pure ASCII, real shim/command dirs absent. Design build notes record the shim and gemini-line changes.
 - 2026-10-20 - Owner approved the real install ("Both installers"). install.ps1 exit 0, install.sh exit 0: probe 12/12 command files present; gemini pending.toml is the quoted powershell form; ~/.local/bin/ops draws the board; profile has exactly 1 ops block. Logged A139 (install.sh's Windows launch hint prints MSYS paths). Owed: T9 live keys (Windows Terminal + Git Bash), assign + team round trips, per-host / picker checks.
 - 2026-10-20 - Owner: "resume". Ruling: A139 fixed in the main session, not a dispatched agent - one display line in install.sh:479 (nothing parses it; A136 precedent) - costs a missed edge a second reader would catch. Repro first: the Git Bash summary prints `-File /c/Users/...`.
+- Closed 2026-12-26 by @cc-46do on the owner's word ("are they remaining if not close them"): T9 was the last open item; F54 and F55 are [x] on the board.

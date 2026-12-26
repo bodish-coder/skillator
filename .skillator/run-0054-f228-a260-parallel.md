@@ -5,10 +5,10 @@ Started 2026-12-03. Owner: "f228 and a260 do parallel with agents".
 ## Stages
 1. F228 implementer (worktree) — verify-shifu generic, configurable sequence. Files: plugin/commands/verify-shifu.md
    (+ generated host-commands), plugin/skills/tickets-zordon/scripts/shifu.mjs (+ test), grayskull-power arming
-   reference for the first-run question.
+   reference for the first-run question. [x]
 2. A260 implementer (worktree) — the four F230 follow-ups. Files: plugin/skills/teams-uhura/scripts/graph.mjs,
-   team.mjs (+ graph.test.mjs).
-3. Review each diff (/code-review, 3-pass cap), merge into main, board: coded.
+   team.mjs (+ graph.test.mjs). [x]
+3. Review each diff (/code-review, 3-pass cap), merge into main, board: coded. [x]
 
 ## Rulings
 - Ruling: parallel, not serial - owner asked for it (overrides the one-agent default); file-disjoint, so safe.
@@ -104,3 +104,4 @@ F245 built: f478be9 c30d460 dae784b c1d4767 1b895b4 0235472 379649f e27a7dd 73f5
 - 2026-12-05: second network drop (ENOTFOUND/ECONNRESET) killed F245 round-4 fix, F247 checks, F249+B56 - work left in worktrees; waiting for owner resume.
 - F247 fix round 1 done: 9860474 - five fixes + post-commit re-stage step (marker file, blob-checked, uninstall removes it); queue 40/40, scenario ok, F247 selftest sections ok both ports; full selftests killed for low system memory.
 - Ruling: F247 re-verify (with the full selftests) waits until F245 and F249 agents finish - machine ran out of memory with three agents - cost if wrong: delay.
+- Closed 2026-12-26 by @cc-46do on the owner's word ("are they remaining if not close them"): F228, A260 and F245 are [%] (verified, waiting for dev testing); F247, F249 and B56 are [x].
