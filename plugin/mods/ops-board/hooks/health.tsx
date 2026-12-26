@@ -26,7 +26,7 @@ const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
 const effortA = atom({ plugin: 'ops-board', key: 'effort' } as const, null as string | number | null)
 const settingWaitA = atom({ plugin: 'ops-board', key: 'settingWait' } as const, { model: null, effort: null } as { model: string | null; effort: string | null })   // F312: the pick waiting for its answer
-const WAITING = 'waiting'                          // the dropdown's own value meanwhile, never sent
+const WAITING = 'waiting:'                         // + the pick: the dropdown's value meanwhile, never sent; its own per pick, so a second one is drawn too
 
 // One at a time: the poll, a step and a pick each write model then effort, and a late clear must not
 // take a level a step has just noted.
@@ -72,10 +72,11 @@ const DRAWN_MS = 500
 const ANSWER_MS = 5000                             // the row comes just after the call; past this, none will
 const wantedOf = (command: Setting) => asked.findLast(a => a.command === command)?.to
 
-// What the engine said to a /model or /effort: only `Set effort level to` is a yes; the next step corrects the rest.
+// What the engine said to a /model or /effort: only `Set effort level to` names the level now in force; the next step corrects the rest.
 async function noteAnswer($: EngineInterface, command: Setting, text: string): Promise<void> {
   const level = command === 'effort' ? /^Set effort level to (low|medium|high|xhigh|max)\b/.exec(text)?.[1] : null
   if (level) await noteEffort($, level)
+  else if (command === 'effort' && text.startsWith('Effort level set to')) await noteEffort($, null)   // auto: the next step names it
   else await syncModel($)
 }
 
@@ -177,9 +178,9 @@ export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Pr
   // `asked` too: a hot reload keeps the state, not the pick that would clear it
   const waiting = { model: wantedOf('model') ? wait.model : null, effort: wantedOf('effort') ? wait.effort : null }
   const setting = (command: 'model' | 'effort', label: string, value: string, options: { value: string; label: string }[]) => Select && (
-    <Select key={'set:' + command} label={label} value={waiting[command] === null ? value : WAITING}
-      options={waiting[command] === null ? options : [...options, { value: WAITING, label: `${options.find(o => o.value === value)?.label ?? value}, ${options.find(o => o.value === waiting[command])?.label ?? waiting[command]} queued` }]}
-      onSelect={to => { if (to && to !== WAITING && to !== (wantedOf(command) ?? value)) void runSetting($, command, to).catch(() => {}) }} />
+    <Select key={'set:' + command} label={label} value={waiting[command] === null ? value : WAITING + waiting[command]}
+      options={waiting[command] === null ? options : [...options, { value: WAITING + waiting[command], label: `${options.find(o => o.value === value)?.label ?? value}, ${options.find(o => o.value === waiting[command])?.label ?? waiting[command]} queued` }]}
+      onSelect={to => { if (to && !to.startsWith(WAITING) && to !== (wantedOf(command) ?? value)) void runSetting($, command, to).catch(() => {}) }} />
   )
   return healthLines(v).flatMap(l => {
     if (Select && l.key === 'set:effort') return []

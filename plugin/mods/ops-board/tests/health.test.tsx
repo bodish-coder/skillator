@@ -679,6 +679,21 @@ test('F312: the answer is read from the transcript row; a refused pick says so a
   expect(await value(ui, 'set:effort')).toBe('low')
   await answered('effort', 'max', 'Set effort level to max (this session only): Maximum')
 
+  // a second pick while the first waits: another value again, or the terminal would show it as in force
+  const firstDraw = await (async () => { await ui.select({ key: 'set:effort', value: 'low' }); await clock.settle(); return value(ui, 'set:effort') })()
+  await ui.select({ key: 'set:effort', value: 'high' })
+  await clock.settle()
+  expect(await shown(ui, 'set:effort')).toBe('max, high queued')
+  expect(await value(ui, 'set:effort')).not.toBe(firstDraw)
+  for (const to of ['low', 'high']) await said(to)
+  await clock.settle()
+  await clock.advance(DRAWN)
+  expect(await value(ui, 'set:effort')).toBe('high')
+  // typed /effort auto: the level is not known until a step names it
+  await answered('effort', 'auto', 'Effort level set to auto')
+  expect(await value(ui, 'set:effort')).toBe('')
+  await answered('effort', 'max', 'Set effort level to max (this session only): Maximum')
+
   // no row comes: said plainly, never as done
   await ui.select({ key: 'set:effort', value: 'low' })
   await clock.advance(6000)
