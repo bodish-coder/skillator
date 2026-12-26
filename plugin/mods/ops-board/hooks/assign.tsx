@@ -10,7 +10,7 @@ import { benchTesters, liveTesters } from './lib/ticketsmodel'
 import type { Call } from './lib/host'
 import { clearStatus } from './status'
 import { paint, tint } from './paint'
-import { say } from './logtab'
+import { once, say } from './logtab'
 
 // F47: the assign / decide form, the Decided button's call and the Add person
 // form. Every write is a ticket-meta run; the mod writes no file.
@@ -91,6 +91,10 @@ async function findTicket($: EngineInterface, id: string): Promise<Ticket | null
   return ticketById((await read($, boardA))?.tickets, id)
 }
 
+let boardWrites = 0
+// B73: how often this file wrote the board itself - register.tsx's poll then drops its own copy.
+export function boardWritten(): number { return boardWrites }
+
 async function refreshBoardTicket($: EngineInterface, id: string, patch: (t: Ticket) => Ticket) {
   const b = await read($, boardA)
   if (!b) return
@@ -102,11 +106,13 @@ async function refreshBoardTicket($: EngineInterface, id: string, patch: (t: Tic
       const after = parsed.tickets.find(x => x.id === id)
       if (after && JSON.stringify(before) !== JSON.stringify(after)) {
         await update($, boardA, () => parsed)
+        boardWrites++
         return
       }
     } catch {}
   }
   await update($, boardA, cur => (cur ? { ...cur, tickets: cur.tickets.map(x => (x.id === id ? patch(x) : x)) } : cur))
+  boardWrites++
 }
 
 // The handle a fresh dialog starts on: the ticket's own (owner or decider) when
@@ -542,7 +548,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {p.result && <Box key="result"><Text color="error" wrap="wrap">{p.result}</Text></Box>}
         <Text> </Text>
         <Box flexDirection="row" flexWrap="wrap" gap={4}>
-          <Button key="add" plain hotkey={armed ? 'a' : undefined} variant="primary" onPress={() => { void addPerson($) }}>{tint(Text, 'Add', { active: true })}</Button>
+          <Button key="add" plain hotkey={armed ? 'a' : undefined} variant="primary" onPress={() => { void once($, 'add-person', 'Adding to the team…', () => addPerson($)) }}>{tint(Text, 'Add', { active: true })}</Button>
           <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancelPerson($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>
       </Box>
@@ -696,7 +702,7 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
       {d.result && <Box key="result"><Text color={isGood ? 'success' : 'error'} wrap="wrap">{d.result}</Text></Box>}
       <Text> </Text>
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        {canGo && <Button key="go" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void confirm($) }}>{tint(Text, 'Assign', { active: true })}</Button>}
+        {canGo && <Button key="go" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void once($, 'assign:' + d.id, `Assigning ${d.id}…`, () => confirm($)) }}>{tint(Text, 'Assign', { active: true })}</Button>}
         <Button key="cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>
     </Box>

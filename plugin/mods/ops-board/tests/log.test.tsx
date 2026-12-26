@@ -115,13 +115,13 @@ async function seedLongPopup(ui: Awaited<ReturnType<typeof mountPane>>, w: World
 test('log: a popup from an existing path lands in the log atom, newest first', WITH, async ($, on) => {
   const [w, clock] = world(on); await start($, clock); const ui = await mountPane($, clock)
   await seedLongPopup(ui, w, clock)
-  expect((await peekLog($)).map(e => e.text)).toEqual([LONG_TOAST])
+  expect((await peekLog($)).map(e => e.text)).toEqual([LONG_TOAST, 'Reading git for pull…'])
   w.branchError = undefined; w.dirty = ' M a.ts\n'
   await ui.press({ key: 'key:pull' }); await clock.settle()
   const log = await peekLog($)
-  expect(log).toHaveLength(2)
+  expect(log).toHaveLength(4)                                                  // B73: each press logs its busy word, then its answer
   expect(log[0]!.text).toContain('working tree has 1 uncommitted changes')
-  expect(log[1]!.text).toBe(LONG_TOAST)
+  expect(log[2]!.text).toBe(LONG_TOAST)
   await ui.unmount()
 })
 
@@ -129,7 +129,7 @@ test('log: the Log tab draws a popup wrapped in full; pressing its row copies th
   const [w, clock] = world(on); await start($, clock); const ui = await mountPane($, clock, 40)
   await seedLongPopup(ui, w, clock)
   await ui.press({ key: 'tab:log' }); await clock.settle()
-  expect((await ui.find({ key: 'tab:log' }))?.text).toContain('Log 1')       // the entry count rides on the tab
+  expect((await ui.find({ key: 'tab:log' }))?.text).toContain('Log 2')       // the entry count rides on the tab
   const drawn = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
   expect(drawn).toContain('branch query failed badly')                         // the tail is there: never truncated
   expect(drawn).toContain('fatal: second line here')

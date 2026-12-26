@@ -4,7 +4,7 @@ import { clean } from './lib/bandlines'
 import { runCall, isWindows } from './lib/host'
 import { argvText, entryNote, findBins, jobStatus, keepTail, outLines, parseRunFile, planEntry, RUN_FILE } from './lib/runentries'
 import type { Bins, Job, RunEntry, RunFile, RunForm } from './lib/runentries'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 
 // F79: the Run tab (id 'run') - the repo's build / run / installer entry points from
@@ -231,7 +231,7 @@ async function formBody($: EngineInterface, e: RenderInput<'Pane'>, els: Els, f:
       ...(result ? [result] : []),
       <Text> </Text>,
       <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="run:save" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void saveName($) }}>{tint(Text, 'Save', { active: true })}</Button>
+        <Button key="run:save" plain hotkey={armed ? 's' : undefined} variant="primary" onPress={() => { void once($, 'rename', 'Saving the name…', () => saveName($)) }}>{tint(Text, 'Save', { active: true })}</Button>
         <Button key="run:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void closeRunForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>,
     ]
@@ -274,7 +274,7 @@ export async function RunTab($: EngineInterface, e: RenderInput<'Pane'>, els: El
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Text dimColor>enter run</Text>
-      <Button key="key:rescan" plain hotkey="r" onPress={() => { void rescan($) }}>{tint(Text, 'rescan')}</Button>
+      <Button key="key:rescan" plain hotkey="r" onPress={() => { void once($, 'rescan', 'Scanning for build entries…', () => rescan($)) }}>{tint(Text, 'rescan')}</Button>
       {job && job.ended === null && <Button key="key:stop" plain hotkey="s" onPress={() => { void stopJob($) }}>{tint(Text, 'stop')}</Button>}
     </Box>,
     <Text> </Text>,

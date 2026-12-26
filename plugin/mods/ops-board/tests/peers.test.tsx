@@ -58,7 +58,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
   on('fs.list', ($, e) => {
     const d = at(e.path).replace(/\/+$/, '') + '/'
     const names = Object.keys(w.files).filter(p => p.startsWith(d) && !p.slice(d.length).includes('/')).map(p => p.slice(d.length))
-    return names.length ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[d + name]!.length, mtimeMs: 1000, isLink: false })) } : { deny: 'ENOENT ' + e.path }
+    return names.length ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[d + name]!.length, mtimeMs: mtimes[d + name] ?? 1000 + w.files[d + name]!.length, isLink: false })) } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.write', ($, e) => { w.writes.push(at(e.path)); return { deny: 'the mod must not write files: ' + e.path } })
   on('process.run', async ($, e) => {

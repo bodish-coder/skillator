@@ -32,7 +32,7 @@ import { enterRun, isRunFormUp, RunTab } from './runtab'
 import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab, isActionBusy, markGitSeen, openAction, openCommitView, pollGitActivity, readCommitView, readExplorer, readExplorerAction, readGitActivity, setAutoFetch, toggleExplorer } from './explorertab'
 import { commitLines, selectedOf } from './lib/explorer'
 import { enterHelp, HelpTab } from './helptab'
-import { LogTab, readLog, say } from './logtab'
+import { LogTab, once, readLog, say } from './logtab'
 import { ASK_MCQ, DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
 import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
@@ -323,15 +323,9 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         ...(x.showDone && insightClosedOnly(x.only) ? { only: null } : {}) }))}>{tint(Text, 'done')}</Button>
       {reset}
       <Button key="key:team" plain hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>{tint(Text, 'team')}</Button>
-      <Button key="key:reconcile" plain hotkey="c" onPress={() => { void clearForm($).then(() => openReconcile($)) }}>{tint(Text, 'reconcile')}</Button>
+      <Button key="key:reconcile" plain hotkey="c" onPress={() => { void once($, 'reconcile', 'Checking the board against its evidence…', () => clearForm($).then(() => openReconcile($))) }}>{tint(Text, 'reconcile')}</Button>
       <Button key="key:intake" plain hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>{tint(Text, 'intake')}</Button>
-      <Button key="key:questions" plain hotkey="u" onPress={() => {
-        const text = decideQuestionsPrompt()
-        void $.prompt.submit({ text }).then(
-          () => { say($, `✓ Sent to session: ${text}`, { timeoutMs: 8000 }) },
-          err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
-        )
-      }}>{tint(Text, 'ask')}</Button>
+      <Button key="key:questions" plain hotkey="u" onPress={() => sendQuick($, decideQuestionsPrompt())}>{tint(Text, 'ask')}</Button>
       <Button key="key:status" plain hotkey="s" onPress={() => { void openStatus($, m.ticket, els.canType, 'status') }}>{tint(Text, 'status')}</Button>
       <Button key="key:help" plain hotkey="h" onPress={() => { void openStatus($, m.ticket, els.canType, 'help') }}>{tint(Text, 'help')}</Button>
       {/* F78: register.tsx takes this press (ui.press) - the forced poll lives there */}
@@ -418,7 +412,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       entries.push(
         <Box key={'chips:' + itemKey} flexDirection="row" gap={3}>
           <Text wrap="truncate-end">{parts}</Text>
-          {isDecidable(t) && <Button key={'decided:' + itemKey} plain hotkey={isSel ? 'y' : undefined} onPress={() => { void runDecided($, t.id) }}>{tint(Text, 'Decided')}</Button>}
+          {isDecidable(t) && <Button key={'decided:' + itemKey} plain hotkey={isSel ? 'y' : undefined} onPress={() => { void once($, 'decided:' + t.id, `Marking ${t.id} decided…`, () => runDecided($, t.id)) }}>{tint(Text, 'Decided')}</Button>}
         </Box>,
       )
     }
@@ -577,10 +571,10 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
       }}>{body}</Button>
         : <Box key={l.key}>{body}</Box>
     }),
-    <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>{tint(Text, 'Refresh checkout')}</Button>,
+    <Button key="git:refresh" plain onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh checkout')}</Button>,
     ...(['fetch', 'commit', 'pull', 'push', 'merge', 'revert', 'switch'] as const)
       .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind =>
-        <Button key={'key:' + kind} plain onPress={() => { void openAction($, kind).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, ACTION_KEYS.find(([name]) => name === kind)![2])}</Button>),
+        <Button key={'key:' + kind} plain onPress={() => { void once($, 'git-action', `Reading git for ${kind}…`, () => openAction($, kind)).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, ACTION_KEYS.find(([name]) => name === kind)![2])}</Button>),
     ...(x.worktree?.some(f => f.staged !== null) ? [] : [<Text key="git:stage" dimColor>Stage files in Explorer before Commit</Text>]),
     <Button key="git:auto" plain onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>,
     ...(preview ? [
@@ -641,15 +635,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // F229: the listener line's status read - on drawing the Dashboard, at most once a minute (the tab's polls redraw it)
     const at = await $.clock.now()
     if (at - armReadAt >= ARM_READ_MS) { armReadAt = at; void refreshArm($).catch(() => {}) }
-    const [board, health, { runs, loaded }, workflow, listener] = await Promise.all([
-      dashboardBoard($), readHealth($), readRuns($, cols), readAgents($, cols), readArm($),
+    const [board, health, runs, workflow, listener] = await Promise.all([
+      dashboardBoard($), readHealth($), read($, runsA), readAgents($, cols), readArm($),   // B73: not readRuns - it reads the whole board again
     ])
     // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide
     // F235: the archive's closed rows join the board for the Dashboard's counts and Recently closed
     const wide = cols >= DASHBOARD_WIDE
     const half = wide ? Math.floor((cols - 4) / 2) : cols
     const git = gitSummary(await readGitActivity($), await readExplorer($))
-    const panelSource = dashboardPanels({ health: { ...health, cols }, runs: loaded ? runs : null, unread, workflow, listener, room: cols, ...(wide ? { cell: half } : {}) })
+    const panelSource = dashboardPanels({ health: { ...health, cols }, runs, unread, workflow, listener, room: cols, ...(wide ? { cell: half } : {}) })
     const healthHoldWide = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
     const sessionHoldWide = /^session /
     const lineRow = (l: (typeof panelSource)[number]['lines'] extends (infer U)[] | undefined ? U : never, room: number, j: number) =>
@@ -661,7 +655,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>{tint(Text, 'Mark seen')}</Button>}
         <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{tint(Text, git.local)}</Button>
         <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{tint(Text, git.incoming)}</Button>
-        <Button key="git:refresh" plain onPress={() => { void pollGitActivity($) }}>{tint(Text, 'Refresh git')}</Button>
+        <Button key="git:refresh" plain onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh git')}</Button>
         <Text key="git:age" dimColor>{git.fetchAge}</Text>
         <Text key="git:dirty" dimColor>{git.dirty}</Text>
         {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}

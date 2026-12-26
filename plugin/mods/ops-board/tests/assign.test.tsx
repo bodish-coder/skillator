@@ -70,7 +70,7 @@ function world(on: On, files: Record<string, string>, env: Record<string, string
     return { value: { isPlaced: true as const } }
   })
   on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
-  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
+  on('ui.toast', ($, e) => { if (!e.text.endsWith('…')) w.toasts.push(e.text); return { value: undefined } })   // the answers; B73's busy words (late-buttons.test.tsx) aside
   on('ui.scroll', ($, e) => { w.scrolls.push(e.offset); return {} })
   // The person's ring moves (select). Nothing beneath the plugins moves a ring, so the
   // call on $ is answered with no value; the ring's landing is the owner's live check.

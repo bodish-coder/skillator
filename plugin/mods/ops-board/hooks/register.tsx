@@ -17,17 +17,17 @@ import { noteEffort, syncModel } from './health'
 import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
-import { cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
+import { boardWritten, cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
 import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { arrowMessages, autoPull, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
+import { agePeers, arrowMessages, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, minutePull, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
 import { arrowHelp, enterHelp, focusHelp, isHelpItem } from './helptab'
-import { readLog, say } from './logtab'
+import { once, readLog, say } from './logtab'
 import { closeRulePicker, loadRules, runRulesPreview } from './rules'
 import { honoured } from './lib/abort'
 
@@ -89,10 +89,23 @@ let yodaSeen = ''                           // F219: grayskull.md's path|mtime:s
 let archiveSeen = ''                        // F235: TICKETS-archive.md's path|mtime:size last read
 const mainRoots: Record<string, string> = {} // F219: repo root -> its main checkout, resolved once
 
+// B73: what a poll needs of the board in $.state - its stamp, its worked tickets, its counts - so an
+// unchanged tick never reads the whole board (3 MB of tickets) back.
+type Light = Board & { counts: ReturnType<typeof countsOf> }   // tickets: the worked ones only
+let light: Light | null = null
+let lightAt = 0                             // boardWritten() as `light` was made
+const lightOf = (b: Board): Light => ({ ...b, tickets: b.tickets.filter(t => t.box === '~' && t.workingSession), counts: countsOf(b) })
+async function boardSeen($: EngineInterface): Promise<Light | null> {
+  if (lightAt !== boardWritten()) { lightAt = boardWritten(); light = null }   // an assign wrote the board itself
+  if (!light) { const b = await read($, boardA); light = b && lightOf(b) }   // a hot reload: the state outlived the module
+  return light
+}
+
 async function setBoard($: EngineInterface, next: Board, force = false) {
-  const cur = await read($, boardA)
+  const cur = await boardSeen($)
   if (!force && cur && cur.path === next.path && cur.error === next.error && cur.mtimeMs === next.mtimeMs && cur.size === next.size) return
   await update($, boardA, () => next)
+  light = lightOf(next)
 }
 
 const failed = (path: string, error: string): Board => ({ path, mtimeMs: 0, size: 0, tickets: [], error })
@@ -142,15 +155,26 @@ async function mainRoot($: EngineInterface, root: string): Promise<string> {
   return root
 }
 
+// B73: one poll at a time. A tick while one runs is skipped; a forced poll waits for it, then reads
+// again - every forced poll that waits shares that one.
+let polling: Promise<void> | null = null
+let forced: Promise<void> | null = null
+async function poll($: EngineInterface, force = false): Promise<void> {
+  if (polling && !force) return
+  if (polling) return forced ??= polling.catch(() => {}).then(() => { forced = null; return poll($, true) })
+  polling = pollOnce($, force).finally(() => { polling = null })
+  return polling
+}
+
 // One poll: TICKETS.md re-read when its mtime or size moved; team.md likewise.
 // force (F78's `r`): both re-read whatever their stat says.
-async function poll($: EngineInterface, force = false) {
+async function pollOnce($: EngineInterface, force: boolean) {
   // F222: the band's model segment follows a /model switch on the next poll; a failed read keeps the last
   await syncModel($)
   const repo = await $.session.repo()
   if (!repo) {
     yodaSeen = ''
-    await update($, yodaA, () => null)       // F219: no repo, no yoda segment
+    if (await read($, yodaA) !== null) await update($, yodaA, () => null)       // F219: no repo, no yoda segment
     return setBoard($, failed('', 'not a git repo - no TICKETS.md board here'))
   }
   const root = norm(repo.root)
@@ -159,7 +183,7 @@ async function poll($: EngineInterface, force = false) {
   try { st = await $.fs.stat(path) } catch { /* no board */ }
   if (!st) await setBoard($, failed(path, `no TICKETS.md at ${root}`))
   else {
-    const cur = await read($, boardA)
+    const cur = await boardSeen($)
     if (force || !cur || cur.error || cur.path !== path || cur.mtimeMs !== st.mtimeMs || cur.size !== st.size) {
       // the engine can refuse to hold the parsed board too - say so, not "missing"
       try { await setBoard($, held(await loadBoard($, path, st)), force) } catch (e) { await setBoard($, failed(path, notLoaded(e))) }
@@ -191,8 +215,11 @@ async function poll($: EngineInterface, force = false) {
     sid = await $.session.id()
     tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid)
   } catch { sid = null; tag = null }
-  await update($, sessionIdA, () => sid)      // F310: full host id for HEALTH
-  await update($, sessionA, () => tag)        // F109: the band shows it
+  if (sid !== await read($, sessionIdA)) {   // F310: full host id for HEALTH
+    light = null                               // B73: a /clear may start without the board: the next poll looks again
+    await update($, sessionIdA, () => sid)
+  }
+  if (tag !== await read($, sessionA)) await update($, sessionA, () => tag)        // F109: the band shows it
   const ownerPath = tag ? `${root}/.skillator/sessions/${tag}.owner` : null
   let oseen = 'none'
   if (ownerPath) { try { const st = await $.fs.stat(ownerPath); oseen = `${st.mtimeMs}:${st.size}` } catch { /* no owner */ } }
@@ -209,10 +236,18 @@ async function poll($: EngineInterface, force = false) {
       } catch { /* liveness remains unverified */ }
     }
   }
-  const current = await read($, boardA)
-  if (current?.path === path) {
-    const next = await withWorkingStates(current, root, now, p => $.fs.stat(p), p => $.fs.read(p))
-    if (next !== current) await update($, boardA, board => board?.path === current.path && board.mtimeMs === current.mtimeMs && board.size === current.size && board.error === current.error ? next : board)
+  const worked = await boardSeen($)
+  if (worked?.path === path) {
+    const next = await withWorkingStates(worked, root, now, p => $.fs.stat(p), p => $.fs.read(p))
+    if (next !== worked) {
+      const states = new Map(next.tickets.map(t => [t.workingSession, t.workingState]))
+      let isSame = false
+      await update($, boardA, board => {
+        isSame = board?.path === worked.path && board.mtimeMs === worked.mtimeMs && board.size === worked.size && board.error === worked.error
+        return isSame && board ? { ...board, tickets: board.tickets.map(t => (t.box === '~' && states.has(t.workingSession) ? { ...t, workingState: states.get(t.workingSession) } : t)) } : board
+      })
+      light = isSame ? { ...worked, tickets: next.tickets } : null   // the board moved meanwhile: looked at anew
+    }
   }
   if (force || seen !== teamSeen || oseen !== ownerSeen) {
     teamSeen = seen
@@ -252,10 +287,10 @@ async function addNotes($: EngineInterface, add: string[], drop: (n: string) => 
 
 // The status line (F95: pending | in progress | total · 5h), set only when its text changes.
 async function updateStatus($: EngineInterface) {
-  const board = await read($, boardA)
+  const board = await boardSeen($)
   if (!board) return
   const handoff = pendingHandoffOf(await read($, messagesA), await read($, msgReadA), await read($, teamA))
-  const text = statusText(countsOf(board), await read($, usageA), await $.clock.now(), await read($, meA), handoff)
+  const text = statusText(board.counts, await read($, usageA), await $.clock.now(), await read($, meA), handoff)
   if (text === lastStatus) return
   lastStatus = text
   $.ui.status(text)
@@ -411,12 +446,27 @@ async function pollRelease($: EngineInterface) {
   if (ready !== await read($, releaseA)) await update($, releaseA, () => ready)
 }
 
+let slow = false                          // B73: one at a time, as poll
 async function slowPoll($: EngineInterface) {
-  await pollMachine($).catch(() => {})
-  await pollRelay($).catch(() => {})
-  await pollUsage($).catch(() => {})
-  await pollRelease($).catch(() => {})
-  await pollShift($).catch(() => {})      // F279: shift-cortana's arm - the band's line and its toast
+  if (slow) return
+  slow = true
+  try {
+    await pollMachine($).catch(() => {})
+    await pollRelay($).catch(() => {})
+    await pollUsage($).catch(() => {})
+    await pollRelease($).catch(() => {})
+    await pollShift($).catch(() => {})      // F279: shift-cortana's arm - the band's line and its toast
+  } finally { slow = false }
+}
+
+// B73: a timer whose tick is skipped while the last one still runs.
+function every($: EngineInterface, ms: number, run: () => Promise<unknown>) {
+  let busy = false
+  $.clock.every(ms, () => {
+    if (busy) return
+    busy = true
+    void run().catch(() => {}).finally(() => { busy = false })
+  })
 }
 
 // /ops resume: re-read the facts; only a fresh reading that is not red releases (a
@@ -446,6 +496,32 @@ async function release($: EngineInterface, after = ''): Promise<string> {
     await update($, watchA, () => classify(freed))
   }
   return `${said}${after}\n${ran}`
+}
+
+// The Health tab's `c`: usage and machine read, a green hold released, the open run's continue prompt sent.
+async function resumeCli($: EngineInterface) {
+  await pollUsage($).catch(() => {})
+  await pollMachine($).catch(() => {})
+  const m = await read($, machineA)
+  const w = await read($, watchA)
+  if (m?.hold && w.level !== 'red') {
+    await release($).catch(() => {})
+  }
+  const relay = await read($, relayA)
+  const runs = await read($, runsA)
+  const run = runs?.find(r => r.done < r.total)
+  const runId = relay ? relay.split(' ')[0] : run?.id ?? null
+  const cmd = runId ? continuePrompt(runId) : '/skillator:relay-morpheus resume'
+  if (runId) {
+    await runCall($, 'relay-queue-add', [runId]).catch(() => {})
+  }
+  const redNote = m?.hold && w.level === 'red' ? ` (still red: ${w.reasons.join('; ')} - not released)` : ''
+  // B48: the slash fallback is run as a command (the host refuses it as a prompt); the press awaits neither,
+  // as engageGo does - the sent toast follows the host's acceptance, a refusal says so instead
+  const sent = runId ? $.prompt.submit({ text: cmd }) : $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
+  await Promise.resolve(sent).then(
+    () => { say($, `✓ Resume sent to CLI: ${cmd}${redNote}`) },
+    err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
 }
 
 // F87: /ops resume force - releases whatever the reading, after writing the mute (so no
@@ -516,28 +592,25 @@ async function arm($: EngineInterface) {
   await loadEmail($)
   await poll($)
   $.clock.every(POLL_MS, () => { void poll($).catch(() => {}) })
-  await slowPoll($)
+  // B73: nothing below waits for the first slow poll (it can take over a minute on a big repo)
+  void slowPoll($).catch(() => {})
   $.clock.every(SLOW_MS, () => { void slowPoll($).catch(() => {}) })
   // F245: the automatic Teams pull - once as the board opens (inbound view / poll), then the minute
   // only with inbound poll (every minute on); team.mjs gates and backs off
   void boardPull($).catch(() => {})
-  $.clock.every(60_000, () => { void autoPull($, true).catch(() => {}) })
+  every($, 60_000, () => minutePull($))
+  every($, 10_000, async () => { const tab = await read($, tabA); if (tab === 'peers' || tab === 'orchestrator') await agePeers($) })   // B73: the ages shown
+  every($, 30_000, async () => { if (await read($, tabA) === 'dashboard') await agePeers($) })
   // F50 + F282: re-read relay every 30 s while Runs, Dashboard, or Tickets is shown.
-  $.clock.every(RUNS_POLL_MS, () => {
-    void (async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard' || tab === 'tickets') await pollRuns($) })().catch(() => {})
-  })
+  every($, RUNS_POLL_MS, async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard' || tab === 'tickets') await pollRuns($) })
   // F53: the agents list is re-read every 5 s while Workflows (F93: its Agents section) is the tab shown.
-  $.clock.every(AGENTS_POLL_MS, () => {
-    void (async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard') await pollAgents($) })().catch(() => {})
-  })
-  $.clock.every(5000, () => {
-    void (async () => {
-      const tab = await read($, tabA)
-      if (tab === 'dashboard' || tab === 'runs') {
-        await pollGitActivity($)
-        await backgroundFetch($)
-      }
-    })().catch(() => {})
+  every($, AGENTS_POLL_MS, async () => { const tab = await read($, tabA); if (tab === 'runs' || tab === 'dashboard') await pollAgents($) })
+  every($, 5000, async () => {
+    const tab = await read($, tabA)
+    if (tab === 'dashboard' || tab === 'runs') {
+      await pollGitActivity($)
+      await backgroundFetch($)
+    }
   })
 }
 
@@ -854,21 +927,23 @@ export const register: Register = on => {
 
   // F78: the Tickets tab's `r` - a forced poll here, where the poll lives.
   on('ui.press', { plugin: 'ops-board', element: 'key:refresh' }, ($, e, next) => honoured(next.signal, async () => {
-    await refresh($)
+    await once($, 'refresh', 'ops board: reading TICKETS.md…', () => refresh($))
     return { element: e.element }
   }))
 
   on('ui.press', { plugin: 'ops-board', element: 'key:health-refresh' }, ($, e, next) => honoured(next.signal, async () => {
-    decidedLine = null
-    await pollUsage($).catch(() => {})
-    await pollMachine($).catch(() => {})
-    await pollRelay($).catch(() => {})
-    await decide($).catch(() => {})
-    const u = await read($, usageA)
-    const toastMsg = (u?.five?.pct !== null && u?.five?.pct !== undefined) || (u?.seven?.pct !== null && u?.seven?.pct !== undefined)
-      ? `↻ Usage & health refreshed: 5h ${u?.five?.pct ?? '-'}% · 7d ${u?.seven?.pct ?? '-'}%`
-      : '↻ Usage & health refreshed (usage unobservable)'
-    say($, toastMsg)
+    await once($, 'health-refresh', 'Refreshing usage & health…', async () => {
+      decidedLine = null
+      await pollUsage($).catch(() => {})
+      await pollMachine($).catch(() => {})
+      await pollRelay($).catch(() => {})
+      await decide($).catch(() => {})
+      const u = await read($, usageA)
+      const toastMsg = (u?.five?.pct !== null && u?.five?.pct !== undefined) || (u?.seven?.pct !== null && u?.seven?.pct !== undefined)
+        ? `↻ Usage & health refreshed: 5h ${u?.five?.pct ?? '-'}% · 7d ${u?.seven?.pct ?? '-'}%`
+        : '↻ Usage & health refreshed (usage unobservable)'
+      say($, toastMsg)
+    })
     return { element: e.element }
   }))
 
@@ -891,44 +966,23 @@ export const register: Register = on => {
   }))
 
   on('ui.press', { plugin: 'ops-board', element: 'key:resume' }, ($, e, next) => honoured(next.signal, async () => {
-    say($, await resume($))
+    await once($, 'resume', 'Reading the machine facts…', async () => { say($, await resume($)) })
     return { element: e.element }
   }))
 
   on('ui.press', { plugin: 'ops-board', element: 'key:resume-cli' }, ($, e, next) => honoured(next.signal, async () => {
-    await pollUsage($).catch(() => {})
-    await pollMachine($).catch(() => {})
-    const m = await read($, machineA)
-    const w = await read($, watchA)
-    if (m?.hold && w.level !== 'red') {
-      await release($).catch(() => {})
-    }
-    const relay = await read($, relayA)
-    const runs = await read($, runsA)
-    const run = runs?.find(r => r.done < r.total)
-    const runId = relay ? relay.split(' ')[0] : run?.id ?? null
-    const cmd = runId ? continuePrompt(runId) : '/skillator:relay-morpheus resume'
-    if (runId) {
-      await runCall($, 'relay-queue-add', [runId]).catch(() => {})
-    }
-    const redNote = m?.hold && w.level === 'red' ? ` (still red: ${w.reasons.join('; ')} - not released)` : ''
-    // B48: the slash fallback is run as a command (the host refuses it as a prompt); neither is awaited,
-    // as engageGo does - the sent toast follows the host's acceptance, a refusal says so instead
-    const sent = runId ? $.prompt.submit({ text: cmd }) : $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
-    void Promise.resolve(sent).then(
-      () => { say($, `✓ Resume sent to CLI: ${cmd}${redNote}`) },
-      err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
+    void once($, 'resume-cli', 'Resuming in the CLI…', () => resumeCli($)).catch(() => {})   // its key is held until the host took the prompt
     return { element: e.element }
   }))
 
   // F87: the Health tab's `f` - /ops resume force, answered in a toast.
   on('ui.press', { plugin: 'ops-board', element: 'key:force' }, ($, e, next) => honoured(next.signal, async () => {
-    say($, await forceResume($))
+    await once($, 'force', 'Force resume…', async () => { say($, await forceResume($)) })
     return { element: e.element }
   }))
 
   on('ui.press', { plugin: 'ops-board', element: 'dash:force' }, ($, e, next) => honoured(next.signal, async () => {
-    say($, await forceResume($))
+    await once($, 'force', 'Force resume…', async () => { say($, await forceResume($)) })
     return { element: e.element }
   }))
 
@@ -954,13 +1008,11 @@ export const register: Register = on => {
   // F81: the reconcile form's Accept all / Apply picked - ticket-meta writes each row
   // (reconcile.tsx), then the board is re-read here, where the poll lives.
   on('ui.press', { plugin: 'ops-board', element: 'reconcile:all' }, ($, e, next) => honoured(next.signal, async () => {
-    await applyReconcile($, true)
-    await poll($, true)
+    await once($, 'reconcile', 'Applying the changes…', async () => { await applyReconcile($, true); await poll($, true) })
     return { element: e.element }
   }))
   on('ui.press', { plugin: 'ops-board', element: 'reconcile:picked' }, ($, e, next) => honoured(next.signal, async () => {
-    await applyReconcile($, false)
-    await poll($, true)
+    await once($, 'reconcile', 'Applying the changes…', async () => { await applyReconcile($, false); await poll($, true) })
     return { element: e.element }
   }))
 

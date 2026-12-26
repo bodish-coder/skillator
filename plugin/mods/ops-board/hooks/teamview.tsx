@@ -3,6 +3,7 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import type { Board, Member, TeamView } from '../types'
 import { makeLead, openAddPerson, removeMember } from './assign'
 import { ticketsOf } from './lib/team'
+import { once } from './logtab'
 import { tint } from './paint'
 export { ticketsOf } from './lib/team'
 
@@ -45,7 +46,7 @@ export function TeamTab($: EngineInterface, els: Els, tv: TeamView, team: Member
         <Text color="warning">{`remove ${sel} from .skillator/team.md?`}</Text>
         <Button key="team:remove-yes" plain hotkey={'y'} onPress={() => {
           setTv(x => ({ ...x, confirm: false }))
-          void removeMember($, sel)
+          void once($, 'team', `Removing ${sel}…`, () => removeMember($, sel))
         }}>{tint(Text, 'Remove', { active: true })}</Button>
         <Button key="team:remove-no" plain hotkey={'n'} onPress={() => setTv(x => ({ ...x, confirm: false }))}>{tint(Text, 'Keep')}</Button>
       </Box>,
@@ -56,7 +57,7 @@ export function TeamTab($: EngineInterface, els: Els, tv: TeamView, team: Member
     <Box key="team:keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Button key="team:add" plain hotkey={!tv.confirm ? 'a' : undefined} onPress={() => { void openAddPerson($, 'team') }}>{tint(Text, 'add')}</Button>
       {sel && <Button key="team:remove" plain hotkey={!tv.confirm ? 'r' : undefined} onPress={() => setTv(x => ({ ...x, selected: sel, confirm: true }))}>{tint(Text, 'remove')}</Button>}
-      {sel && <Button key="team:lead" plain hotkey={!tv.confirm ? 'l' : undefined} onPress={() => { void makeLead($, sel) }}>{tint(Text, 'make lead')}</Button>}
+      {sel && <Button key="team:lead" plain hotkey={!tv.confirm ? 'l' : undefined} onPress={() => { void once($, 'team', `Making ${sel} the lead…`, () => makeLead($, sel)) }}>{tint(Text, 'make lead')}</Button>}
       <Button key="team:back" plain hotkey={!tv.confirm ? 't' : undefined} onPress={() => {
         if (sel) void update($, meA, () => sel)
         void update($, teamViewA, () => null)

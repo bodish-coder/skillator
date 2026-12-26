@@ -12,7 +12,7 @@ import { treeLines } from './lib/agents'
 import { diagnose } from './lib/diagnose'
 import type { ShaState } from './lib/diagnose'
 export { continuePrompt, eligibleRunTickets, parseFollowupOut, runLines, stageModelLabel, startRunCmd, waves } from './lib/runlines'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 
 // F50, design §8: the Runs tab (mock m-plan). relay-morpheus list, then resume (F85: the
@@ -322,6 +322,7 @@ let closing = false   // a second press while one Close runs is dropped: never t
 export async function closeGo($: EngineInterface): Promise<void> {
   if (closing) return
   closing = true
+  say($, 'Checking the stage again before the close…')
   try { await closeOnce($) } finally { closing = false }
 }
 async function closeOnce($: EngineInterface): Promise<void> {
@@ -558,8 +559,8 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
           {current && <Text key="key:target" dimColor>{`${current.id} ${chev}`}</Text>}
           <Button key="key:start-run" plain hotkey="s" onPress={() => { void openStartRun($) }}>{tint(Text, 'start run')}</Button>
           {canEngage && <Button key="key:engage" plain hotkey="e" onPress={() => { void openEngage($, current!.id) }}>{tint(Text, 'engage')}</Button>}
-          {current && <Button key="key:diagnose" plain hotkey="d" onPress={() => { void openDiagnose($, current.id) }}>{tint(Text, 'diagnose')}</Button>}
-          {hasPending && <Button key="key:push-pending" plain hotkey="p" onPress={() => { void pushPendingRunNative($, current!.id) }}>{tint(Text, 'push pending')}</Button>}
+          {current && <Button key="key:diagnose" plain hotkey="d" onPress={() => { void once($, 'diagnose:' + current.id, `Diagnosing ${current.id}…`, () => openDiagnose($, current.id)) }}>{tint(Text, 'diagnose')}</Button>}
+          {hasPending && <Button key="key:push-pending" plain hotkey="p" onPress={() => { void once($, 'push-pending:' + current!.id, `Pushing the pending stages of ${current!.id}…`, () => pushPendingRunNative($, current!.id)) }}>{tint(Text, 'push pending')}</Button>}
         </Box>
       </Box>
       {!useSelect && pickerOpen && (
@@ -608,7 +609,7 @@ export async function StartRunForm($: EngineInterface, els: Els, sr: StartRunDra
     ...(sr.result ? [<Box key="start:result"><Text color="error" wrap="wrap">{sr.result}</Text></Box>] : []),
     <Text> </Text>,
     <Box key="start:actions" flexDirection="row" flexWrap="wrap" gap={4}>
-      <Button key="start:go" plain hotkey={'y'} variant="primary" onPress={() => { void startRunGo($) }}>{tint(Text, 'Confirm', { active: true })}</Button>
+      <Button key="start:go" plain hotkey={'y'} variant="primary" onPress={() => { void once($, 'start-run:' + startRunCmd(sr.runner, sr.mode, sr.tickets), 'Starting the run…', () => startRunGo($)) }}>{tint(Text, 'Confirm', { active: true })}</Button>
       <Button key="start:cancel" plain hotkey={'c'} onPress={() => { void closeStartRun($) }}>{tint(Text, 'Cancel')}</Button>
     </Box>,
   ]
@@ -624,7 +625,7 @@ export function EngageConfirm($: EngineInterface, els: Els, g: Engage): RenderEl
     <Box key="engage:submits" flexDirection="row" flexWrap="wrap"><Text dimColor>{'Submits  '}</Text><Text wrap="wrap">{g.text}</Text></Box>,
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
-      <Button key="engage:go" plain hotkey={'e'} variant="primary" onPress={() => { void engageGo($) }}>{tint(Text, 'Engage', { active: true })}</Button>
+      <Button key="engage:go" plain hotkey={'e'} variant="primary" onPress={() => { void once($, 'engage:' + g.text, 'Engaging the run…', () => engageGo($)) }}>{tint(Text, 'Engage', { active: true })}</Button>
       <Button key="engage:cancel" plain hotkey={'c'} onPress={() => { void closeEngage($) }}>{tint(Text, 'Cancel')}</Button>
     </Box>,
   ]

@@ -1,0 +1,271 @@
+import { test, expect, mock } from 'claude-code/testing'
+import type { On, ProcessRunResult } from 'claude-code'
+import type { Engine, MockClock } from 'claude-code/testing'
+
+// B73: the board stays quick on a big repo - one poll at a time, an unchanged tick that touches no
+// whole-board state, a press that answers at once and runs once, Teams read without the slow poll.
+
+const ROOT = '/s'
+const TEAM_JS = ROOT + '/skills/teams-uhura/scripts/team.mjs'
+const LIVE = '/r/.git/skillator/peers/live'
+const NOW = new Date(2026, 11, 26, 12, 0).getTime()
+const GRAPH = JSON.stringify({ configured: true, missing: null, mode: 'delegated', tenant: 't', clientId: 'c', teamId: 'T', channelId: 'C', clientSecret: false, certPath: null, signedIn: true, inbound: 'view', outbound: 'graph' })
+const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
+  ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
+const gate = () => { let open = () => {}; const wait = new Promise<void>(r => { open = r }); return { wait, open } }
+// 1300 tickets, 3 MB: made here, never a file
+const bigBoard = () => '# Tickets\n\n' + Array.from({ length: 1300 }, (_, i) =>
+  `- [${i < 3 ? '~' : i % 2 ? 'x' : ' '}] F${i + 1} — ticket ${i + 1} ${'lorem ipsum dolor sit amet '.repeat(85)}[app: web]${i < 3 ? ` [working: cc-s${i}]` : ''}\n`).join('')
+
+type World = { files: Record<string, string>; runs: string[]; toasts: string[]; submits: string[]
+  stats: string[]; reads: string[]; sets: string[]; gets: string[]; board: { tickets: { id: string; workingState?: string }[] } | null
+  statGate: Promise<void> | null; inFlight: number; most: number
+  answer: (argv: string) => ProcessRunResult | Promise<ProcessRunResult> | undefined; submitGate: Promise<void> | null }
+
+function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
+  const w: World = { files: { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n', '/usr/bin/node': 'ELF', ...files },
+    runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null }
+  const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { SKILLATOR_ROOT: ROOT, HOME: '/h', PATH: '/usr/bin' })
+  mock.store(on)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
+  on('session.id', () => ({ value: 'sid-1' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
+  on('command.register', ($, e) => ({ value: { command: e.name } }))
+  on('fs.stat', async ($, e) => {
+    const p = at(e.path), f = w.files[p]
+    w.stats.push(p)
+    if (p === '/r/TICKETS.md') {
+      w.most = Math.max(w.most, ++w.inFlight)
+      await w.statGate
+      w.inFlight--
+    }
+    return f !== undefined ? { value: { kind: 'file' as const, size: f.length, mtimeMs: 1000 + f.length, isLink: false } } : { deny: 'ENOENT ' + e.path }
+  })
+  on('fs.exists', ($, e) => ({ value: w.files[at(e.path)] !== undefined }))
+  on('fs.read', ($, e) => {
+    const f = w.files[at(e.path)]
+    w.reads.push(at(e.path))
+    return f !== undefined ? { value: f } : { deny: 'ENOENT ' + e.path }
+  })
+  on('fs.list', ($, e) => {
+    const d = at(e.path).replace(/\/+$/, '') + '/'
+    const names = Object.keys(w.files).filter(p => p.startsWith(d) && !p.slice(d.length).includes('/')).map(p => p.slice(d.length))
+    return names.length ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[d + name]!.length, mtimeMs: 1000 + w.files[d + name]!.length, isLink: false })) } : { deny: 'ENOENT ' + e.path }
+  })
+  on('fs.write', ($, e) => ({ deny: 'read-only: ' + e.path }))
+  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') w.sets.push(e.key); if (e.key === 'board') w.board = e.value as World['board']; return next(e) })
+  on('state.get', ($, e, next) => { if (e.plugin === 'ops-board') w.gets.push(e.key); return next(e) })
+  on('process.run', async ($, e) => {
+    const a = e.argv.join(' ')
+    w.runs.push(a)
+    const said = await w.answer(a)
+    if (said) return { value: said }
+    if (a === 'git rev-parse --path-format=absolute --git-common-dir') return { value: ran('/r/.git\n') }
+    if (a.endsWith('graph show')) return { value: ran(GRAPH) }
+    if (a.includes('pull --auto')) return { value: ran('result=off\n') }
+    return { value: ran('', 1, 'not in this test') }
+  })
+  on('prompt.submit', async ($, e) => { w.submits.push(e.text); await w.submitGate; return { text: e.text } })
+  on('ui.open', () => ({ value: { isPlaced: true as const } }))
+  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.focus', { plugin: '*' }, () => ({}))
+  on('ui.scroll', () => ({}))
+  return [w, clock]
+}
+async function start($: Engine, clock: MockClock) {
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+}
+const mount = ($: Engine) => $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+  props: { title: 'ops board', isFocused: true, bodyColumns: 96, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+const count = (xs: string[], want: string) => xs.filter(x => x.includes(want)).length
+const WITH = { timeoutMs: 60_000 }
+
+test('B73: a slow poll is never overtaken - ticks while it runs are skipped, r is not lost', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mount($)
+  await clock.settle()
+  const g = gate()
+  w.statGate = g.wait
+  await clock.advance(20_000)                      // ten ticks, the first of them stuck
+  expect(w.most).toBe(1)
+  w.files['/r/TICKETS.md'] += '- [ ] F2 — two\n'
+  const pressed = Promise.all([ui.press({ key: 'key:refresh' }), ui.press({ key: 'key:refresh' })])
+  await clock.settle()
+  w.statGate = null
+  g.open()
+  await pressed
+  await clock.settle()
+  expect(w.most).toBe(1)
+  expect(w.toasts.filter(t => t.startsWith('ops board: refreshed'))).toEqual(['ops board: refreshed - 2 tickets, 0 people'])
+  await ui.unmount()
+})
+
+test('B73: a slow poll of the machine runs once at a time', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const g = gate(), before = count(w.runs, '--machine')
+  w.answer = a => (a.includes('--machine') ? g.wait.then(() => ran('')) : undefined)
+  await clock.advance(200_000)
+  expect(count(w.runs, '--machine')).toBe(before + 1)
+  g.open()
+  await clock.settle()
+  await clock.advance(61_000)
+  expect(count(w.runs, '--machine')).toBe(before + 2)
+})
+
+test('B73: an unchanged tick on a 3 MB board writes no state and never reads the board or a dead peer', WITH, async ($, on) => {
+  const peer = (i: number) => JSON.stringify({ v: 1, code: 'cc-p' + i, sid: 's' + i, host: 'claude', owner: '-', branch: 'main', worktree: 'C:/w', ticket: null, files: [], state: 'live',
+    last_seen: new Date(NOW - (i ? 86_400_000 : 1000)).toISOString() })
+  const text = bigBoard()
+  expect(text.length).toBeGreaterThan(2_900_000)
+  const [w, clock] = world(on, { '/r/TICKETS.md': text,
+    ...Object.fromEntries(Array.from({ length: 95 }, (_, i) => [`${LIVE}/cc-p${i}.json`, peer(i)])),
+    '/r/.skillator/sessions/cc-s0.live': 'session: a\n', '/r/.skillator/sessions/cc-s0.owner': '@asha\nsession: a\n' })
+  await start($, clock)
+  await clock.advance(2000)
+  w.sets.length = w.gets.length = w.reads.length = w.stats.length = 0
+  await clock.advance(2000)
+  expect(w.stats).toContain('/r/TICKETS.md')       // the tick ran
+  expect(w.sets).toEqual([])
+  expect(w.gets).not.toContain('board')
+  expect(w.reads.filter(p => p === '/r/TICKETS.md' || p.startsWith(LIVE))).toEqual([])
+  // what moved is still seen: the worker's end, and the board itself
+  w.files['/r/.skillator/sessions/cc-s0.live'] = 'ended: a\n'
+  await clock.advance(2000)
+  expect(w.sets).toEqual(['board'])
+  w.files['/r/TICKETS.md'] += '- [ ] F2000 — new\n'
+  await clock.advance(2000)
+  expect(w.reads).toContain('/r/TICKETS.md')
+})
+
+test('B73: a live peer that goes silent still drops off with no file change', WITH, async ($, on) => {
+  const [w, clock] = world(on, { [LIVE + '/cc-p1.json']: JSON.stringify({ v: 1, code: 'cc-p1', sid: 's1', host: 'claude', owner: '-', branch: 'main', worktree: 'C:/w', ticket: null, files: [], state: 'live', last_seen: new Date(NOW).toISOString() }) })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:peers' })
+  await clock.settle()
+  expect((await ui.find({ key: 'peers:live:cc-p1' }))?.text).toContain('seen 0s')
+  await clock.advance(30_000)
+  expect((await ui.find({ key: 'peers:live:cc-p1' }))?.text).toContain('seen 30s')   // the shown age counts on by itself
+  w.sets.length = 0
+  await clock.advance(600_000)
+  expect(w.sets).toContain('peers')
+  expect(await ui.find({ key: 'peers:live:cc-p1' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('B73: a press says it is working at once, and a second press while it runs is ignored', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:health' })
+  await clock.settle()
+  const g = gate()
+  w.answer = a => (a.includes('--machine') ? g.wait.then(() => ran('')) : undefined)
+  const before = count(w.runs, '--machine')
+  const pressed = [ui.press({ key: 'key:resume' }), ui.press({ key: 'key:resume' })]
+  await clock.settle()
+  expect(w.toasts).toContain('Reading the machine facts…')
+  expect(count(w.runs, '--machine')).toBe(before + 1)
+  expect(count(w.toasts, 'still working')).toBe(1)   // the ignored press says why
+  g.open()
+  await Promise.all(pressed)
+  await clock.settle()
+  expect(count(w.toasts, 'not released')).toBe(1)
+  await ui.press({ key: 'key:resume' })            // done: the next press runs again
+  await clock.settle()
+  expect(count(w.toasts, 'not released')).toBe(2)
+  // a prompt: sent once
+  await ui.press({ key: 'tab:tickets' })
+  await clock.settle()
+  const p = gate()
+  w.submitGate = p.wait
+  await ui.press({ key: 'key:questions' })
+  await ui.press({ key: 'key:questions' })
+  await clock.settle()
+  expect(w.submits).toHaveLength(1)
+  expect(count(w.toasts, 'Sending: ')).toBe(1)
+  p.open()
+  await clock.settle()
+  expect(count(w.toasts, '✓ Sent to session: ')).toBe(1)
+  await ui.unmount()
+})
+
+test('B73: Teams is read as the board opens, though the slow poll hangs', WITH, async ($, on) => {
+  const [w, clock] = world(on, { [TEAM_JS]: '' })
+  w.answer = a => (a.includes('--machine') ? new Promise<ProcessRunResult>(() => {}) : undefined)
+  await start($, clock)
+  expect(count(w.runs, 'graph show')).toBe(1)
+  expect(count(w.runs, 'pull --auto')).toBe(1)
+})
+
+test('B73: a failed graph show is said once and asked again each minute until it answers', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.answer = a => (a.endsWith('graph show') ? ran('', 1, 'team: node timed out') : undefined)
+  await start($, clock)
+  await clock.advance(61_000)
+  await clock.advance(60_000)
+  expect(count(w.runs, 'graph show')).toBe(3)
+  expect(w.toasts.filter(t => t.includes('node timed out'))).toEqual(['✗ Teams: settings not read: node timed out - asked again each minute'])
+  expect(count(w.runs, 'pull --auto')).toBe(0)
+  w.answer = () => undefined
+  await clock.advance(60_000)
+  expect(count(w.runs, 'graph show')).toBe(4)
+  expect(count(w.runs, 'pull --auto')).toBe(1)     // the pull the opening missed
+  await clock.advance(120_000)
+  expect(count(w.runs, 'graph show')).toBe(4)
+  expect(count(w.runs, 'pull --auto')).toBe(1)     // inbound view: never on the timer
+})
+
+test('B73: Resume in the CLI pressed twice while the host holds the prompt is sent once', WITH, async ($, on) => {
+  const [w, clock] = world(on, { [ROOT + '/skills/relay-morpheus/scripts/relay-morpheus.sh']: '#!/bin/sh\n' })
+  w.answer = a => (/relay-morpheus\.sh.* list/.test(a) ? ran('RUN-0007 1/3 building\n') : undefined)
+  const commands: string[] = [], p = gate()
+  w.submitGate = p.wait
+  on('command.run', { command: 'skillator:relay-morpheus' }, async ($, e) => { commands.push(e.args ?? ''); await p.wait; return { text: '' } })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:health' })
+  await clock.settle()
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  expect(w.submits.length + commands.length).toBe(1)
+  p.open()
+  await clock.settle()
+  expect(count(w.toasts, '✓ Resume sent to CLI')).toBe(1)
+  await ui.unmount()
+})
+
+test('B73: a Decided press that rewrites the board keeps the worker states of the other tickets', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [~] F1 — one [working: cc-s0]\n- [?] F2 — two [decide: @asha]\n',
+    '/r/.skillator/sessions/cc-s0.live': 'session: a\n', '/r/.skillator/sessions/cc-s0.owner': '@asha\nsession: a\n' })
+  w.answer = a => {
+    if (!a.includes(' decided F2')) return undefined
+    w.files['/r/TICKETS.md'] = w.files['/r/TICKETS.md']!.replace('[?]', '[ ]')   // the same length: the stat does not move
+    return ran('- [ ] F2 — two [decide: @asha]\n')
+  }
+  await start($, clock)
+  const stateOf = () => w.board?.tickets.find(t => t.id === 'F1')?.workingState
+  const was = stateOf()
+  expect(was).toBeTruthy()
+  const ui = await mount($)
+  await ui.press({ key: 'tab:tickets' })
+  await clock.settle()
+  for (const x of (await ui.findAll({ type: 'Button' })).filter(x => x.key?.startsWith('head:') && x.text.endsWith(' ▸'))) await ui.press({ key: x.key! })
+  await $.ui.focus({ component: 'Pane', requestId: 'ops-board', plugin: 'ops-board', element: 'row:F2', origin: { kind: 'person' } })
+  await clock.settle()
+  await ui.press({ key: 'decided:F2' })
+  await clock.settle()
+  await clock.advance(4000)
+  expect(count(w.runs, ' decided F2')).toBe(1)
+  expect(stateOf()).toBe(was)
+  await ui.unmount()
+})

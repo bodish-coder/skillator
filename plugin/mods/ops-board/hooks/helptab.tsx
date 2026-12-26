@@ -3,7 +3,7 @@ import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, Render
 import { HELP_ITEMS, filteredSkills, helpCommand } from '../ops/state'
 import { copyHost, readSkillDocHost } from './lib/host'
 import { cutTo, PANE_TABS, UNI } from './lib/ticketsmodel'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 
 // F160 / A198 / F165: the Help tab in the Claude Code native pane - skill and command catalog,
@@ -93,6 +93,9 @@ export async function runSkill($: EngineInterface, skillId: string, rawArgs?: st
   const curArgs = (rawArgs ?? (await read($, helpArgsA))).trim()
   const command = helpCommand(skillId)
   const cmd = `/${command}${curArgs ? ' ' + curArgs : ''}`
+  await once($, 'send:' + cmd, `Sending: ${cmd}`, () => sendSkill($, command, curArgs, cmd))
+}
+async function sendSkill($: EngineInterface, command: string, curArgs: string, cmd: string): Promise<void> {
   try {
     await $.command.run({ command, ...(curArgs ? { args: curArgs } : {}) })
     say($, `✓ Sent to session: ${cmd}`)

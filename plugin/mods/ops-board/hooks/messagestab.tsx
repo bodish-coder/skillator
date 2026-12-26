@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, RenderInput, TextProps } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, FsEntry, RenderElement, RenderInput, TextProps } from 'claude-code'
 import type { GraphView, Msg, PeerLive, PeerMsg, PeersView, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
 import { loginMessage, loginStatus } from './lib/calls'
@@ -12,7 +12,7 @@ import { CLEARED_LINE, freshSetup, parseCfgView, resultLine, SAVED_LINE, setupEr
 import type { SetupValues } from './lib/teamsconfig'
 import { browserProfile, BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_ID, freshGraph, graphError, graphJson, graphStatus, linkShown, NO_SIGNIN, parseGraphView, parseSignin, secretShown, signinPrompt, tenantShown } from './lib/graphsetup'
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
 import type { Connect, Person } from './lib/teamsconnect'
@@ -55,8 +55,8 @@ const MAX_READ = 4 * 1024 * 1024
 
 async function unavailableInbox($: EngineInterface): Promise<void> {
   inboxSig = ''
-  await update($, messagesA, () => [])
-  await update($, msgReadA, () => null)
+  if ((await read($, messagesA)).length) await update($, messagesA, () => [])
+  if (await read($, msgReadA) !== null) await update($, msgReadA, () => null)
   inboxDirSeen = null                        // F276: pollPeers then clears the Peers section
 }
 
@@ -97,24 +97,33 @@ export async function unreadOf($: EngineInterface): Promise<number> {
   return unreadCount(await read($, messagesA), await read($, msgReadA))
 }
 
-// --- F276: the peer channel (peers-uhura), read-only. The bus is re-read only when it
-// moved; the live records, config and owner files (a few small files) every poll, so a
-// session going stale drops off with no file change. Nothing here writes, marks or sends. ---
+// --- F276: the peer channel (peers-uhura), read-only. The bus and each live record are re-read
+// only when they moved (B73: ended sessions leave their records, ~100 files, 7 s of a poll); every
+// poll judges the records again, so a session going stale drops off with no file change. Nothing
+// here writes, marks or sends. ---
 
 let busSig = ''
 let busMsgs: PeerMsg[] = []
+let liveText = new Map<string, { sig: string; text: string }>()   // by file name, as last read
+let peersSig = ''                          // the view last written, less its `now`
+async function setPeers($: EngineInterface, view: PeersView | null) {
+  const sig = JSON.stringify({ ...view, now: 0 })
+  if (sig === peersSig && (await read($, peersA) === null) === (view === null)) return   // the state gone (a /clear): written again
+  await update($, peersA, () => view)
+  peersSig = sig
+}
 // register.tsx calls it after pollInbox, on the same 2 s poll; no inbox dir -> no peer channel.
 // F277: `me` is this session's code (sessionTag), so the Peers tab marks its row (you).
 export async function pollPeers($: EngineInterface, me: string | null = null): Promise<void> {
-  if (!inboxDirSeen) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
+  if (!inboxDirSeen) { busSig = ''; busMsgs = []; await setPeers($, null); return }
   const { dir, sessions, hold: hf, holdOff } = peersPaths(inboxDirSeen)
   const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
   const readOr = async (p: string) => { try { return await $.fs.read(p) } catch { return null } }
-  let names: string[] | null = null
-  try { names = (await $.fs.list(dir + '/live')).filter(e => e.kind === 'file' && !e.isLink).map(e => e.name) } catch { names = null }
+  let files: FsEntry[] | null = null
+  try { files = (await $.fs.list(dir + '/live')).filter(e => e.kind === 'file' && !e.isLink) } catch { files = null }
   const bst = await stat(dir + '/bus.jsonl')
   const cst = await stat(dir + '/config.json')
-  if (!names && !bst && !cst) { busSig = ''; busMsgs = []; await update($, peersA, () => null); return }
+  if (!files && !bst && !cst) { busSig = ''; busMsgs = []; await setPeers($, null); return }
   const sig = `${dir}|${bst ? `${bst.mtimeMs}:${bst.size}` : 'none'}`
   if (sig !== busSig) {
     const text = bst && bst.size <= PEERS_READ_MAX ? await readOr(dir + '/bus.jsonl') : null
@@ -126,21 +135,38 @@ export async function pollPeers($: EngineInterface, me: string | null = null): P
   // F278: the watchdog hold keeps stale rows as hold; each keepalive's .beat mtime folds into seen
   const hold = !!(hf && await stat(hf)) && !(holdOff && await stat(holdOff))
   const live: PeerLive[] = []
-  for (const n of names ?? []) {
-    const code = liveFileCode(n)
-    const t = code ? await readOr(dir + '/live/' + n) : null
-    const bst2 = t !== null ? await stat(dir + '/live/' + code + '.beat') : null
-    const r = t === null ? null : parsePeerLive(t, now, cfg.staleS, bst2?.mtimeMs ?? 0, hold)
+  const beats = new Map((files ?? []).map(f => [f.name, f.mtimeMs]))   // the listing's own times: no stat per file
+  const texts: typeof liveText = new Map()
+  for (const f of files ?? []) {
+    const code = liveFileCode(f.name)
+    if (!code) continue
+    const sig = `${dir}|${f.mtimeMs}:${f.size}`
+    const had = liveText.get(f.name)
+    const t = had?.sig === sig ? had.text : await readOr(dir + '/live/' + f.name)
+    if (t === null) continue
+    texts.set(f.name, { sig, text: t })
+    const r = parsePeerLive(t, now, cfg.staleS, beats.get(code + '.beat') ?? 0, hold)
     if (!r || r.code !== code) continue
     const own = r.owner === '-' || !sessions ? null : await readOr(sessions + '/' + r.code + '.owner')
     live.push({ ...r, owner: ownerShown(own, r.owner, r.sid) })
   }
-  const view = peersView(cfg.trust, live, busMsgs, now, me, hold)
-  await update($, peersA, () => view)
+  liveText = texts
+  await setPeers($, peersView(cfg.trust, live, busMsgs, now, me, hold))
 }
 
-// F277: the Peers tab and the Dashboard PEERS panel draw from it; null = no peer channel.
-export async function readPeers($: EngineInterface): Promise<PeersView | null> { return read($, peersA) }
+// F277: the Peers tab and the Dashboard PEERS panel draw from it; null = no peer channel. B73: `now` is
+// the draw's own - the view is written only when a peer or a message moved, not to age its rows.
+export async function readPeers($: EngineInterface): Promise<PeersView | null> {
+  const v = await read($, peersA)
+  return v && { ...v, now: await $.clock.now() }
+}
+
+// B73: a new `now` for the view on screen, so its "seen Ns" ages count on though nothing moved.
+export async function agePeers($: EngineInterface): Promise<void> {
+  if (!(await read($, peersA))) return
+  const now = await $.clock.now()
+  await update($, peersA, v => v && { ...v, now })
+}
 
 // --- F306b: the orchestrator file (shift-cortana orchestrate.json), read-only, beside the peer
 // channel. Re-read only when it moved, like the bus; a file gone -> null. Nothing here writes,
@@ -149,11 +175,12 @@ export async function readPeers($: EngineInterface): Promise<PeersView | null> {
 let orchSig = ''
 // register.tsx calls it after pollPeers, on the same 2 s poll; no inbox dir -> no orchestrator file.
 export async function pollOrch($: EngineInterface): Promise<void> {
-  if (!inboxDirSeen) { orchSig = ''; await update($, orchA, () => null); return }
+  const none = async () => { if (await read($, orchA) !== null) await update($, orchA, () => null) }
+  if (!inboxDirSeen) { orchSig = ''; await none(); return }
   const path = orchPath(inboxDirSeen)
   let st: { mtimeMs: number; size: number } | null = null
   try { st = await $.fs.stat(path) } catch { st = null }
-  if (!st) { orchSig = ''; await update($, orchA, () => null); return }
+  if (!st) { orchSig = ''; await none(); return }
   const sig = `${path}|${st.mtimeMs}:${st.size}`
   if (sig === orchSig) return
   if (st.size > ORCH_READ_MAX) { orchSig = sig; await update($, orchA, () => null); return }
@@ -232,13 +259,16 @@ async function refreshCfg($: EngineInterface, _auto = false) {
 let graph: GraphValues = freshGraph(null)
 let graphTouched = false
 let graphRead: string | null = null                // why the last `graph show` failed, or null
+let graphAnswered = false                          // B73: it has answered since the board opened
+let graphSaid = false                              // its failure toasted, once - or not to be: no node or scripts here, Teams never ran
 let signin: GraphSignin = NO_SIGNIN
 
 async function refreshGraph($: EngineInterface) {
   const r = await runCall($, 'team-graph-show', [])
   const view = r.code === 0 ? parseGraphView(r.out) : null
   graphRead = view ? null : r.code === 0 ? 'unexpected output from teams-uhura graph show' : why(r)
-  if (view) await update($, graphCfgA, () => view)
+  if (!r.argv.length) graphSaid = true
+  if (view) { graphAnswered = true; await update($, graphCfgA, () => view) }
   if (draft && view && !graphTouched) graph = freshGraph(view)
   if (draft) await bump($)
 }
@@ -257,6 +287,9 @@ async function saveGraph($: EngineInterface) {
   const view = await read($, graphCfgA)
   const bad = graphError(graph, view)
   if (bad) { await bump($, { result: bad }); return }
+  await once($, 'graph-save', 'Saving the Graph settings…', () => writeGraph($, form, view))
+}
+async function writeGraph($: EngineInterface, form: number, view: GraphView | null) {
   const r = await runCall($, 'team-graph-save', [], graphJson(graph, view))
   if (form !== generation || !draft) return
   const said = resultLine(r.out, SAVED_LINE, 'saved')
@@ -274,8 +307,10 @@ async function saveGraph($: EngineInterface) {
 }
 
 async function openGraphSetup($: EngineInterface, page: 'entra' | 'guide' | 'device') {
-  const r = await runCall($, 'team-graph-open-setup', [page])
-  if (r.code !== 0) say($, why(r), { timeoutMs: 8000 })
+  await once($, 'graph-page:' + page, 'Opening the browser…', async () => {
+    const r = await runCall($, 'team-graph-open-setup', [page])
+    if (r.code !== 0) say($, why(r), { timeoutMs: 8000 })
+  })
 }
 
 async function signIn($: EngineInterface) {
@@ -523,7 +558,14 @@ export async function enterMessages($: EngineInterface) {
 // terminal board's start does; the minute timer then has the mode without Messages being visited.
 export async function boardPull($: EngineInterface) {
   await refreshGraph($)
+  if (graphRead && !graphAnswered && !graphSaid) { graphSaid = true; say($, `✗ Teams: settings not read: ${graphRead} - asked again each minute`, { timeoutMs: 8000 }) }
   await autoPull($, false)
+}
+// The minute timer. B73: settings not read yet (a graph show that failed or timed out) are asked for
+// again, with the pull the opening missed; once read, today's every-minute pull.
+export async function minutePull($: EngineInterface) {
+  if (graphAnswered) await autoPull($, true)
+  else await boardPull($)
 }
 
 // F229: the Dashboard's Messages panel names the listener - the same status read, on entering the Dashboard
@@ -572,7 +614,11 @@ async function saveSetup($: EngineInterface) {
   if (!draft || login.confirm) return
   const bad = setupError(draft, await read($, teamsCfgA))
   if (bad) { await bump($, { result: bad }); return }
-  const r = await runCall($, 'team-config-save', [], setupJson(draft))
+  const values = setupJson(draft)
+  await once($, 'teams-save', 'Saving the Teams settings…', () => writeSetup($, values))
+}
+async function writeSetup($: EngineInterface, values: string) {
+  const r = await runCall($, 'team-config-save', [], values)
   // B29: only teams-uhura's 'saved: <path>' line is a save - an exit 0 that says nothing saved nothing
   const said = resultLine(r.out, SAVED_LINE, 'saved')
   const failed = r.code !== 0 ? why(r) : said.bad
@@ -659,7 +705,7 @@ let armSeq = 0                                     // bumped as each arm / disar
 async function runArm($: EngineInterface, call: 'team-arm' | 'team-disarm' | 'team-arm-status' | 'team-url-ack', args: string[] = []) {
   const quiet = call === 'team-arm-status' || call === 'team-url-ack'
   if (armBusy) { if (!quiet) say($, 'Teams: still working - one moment'); return }
-  if (!quiet) { armBusy = true; armSeq++ }
+  if (!quiet) { armBusy = true; armSeq++; say($, call === 'team-arm' ? 'Connecting Teams…' : 'Disconnecting Teams…') }
   const seq = armSeq
   let landed = false                               // an arm reply armed (or hosted): the deferred ack may run
   try {
@@ -726,7 +772,7 @@ export async function TeamsControls($: EngineInterface, { Box, Text, Button }: E
   const g = await read($, graphCfgA)
   const out: RenderElement[] = [
     <Box key="teams:keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain hotkey="t" onPress={() => { void minuteToggle($) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`)}</Button>}
+      {g?.configured && g.inbound !== 'webhook' && <Button key="key:minute" plain hotkey="t" onPress={() => { void once($, 'minute', 'Changing the every-minute pull…', () => minuteToggle($)) }}>{tint(Text, `every minute: ${g.inbound === 'poll' ? 'on' : 'off'}`)}</Button>}
       <Button key="key:setup" plain hotkey="s" onPress={() => { void (async () => { await openSetup($); await refreshCfg($, false); await refreshGraph($) })() }}>{tint(Text, 'Teams setup')}</Button>
       <Button key="key:connect" plain hotkey="c" onPress={() => { void connectKey($) }}>{tint(Text, 'connect')}</Button>
       <Button key="key:disconnect" plain hotkey="x" onPress={() => { void runArm($, 'team-disarm') }}>{tint(Text, 'disconnect')}</Button>
@@ -750,7 +796,7 @@ export async function MessagesTab($: EngineInterface, els: Els, cols: number, bo
   const current = shown.find(m => 'row:' + m.id === focus)?.id ?? sel
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
-      <Button key="key:markread" plain hotkey="m" onPress={() => { void markRead($) }}>{tint(Text, 'mark all read')}</Button>
+      <Button key="key:markread" plain hotkey="m" onPress={() => { void once($, 'markread', 'Marking messages read…', () => markRead($)) }}>{tint(Text, 'mark all read')}</Button>
       <Button key="key:mentions" plain hotkey="f" onPress={() => { void (async () => {
         const on = !(await read($, msgMentionsA)); await update($, msgMentionsA, () => on)
         await update($, msgSelectedA, x => selectedOf(shownMsgs(msgs, on), x)); await update($, msgExpandedA, () => null) })() }}>{tint(Text, mentionsOnly ? 'all messages' : 'mentions')}</Button>
@@ -882,7 +928,7 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       {sv.confirmClear && (
         <Box key="setup:confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning">clear the saved Teams settings?</Text>
-          <Button key="setup:clear-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void clearSaved($) }}>{tint(Text, 'Yes, clear', { active: true })}</Button>
+          <Button key="setup:clear-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void once($, 'teams-save', 'Clearing the Teams settings…', () => clearSaved($)) }}>{tint(Text, 'Yes, clear', { active: true })}</Button>
           <Button key="setup:clear-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { void bump($, { confirmClear: false }) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}
@@ -891,14 +937,14 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       {check.confirm && (
         <Box key="setup:run-confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning" wrap="wrap">{"run teams-uhura's first-time setup check now? (setup --check: reads node, winget/brew, devtunnel, the tunnel and the listener; changes nothing)"}</Text>
-          <Button key="setup:run-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, false) }}>{tint(Text, 'Yes, run', { active: true })}</Button>
+          <Button key="setup:run-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void once($, 'setup-check', 'Running the setup check…', () => runSetupCheck($, false)) }}>{tint(Text, 'Yes, run', { active: true })}</Button>
           <Button key="setup:run-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}
       {check.walkConfirm && (
         <Box key="setup:walk-confirm" flexDirection="row" flexWrap="wrap" gap={2}>
           <Text color="warning" wrap="wrap">{"run teams-uhura's first-time setup now? (launches setup.ps1 / setup.sh and refreshes status)"}</Text>
-          <Button key="setup:walk-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void runSetupCheck($, true) }}>{tint(Text, 'Yes, run setup', { active: true })}</Button>
+          <Button key="setup:walk-yes" plain hotkey={armed ? 'y' : undefined} onPress={() => { void once($, 'setup-check', 'Running the first-time setup…', () => runSetupCheck($, true)) }}>{tint(Text, 'Yes, run setup', { active: true })}</Button>
           <Button key="setup:walk-no" plain hotkey={armed ? 'n' : undefined} onPress={() => { check = NO_CHECK; void bump($) }}>{tint(Text, 'No')}</Button>
         </Box>
       )}

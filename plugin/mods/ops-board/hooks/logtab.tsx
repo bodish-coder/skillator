@@ -20,6 +20,16 @@ export function say($: EngineInterface, text: string, opts?: ToastOptions) {
   return $.ui.toast(text, opts)
 }
 
+// B73: a press that starts a process or sends a prompt: its busy word at once, and a second press while
+// it runs is not run, and says so. `key` names the work and its target, so two buttons for one job share it.
+const pressing = new Set<string>()
+export async function once($: EngineInterface, key: string, word: string, run: () => Promise<unknown>): Promise<void> {
+  if (pressing.has(key)) { void say($, 'ops board: still working - one moment'); return }
+  pressing.add(key)
+  void say($, word)
+  try { await run() } finally { pressing.delete(key) }
+}
+
 export async function readLog($: EngineInterface): Promise<LogEntry[]> {
   return read($, logA)
 }

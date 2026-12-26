@@ -36,8 +36,9 @@ for (const failure of ['nonzero', 'empty', 'throws', 'missing-bin', 'changed-roo
         read: async (p: string) => files[p],
       },
     }
-    const poll = new Function('gitBin', 'inboxDirOfCommonGitDir', 'INBOX_FILE', 'READ_FILE', 'parseInbox', 'update', 'messagesA', 'msgReadA', 'runCall', polling + '\nreturn pollInbox')(
+    const poll = new Function('gitBin', 'inboxDirOfCommonGitDir', 'INBOX_FILE', 'READ_FILE', 'parseInbox', 'read', 'update', 'messagesA', 'msgReadA', 'runCall', polling + '\nreturn pollInbox')(
       async () => broken && failure === 'missing-bin' ? null : 'git', inboxDirOfCommonGitDir, INBOX_FILE, READ_FILE, parseInbox,
+      async (_host: unknown, key: string) => (state as Record<string, unknown>)[key],
       async (_host: unknown, key: string, fn: () => unknown) => { (state as Record<string, unknown>)[key] = fn() }, 'messages', 'readId',
       async () => { throw new Error('unexpected script call') },
     )
@@ -122,14 +123,14 @@ test('A178 mod integration: serialized inbox record flows through pollInbox to b
   const read = async (_h: unknown, key: string) => state[key]
   const update = async (_h: unknown, key: string, fn: (prev: unknown) => unknown) => { state[key] = fn(state[key]) }
 
-  const poll = new Function('gitBin', 'inboxDirOfCommonGitDir', 'INBOX_FILE', 'READ_FILE', 'parseInbox', 'update', 'messagesA', 'msgReadA', 'runCall', polling + '\nreturn pollInbox')(
-    async () => 'git', inboxDirOfCommonGitDir, INBOX_FILE, READ_FILE, parseInbox, update, 'messages', 'msgRead',
+  const poll = new Function('gitBin', 'inboxDirOfCommonGitDir', 'INBOX_FILE', 'READ_FILE', 'parseInbox', 'read', 'update', 'messagesA', 'msgReadA', 'runCall', polling + '\nreturn pollInbox')(
+    async () => 'git', inboxDirOfCommonGitDir, INBOX_FILE, READ_FILE, parseInbox, read, update, 'messages', 'msgRead',
     async () => { throw new Error('unexpected script call') },
   )
   const runUpdateStatus = new Function(
-    'read', 'boardA', 'messagesA', 'msgReadA', 'teamA', 'usageA', 'meA', 'pendingHandoffOf', 'statusText', 'countsOf',
+    'read', 'boardSeen', 'messagesA', 'msgReadA', 'teamA', 'usageA', 'meA', 'pendingHandoffOf', 'statusText',
     updateStatusJs + '\nreturn updateStatus',
-  )(read, 'board', 'messages', 'msgRead', 'team', 'usage', 'me', pendingHandoffOf, statusText, countsOf)
+  )(read, async () => ({ ...board, counts: countsOf(board) }), 'messages', 'msgRead', 'team', 'usage', 'me', pendingHandoffOf, statusText)
 
   const runRenderBand = new Function(
     'read', 'narrowA', 'NARROW_COLUMNS', 'messagesA', 'msgReadA', 'teamA', 'watchA', 'machineA', 'usageA', 'relayA', 'boardA', 'meA', 'sessionA', 'yodaA', 'modelA', 'effortA', 'pendingHandoffOf', 'countsOf', 'bandLines',

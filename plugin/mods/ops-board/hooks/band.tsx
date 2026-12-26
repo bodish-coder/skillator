@@ -6,7 +6,7 @@ import { gitBin, runCall } from './lib/host'
 import { readShift, shiftKey, shiftOffToast, shiftToast } from './lib/shift'
 import { pendingHandoffOf } from './lib/inbox'
 import { quickWords } from './lib/dashboard'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 export { bandLines, bandSegs, countsOf, NARROW_COLUMNS, statusText } from './lib/bandlines'
 export type { BandInput, Counts, Seg } from './lib/bandlines'
@@ -61,6 +61,7 @@ let shiftBusy = false
 export async function shiftOff($: EngineInterface): Promise<void> {
   if (shiftBusy) return
   shiftBusy = true
+  say($, 'Turning shift off…')
   try {
     const r = await runCall($, 'shift-off', [])
     say($, shiftOffToast(r), { timeoutMs: 8000 })
@@ -71,10 +72,10 @@ export async function shiftOff($: EngineInterface): Promise<void> {
 // F206: a quick word sent to the session as if typed - the Dashboard row and the band's row.
 // F313: `label` names a long prompt in the toast.
 export function sendQuick($: EngineInterface, word: string, label = word) {
-  void $.prompt.submit({ text: word }).then(
+  void once($, 'send:' + word, `Sending: ${label}`, () => $.prompt.submit({ text: word }).then(
     () => { say($, `✓ Sent to session: ${label}`, { timeoutMs: 8000 }) },
     err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
-  )
+  ))
 }
 
 // The AbovePrompt hook's body: the band, then the notes, each with its own [ ok ].

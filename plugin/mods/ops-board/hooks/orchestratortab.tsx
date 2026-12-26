@@ -23,6 +23,7 @@ async function press($: EngineInterface, call: Call, args: string[]): Promise<vo
   if (busy) return
   if ((call === 'orchestrate-lead' || call === 'orchestrate-switch') && !isPeerCode(args[0] ?? '')) return
   busy = true
+  say($, 'Telling the orchestrator…')
   try {
     const r = await runCall($, call, args)
     const line = (r.err.split(/\r?\n/).find(l => l.trim()) ?? r.out.split(/\r?\n/).find(l => l.trim()) ?? `orchestrate exited ${r.code}`)

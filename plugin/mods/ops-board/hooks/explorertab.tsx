@@ -14,7 +14,7 @@ import {
 } from './lib/explorer'
 import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
 import type { Member } from '../types'
-import { say } from './logtab'
+import { once, say } from './logtab'
 import { tint } from './paint'
 
 // F75: the Explorer tab - the git-tracked files as a tree, the newest commits each
@@ -669,8 +669,8 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     <Text> </Text>,
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
       {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Run', { active: true })}</Button> : null}
-      {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith', { active: true })}</Button> : null}
-      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button> : null}
+      {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith', { active: true })}</Button> : null}
+      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button> : null}
       {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Cancel')}</Button>}
     </Box>,
   ]
@@ -693,8 +693,8 @@ export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
     out.push(
       <Box key="xa:conflict_banner" flexDirection="row" flexWrap="wrap" gap={2}>
         <Text color="error">{clean(`Conflict in git ${conflictPlan.kind}:`)}</Text>
-        <Button key="xa:merge_smith" plain onPress={() => { void handoffConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[m hand off to /skillator:merge-smith]')}</Button>
-        <Button key="xa:abort" plain onPress={() => { void abortConflict($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[a abort]')}</Button>
+        <Button key="xa:merge_smith" plain onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[m hand off to /skillator:merge-smith]')}</Button>
+        <Button key="xa:abort" plain onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[a abort]')}</Button>
       </Box>,
     )
   }
@@ -707,7 +707,7 @@ export function ExplorerTab($: EngineInterface, els: Els, x: Explorer, cols: num
   const out: RenderElement[] = [
     <Box key="keys" flexDirection="row" flexWrap="wrap" gap={2}>
       <Text dimColor>{sel.startsWith('xf:') ? '↑↓ move' : sel.startsWith('xw:') ? '↑↓ move · enter/space stage/unstage' : '↑↓ move · enter open/close'}</Text>
-      <Button key="key:reload" plain hotkey="r" onPress={() => { void enterExplorer($).catch(() => {}) }}>{tint(Text, 'reload')}</Button>
+      <Button key="key:reload" plain hotkey="r" onPress={() => { void once($, 'git-refresh', 'Reading git…', () => enterExplorer($)).catch(() => {}) }}>{tint(Text, 'reload')}</Button>
     </Box>,
     <Text> </Text>,
   ]
