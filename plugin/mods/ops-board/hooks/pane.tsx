@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
-import type { Filter, FilterPicker, Ticket } from '../types'
+import type { Board, Filter, FilterPicker, Ticket } from '../types'
 import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR, testerOf } from './lib/board'
 import { buildModel, chipsShown, expandedDescription, isTestingBox, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode, wrapDescription } from './lib/ticketsmodel'
 import type { GroupMode, Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
@@ -35,8 +35,8 @@ import { enterHelp, HelpTab } from './helptab'
 import { LogTab, once, readLog, say } from './logtab'
 import { ASK_MCQ, DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
-import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
-import type { InsightGrid, InsightRow, TesterView } from './lib/insights'
+import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, isoDay, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
+import type { InsightGrid, InsightRow, Insights, TesterView } from './lib/insights'
 import { cells } from './lib/cells'
 
 const DASHBOARD_TABS = ['health', 'runs', 'messages'] as const   // F195: the panels' tabs, in dashboardPanels order (F224: no Tickets panel)
@@ -63,6 +63,7 @@ export type Tab = typeof PANE_TABS[number]['id']
 // Each file names the atoms it reads or writes as its own consts: the engine's scan
 // lists state access from those, not from an import (register.tsx repeats them).
 const boardA = atom({ plugin: 'ops-board', key: 'board' } as const, null)
+const boardAtA = atom({ plugin: 'ops-board', key: 'boardAt' } as const, 0)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const meA = atom({ plugin: 'ops-board', key: 'me' } as const, null)
 const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
@@ -87,9 +88,29 @@ const testerViewA = atom({ plugin: 'ops-board', key: 'testerView' } as const, 'p
 const RECENT_CHROME = 5   // B56: rows above and below the list's own rows - the tab bar (it may wrap to two), a gap, the heading, the more line
 
 // B56: the board the Dashboard draws - the archive's closed rows joined (F235)
+// B73: kept until boardAt moves, so a redraw reads neither again (its workingStates may be old: not drawn here)
+let joined: { at: number; board: Board | null } | null = null
 async function dashboardBoard($: EngineInterface) {
+  const at = await read($, boardAtA)
+  if (joined?.at === at) return joined.board
   const [rawBoard, archived] = await Promise.all([read($, boardA), read($, archiveA)])
-  return rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard
+  // the draws of one press read side by side: the first one's copy serves them all, so they are counted once
+  if (joined?.at !== at) joined = { at, board: rawBoard && !rawBoard.error && archived.length ? { ...rawBoard, archive: archived } : rawBoard }
+  return joined.board
+}
+// B73: its insights likewise, until the board, the day or the view moves - one press draws the Dashboard several times
+let counted: { board: Board | null; day: string; view: TesterView; insights: Insights | null } | null = null
+function dashboardInsights(board: Board | null, now: number, view: TesterView): Insights | null {
+  const day = isoDay(now)
+  if (counted?.board !== board || counted.day !== day || counted.view !== view) counted = { board, day, view, insights: ticketInsights(board, now, view) }
+  return counted.insights
+}
+// B73: a poll ends with it, so a press on Dashboard finds the board read and counted; nothing moved - nothing done.
+// Not before the pane was drawn once: a session that only shows the band never pays for it.
+let paneDrawn = false
+export async function countDashboard($: EngineInterface) {
+  if (!paneDrawn) return
+  dashboardInsights(await dashboardBoard($), await $.clock.now(), await read($, testerViewA))
 }
 async function recentRows($: EngineInterface, days: number): Promise<Ticket[]> {
   return recentlyClosed(await dashboardBoard($), await $.clock.now(), days)
@@ -587,6 +608,7 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
 }
 
 export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement> {
+  paneDrawn = true
   const t = $.ui.resolve(e)
   const els: Els = { Box: t.Box, Text: t.Text, Button: t.Button, Select: e.surface !== 'mobile' && 'Select' in t ? t.Select : null,
     canType: e.surface !== 'mobile' && 'Input' in t }
@@ -739,7 +761,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     // drawing; every state value is written at press time (B44), the collapse before the switch (F202).
     // The handler returns its promise, as the tab buttons do, so the press settles after the switch.
     const testerView = await read($, testerViewA)
-    const insights = ticketInsights(board, at, testerView)
+    const insights = dashboardInsights(board, at, testerView)
     const columns = insightCols(cols), colWidth = insightWidth(cols)
     const recentDays = await read($, recentA)
     const openInsight = async (key: string) => {

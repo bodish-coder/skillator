@@ -36,6 +36,7 @@ export async function showForm($: EngineInterface, ring: string) {
 
 // Each file names the atoms it reads or writes as its own consts (see pane.tsx).
 const boardA = atom({ plugin: 'ops-board', key: 'board' } as const, null)
+const boardAtA = atom({ plugin: 'ops-board', key: 'boardAt' } as const, 0)
 const teamA = atom({ plugin: 'ops-board', key: 'team' } as const, [])
 const meA = atom({ plugin: 'ops-board', key: 'me' } as const, null)
 const assignA = atom({ plugin: 'ops-board', key: 'assign' } as const, null)
@@ -94,6 +95,12 @@ async function findTicket($: EngineInterface, id: string): Promise<Ticket | null
 let boardWrites = 0
 // B73: how often this file wrote the board itself - register.tsx's poll then drops its own copy.
 export function boardWritten(): number { return boardWrites }
+// B73: called after each write of the board or the archive - the Dashboard reads them again only when this moved.
+// The clock, not a count: a /clear that drops the state cannot come back to a value already drawn.
+export async function boardMoved($: EngineInterface) {
+  const now = await $.clock.now()
+  await update($, boardAtA, n => Math.max(n + 1, now))
+}
 
 async function refreshBoardTicket($: EngineInterface, id: string, patch: (t: Ticket) => Ticket) {
   const b = await read($, boardA)
@@ -107,12 +114,14 @@ async function refreshBoardTicket($: EngineInterface, id: string, patch: (t: Tic
       if (after && JSON.stringify(before) !== JSON.stringify(after)) {
         await update($, boardA, () => parsed)
         boardWrites++
+        await boardMoved($)
         return
       }
     } catch {}
   }
   await update($, boardA, cur => (cur ? { ...cur, tickets: cur.tickets.map(x => (x.id === id ? patch(x) : x)) } : cur))
   boardWrites++
+  await boardMoved($)
 }
 
 // The handle a fresh dialog starts on: the ticket's own (owner or decider) when

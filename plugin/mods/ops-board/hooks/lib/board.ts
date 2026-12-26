@@ -253,15 +253,26 @@ export function holderChips(t: Ticket): [string, string][] {
   return t.progress ? [['working', w], ['partial', t.progress]] : [['working', w]]
 }
 
+// B73: what reads a whole line is worked out once per ticket (never changed in place): the Dashboard asks it
+// again for every cell of its grids, seconds of work on a 3 MB board.
+function perTicket<T extends string | null>(f: (t: Ticket) => T): (t: Ticket) => T {
+  const known = new WeakMap<Ticket, T>()
+  return t => {
+    let v = known.get(t)
+    if (v === undefined) known.set(t, v = f(t))
+    return v
+  }
+}
+
 // F215 (orchestrator ruling): the priority an insight row counts - the [priority: Pn] tag, else the
 // first Pn; / Pn, / Pn. word in the description, the rule F212 uses, since the board writes priority as
 // prose ("P1; user report"). Bracketed tags are left out first ([depends-on: P1, F3] is no level).
 // Ticket.priority (the Priorities tab) stays the tag only. Cost: prose naming another ticket's
 // level that way ("see P2.") is counted at that level.
-export function insightPriority(t: Ticket): Priority | null {
+export const insightPriority = perTicket((t): Priority | null => {
   const prose = t.line.replace(/\[[^\]]*\]/g, ' ')
   return t.priority ?? (/(?:^|[^\w])(P[1-5])[;,.]/.exec(prose)?.[1] as Priority | undefined) ?? null
-}
+})
 
 // F237: the tester a ticket is counted under on the Testers grid - its [live-tester: @x] while in live testing
 // [^] (closed: the last tester to hold it, live first), else its [tester: @x]; null is Unassigned
@@ -274,8 +285,8 @@ export const testerOf = (t: Ticket): string | null =>
 // F237: a Testing row's verdict - the LATEST [verified: PASS|OWNER|FAIL] tag on the line (Ticket.verified is the
 // first one); none is 'owner' - nothing has passed it, so a person has to look
 export type TesterCol = 'coded' | 'pass' | 'owner' | 'fail' | 'bench' | 'live'
-export const verdictOf = (t: Ticket): 'pass' | 'owner' | 'fail' =>
-  (lineTags(t.line).filter(x => x.key === 'verified').map(x => /^(PASS|OWNER|FAIL)\b/i.exec(x.value)?.[1]).filter(Boolean).at(-1)?.toLowerCase() as 'pass' | 'owner' | 'fail' | undefined) ?? 'owner'
+export const verdictOf = perTicket((t): 'pass' | 'owner' | 'fail' =>
+  (lineTags(t.line).filter(x => x.key === 'verified').map(x => /^(PASS|OWNER|FAIL)\b/i.exec(x.value)?.[1]).filter(Boolean).at(-1)?.toLowerCase() as 'pass' | 'owner' | 'fail' | undefined) ?? 'owner')
 // F237: the Testers column a ticket sits in - [c] coded, [%] by its verdict, [^] live; null outside testing
 export const testerCol = (t: Ticket): TesterCol | null =>
   isDocumentationId(t.id) ? null : t.box === 'c' ? 'coded' : t.box === '%' ? verdictOf(t) : t.box === 'b' ? 'bench' : t.box === '^' ? 'live' : null

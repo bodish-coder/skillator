@@ -1,6 +1,8 @@
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
+import { parseBoard } from '../hooks/lib/board'
+import { ticketInsights } from '../hooks/lib/insights'
 
 // B73: the board stays quick on a big repo - one poll at a time, an unchanged tick that touches no
 // whole-board state, a press that answers at once and runs once, Teams read without the slow poll.
@@ -16,6 +18,7 @@ const gate = () => { let open = () => {}; const wait = new Promise<void>(r => { 
 // 1300 tickets, 3 MB: made here, never a file
 const bigBoard = () => '# Tickets\n\n' + Array.from({ length: 1300 }, (_, i) =>
   `- [${i < 3 ? '~' : i % 2 ? 'x' : ' '}] F${i + 1} — ticket ${i + 1} ${'lorem ipsum dolor sit amet '.repeat(85)}[app: web]${i < 3 ? ` [working: cc-s${i}]` : ''}\n`).join('')
+const BIG = bigBoard()
 
 type World = { files: Record<string, string>; runs: string[]; toasts: string[]; submits: string[]
   stats: string[]; reads: string[]; sets: string[]; gets: string[]; board: { tickets: { id: string; workingState?: string }[] } | null
@@ -23,7 +26,7 @@ type World = { files: Record<string, string>; runs: string[]; toasts: string[]; 
   answer: (argv: string) => ProcessRunResult | Promise<ProcessRunResult> | undefined; submitGate: Promise<void> | null }
 
 function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
-  const w: World = { files: { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n', '/usr/bin/node': 'ELF', ...files },
+  const w: World = { files: { '/r/TICKETS.md': BIG, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n', '/usr/bin/node': 'ELF', ...files },
     runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
@@ -94,7 +97,7 @@ test('B73: a slow poll is never overtaken - ticks while it runs are skipped, r i
   w.statGate = g.wait
   await clock.advance(20_000)                      // ten ticks, the first of them stuck
   expect(w.most).toBe(1)
-  w.files['/r/TICKETS.md'] += '- [ ] F2 — two\n'
+  w.files['/r/TICKETS.md'] += '- [ ] F2000 — new\n'
   const pressed = Promise.all([ui.press({ key: 'key:refresh' }), ui.press({ key: 'key:refresh' })])
   await clock.settle()
   w.statGate = null
@@ -102,7 +105,7 @@ test('B73: a slow poll is never overtaken - ticks while it runs are skipped, r i
   await pressed
   await clock.settle()
   expect(w.most).toBe(1)
-  expect(w.toasts.filter(t => t.startsWith('ops board: refreshed'))).toEqual(['ops board: refreshed - 2 tickets, 0 people'])
+  expect(w.toasts.filter(t => t.startsWith('ops board: refreshed'))).toEqual(['ops board: refreshed - 1301 tickets, 0 people'])
   await ui.unmount()
 })
 
@@ -122,9 +125,8 @@ test('B73: a slow poll of the machine runs once at a time', WITH, async ($, on) 
 test('B73: an unchanged tick on a 3 MB board writes no state and never reads the board or a dead peer', WITH, async ($, on) => {
   const peer = (i: number) => JSON.stringify({ v: 1, code: 'cc-p' + i, sid: 's' + i, host: 'claude', owner: '-', branch: 'main', worktree: 'C:/w', ticket: null, files: [], state: 'live',
     last_seen: new Date(NOW - (i ? 86_400_000 : 1000)).toISOString() })
-  const text = bigBoard()
-  expect(text.length).toBeGreaterThan(2_900_000)
-  const [w, clock] = world(on, { '/r/TICKETS.md': text,
+  expect(BIG.length).toBeGreaterThan(2_900_000)
+  const [w, clock] = world(on, {
     ...Object.fromEntries(Array.from({ length: 95 }, (_, i) => [`${LIVE}/cc-p${i}.json`, peer(i)])),
     '/r/.skillator/sessions/cc-s0.live': 'session: a\n', '/r/.skillator/sessions/cc-s0.owner': '@asha\nsession: a\n' })
   await start($, clock)
@@ -142,6 +144,39 @@ test('B73: an unchanged tick on a 3 MB board writes no state and never reads the
   w.files['/r/TICKETS.md'] += '- [ ] F2000 — new\n'
   await clock.advance(2000)
   expect(w.reads).toContain('/r/TICKETS.md')
+})
+
+test('B73: the Dashboard draws from the board as last counted - no draw reads it again until it changes', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  await start($, clock)
+  const ui = await mount($)
+  await clock.advance(2000)
+  const boardReads = () => w.gets.filter(k => k === 'board' || k === 'archive')
+  const openCount = async () => (await ui.find({ key: 'insight:open' }))?.text
+  w.gets.length = 0
+  await ui.press({ key: 'tab:dashboard' })
+  await clock.settle()
+  expect(await openCount()).toBe('Open 651')
+  expect(boardReads()).toEqual([])
+  expect(w.gets).toContain('boardAt')              // the draw asked if the board moved
+  w.gets.length = 0
+  await ui.press({ key: 'insight:testers:view' })  // a state change draws it again, and so do the ticks
+  await clock.advance(10_000)
+  expect(w.gets).toContain('boardAt')
+  expect(boardReads()).toEqual([])
+  w.files['/r/TICKETS.md'] += '- [ ] F2000 — new\n'
+  await clock.advance(2000)
+  await clock.settle()
+  expect(await openCount()).toBe('Open 652')       // a changed board is seen
+  await ui.unmount()
+})
+
+test('B73: a Testers cell and the priorities read each ticket line once, not once per cell', () => {
+  let lines = 0
+  const board = parseBoard(BIG.replaceAll('- [ ]', '- [%]').replaceAll('[app: web]', '[app: web] [owner: @asha] [tester: @asha]'), '/r/TICKETS.md', 1, 1)
+  for (const t of board.tickets) { const line = t.line; Object.defineProperty(t, 'line', { get: () => { lines++; return line } }) }
+  expect(ticketInsights(board, NOW, 'p12')?.totals[0]!.count).toBe(651)
+  expect(lines).toBeLessThan(5 * board.tickets.length)
 })
 
 test('B73: a live peer that goes silent still drops off with no file change', WITH, async ($, on) => {

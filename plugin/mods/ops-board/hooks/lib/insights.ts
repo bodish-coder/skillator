@@ -119,9 +119,12 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
   // an ID still on the board is counted from the board only (an archive run stopped half way, a re-close)
   const onBoard = new Set(board.tickets.map(t => t.id))
   const tickets = board.tickets, archive = (board.archive ?? []).filter(t => !onBoard.has(t.id))
-  const row = (key: string, color?: Color): InsightRow => {
-    const archived = archive.filter(t => insightMatch(t, key)).length
-    return { key, label: insightLabel(key), count: tickets.filter(t => insightMatch(t, key)).length + archived,
+  // B73: `of` - the only tickets a grid line's keys can match, so a cell does not walk the whole board
+  type Pool = { tickets: Ticket[]; archive: Ticket[] }
+  const pool = (is: (t: Ticket) => boolean): Pool => ({ tickets: tickets.filter(is), archive: archive.filter(is) })
+  const row = (key: string, color?: Color, of: Pool = { tickets, archive }): InsightRow => {
+    const archived = of.archive.filter(t => insightMatch(t, key)).length
+    return { key, label: insightLabel(key), count: of.tickets.filter(t => insightMatch(t, key)).length + archived,
       ...(color ? { color } : {}), ...(archived ? { archived } : {}) }
   }
   // a tag's named values over open tickets, most tickets first then by name; the unset row after them
@@ -145,10 +148,10 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
   const app = ranked('app', tickets.flatMap(t => t.apps))
   const from = windowFrom(now, RECENT_DAYS)
   const gridLine = (o: InsightRow): InsightGridLine => {
-    const handle = o.key.slice('owner:'.length)
+    const handle = o.key.slice('owner:'.length), of = pool(t => (handle ? t.owner === handle : !t.owner))
     return { owner: { ...o, note: true }, total: strong(note('op-total:' + handle, 'Total', o.count)),
-      cells: pris.map((p, i) => ({ ...row(`op:${handle}/${p}`), ...(priority[i]!.color ? { color: priority[i]!.color } : {}) })),
-      closed: row(`cl:${handle}/`, HEX.green), recent: row(`cl:${handle}/${from}..${isoDay(now)}`, HEX.green) }
+      cells: pris.map((p, i) => ({ ...row(`op:${handle}/${p}`, undefined, of), ...(priority[i]!.color ? { color: priority[i]!.color } : {}) })),
+      closed: row(`cl:${handle}/`, HEX.green, of), recent: row(`cl:${handle}/${from}..${isoDay(now)}`, HEX.green, of) }
   }
   // F234: a line per owner with an open ticket or a dated close - named owners by open count, then the
   // ones with closes only (by name), Unowned last
@@ -167,12 +170,13 @@ export function ticketInsights(board: Board | null, now: number, view: TesterVie
   const seg = view === 'p12' ? 'p12' : view === '30d' ? `${windowFrom(now, TESTER_DAYS)}..${isoDay(now)}` : ''
   const tail = seg ? '/' + seg : ''
   const testerLine = (h: string): InsightGridLine => {
-    const total = row(`ts:${h}/${tail}`), none = (id: string) => note(`ts-none:${id}`, '', 0)
+    const of = pool(t => (h ? testerOf(t) === h || t.benchTester === h || t.liveTester === h : !testerOf(t)))
+    const total = row(`ts:${h}/${tail}`, undefined, of), none = (id: string) => note(`ts-none:${id}`, '', 0)
     return { owner: { key: 'tester:' + h, label: h || 'Unassigned', count: total.count, note: true, ...(h ? { color: hueOf(h) } : {}) },
-      cells: TESTER_COLS.map(c => row(`ts:${h}/${c.col}${tail}`, c.color)), total,
+      cells: TESTER_COLS.map(c => row(`ts:${h}/${c.col}${tail}`, c.color, of)), total,
       // the 30-day view's closes are the dated closes of its window; P1+P2 keeps the range and adds the view
-      closed: h ? row(view === '30d' ? `tcl:${h}/${seg}` : `tcl:${h}/${tail}`, HEX.green) : none('closed'),
-      recent: h ? row(`tcl:${h}/${from}..${isoDay(now)}${view === 'p12' ? tail : ''}`, HEX.green) : none('recent') }
+      closed: h ? row(view === '30d' ? `tcl:${h}/${seg}` : `tcl:${h}/${tail}`, HEX.green, of) : none('closed'),
+      recent: h ? row(`tcl:${h}/${from}..${isoDay(now)}${view === 'p12' ? tail : ''}`, HEX.green, of) : none('recent') }
   }
   // F243: a live tester has a line too (a live fail is back with its tester, or with nobody)
   const testers = [...new Set([...tickets, ...archive].flatMap(t => [testerOf(t), t.benchTester ?? null, t.liveTester ?? null].filter((h): h is string => !!h)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))

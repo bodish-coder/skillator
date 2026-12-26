@@ -255,6 +255,7 @@ declare module 'claude-code' {
       autoFetch: boolean
       commitView: 'local' | 'incoming'
       gitAutoPreview: boolean
+      boardAt: number   // B73: moves with each write of board or archive (not of a workingState alone)
       board: Board | null; archive: Ticket[]; team: Member[]; me: string | null
       session: string | null   // F109: this session's sid (team.ts sessionTag), the band's
       sessionId: string | null   // F310: full host session id ($.session.id())

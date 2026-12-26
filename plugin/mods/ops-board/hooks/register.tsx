@@ -14,10 +14,10 @@ import { continuePrompt } from './lib/runlines'
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
 import { countsOf, pollShift, renderBand, statusText } from './band'
 import { hearCommand, noteEffort, syncModel } from './health'
-import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
+import { arrowRecent, buildModel, closeRecentList, collapseTickets, countDashboard, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
-import { boardWritten, cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
+import { boardMoved, boardWritten, cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
 import { applyStatus } from './status'
 import { applyReconcile } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
@@ -106,6 +106,7 @@ async function setBoard($: EngineInterface, next: Board, force = false) {
   if (!force && cur && cur.path === next.path && cur.error === next.error && cur.mtimeMs === next.mtimeMs && cur.size === next.size) return
   await update($, boardA, () => next)
   light = lightOf(next)
+  await boardMoved($)
 }
 
 const failed = (path: string, error: string): Board => ({ path, mtimeMs: 0, size: 0, tickets: [], error })
@@ -130,7 +131,9 @@ async function loadArchive($: EngineInterface, root: string, force: boolean) {
   archiveSeen = sig
   let rows: Ticket[] = []
   if (st && st.size <= MAX_READ) { try { rows = parseArchive(await $.fs.read(path)) } catch { rows = [] } }
+  if (!rows.length && !(await read($, archiveA)).length) return   // B73: none still - the Dashboard need not count again
   try { await update($, archiveA, () => rows) } catch { await update($, archiveA, () => []).catch(() => {}) }
+  await boardMoved($)
 }
 
 // B4: the pane holds the board in one $.state value, which the host caps at 4194304
@@ -269,6 +272,7 @@ async function pollOnce($: EngineInterface, force: boolean) {
   await pollPeers($, tag).catch(() => {})  // F276: the read-only peer channel, beside the inbox; F277: tag marks (you)
   await pollOrch($).catch(() => {})        // F306b: the orchestrator file, beside the peer channel (read-only)
   await updateStatus($)
+  await countDashboard($).catch(() => {})
 }
 
 // F78: the Tickets tab's `r` - a forced poll, then a toast with what loaded.
