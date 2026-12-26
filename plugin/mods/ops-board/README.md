@@ -9,7 +9,13 @@ Open **Dashboard** for ticket counts, machine and quota health, workflow activit
 and unread messages. In the standalone board, press `1` or launch with
 `ops --tab dashboard`. In Claude Code, use `/ops dashboard`.
 In the Claude Code pane its quick row sends `next` (n), `continue` (c), `resume` (u),
-`go` (g) or `status` (s) to the session as if typed.
+`go` (g) or `status` (s) to the session as if typed. `ask MCQ` (a) asks the session
+to put every open question to you as multiple choice.
+
+In Claude Code, **Health** shows this session's model and strength (`low`, `med`,
+`high`, `xhigh`, `max`) in two dropdowns. A change runs `/model` or `/effort` when the
+session is idle, and Claude Code can ask you to confirm it. Claude Code also saves it as
+your default for new sessions (`max`: this session only).
 
 In standalone Ops Board, press `j` on Dashboard to open **Sessions**. Press `n`
 to launch Codex, select it with Enter, and press `m` to write a prompt. The

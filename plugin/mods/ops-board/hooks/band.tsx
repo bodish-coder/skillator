@@ -28,6 +28,7 @@ const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null)
+const effortA = atom({ plugin: 'ops-board', key: 'effort' } as const, null)
 const releaseA = atom({ plugin: 'ops-board', key: 'release' } as const, false)
 const shiftA = atom({ plugin: 'ops-board', key: 'shift' } as const, null)   // F279: shift-cortana's arm, as read
 
@@ -68,9 +69,10 @@ export async function shiftOff($: EngineInterface): Promise<void> {
 }
 
 // F206: a quick word sent to the session as if typed - the Dashboard row and the band's row.
-export function sendQuick($: EngineInterface, word: string) {
+// F313: `label` names a long prompt in the toast.
+export function sendQuick($: EngineInterface, word: string, label = word) {
   void $.prompt.submit({ text: word }).then(
-    () => { say($, `✓ Sent to session: ${word}`, { timeoutMs: 8000 }) },
+    () => { say($, `✓ Sent to session: ${label}`, { timeoutMs: 8000 }) },
     err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
   )
 }
@@ -85,7 +87,7 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
     watch: await read($, watchA), machine: await read($, machineA), usage: await read($, usageA),
     relay: await read($, relayA), counts: countsOf(await read($, boardA)), narrow, cols, now: await $.clock.now(),
     me: await read($, meA), session: await read($, sessionA), handoff, yoda: await read($, yodaA),
-    model: await read($, modelA),
+    model: await read($, modelA), effort: await read($, effortA),
   }
   const notes = await read($, notesA)
   const shift = await read($, shiftA)        // F279: read after the band's input (its line is drawn on its own)

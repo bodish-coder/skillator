@@ -260,6 +260,7 @@ declare module 'claude-code' {
       sessionId: string | null   // F310: full host session id ($.session.id())
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
       model: string | null          // F222: $.session.model(), the band's model segment after yoda
+      effort: string | number | null   // F312: the main loop's last turn.step effort; null - not known (yet)
       tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities' | 'docs' | 'peers' | 'orchestrator'; selected: string | null; expanded: string | null
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean

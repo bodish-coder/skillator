@@ -3,6 +3,7 @@ declare function setTimeout(callback: () => void, delay: number): unknown
 import { test, expect, mock } from 'claude-code/testing'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock } from 'claude-code/testing'
+import { healthLines } from '../hooks/lib/healthlines'
 
 // F49: the Health tab (mocks m-health, m-health-hold). Usage from this session's own
 // host reading (else its own watch-cortana files), each figure with its age, stale past
@@ -561,4 +562,133 @@ test('F225 review: an agy host named only by ANTIGRAVITY_APP_DATA_DIR reads its 
   const ui = await health($, 'terminal')
   expect(await ui.find({ key: 'u:model:Gemini' })).toBeDefined()
   await ui.unmount()
+})
+
+// F312: this session's model and strength - read from the engine, changed through /model and /effort
+const STEP = { turnId: 't-1', index: 0, model: 'claude-fable-5-2', messageCount: 1 }
+function session(on: On) {
+  const s = { model: 'claude-fable-5-2' as string | null, seen: [] as unknown[] }
+  on('session.model', () => s.model ? { value: s.model } : { deny: 'no model' })
+  on('turn.step', async function* ($, e) {
+    s.seen.push(e)
+    yield { kind: 'text' as const, index: 0, text: 'hi' }
+    return { turnId: e.turnId, index: e.index, answer: 'hi', toolUses: [], stopReason: 'end_turn' as const, usage: null }
+  })
+  return s
+}
+async function step($: Engine, clock: MockClock, over: Record<string, unknown> = {}) {
+  let text = ''
+  const it = $.turn.step({ ...STEP, ...over } as Parameters<Engine['turn']['step']>[0])
+  for await (const c of it) if (c.kind === 'text') text += c.text
+  await clock.settle()
+  return text
+}
+type Ui = Awaited<ReturnType<typeof health>>
+const value = async (ui: Ui, key: string) => (await ui.find({ key }))?.props.value
+const values = async (ui: Ui, key: string) => ((await ui.find({ key }))?.props.options as { value: string }[]).map(o => o.value)
+
+test('F312: a main-loop step sets the strength, a subagent step does not; the step passes untouched', async ($, on) => {
+  const [, clock] = world(on)
+  const s = session(on)
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  expect(await value(ui, 'set:model')).toBe('claude-fable-5-2')
+  expect(await values(ui, 'set:model')).toEqual(['claude-fable-5-2', 'default', 'fable', 'opus', 'sonnet', 'haiku'])
+  expect((await ui.find({ key: 'set:effort' }))?.props.options).toContainEqual({ value: '', label: 'not known yet' })
+  expect(await value(ui, 'set:effort')).toBe('')
+  expect(await step($, clock, { effort: 'low', agentId: 'a-1' })).toBe('hi')
+  expect(await value(ui, 'set:effort')).toBe('')
+  expect(await step($, clock, { effort: 'medium' })).toBe('hi')
+  expect(s.seen.at(-1)).toMatchObject({ ...STEP, effort: 'medium' })
+  expect(await value(ui, 'set:effort')).toBe('medium')
+  expect((await ui.find({ key: 'set:effort' }))?.props.options).toEqual([{ value: 'low', label: 'low' }, { value: 'medium', label: 'med' },
+    { value: 'high', label: 'high' }, { value: 'xhigh', label: 'xhigh' }, { value: 'max', label: 'max' }])
+  // another model: its level may differ - not known until its next step
+  s.model = 'claude-opus-4-6'
+  await clock.advance(2000)
+  expect(await value(ui, 'set:model')).toBe('claude-opus-4-6')
+  expect(await value(ui, 'set:effort')).toBe('')
+  expect(await values(ui, 'set:effort')).not.toContain('xhigh')   // the docs' table: Opus 4.6 takes no xhigh
+  // a step on a model that takes no effort carries none
+  await step($, clock, { effort: 7 })
+  expect(await value(ui, 'set:effort')).toBe('7')
+  await step($, clock)
+  expect(await value(ui, 'set:effort')).toBe('')
+  await ui.unmount()
+})
+
+test('F312: a pick runs /model or /effort; only an accepted one moves what is shown', async ($, on) => {
+  const [w, clock] = world(on)
+  const s = session(on)
+  const ran: string[] = []
+  let answer: () => Promise<{ text?: string } | { deny: string }> = async () => ({ text: '' })
+  for (const command of ['model', 'effort']) on('command.run', { command }, ($, e) => { ran.push(`/${e.command} ${e.args}`); return answer() as never })
+  await start($, clock)
+  await step($, clock, { effort: 'high' })
+  const ui = await health($, 'terminal')
+  expect((await ui.find({ key: 'set:note' }))?.text).toMatch(/default for new sessions/)
+
+  // queued until the session is idle: the pick does not wait on it, and nothing is shown as changed yet
+  let release = () => {}
+  const idle = new Promise<void>(r => { release = r })
+  answer = async () => { await idle; return { text: 'Set effort level to low (saved as your default for new sessions): Quick' } }
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await clock.settle()
+  expect(ran).toEqual(['/effort low'])
+  expect(w.toasts.at(-1)).toBe('/effort low queued - it runs when the session is idle')
+  expect(await value(ui, 'set:effort')).toBe('high')
+  release()
+  await clock.settle()
+  expect(w.toasts.at(-1)).toMatch(/^Set effort level to low/)
+  expect(await value(ui, 'set:effort')).toBe('low')
+
+  // refused in words, then by rejection: the engine's own text, the shown value stays
+  answer = async () => ({ text: "Effort isn't used on this model" })
+  await ui.select({ key: 'set:effort', value: 'max' })
+  await clock.settle()
+  expect(w.toasts.at(-1)).toBe("Effort isn't used on this model")
+  expect(await value(ui, 'set:effort')).toBe('low')
+  answer = async () => { throw new Error('stopped') }
+  await ui.select({ key: 'set:model', value: 'opus' })
+  await clock.settle()
+  expect(w.toasts.at(-1)).toMatch(/^■ \/model opus not run: /)
+  expect(await value(ui, 'set:model')).toBe('claude-fable-5-2')
+
+  // accepted: the model is re-read from the engine, the strength waits for its next step
+  answer = async () => { s.model = 'claude-opus-5-6'; return { text: 'Set model to Opus 5.6' } }
+  await ui.select({ key: 'set:model', value: 'opus' })
+  await clock.settle()
+  expect(await value(ui, 'set:model')).toBe('claude-opus-5-6')
+  expect(await value(ui, 'set:effort')).toBe('')
+  // a queued pick can be taken back: the pick of the shown value queues too, the same pick twice does not
+  await step($, clock, { effort: 'high' })
+  let go = () => {}
+  const later = new Promise<void>(r => { go = r })
+  answer = async () => { const to = ran.at(-1)!.split(' ')[1]; await later; return { text: `Set effort level to ${to}` } }
+  const from = ran.length
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await ui.select({ key: 'set:effort', value: 'high' })
+  await clock.settle()
+  expect(ran.slice(from)).toEqual(['/effort low', '/effort high'])
+  go()
+  await clock.settle()
+  expect(await value(ui, 'set:effort')).toBe('high')
+
+  // the value already shown runs nothing
+  const n = ran.length
+  await ui.select({ key: 'set:model', value: 'claude-opus-5-6' })
+  await ui.select({ key: 'set:effort', value: 'high' })
+  expect(ran).toHaveLength(n)
+  await ui.unmount()
+})
+
+test('F312: without a Select surface Health shows model and strength as lines', () => {
+  const v = { usage: null, machine: null, relay: null, now: NOW }
+  const text = (over: object, key: string) => healthLines({ ...v, ...over }).find(l => l.key === key)?.segs.map(x => x.text).join('')
+  expect(text({ model: 'claude-fable-5-2', effort: 'medium' }, 'set:model')).toBe('model     Fable 5.2')
+  expect(text({ model: 'claude-fable-5-2', effort: 'medium' }, 'set:effort')).toBe('strength  med')
+  expect(text({ model: null, effort: null }, 'set:model')).toBe('model     not known yet')
+  expect(text({ model: 'claude-fable-5-2', effort: null }, 'set:effort')).toBe('strength  not known yet')
+  expect(text({}, 'set:model')).toBeUndefined()   // the standalone app has no session
 })

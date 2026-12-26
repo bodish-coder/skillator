@@ -13,6 +13,7 @@ import { continuePrompt } from './lib/runlines'
 
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
 import { countsOf, pollShift, renderBand, statusText } from './band'
+import { noteEffort, syncModel } from './health'
 import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
@@ -61,7 +62,6 @@ const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs
 const messagesA = atom({ plugin: 'ops-board', key: 'messages' } as const, [])
 const msgReadA = atom({ plugin: 'ops-board', key: 'msgRead' } as const, null)
 const yodaA = atom({ plugin: 'ops-board', key: 'yoda' } as const, null)
-const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
 // F235: TICKETS-archive.md's closed rows, in a state value of their own - a big archive never pushes the
 // board's value over the host's cap (B4); pane.tsx joins them to the board for the Dashboard
 const archiveA = atom({ plugin: 'ops-board', key: 'archive' } as const, [] as Ticket[])
@@ -146,7 +146,7 @@ async function mainRoot($: EngineInterface, root: string): Promise<string> {
 // force (F78's `r`): both re-read whatever their stat says.
 async function poll($: EngineInterface, force = false) {
   // F222: the band's model segment follows a /model switch on the next poll; a failed read keeps the last
-  try { const raw: unknown = await $.session.model(); const model = typeof raw === 'string' && raw ? raw : null; if (model !== await read($, modelA)) await update($, modelA, () => model) } catch { /* keep */ }
+  await syncModel($)
   const repo = await $.session.repo()
   if (!repo) {
     yodaSeen = ''
@@ -724,6 +724,12 @@ export const register: Register = on => {
     if (e.agentId !== undefined) await noteTurnStart($, e.agentId).catch(() => {})
     return next(e)
   })).catch(($, e, next) => next(e))
+
+  // F312: how hard the main loop's request thinks - noted unawaited, so no request waits on it.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) void noteEffort($, e.effort ?? null).catch(() => {})
+    return yield* next(e)
+  })
 
   on('turn.complete', ($, e, next) => honoured(next.signal, async () => {
     if (e.agentId !== undefined) await noteTurnEnd($, e.agentId, e.reason).catch(() => {})

@@ -33,7 +33,7 @@ import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab,
 import { commitLines, selectedOf } from './lib/explorer'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, readLog, say } from './logtab'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
+import { ASK_MCQ, DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
 import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
 import type { InsightGrid, InsightRow, TesterView } from './lib/insights'
@@ -736,6 +736,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
           <Button key={'quick:' + word} plain hotkey={hotkey} onPress={() => sendQuick($, word)}>{tint(Text, word)}</Button>
         ))}
+        <Button key="dash:ask" plain hotkey={ASK_MCQ[1]} onPress={() => sendQuick($, decideQuestionsPrompt(), ASK_MCQ[0])}>{tint(Text, ASK_MCQ[0])}</Button>
         {/* F277: register.tsx answers dash:force by key; not a quick word - it sends no text */}
         <Button key="dash:force" plain onPress={() => {}}>{tint(Text, 'Force resume')}</Button>
       </Box>

@@ -1,7 +1,7 @@
 import type { Color } from 'claude-code'
 import type { Level, Machine, Usage, Window } from '../../types'
 import { cells, cut } from './cells'
-import { yodaSeg } from './bandlines'
+import { modelName, strengthName, yodaSeg } from './bandlines'
 import type { Seg, Yoda } from './bandlines'
 import { ageText, DISK, figure, gb, GiB, holdWords, isStale, levelLine, MEM, MUTED_HOW, mutedWords } from './facts'
 import type { Limits } from './facts'
@@ -11,6 +11,7 @@ import type { Limits } from './facts'
 
 export type HealthView = { usage: Usage | null; machine: Machine | null; relay: string | null; now: number; profile?: { name: string | null; note?: string | null }; profiles?: { text: string | null; busy: boolean }; yoda?: Yoda | null
   models?: { name: string; pct: number; at: number }[]   // F225: per-model 7-day windows (watch-cortana's quota cache)
+  model?: string | null; effort?: string | number | null   // F312: this session's own; null not known yet, undefined no session (the ops app)
   versions?: string | null   // `skillator <v> · ops-board <v>` (dashboard.ts pluginVersions) - moved here from the Dashboard 2026-12-03
   sessionId?: string | null; session?: string | null; cols?: number }   // F310: full host id and F109 tag for sessionLine
 export function sessionLine(
@@ -33,6 +34,20 @@ export const updateCommandLines: readonly Line[] = [
   { key: 'update:profile', segs: [{ text: '/skillator-update' }, { text: '  current profile', dim: true }] },
   { key: 'update:all', segs: [{ text: '/skillator-update-all' }, { text: '  all hosts', dim: true }] },
 ]
+
+// F312: the Health dropdowns' options. A value no option has (a full model id, a numeric effort, none
+// known) leads the list, so what is drawn as selected is always what the engine reported.
+type Option = { value: string; label: string }
+const NOT_KNOWN = 'not known yet'
+const withCurrent = (list: Option[], cur: Option): Option[] => (list.some(o => o.value === cur.value) ? list : [cur, ...list])
+export const modelOptions = (model: string | null): Option[] =>
+  withCurrent(['default', 'fable', 'opus', 'sonnet', 'haiku'].map(value => ({ value, label: value })),
+    { value: model ?? '', label: model ? modelName(model) : NOT_KNOWN })
+// Opus 4.6 and Sonnet 4.6 take no xhigh (code.claude.com model-config, effort table); the engine says so for the rest
+export const effortOptions = (model: string | null, effort: string | number | null): Option[] =>
+  withCurrent(['low', 'medium', 'high', 'xhigh', 'max'].filter(e => e !== 'xhigh' || !/(opus|sonnet)-4-6/.test(model ?? ''))
+    .map(value => ({ value, label: strengthName(value) })),
+    { value: String(effort ?? ''), label: effort === null ? NOT_KNOWN : strengthName(effort) })
 
 // Relay's own thresholds (relay-morpheus chain decide): the 5-hour hold and the
 // 7-day hard stop, env RELAY_CHAIN_HOLD_PCT / RELAY_CHAIN_WEEKLY_PCT there.
@@ -203,7 +218,13 @@ export function healthLines(v: HealthView): Line[] {
   lines.push(profileLine(v, lw))
   if (v.versions) lines.push({ key: 'versions', segs: [{ text: 'plugins'.padEnd(lw) }, { text: v.versions, dim: true }] })
   lines.push(...updateCommandLines)
-  if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] }, { key: '', segs: [] })   // F219: as the band; F225: a blank line before the bars
+  if (v.yoda) lines.push({ key: 'yoda', segs: [{ text: 'code-yoda ' }, yodaSeg(v.yoda)] })   // F219: as the band
+  if (v.model !== undefined) {   // F312
+    const known = (text: string | null) => (text === null ? { text: NOT_KNOWN, dim: true } : { text })
+    lines.push({ key: 'set:model', segs: [{ text: 'model     ' }, known(v.model && modelName(v.model))] },
+      { key: 'set:effort', segs: [{ text: 'strength  ' }, known(v.effort == null ? null : strengthName(v.effort))] })
+  }
+  if (v.yoda || v.model !== undefined) lines.push({ key: '', segs: [] })   // F225: a blank line before the bars
   lines.push(...windowLines('five', '5-hour', u?.five ?? null, v.now, FIVE_HOLD_PCT, lw))
   lines.push(...windowLines('seven', '7-day', u?.seven ?? null, v.now, WEEKLY_STOP_PCT, lw))
   // F225: each model's own 7-day window after the 7-day bar (Fable first when there is one), from watch-cortana

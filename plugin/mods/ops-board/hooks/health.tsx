@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, SelectProps, TextProps } from 'claude-code'
 import { runSkill } from './helptab'
-import { healthLines } from './lib/healthlines'
+import { effortOptions, healthLines, modelOptions } from './lib/healthlines'
+import { say } from './logtab'
 import { tint } from './paint'
 import type { HealthView } from './lib/healthlines'
 export { healthLines, resetsText } from './lib/healthlines'
@@ -22,10 +23,62 @@ const updateScopeA = atom({ plugin: 'ops-board', key: 'updateScope' } as const, 
 const profilesA = atom({ plugin: 'ops-board', key: 'profiles' } as const, null as { text: string | null; busy: boolean; at?: number } | null)
 const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)
 const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null)
+const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
+const effortA = atom({ plugin: 'ops-board', key: 'effort' } as const, null as string | number | null)
+
+// One at a time: the poll, a step and a pick each write model then effort, and a late clear must not
+// take a level a step has just noted.
+let settingChain: Promise<unknown> = Promise.resolve()
+function inTurn(fn: () => Promise<void>): Promise<void> {
+  const run = settingChain.then(fn)
+  settingChain = run.catch(() => {})
+  return run
+}
+
+// F222: the session's model, as the engine says it; a failed read keeps the last. F312: another model's
+// level may differ, so the strength is not known again until its next step.
+export async function syncModel($: EngineInterface): Promise<void> {
+  await inTurn(() => readModel($))
+}
+async function readModel($: EngineInterface): Promise<void> {
+  try {
+    const raw: unknown = await $.session.model()
+    const model = typeof raw === 'string' && raw ? raw : null
+    if (model === await read($, modelA)) return
+    await update($, modelA, () => model)
+    await update($, effortA, () => null)
+  } catch { /* keep */ }
+}
+
+// F312: the effort a main-loop step carried; none (a model without effort) is not known.
+export async function noteEffort($: EngineInterface, effort: string | number | null): Promise<void> {
+  await inTurn(async () => {
+    await readModel($)   // first: a switch the poll has not seen yet must not clear this level after it
+    if (effort !== await read($, effortA)) await update($, effortA, () => effort)
+  })
+}
+
+// F312: a dropdown's pick, run as the owner's own /model or /effort. It waits for the session to be idle,
+// so no draw or press waits on it; the engine's text is the answer. /effort resolves whether it took the
+// level or not - only `Set effort level to` (Claude Code 2.1.358) is a yes, the next step corrects the rest.
+// The last pick still waiting, per command: picking the shown value again takes a queued change back.
+const wanted: { model?: { to: string }; effort?: { to: string } } = {}
+async function runSetting($: EngineInterface, command: 'model' | 'effort', args: string): Promise<void> {
+  const cmd = `/${command} ${args}`, pick = { to: args }
+  wanted[command] = pick
+  say($, `${cmd} queued - it runs when the session is idle`)
+  try {
+    const text = (await $.command.run({ command, args })).text?.trim() ?? ''
+    if (command === 'effort' && text.startsWith('Set effort level to')) await noteEffort($, args)
+    else await syncModel($)
+    say($, text || `${cmd} ran`)
+  } catch (e) { say($, `■ ${cmd} not run: ${e instanceof Error ? e.message : String(e)}`) }
+  finally { if (wanted[command] === pick) delete wanted[command] }
+}
 
 // F225 review: the model rows are the Health tab's alone - the Dashboard's read leaves the cache unread
 export async function readHealth($: EngineInterface, opts: { models?: boolean } = {}): Promise<HealthView> {
-  return { usage: await read($, usageA), machine: await read($, machineA), relay: await read($, relayA), now: await $.clock.now(), profiles: (await read($, profilesA)) ?? { text: null, busy: false }, yoda: await read($, yodaA),
+  return { usage: await read($, usageA), machine: await read($, machineA), relay: await read($, relayA), now: await $.clock.now(), profiles: (await read($, profilesA)) ?? { text: null, busy: false }, yoda: await read($, yodaA), model: await read($, modelA), effort: await read($, effortA),
     sessionId: await read($, sessionIdA) as string | null, session: await read($, sessionA) as string | null, ...(opts.models ? { models: await readModels($) } : {}) }
 }
 
@@ -74,7 +127,20 @@ type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextPro
 export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Promise<RenderElement[]> {
   const { Box, Text, Button, Select } = els
   const scope = await read($, updateScopeA)
+  const model = v.model ?? null, effort = v.effort ?? null
+  const setting = (command: 'model' | 'effort', label: string, value: string, options: { value: string; label: string }[]) => Select && (
+    <Select key={'set:' + command} label={label} value={value} options={options}
+      onSelect={to => { if (to && to !== (wanted[command]?.to ?? value)) void runSetting($, command, to).catch(() => {}) }} />
+  )
   return healthLines(v).flatMap(l => {
+    if (Select && l.key === 'set:effort') return []
+    if (Select && l.key === 'set:model') return [
+      <Box key="set:controls" flexDirection="row" flexWrap="wrap" gap={1}>
+        {setting('model', 'model', model ?? '', modelOptions(model))}
+        {setting('effort', 'strength', String(effort ?? ''), effortOptions(model, effort))}
+      </Box>,
+      <Box key="set:note"><Text dimColor wrap="wrap">A change also becomes your default for new sessions (max: this session only).</Text></Box>,
+    ]
     if (Select && l.key === 'update:all') return []
     if (Select && l.key === 'update:profile') return [
       <Box key="update:controls" flexDirection="row" flexWrap="wrap" gap={1}>

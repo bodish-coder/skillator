@@ -4,6 +4,7 @@ import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { INSIGHT_BOARD, TAGS_BOARD } from './fixtures'
 import { HEX } from '../hooks/lib/board'
 import { BUTTON_FG } from '../hooks/paint'
+import { decideQuestionsPrompt } from '../hooks/lib/calls'
 import { dayText, isoDay } from '../hooks/lib/insights'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
@@ -1952,4 +1953,26 @@ test('F283: Tickets command bar is pinned above long list across 40/60/80/120 co
     expect(JSON.stringify(row)).not.toContain('"backgroundColor":"#8a6828"')
     await ui.unmount()
   }
+})
+
+// F313: `ask MCQ` on the Dashboard quick row - the Tickets `ask` text, a short toast
+test('F313: ask MCQ sends the open-questions prompt from the Dashboard, hotkey a, one owner per key', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  const submits: string[] = [], toasts: string[] = []
+  on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
+  await start($, clock)
+  await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+  await clock.settle()
+  const ui = await mountPane($, 'terminal')
+  const ask = await ui.find({ key: 'dash:ask' })
+  expect(ask?.text).toBe('ask MCQ')
+  expect(ask?.props.hotkey).toBe('a')
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(Boolean)
+  expect(new Set(keys).size).toBe(keys.length)
+  await ui.press({ key: 'dash:ask' })
+  await clock.settle()
+  expect(submits).toEqual([decideQuestionsPrompt()])
+  expect(toasts.at(-1)).toBe('✓ Sent to session: ask MCQ')
+  await ui.unmount()
 })

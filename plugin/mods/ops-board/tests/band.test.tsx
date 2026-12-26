@@ -742,3 +742,13 @@ test('F206: the band has the quick row; each press sends its word; push only whe
   expect(await ui.find({ key: 'band-quick:push' })).toBeFalsy()
   await ui.unmount()
 })
+
+// F312: the strength after the model, in the board's words; none known - the model alone
+test('F312 band: the model segment carries the strength', () => {
+  const at = (effort: BandInput['effort']) => bandLines(input(GREEN_KV, { yoda: 'full', model: 'claude-fable-5-2', effort }))[0]!
+  expect(at('high')).toContain('yoda wise  Fable 5.2 high  disk')
+  expect(at('medium')).toContain('Fable 5.2 med  disk')
+  expect(at(42)).toContain('Fable 5.2 42  disk')
+  expect(at(null)).toContain('Fable 5.2  disk')
+  expect(bandLines(input(GREEN_KV, { effort: 'high' }))[0]).not.toContain('high')   // no model, no strength
+})

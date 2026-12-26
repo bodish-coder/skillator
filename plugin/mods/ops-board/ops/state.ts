@@ -13,7 +13,7 @@ export type RunResult = { code: number; out: string; err: string; argv: string[]
 import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
 import { SHIFT_OFF, shiftKey, shiftOffToast, shiftToast } from '../hooks/lib/shift'
 import type { ShiftView } from '../hooks/lib/shift'
-import { quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
+import { ASK_MCQ, quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
@@ -4011,9 +4011,10 @@ export function reduce(s: State, k: Key): Step {
       if (k.name === 'f' || k.name === 'F') return forceResume(s)
       const git = dashboardGitKey(s, k); if (git) return git
     }
-    const word = quickWords(!!s.release).find(([, hk]) => hk === k.name)?.[0]
-    if (word && s.codex?.target) return sendCodexPrompt(s, s.codex.target, word)
-    if (word) return { state: s, effects: [{ kind: 'copy', text: word, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }
+    const word = [...quickWords(!!s.release), ASK_MCQ].find(([, hk]) => hk === k.name)?.[0]
+    const text = word === ASK_MCQ[0] ? decideQuestionsPrompt() : word   // F313
+    if (text && s.codex?.target) return sendCodexPrompt(s, s.codex.target, text)
+    if (text) return { state: s, effects: [{ kind: 'copy', text, then: r => x => toast(x, r.code === 0 ? `✓ Copied: ${word}` : `✗ Copy failed: ${r.err.trim() || 'clipboard unavailable'} (${word})`) }] }
   }
   switch (k.name) {
     case 'q': return quit

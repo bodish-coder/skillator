@@ -7,6 +7,7 @@ import type { Box } from '../../types'
 import { parseBoard } from '../../hooks/lib/board'
 import { BOARD } from '../../tests/fixtures'
 import { RELEASE_ARGS } from '../../hooks/lib/dashboard'
+import { decideQuestionsPrompt } from '../../hooks/lib/calls'
 import { connectRows, fallback, freshConnect } from '../../hooks/lib/teamsconnect'
 import type { Connect } from '../../hooks/lib/teamsconnect'
 
@@ -170,6 +171,22 @@ test('F206: Dashboard quick row copies each word and its badges fit 40 columns',
     assert.equal(sc.lines[hit.y - 1]!.slice(hit.x - 1, hit.x - 1 + hit.width), `[${k} ${word}]`)
   }
   sc.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
+})
+
+test('F313: a on the Dashboard copies the ask MCQ prompt - overview, insights and recent list alike', () => {
+  const d: State = { ...withRuns, tab: 'dashboard', cols: 40, rows: 18 }
+  for (const s of [d, { ...d, dashInsights: true }, { ...d, recent: { days: 7, sel: 0 } }] as State[]) {
+    const [e, ...rest] = reduce(s, { name: 'a' }).effects as any[]
+    assert.deepEqual([e.kind, e.text, rest.length], ['copy', decideQuestionsPrompt(), 0])
+    assert.equal((e.then({ code: 0, out: '', err: '', argv: [] })(s) as State).toast, '✓ Copied: ask MCQ')
+  }
+  for (const [cols, badge] of [[40, '[a MCQ]'], [60, '[a ask MCQ]']] as const) {
+    const sc = screen({ ...d, cols }, P)
+    const hit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 'a')
+    assert.ok(hit, `a badge is clickable at ${cols} columns`)
+    assert.equal(sc.lines[hit.y - 1]!.slice(hit.x - 1, hit.x - 1 + hit.width), badge)
+    sc.lines.forEach(l => assert.ok(cells(l) <= cols, `overflow: "${l}"`))
+  }
 })
 
 test('F206: push joins the quick row only when a release is ready, and p copies it', () => {

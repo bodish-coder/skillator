@@ -32,7 +32,7 @@ import { FIVE_HOLD_PCT, resetsText, updateCommandLines, usageColor, WEEKLY_STOP_
 import { runLines as runTabLines } from './runtab'
 import { actionConfirmSegs, commitBlock, explorerBody } from './explorer'
 import { connectRows } from '../hooks/lib/teamsconnect'
-import { DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, quickWords } from '../hooks/lib/dashboard'
+import { ASK_MCQ, DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, quickWords } from '../hooks/lib/dashboard'
 import { hasValue, orderedRules, ruleMatchLine, ruleOptions, ruleReads, ruleSummary } from '../hooks/lib/rules'
 import { dayText, failNote, hueOf, insightCols, insightLinkable, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from '../hooks/lib/insights'
 import type { InsightGrid, InsightGridLine, InsightRow } from '../hooks/lib/insights'
@@ -358,6 +358,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   if (s.tab === 'dashboard' && s.recent) return [move, h('enter open', 'return'), h(`w ${s.recent.days === 7 ? 30 : 7} days`, 'w'), h('d back', 'd'), h('tab switch', 'tab'), quit]   // F234
   if (s.tab === 'dashboard') return [...(s.codex ? [h('j sessions', 'j')] : []), [dim(s.codex?.target ? `send to ${codexTarget(s)?.title ?? 'Codex'}` : 'copy')],
     ...quickWords(!!s.release).map(([word, k]) => h(`${k} ${word}`, k)),
+    h(`${ASK_MCQ[1]} ${s.cols <= 40 ? 'MCQ' : ASK_MCQ[0]}`, ASK_MCQ[1]),   // F313: short at 40, or the bar takes a row from the panels
     // F277: Force resume moved here from under HEALTH - the f key is live only off the insights view
     ...(s.dashInsights ? [] : [[{ text: '[f force resume]', color: 'suggestion' as Color, action: { kind: 'force-resume' } as PointerAction }]]),
     ...(s.dashInsights ? [move, h('enter open', 'return')] : []), h(s.dashInsights ? 'i overview' : 'i insights', 'i'), h('tab switch', 'tab'), quit]

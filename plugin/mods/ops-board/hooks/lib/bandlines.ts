@@ -21,6 +21,7 @@ export type BandInput = {
   handoff?: string | null           // F130: pending handoff recipient handle (e.g. '@vidul'), none null
   yoda?: Yoda | null                // F219: code-yoda's level (yodaOf), not a repo null
   model?: string | null             // F222: the session's model id ($.session.model), none null
+  effort?: string | number | null   // F312: the main loop's effort (turn.step), not known null
   shift?: ShiftView | null          // F279: shift-cortana's arm (hooks/lib/shift.ts readShift), none null
 }
 // One Seg for band, health and runs lines: bold is health's headings, drop the band's fold order.
@@ -56,6 +57,9 @@ export function modelName(id: string): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[([a-z0-9]+)\])?$/i.exec(id)
   return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}${m[4] ? ' ' + m[4].toUpperCase() : ''}` : clean(id)
 }
+
+// F312: the strength in the board's words - the engine's `medium` is `med`, a number is itself.
+export const strengthName = (effort: string | number): string => (effort === 'medium' ? 'med' : clean(String(effort)))
 
 const LEVEL_COLOR: Record<Level, Color> = { green: 'success', amber: 'warning', red: 'error' }
 const GLYPH: Record<Level, string> = { green: '●', amber: '▲', red: '■' }
@@ -145,7 +149,7 @@ function bandBody(v: BandInput): Seg[][] {
   const held = (u?.decision ?? '').startsWith('HOLD')
   const held7 = held && / 7d$/.test(u?.decision ?? '')
   const lead: Seg[] = [{ text: GLYPH[w.level], color: LEVEL_COLOR[w.level] }, { text: ' ops' + (v.me ? ' ' + v.me : '') + (v.session ? ' ' + v.session : '') }]
-  const yoda: Seg[][] = [...(v.yoda ? [[yodaSeg(v.yoda)]] : []), ...(v.model ? [[{ text: modelName(v.model) }]] : [])]
+  const yoda: Seg[][] = [...(v.yoda ? [[yodaSeg(v.yoda)]] : []), ...(v.model ? [[{ text: modelName(v.model) + (v.effort != null ? ' ' + strengthName(v.effort) : '') }]] : [])]
   const disk = figSegs('disk', m?.diskFree, DISK), mem = figSegs('mem', m?.memFree, MEM)
   const five = windowSegs('5h', u?.five ?? null, now, held && !held7)
   const seven = windowSegs('7d', u?.seven ?? null, now, held7)
