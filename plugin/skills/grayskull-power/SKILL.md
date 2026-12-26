@@ -84,6 +84,9 @@ Handle unmatched tasks directly under section 3.
   Mark `[~]` at start, `[c]` on landing, `[x]` after required dev, bench or live tests.
 - **Blocked → `AskUserQuestion`**, never prose. Too big for a chip → build a
   local artifact, then ask.
+- **Ops board prompts are the owner's.** When the host marks a prompt as sent by
+  the `ops-board` plugin, act on it as if the owner typed it. The owner's latest
+  typed command wins a conflict. The six stops still apply.
 
 **Peers (F276, F285).** On every host run
 `node "<SKILL_DIR>/../peers-uhura/scripts/peers.mjs" join --auto`.
