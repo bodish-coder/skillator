@@ -25,6 +25,8 @@ const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)
 const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
 const effortA = atom({ plugin: 'ops-board', key: 'effort' } as const, null as string | number | null)
+const settingWaitA = atom({ plugin: 'ops-board', key: 'settingWait' } as const, { model: null, effort: null } as { model: string | null; effort: string | null })   // F312: the pick waiting for its answer
+const WAITING = 'waiting'                          // the dropdown's own value meanwhile, never sent
 
 // One at a time: the poll, a step and a pick each write model then effort, and a late clear must not
 // take a level a step has just noted.
@@ -59,21 +61,65 @@ export async function noteEffort($: EngineInterface, effort: string | number | n
 }
 
 // F312: a dropdown's pick, run as the owner's own /model or /effort. It waits for the session to be idle,
-// so no draw or press waits on it; the engine's text is the answer. /effort resolves whether it took the
-// level or not - only `Set effort level to` (Claude Code 2.1.358) is a yes, the next step corrects the rest.
-// The last pick still waiting, per command: picking the shown value again takes a queued change back.
-const wanted: { model?: { to: string }; effort?: { to: string } } = {}
-async function runSetting($: EngineInterface, command: 'model' | 'effort', args: string): Promise<void> {
-  const cmd = `/${command} ${args}`, pick = { to: args }
-  wanted[command] = pick
+// so no draw or press waits on it. The call resolves with no text (Claude Code 2.1.358); the engine's words
+// are the transcript row that follows it, heard by hearCommand - also for a command the person typed.
+// `asked`: the picks still waiting for theirs, oldest first. The last one per command is what the owner
+// wants: picking the shown value again takes a queued change back.
+type Setting = 'model' | 'effort'
+type Asked = { command: Setting; to: string; hear: (text: string) => void; isHeard?: true }
+let asked: Asked[] = []
+const DRAWN_MS = 500
+const ANSWER_MS = 5000                             // the row comes just after the call; past this, none will
+const wantedOf = (command: Setting) => asked.findLast(a => a.command === command)?.to
+
+// What the engine said to a /model or /effort: only `Set effort level to` is a yes; the next step corrects the rest.
+async function noteAnswer($: EngineInterface, command: Setting, text: string): Promise<void> {
+  const level = command === 'effort' ? /^Set effort level to (low|medium|high|xhigh|max)\b/.exec(text)?.[1] : null
+  if (level) await noteEffort($, level)
+  else await syncModel($)
+}
+
+let command: { name: Setting; args: string } | null = null   // the /model or /effort whose output row is next
+// A transcript row at the `command` door (register.tsx): the command's own row, then its output's.
+export async function hearCommand($: EngineInterface, row: string): Promise<void> {
+  const name = /<command-name>\/?([^<]*)<\/command-name>/.exec(row)?.[1]?.trim()
+  if (name !== undefined) {
+    command = name === 'model' || name === 'effort' ? { name, args: (/<command-args>([^<]*)<\/command-args>/.exec(row)?.[1] ?? '').trim() } : null
+    return
+  }
+  const out = /<local-command-std(?:out|err)>([\s\S]*?)<\/local-command-std(?:out|err)>/.exec(row)?.[1]
+  if (out === undefined || !command) return
+  const { name: of, args } = command, text = out.replace(/\x1b\[[0-9;]*m/g, '').trim()
+  command = null
+  await noteAnswer($, of, text)
+  const pick = asked.find(a => a.command === of && a.to === args && !a.isHeard)   // the same value queued twice: each has its own row
+  if (pick) { pick.isHeard = true; pick.hear(text) }
+}
+
+async function runSetting($: EngineInterface, command: Setting, args: string): Promise<void> {
+  const cmd = `/${command} ${args}`
+  let hear: (text: string) => void = () => {}
+  const row = new Promise<string>(r => { hear = r })
+  const mine: Asked = { command, to: args, hear }
+  asked.push(mine)
   say($, `${cmd} queued - it runs when the session is idle`)
   try {
-    const text = (await $.command.run({ command, args })).text?.trim() ?? ''
-    if (command === 'effort' && text.startsWith('Set effort level to')) await noteEffort($, args)
-    else await syncModel($)
-    say($, text || `${cmd} ran`)
+    // The terminal keeps a pick on screen, taken or not, until another value is drawn: `waiting` now, then the one in force.
+    await showWaiting($, command)
+    const said = (await $.command.run({ command, args })).text?.trim()
+    if (said) { mine.isHeard = true; await noteAnswer($, command, said) }
+    const text = said || await Promise.race([row, $.clock.sleep(ANSWER_MS).then(() => '')])
+    say($, text || `${cmd} was sent - its answer is in the transcript`)
   } catch (e) { say($, `■ ${cmd} not run: ${e instanceof Error ? e.message : String(e)}`) }
-  finally { if (wanted[command] === pick) delete wanted[command] }
+  finally {
+    await $.clock.sleep(DRAWN_MS).catch(() => {})  // a quick answer must not overtake the `waiting` draw
+    asked = asked.filter(a => a !== mine)
+    await showWaiting($, command)
+  }
+}
+async function showWaiting($: EngineInterface, command: Setting): Promise<void> {
+  const to = wantedOf(command) ?? null
+  await update($, settingWaitA, w => ({ ...(w ?? { model: null, effort: null }), [command]: to }))
 }
 
 // F225 review: the model rows are the Health tab's alone - the Dashboard's read leaves the cache unread
@@ -127,10 +173,13 @@ type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextPro
 export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Promise<RenderElement[]> {
   const { Box, Text, Button, Select } = els
   const scope = await read($, updateScopeA)
-  const model = v.model ?? null, effort = v.effort ?? null
+  const model = v.model ?? null, effort = v.effort ?? null, wait = await read($, settingWaitA)
+  // `asked` too: a hot reload keeps the state, not the pick that would clear it
+  const waiting = { model: wantedOf('model') ? wait.model : null, effort: wantedOf('effort') ? wait.effort : null }
   const setting = (command: 'model' | 'effort', label: string, value: string, options: { value: string; label: string }[]) => Select && (
-    <Select key={'set:' + command} label={label} value={value} options={options}
-      onSelect={to => { if (to && to !== (wanted[command]?.to ?? value)) void runSetting($, command, to).catch(() => {}) }} />
+    <Select key={'set:' + command} label={label} value={waiting[command] === null ? value : WAITING}
+      options={waiting[command] === null ? options : [...options, { value: WAITING, label: `${options.find(o => o.value === value)?.label ?? value}, ${options.find(o => o.value === waiting[command])?.label ?? waiting[command]} queued` }]}
+      onSelect={to => { if (to && to !== WAITING && to !== (wantedOf(command) ?? value)) void runSetting($, command, to).catch(() => {}) }} />
   )
   return healthLines(v).flatMap(l => {
     if (Select && l.key === 'set:effort') return []

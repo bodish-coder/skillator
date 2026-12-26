@@ -13,7 +13,7 @@ import { continuePrompt } from './lib/runlines'
 
 import { HIDDEN, restoreClaudeMd, RESTORE_NOTE } from './lib/restore'
 import { countsOf, pollShift, renderBand, statusText } from './band'
-import { noteEffort, syncModel } from './health'
+import { hearCommand, noteEffort, syncModel } from './health'
 import { arrowRecent, buildModel, closeRecentList, collapseTickets, dropRecentList, isRecentUp, lineKey, PANE_ID, PANE_TITLE, readView, renderPane } from './pane'
 import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
@@ -802,6 +802,11 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) void noteEffort($, e.effort ?? null).catch(() => {})
     return yield* next(e)
+  })
+  // The engine's answer to a /model or /effort, from the dropdowns or typed: the row passes untouched.
+  on('session.append', { door: 'command' }, ($, e, next) => {
+    if (e.agentId === undefined) void hearCommand($, e.message.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')).catch(() => {})
+    return next(e)
   })
 
   on('turn.complete', ($, e, next) => honoured(next.signal, async () => {

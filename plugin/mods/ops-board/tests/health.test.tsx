@@ -585,6 +585,9 @@ async function step($: Engine, clock: MockClock, over: Record<string, unknown> =
 }
 type Ui = Awaited<ReturnType<typeof health>>
 const value = async (ui: Ui, key: string) => (await ui.find({ key }))?.props.value
+// what a dropdown says: its shown option's label
+const shown = async (ui: Ui, key: string) => { const p = (await ui.find({ key }))?.props; return (p?.options as { value: string; label: string }[]).find(o => o.value === p?.value)?.label }
+const DRAWN = 600   // past the shortest time a queued pick is shown
 const values = async (ui: Ui, key: string) => ((await ui.find({ key }))?.props.options as { value: string }[]).map(o => o.value)
 
 test('F312: a main-loop step sets the strength, a subagent step does not; the step passes untouched', async ($, on) => {
@@ -617,6 +620,85 @@ test('F312: a main-loop step sets the strength, a subagent step does not; the st
   await ui.unmount()
 })
 
+// As Claude Code 2.1.358 answers: the call resolves with nothing, its words are the transcript rows after it.
+test('F312: the answer is read from the transcript row; a refused pick says so and is not left on screen', async ($, on) => {
+  const [w, clock] = world(on)
+  session(on)
+  const row = async (text: string) => {
+    await $.session.append({ message: { type: 'user', role: 'user', content: [{ type: 'text', text }] }, door: 'command', origin: { kind: 'plugin', name: 'ops-board' }, uuid: 'u' } as never)
+    await clock.settle()
+    await clock.advance(DRAWN)
+  }
+  const answered = async (command: string, args: string, said: string) => {
+    await row(`<command-name>/${command}</command-name>\n<command-message>${command}</command-message>\n<command-args>${args}</command-args>`)
+    await row(`<local-command-stdout>${said}</local-command-stdout>`)
+  }
+  for (const command of ['model', 'effort']) on('command.run', { command }, () => ({}) as never)
+  await start($, clock)
+  await step($, clock, { effort: 'high' })
+  const ui = await health($, 'terminal')
+
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await clock.settle()
+  expect(await shown(ui, 'set:effort')).toBe('high, low queued')   // another value drawn: the terminal drops the pick it kept
+  await answered('effort', 'low', 'CLAUDE_CODE_EFFORT_LEVEL=high overrides this session — clear it and low takes over')
+  expect(w.toasts.at(-1)).toMatch(/^CLAUDE_CODE_EFFORT_LEVEL=high overrides/)
+  expect(await value(ui, 'set:effort')).toBe('high')
+
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await clock.settle()
+  await answered('effort', 'low', 'Set effort level to low (saved as your default for new sessions): Quick')
+  expect(w.toasts.at(-1)).toMatch(/^Set effort level to low \(saved as your default/)
+  expect(await value(ui, 'set:effort')).toBe('low')
+
+  await ui.select({ key: 'set:model', value: 'opus' })
+  await clock.settle()
+  await answered('model', 'opus', 'Network error. Please check your internet connection · model not changed')
+  expect(w.toasts.at(-1)).toMatch(/model not changed$/)
+  expect(await value(ui, 'set:model')).toBe('claude-fable-5-2')
+
+  // typed by the person: heard too, no toast; another command's output is not
+  const n = w.toasts.length
+  await answered('effort', 'max', 'Set effort level to max (this session only): Maximum')
+  expect(await value(ui, 'set:effort')).toBe('max')
+  await answered('echo', '', 'Set effort level to low')
+  expect(await value(ui, 'set:effort')).toBe('max')
+  expect(w.toasts).toHaveLength(n)
+
+  // the same value queued twice around another: each pick hears its own row
+  const said = async (args: string) => {
+    for (const text of [`<command-name>/effort</command-name>\n<command-args>${args}</command-args>`, `<local-command-stdout>Set effort level to ${args}</local-command-stdout>`])
+      await $.session.append({ message: { type: 'user', role: 'user', content: [{ type: 'text', text }] }, door: 'command', origin: { kind: 'plugin', name: 'ops-board' }, uuid: 'u' } as never)
+  }
+  for (const to of ['low', 'high', 'low']) { await ui.select({ key: 'set:effort', value: to }); await clock.settle() }
+  for (const to of ['low', 'high', 'low']) await said(to)
+  await clock.settle()
+  await clock.advance(DRAWN)
+  await clock.advance(6000)
+  expect(w.toasts.filter(t => t.includes('in the transcript'))).toEqual([])
+  expect(await value(ui, 'set:effort')).toBe('low')
+  await answered('effort', 'max', 'Set effort level to max (this session only): Maximum')
+
+  // no row comes: said plainly, never as done
+  await ui.select({ key: 'set:effort', value: 'low' })
+  await clock.advance(6000)
+  await clock.settle()
+  expect(w.toasts.at(-1)).toBe('/effort low was sent - its answer is in the transcript')
+  expect(await value(ui, 'set:effort')).toBe('max')
+  await ui.unmount()
+})
+
+test('F312: a waiting pick left in the state by a reload is not shown', async ($, on) => {
+  const [, clock] = world(on)
+  session(on)
+  on('state.get', async ($, e, next) => (e.plugin === 'ops-board' && e.key === 'settingWait' ? { value: { value: { model: null, effort: 'low' }, version: 1 } } as never : next(e)))
+  await start($, clock)
+  await step($, clock, { effort: 'high' })
+  const ui = await health($, 'terminal')
+  expect(await value(ui, 'set:effort')).toBe('high')
+  await ui.unmount()
+})
+
 test('F312: a pick runs /model or /effort; only an accepted one moves what is shown', async ($, on) => {
   const [w, clock] = world(on)
   const s = session(on)
@@ -636,9 +718,10 @@ test('F312: a pick runs /model or /effort; only an accepted one moves what is sh
   await clock.settle()
   expect(ran).toEqual(['/effort low'])
   expect(w.toasts.at(-1)).toBe('/effort low queued - it runs when the session is idle')
-  expect(await value(ui, 'set:effort')).toBe('high')
+  expect(await shown(ui, 'set:effort')).toBe('high, low queued')
   release()
   await clock.settle()
+  await clock.advance(DRAWN)
   expect(w.toasts.at(-1)).toMatch(/^Set effort level to low/)
   expect(await value(ui, 'set:effort')).toBe('low')
 
@@ -646,11 +729,13 @@ test('F312: a pick runs /model or /effort; only an accepted one moves what is sh
   answer = async () => ({ text: "Effort isn't used on this model" })
   await ui.select({ key: 'set:effort', value: 'max' })
   await clock.settle()
+  await clock.advance(DRAWN)
   expect(w.toasts.at(-1)).toBe("Effort isn't used on this model")
   expect(await value(ui, 'set:effort')).toBe('low')
   answer = async () => { throw new Error('stopped') }
   await ui.select({ key: 'set:model', value: 'opus' })
   await clock.settle()
+  await clock.advance(DRAWN)
   expect(w.toasts.at(-1)).toMatch(/^■ \/model opus not run: /)
   expect(await value(ui, 'set:model')).toBe('claude-fable-5-2')
 
@@ -658,6 +743,7 @@ test('F312: a pick runs /model or /effort; only an accepted one moves what is sh
   answer = async () => { s.model = 'claude-opus-5-6'; return { text: 'Set model to Opus 5.6' } }
   await ui.select({ key: 'set:model', value: 'opus' })
   await clock.settle()
+  await clock.advance(DRAWN)
   expect(await value(ui, 'set:model')).toBe('claude-opus-5-6')
   expect(await value(ui, 'set:effort')).toBe('')
   // a queued pick can be taken back: the pick of the shown value queues too, the same pick twice does not
@@ -673,6 +759,7 @@ test('F312: a pick runs /model or /effort; only an accepted one moves what is sh
   expect(ran.slice(from)).toEqual(['/effort low', '/effort high'])
   go()
   await clock.settle()
+  await clock.advance(DRAWN)
   expect(await value(ui, 'set:effort')).toBe('high')
 
   // the value already shown runs nothing
