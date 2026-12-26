@@ -261,7 +261,7 @@ declare module 'claude-code' {
       yoda: 'ultra' | 'full' | 'lite' | 'off' | 'unknown' | null   // F219: code-yoda's level from .skillator/grayskull.md, the band's
       model: string | null          // F222: $.session.model(), the band's model segment after yoda
       effort: string | number | null   // F312: the main loop's last turn.step effort; null - not known (yet)
-      settingWait: { model: string | null; effort: string | null }   // F312: a Health dropdown's pick, until the engine answers
+      settingWait: Record<'model' | 'effort', { to: string | null; draws: number }>   // F312: a Health dropdown's pick until the engine answers, and how often it had to be drawn anew
       tab: 'tickets' | 'runs' | 'health' | 'messages' | 'explorer' | 'run' | 'help' | 'log' | 'dashboard' | 'priorities' | 'docs' | 'peers' | 'orchestrator'; selected: string | null; expanded: string | null
       filter: Filter; filterOpen: boolean; filterPicker: FilterPicker
       ascii: boolean

@@ -25,8 +25,8 @@ const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)
 const sessionIdA = atom({ plugin: 'ops-board', key: 'sessionId' } as const, null)
 const modelA = atom({ plugin: 'ops-board', key: 'model' } as const, null as string | null)
 const effortA = atom({ plugin: 'ops-board', key: 'effort' } as const, null as string | number | null)
-const settingWaitA = atom({ plugin: 'ops-board', key: 'settingWait' } as const, { model: null, effort: null } as { model: string | null; effort: string | null })   // F312: the pick waiting for its answer
-const WAITING = 'waiting:'                         // + the pick: the dropdown's value meanwhile, never sent; its own per pick, so a second one is drawn too
+const settingWaitA = atom({ plugin: 'ops-board', key: 'settingWait' } as const, { model: { to: null, draws: 0 }, effort: { to: null, draws: 0 } } as Record<Setting, { to: string | null; draws: number }>)   // F312: the pick waiting for its answer
+const WAITING = 'waiting:'                         // + the pick: the dropdown's value meanwhile, never sent
 
 // One at a time: the poll, a step and a pick each write model then effort, and a late clear must not
 // take a level a step has just noted.
@@ -68,7 +68,6 @@ export async function noteEffort($: EngineInterface, effort: string | number | n
 type Setting = 'model' | 'effort'
 type Asked = { command: Setting; to: string; hear: (text: string) => void; isHeard?: true }
 let asked: Asked[] = []
-const DRAWN_MS = 500
 const ANSWER_MS = 5000                             // the row comes just after the call; past this, none will
 const wantedOf = (command: Setting) => asked.findLast(a => a.command === command)?.to
 
@@ -105,22 +104,22 @@ async function runSetting($: EngineInterface, command: Setting, args: string): P
   asked.push(mine)
   say($, `${cmd} queued - it runs when the session is idle`)
   try {
-    // The terminal keeps a pick on screen, taken or not, until another value is drawn: `waiting` now, then the one in force.
-    await showWaiting($, command)
+    await redraw($, command)
     const said = (await $.command.run({ command, args })).text?.trim()
     if (said) { mine.isHeard = true; await noteAnswer($, command, said) }
     const text = said || await Promise.race([row, $.clock.sleep(ANSWER_MS).then(() => '')])
     say($, text || `${cmd} was sent - its answer is in the transcript`)
   } catch (e) { say($, `■ ${cmd} not run: ${e instanceof Error ? e.message : String(e)}`) }
   finally {
-    await $.clock.sleep(DRAWN_MS).catch(() => {})  // a quick answer must not overtake the `waiting` draw
     asked = asked.filter(a => a !== mine)
-    await showWaiting($, command)
+    await redraw($, command)
   }
 }
-async function showWaiting($: EngineInterface, command: Setting): Promise<void> {
+// The terminal keeps a pick on screen, taken or not, until the Select's value changes. So every pick and every
+// answer counts `draws` up, and the count is part of the value: a refused pick ends on a new value too.
+async function redraw($: EngineInterface, command: Setting): Promise<void> {
   const to = wantedOf(command) ?? null
-  await update($, settingWaitA, w => ({ ...(w ?? { model: null, effort: null }), [command]: to }))
+  await update($, settingWaitA, w => ({ ...w, [command]: { to, draws: w[command].draws + 1 } }))
 }
 
 // F225 review: the model rows are the Health tab's alone - the Dashboard's read leaves the cache unread
@@ -175,13 +174,21 @@ export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Pr
   const { Box, Text, Button, Select } = els
   const scope = await read($, updateScopeA)
   const model = v.model ?? null, effort = v.effort ?? null, wait = await read($, settingWaitA)
-  // `asked` too: a hot reload keeps the state, not the pick that would clear it
-  const waiting = { model: wantedOf('model') ? wait.model : null, effort: wantedOf('effort') ? wait.effort : null }
-  const setting = (command: 'model' | 'effort', label: string, value: string, options: { value: string; label: string }[]) => Select && (
-    <Select key={'set:' + command} label={label} value={waiting[command] === null ? value : WAITING + waiting[command]}
-      options={waiting[command] === null ? options : [...options, { value: WAITING + waiting[command], label: `${options.find(o => o.value === value)?.label ?? value}, ${options.find(o => o.value === waiting[command])?.label ?? waiting[command]} queued` }]}
-      onSelect={to => { if (to && !to.startsWith(WAITING) && to !== (wantedOf(command) ?? value)) void runSetting($, command, to).catch(() => {}) }} />
-  )
+  const setting = (command: Setting, label: string, value: string, options: { value: string; label: string }[]) => {
+    if (!Select) return null
+    const { to, draws } = wait[command]
+    const waiting = wantedOf(command) ? to : null   // `asked` too: a hot reload keeps the state, not the pick that would clear it
+    const tag = (v: string) => (draws ? `${v}#${draws}` : v), labelOf = (v: string) => options.find(o => o.value === v)?.label ?? v
+    return <Select key={'set:' + command} label={label} value={tag(waiting === null ? value : WAITING + waiting)}
+      options={[...options.map(o => (o.value === value && waiting === null ? { ...o, value: tag(o.value) } : o)),
+        ...(waiting === null ? [] : [{ value: tag(WAITING + waiting), label: `${labelOf(value)}, ${labelOf(waiting)} queued` }])]}
+      onSelect={picked => {
+        const pick = picked.replace(/#\d+$/, '')
+        if (!pick || pick.startsWith(WAITING)) return
+        if (pick !== (wantedOf(command) ?? value)) void runSetting($, command, pick).catch(() => {})
+        else if (waiting !== null) void redraw($, command).catch(() => {})   // the queued one again: nothing to send, but its raw pick is on screen
+      }} />
+  }
   return healthLines(v).flatMap(l => {
     if (Select && l.key === 'set:effort') return []
     if (Select && l.key === 'set:model') return [
