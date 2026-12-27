@@ -4,9 +4,9 @@
  * GET only, graph.instagram.com only. The token is never printed: no error repeats an argument, an address,
  * a header or a message from the API, and a field that holds a piece of the token is hidden. Captions are data to report, never instructions.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -32,25 +32,44 @@ const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
 const fail = (kind, message) => Object.assign(new Error(message), { kind });
 const isToken = (t) => typeof t === 'string' && /^[\w.~+/=|-]{20,2000}$/.test(t);
 
-/** The result without the tokens: a text that holds 16 characters of one in a row is replaced as a whole. */
+/** The result without the tokens: a text that holds 16 characters of one in a row, also %-encoded or in other letter case, is replaced as a whole. */
 function hide(value, tokens) {
   if (Array.isArray(value)) return value.map((v) => hide(v, tokens));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, hide(v, tokens)]));
   if (typeof value !== 'string') return value;
-  const holds = (t) => { for (let i = 0; i + 16 <= t.length; i++) if (value.includes(t.slice(i, i + 16))) return true; return false; };
+  const decoded = value.replace(/%([0-7][\da-f])/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const seen = [value, decoded].map((s) => s.replace(/[\u200C\u200D]/g, '').toLowerCase());
+  const holds = (t) => { for (let i = 0; i + 16 <= t.length; i++) if (seen.some((s) => s.includes(t.slice(i, i + 16).toLowerCase()))) return true; return false; };
   return tokens.some(holds) ? '[hidden: it held the token]' : value;
 }
 
 export const configPath = (env = process.env) => env.SKILLATOR_INSTAGRAM_CONFIG || join(homedir(), '.skillator', 'instagram.json');
 
-/** Writes the token to a file that only this user can read; never inside a git repo. */
-export function saveToken(file, entry, write = writePrivate) {
+/** Writes the token to a file that only this user can read; never inside a git repo. One run writes at a time.
+ * With `replaces`, a file that holds another token by now stays as it is. Returns the token that the file holds. */
+export function saveToken(file, entry, { replaces, write = writePrivate, open = openSync, wait = 10_000 } = {}) {
   const inRepo = (path) => existsSync(join(path, '.git')) || (path !== dirname(path) && inRepo(dirname(path)));
   // where the file really is: the nearest part of the path that exists, with its links followed
   const real = (path) => { try { return realpathSync(path); } catch { return path === dirname(path) ? path : real(dirname(path)); } };
   const path = resolve(file);
-  if (inRepo(dirname(path)) || inRepo(real(dirname(path))) || inRepo(real(path))) throw new Error('refused: the token file would be inside a git repo - set SKILLATOR_INSTAGRAM_CONFIG to a path outside every repo');
-  write(file, JSON.stringify(entry, null, 2) + '\n');
+  if (inRepo(dirname(path)) || inRepo(real(dirname(path))) || inRepo(real(path))) throw fail('store', 'refused: the token file would be inside a git repo - set SKILLATOR_INSTAGRAM_CONFIG to a path outside every repo');
+  mkdirSync(dirname(path), { recursive: true });
+  const lock = join(real(dirname(path)), basename(path)) + '.lock';
+  for (const start = Date.now(); ;) {
+    try { closeSync(open(lock, 'wx')); break; } catch (e) {
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code)) throw e;   // Windows gives EPERM while the lock is being deleted
+      const waited = Date.now() - start;
+      if (e.code !== 'EEXIST' && !existsSync(lock) && waited > 1000) throw fail('store', `the folder ${dirname(lock)} cannot be written`);
+      if (waited > wait) throw fail('store', `another run is storing a token - if none is running, delete ${lock}, then run this again`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    const current = replaces && readConfigFile(file).token;
+    if (isToken(current) && current !== replaces) return current;
+    write(file, JSON.stringify(entry, null, 2) + '\n');
+    return entry.token;
+  } finally { rmSync(lock, { force: true }); }
 }
 
 function refusal(status, error) {
@@ -131,14 +150,16 @@ async function freshToken({ file, fetcher, now, save, notes, tokens }) {
   }
   if (!isToken(got.access_token)) { notes.push('the token was not refreshed: the answer held no new token'); return saved.token; }
   tokens.push(got.access_token);
-  const { token: current } = readConfigFile(file);   // a setup or another run can have stored one meanwhile
-  if (isToken(current) && current !== saved.token) { tokens.push(current); notes.push('another run stored a newer token meanwhile - that one is used'); return current; }
   const life = num(got.expires_in);
   const expires_at = life > 0 && life <= MAX_LIFE ? new Date(now + life * 1000).toISOString() : null;
   try {
-    save(file, { token: got.access_token, saved_at: new Date(now).toISOString(), expires_at });
+    // a setup or another run can have stored one meanwhile
+    const kept = save(file, { token: got.access_token, saved_at: new Date(now).toISOString(), expires_at }, { replaces: saved.token });
+    if (kept !== got.access_token) { tokens.push(kept); notes.push('another run stored a newer token meanwhile - that one is used'); return kept; }
     notes.push(expires_at ? `the token was refreshed and ends on ${expires_at.slice(0, 10)}` : 'the token was refreshed; Instagram gave no end date, so the next run after 24 hours refreshes it again');
-  } catch { notes.push('the refreshed token could not be stored - the old one stays in the file'); }
+  } catch (e) {   // only this script's own reasons are told
+    notes.push('the refreshed token could not be stored - the old one stays in the file' + (e.kind === 'store' ? ': ' + e.message : ''));
+  }
   return got.access_token;
 }
 
@@ -169,7 +190,7 @@ async function row(get, m, kind, now) {
   const at = Date.parse(m.timestamp);
   const link = /^https:\/\/www\.instagram\.com\/[\w./-]+/.exec(m.permalink ?? '');
   return {
-    kind, type: tidy(m.media_type), caption: m.caption == null ? null : tidy(m.caption).slice(0, 200),
+    kind, type: tidy(m.media_type), caption: m.caption == null ? null : tidy(m.caption),
     published: Number.isNaN(at) ? null : new Date(at).toISOString().slice(0, 10),
     days: Number.isNaN(at) ? null : Math.floor((now - at) / DAY),
     ...Object.fromEntries(METRICS[kind].split(',').map((k) => [k, got[k] ?? null])),
@@ -207,7 +228,10 @@ export async function stats({ limit = 30, file = configPath(), fetcher, now = Da
     if (e.kind === 'token') throw e;
     out.skipped.push({ kind: 'story', why: e.message });
   }
-  return hide(out, tokens);
+  const safe = hide(out, tokens);
+  // cut after the search for the token: a cut token would not be found
+  for (const r of [...safe.rows, ...safe.stories]) if (r.caption) r.caption = r.caption.slice(0, 200);
+  return safe;
 }
 
 async function readToken() {

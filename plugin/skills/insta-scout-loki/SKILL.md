@@ -83,6 +83,7 @@ when under 30 days are left. After 60 days with no run, make a new one.
 | Message | Do |
 |---|---|
 | `no token is stored`, `the token has expired` | Give setup steps 5 and 6. |
+| `another run is storing a token` | Wait, then run it again. If no other run is active, the owner deletes the `.lock` file that the message names. |
 | `a permission is missing` | The new token needs both permissions above. |
 | `personal account` | The owner changes the account type in the Instagram app, then makes a new token. |
 | `Instagram limits this app for now` | Wait. Do not repeat the command. |
