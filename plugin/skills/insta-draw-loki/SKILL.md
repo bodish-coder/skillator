@@ -38,6 +38,10 @@ JPEG, and you look at it. It **never posts**: no upload, no login. No paid image
 
 1. **Pages.** Make a work folder in the temporary folder. Write `01.html`, `02.html` and
    so on, from [references/page.md](references/page.md). Read it before the first page.
+   A subject to draw and no photo: use [references/drawing.md](references/drawing.md).
+   For one picture, make two different versions as `01.html` and `02.html`, and render both
+   in one run. When the user has chosen, render only that page again into the same folder:
+   the script then removes the other picture.
 2. **Render.** Use the folder that the user named, else
    `docs/copy/<slug>/instagram/<name>/`. It must be new, empty, or from an earlier run.
 
