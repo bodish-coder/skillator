@@ -62,3 +62,5 @@ it first, or strike it with the reason.
 - [ ] F326 `pi/ops.ts:116`, `antigravity/ops.ts:165`: these boards never set the session id or code, so they show `session unknown`. Found by reading, not run.
 - [ ] F326 `ops/draw.ts`, `codeLineLast`: no terminal test covers an id equal to the code, nor the condition on the last row `…`; on the Health tab a profile text with several rows that are only `…` could lose one (not realistic).
 - [ ] F326 drawing: the Dashboard body is drawn twice for the rule; at 120x40 on the real board that is 38 to 54 ms.
+- [ ] A285 `transcript.mjs`, `videoId`: `/watch/?v=`, `/v/ID`, `gaming.youtube.com` and a link without `https://` are not known, so they count as another source; `embed/videoseries?list=A` and `?list=B` are taken for one video.
+- [ ] A285 `transcript.mjs`, `fetchCaptions`: a line of a Python traceback can show a home path in the local message.
