@@ -8,7 +8,12 @@ import { pathToFileURL } from 'node:url'
 import { keyOf, parseArgs, USAGE } from '../app'
 const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(prefix); tmpDirs.push(d); return d }
-after(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+// A279: a poll's child process can hold its folder for a moment after the app quits; rmSync does not retry EBUSY there
+after(async () => {
+  for (const d of tmpDirs) for (let left = 50; ; left--) {
+    try { rmSync(d, { recursive: true, force: true }); break } catch (e) { if (!left) throw e; await new Promise(r => setTimeout(r, 200)) }
+  }
+})
 
 // The launchers end to end: `--once` draws one frame through ops.sh / ops.ps1, against
 // a fixture repo and against this repo (read-only), with a fixture skills dir whose
@@ -273,13 +278,15 @@ test('live: Setup login confirmation cancels without launching or saving at 60 c
     else if (stage === 1 && plain.includes('Sign in to Dev Tunnels')) { stage = 2; child.stdin.write('\t'.repeat(/>\s*\[ Connect Teams/.test(plain) ? 7 : 5)) }
     else if (stage === 2 && />\s*\[ Sign in to Dev Tunnels/.test(plain)) { stage = 3; child.stdin.write('\r') }
     else if (stage === 3 && plain.includes('y sign in')) { stage = 4; child.stdin.write('n') }
-    else if (stage === 4 && plain.includes('enter activate/save')) { stage = 5; child.stdin.write('\x1b'); setTimeout(() => child.stdin.write('q'), 700) }
+    else if (stage === 4 && plain.includes('enter activate/save')) { stage = 5; child.stdin.write('\x1b') }
+    // A279: q only once Esc closed the form - Esc is a key after some 540 ms, and a q read before that makes it alt+q
+    else if (stage === 5 && plain.includes('Dashboard') && !plain.includes('enter activate/save')) { stage = 6; child.stdin.write('q') }
   })
   const timer = setTimeout(() => child.kill(), 60000)
   const code = await new Promise<number | null>(resolve => child.on('close', resolve))
   clearTimeout(timer)
   assert.equal(code, 0, 'stage ' + stage + err + out.slice(-2600))
-  assert.equal(stage, 5)
+  assert.equal(stage, 6)
   assert.match(out, /Sign in to Dev Tunnels/)
   assert.match(out, /y sign in/)
   assert.doesNotMatch(out, /Opening sign-in terminal|Sign-in terminal opened/)
