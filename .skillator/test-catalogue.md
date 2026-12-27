@@ -120,7 +120,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/watch-cortana/hooks/selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/selftest.ps1` | The usage watch in both ports, in a temporary home | yes | pass 2026-12-27 | - |
 | `plugin/skills/watch-cortana/hooks/agy-quota-selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/agy-quota-selftest.ps1` | Antigravity quota windows | yes | pass 2026-12-27 | - |
 | `plugin/skills/watch-cortana/hooks/quota-source-selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/quota-source-selftest.ps1` | The usage watch reads the correct quota source | yes | pass 2026-12-27 | - |
-| `plugin/skills/watch-cortana/tests/**` | `node --test "plugin/skills/watch-cortana/tests/*.test.mjs"` | Quota refresh and the shift trigger in both ports | yes | fail 2026-12-27: 3 of 92 on a busy computer, two of them time-outs; the same 3 pass alone. Repeat the full run | - |
+| `plugin/skills/watch-cortana/tests/**` | `node --test "plugin/skills/watch-cortana/tests/*.test.mjs"` | Quota refresh and the shift trigger in both ports | yes | pass 2026-12-27 | - |
 | `plugin/skills/handoff-cortana/tests/**` | `node --test "plugin/skills/handoff-cortana/tests/*.test.mjs"` | A sample handoff answers the questions of a new reader | yes | pass 2026-12-27: 1 tests | - |
 
 ## Teams and remote control
