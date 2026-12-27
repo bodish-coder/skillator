@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -145,6 +145,58 @@ test('setup: checks, then stores in a file for this user alone, never in a repo'
   const repo = join(file, '..', 'repo');
   mkdirSync(join(repo, '.git'), { recursive: true });
   assert.throws(() => saveToken(join(repo, 'sub', 'instagram.json'), { token: TOKEN }), /inside a git repo/);
+});
+
+test('A286: an answer that repeats the token does not show it, whole, in part or encoded', async (t) => {
+  const pieces = (text) => Array.from({ length: TOKEN.length - 15 }, (_, i) => TOKEN.slice(i, i + 16)).filter((p) => text.includes(p));
+  const spaced = TOKEN.slice(0, 20) + '\u200B' + TOKEN.slice(20);
+  const echo = [
+    { caption: `see ${TOKEN}` }, { caption: spaced }, { caption: 'x'.repeat(175) + TOKEN }, { media_type: TOKEN },
+    { permalink: `https://www.instagram.com/p/${TOKEN}/` }, { permalink: `https://www.instagram.com/p/${TOKEN.slice(0, 25)}%53ECRET/` },
+  ].map((extra, i) => media(i + 1, 'p', extra));
+  const { fetcher } = api({ '/me': () => ({ username: TOKEN }), '/media': () => ({ data: [...echo, media(7, 'p', { caption: 'fine' })] }),
+    '/stories': () => ({ data: [media(9, `stories/${TOKEN}`)] }), '/insights': () => insights(5) });
+  const got = await stats({ file: store(t), fetcher, now: NOW });
+  assert.deepEqual(pieces(JSON.stringify(got)), []);
+  assert.equal(got.account, '[hidden: it held the token]');
+  assert.deepEqual([got.rows.length, got.rows.find((r) => r.url?.endsWith('/x7/')).caption], [7, 'fine']);
+  const stored = await setup(TOKEN, { file: store(t, null), fetcher, now: NOW });
+  assert.deepEqual(pieces(JSON.stringify(stored)), []);
+  const old = { saved_at: new Date(NOW - 25 * HOUR).toISOString() };
+  const both = api({ '/refresh_access_token': () => ({ access_token: NEW, expires_in: 5183944 }), '/media': () => ({ data: [media(1, 'p', { caption: TOKEN }), media(2, 'p', { caption: NEW })] }) });
+  const after = JSON.stringify(await stats({ file: store(t, old), fetcher: both.fetcher, now: NOW }));
+  assert.ok(!after.includes(TOKEN) && !after.includes(NEW), 'the old and the new token');
+});
+
+test('A286: a token folder that leads into a repo through a link is refused', (t) => {
+  const home = join(store(t, null), '..'), repo = join(home, 'dotfiles');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  mkdirSync(join(repo, 'private'));
+  symlinkSync(join(repo, 'private'), join(home, 'linked'), 'junction');
+  for (const file of [join(home, 'linked', 'instagram.json'), join(home, 'linked', 'new', 'instagram.json')]) {
+    assert.throws(() => saveToken(file, { token: TOKEN }), /inside a git repo/, file);
+    assert.ok(!existsSync(file));
+  }
+  mkdirSync(join(home, 'plain'));
+  symlinkSync(join(home, 'plain'), join(home, 'good'), 'junction');
+  saveToken(join(home, 'good', 'instagram.json'), { token: TOKEN });
+  assert.ok(existsSync(join(home, 'plain', 'instagram.json')), 'a link that leads to no repo is fine');
+});
+
+test('A286: a refresh keeps a newer token, and an end date that makes no sense is left out', async (t) => {
+  const old = { saved_at: new Date(NOW - 25 * HOUR).toISOString() }, OTHER = 'FAKEfromsetup456789abcdefSECRET';
+  const file = store(t, old);
+  const during = api({ '/refresh_access_token': () => { writeFileSync(file, JSON.stringify({ token: OTHER, saved_at: new Date(NOW).toISOString(), expires_at: null })); return { access_token: NEW, expires_in: 5183944 }; } });
+  const got = await stats({ file, fetcher: during.fetcher, now: NOW });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).token, OTHER);
+  assert.equal(during.calls.at(-1).auth, `Bearer ${OTHER}`);
+  assert.match(got.notes[0], /another run stored a newer token/);
+  for (const expires_in of [1e300, -5, 0, null, 'soon', undefined]) {
+    const odd = store(t, old);
+    const run = await stats({ file: odd, fetcher: api({ '/refresh_access_token': () => ({ access_token: NEW, expires_in }) }).fetcher, now: NOW });
+    assert.deepEqual([JSON.parse(readFileSync(odd, 'utf8')).token, JSON.parse(readFileSync(odd, 'utf8')).expires_at], [NEW, null], String(expires_in));
+    assert.match(run.notes[0], /gave no end date/);
+  }
 });
 
 test('command line: the token is in no output and no error', (t) => {

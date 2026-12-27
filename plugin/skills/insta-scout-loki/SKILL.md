@@ -20,7 +20,7 @@ node <skill dir>/scripts/insta.mjs stats [--limit 30]    posts and Reels, 1 to 1
 ```
 
 `insta.ps1` beside it takes the same arguments. The script uses the private-file
-writer of `teams-uhura`, so that skill must be installed beside this one.
+writer of `teams-uhura`, which needs `audit-sherlock`: both must be installed beside this one.
 
 ## Laws
 
