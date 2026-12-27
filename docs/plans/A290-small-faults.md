@@ -40,3 +40,9 @@ it first, or strike it with the reason.
 
 ## Added by the later checks
 
+- [ ] A280 `ops/state.ts`, `hooks/reconcile.tsx`: the Reconcile box can open up to two minutes after the press over the plain Tickets tab, and there `a` changes from "assign" to "accept all" at that moment. Accept all must not follow a key press that was meant for "assign".
+- [ ] A280 `hooks/reconcile.tsx:40`, `hooks/intake.tsx:13`: `c`, then `i`: an answer that comes while the intake list loads covers the intake form.
+- [ ] A280 `ops/state.ts:1000`: away from Tickets, an answer with only "stays" rows says "0 tickets to change".
+- [ ] A280 `ops/state.ts`: `elsewhere` nearly repeats `pointerModal`; make one list. It does not name `gitAutoAsk` or `codex.panel`. No test fails if priorityEdit, autoPriority, ruleEdit or rulesPreview leave it.
+- [ ] A280 `hooks/register.tsx:868`: a refused close is counted as a close. No test covers the unload close.
+- [ ] A280 no test fails if `ops/nodehost.ts` ignores the shared table of limits. The header of `ticket-meta-a280.test.mjs` still names the 30 s limit.
