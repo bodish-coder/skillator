@@ -389,9 +389,10 @@ export class ProcAdapter extends EventEmitter {
     // otherwise lose the tail the patterns need and leak its head.
     const split = lineSplitter((l) => { let m; try { m = JSON.parse(l); } catch { return this.emit("status", `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`); } this.onMsg(m); });
     this.child.stdout.on("data", split);
+    // Not at "exit": the pipe can still hold data then, and a flush would cut the last line in two.
     this.child.stdout.on("end", () => split.flush());
     this.child.stderr.on("data", (d) => this.emit("stderr", d.toString()));
-    this.child.on("exit", (code) => { split.flush(); this.exited = true; this.failAll(`host exited (${code})`); this.emit("exit", code); });
+    this.child.on("exit", (code) => { this.exited = true; this.failAll(`host exited (${code})`); this.emit("exit", code); });
     this.child.on("error", (e) => { this.exited = true; this.failAll(`spawn error ${e.code || e.message}`); this.emit("exit", `spawn error ${e.code || e.message}`); });
     this.child.stdin.on("error", () => {});
   }

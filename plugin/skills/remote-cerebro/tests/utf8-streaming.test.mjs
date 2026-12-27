@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough } from "node:stream";
 import { lineSplitter } from "../hooks/cerebro-core.mjs";
-import { ProcAdapter } from "../hooks/cerebro-bridge.mjs";
+import { AttachIpcAdapter, ProcAdapter } from "../hooks/cerebro-bridge.mjs";
 
 test("A213: lineSplitter preserves multibyte UTF-8 across chunk boundaries", () => {
   const euro = Buffer.from('{"price":"10 €"}\n');
@@ -190,4 +194,93 @@ test("A213: socket decoder streams split multibyte UTF-8 over transport stream",
   assert.equal(received.length, 2);
   assert.deepEqual(received[0], { text: "Euro € and Yen ¥" });
   assert.deepEqual(received[1], { trailing: "emoji 🎉" });
+});
+
+// The tests above build their own wiring. These use the wiring of the three real callers, and put the
+// chunks on the real stream, because a pipe can join two writes and then no split reaches the decoder.
+const TEXT = "10 € हिन्दी 🎉";
+const lineOf = (o) => Buffer.from(JSON.stringify(o) + "\r\n", "utf8");
+/** Every split of one line in two chunks, then the line one byte at a time. */
+function* fragments(line) {
+  for (let i = 0; i <= line.length; i++) yield [line.subarray(0, i), line.subarray(i)];
+  yield [...line].map((byte) => Buffer.from([byte]));
+}
+const idle = { file: process.execPath, pre: ["-e", "setInterval(() => {}, 1000)", "--"] };
+/** A temporary home. At the end the child of the adapter goes first: on Windows its cwd cannot be deleted. */
+function tempHome(t, adapterOf) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cerebro-utf8-"));
+  t.after(async () => {
+    const adapter = adapterOf();
+    if (adapter?.child) { const gone = once(adapter.child, "exit"); adapter.kill(); await gone; }
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  return home;
+}
+
+test("A213: ProcAdapter.spawnChild itself decodes every byte split, and flushes at the end of stdout", async (t) => {
+  let adapter;
+  const home = tempHome(t, () => adapter);
+  adapter = new ProcAdapter({ bin: idle, cwd: home, env: process.env });
+  const got = [], bad = [];
+  adapter.onMsg = (m) => got.push(m);
+  adapter.on("status", (s) => bad.push(s));
+  adapter.spawnChild([]);
+  let sent = 0;
+  for (const chunks of fragments(lineOf({ text: TEXT }))) { for (const c of chunks) adapter.child.stdout.emit("data", c); sent++; }
+  assert.deepEqual(got, Array(sent).fill({ text: TEXT }));
+  for (const byte of Buffer.from(JSON.stringify({ last: TEXT }))) adapter.child.stdout.emit("data", Buffer.from([byte]));
+  assert.equal(got.length, sent);
+  adapter.child.stdout.emit("end");
+  assert.deepEqual(got.slice(sent), [{ last: TEXT }]);
+  assert.deepEqual(bad, []);
+});
+
+test("A213: data that comes after the exit of the child still makes one line", async (t) => {
+  let adapter;
+  const home = tempHome(t, () => adapter);
+  adapter = new ProcAdapter({ bin: idle, cwd: home, env: process.env });
+  const got = [], bad = [];
+  adapter.onMsg = (m) => got.push(m);
+  adapter.on("status", (s) => bad.push(s));
+  adapter.spawnChild([]);
+  const line = lineOf({ text: TEXT });
+  for (let i = 1; i < line.length; i++) {
+    adapter.child.stdout.emit("data", line.subarray(0, i));
+    adapter.child.emit("exit", 0);                         // node can give "exit" before the last data
+    adapter.child.stdout.emit("data", line.subarray(i));
+  }
+  assert.deepEqual(got, Array(line.length - 1).fill({ text: TEXT }));
+  assert.deepEqual(bad, []);
+});
+
+test("A213: the attach socket of the bridge decodes every byte split, and flushes when the peer ends", async (t) => {
+  let adapter;
+  const home = tempHome(t, () => adapter);
+  adapter = new AttachIpcAdapter({ home, armToken: "test-nonce", cwd: home, env: process.env, profile: "read", stdio: "ignore", bin: idle });
+  const got = [];
+  adapter.on("reply", (text) => got.push(text));
+  await adapter.start();
+  const peer = net.createConnection(adapter.ipc);
+  peer.on("error", () => {});
+  await once(peer, "connect");
+  peer.write(lineOf({ type: "hello", nonce: "test-nonce" }));
+  for (let i = 0; i < 200 && !adapter.sock; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(adapter.sock, "the bridge did not accept the peer");
+  let sent = 0;
+  for (const chunks of fragments(lineOf({ type: "reply", text: TEXT }))) { for (const c of chunks) adapter.sock.emit("data", c); sent++; }
+  assert.deepEqual(got, Array(sent).fill(TEXT));
+  peer.end(Buffer.from(JSON.stringify({ type: "reply", text: `last ${TEXT}` })));
+  for (let i = 0; i < 200 && got.length === sent; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(got.slice(sent), [`last ${TEXT}`]);
+});
+
+test("A213: the pi extension end of the attach socket decodes every byte split", async (t) => {
+  const { ipcChannel } = await import("../hooks/pi-cerebro.ts");
+  const sock = Object.assign(new EventEmitter(), { write() {}, end() {}, destroy() {} });
+  t.mock.method(net, "createConnection", () => sock);
+  const channel = ipcChannel("unused", "test-nonce");
+  assert.equal(net.createConnection.mock.callCount(), 1);
+  let sent = 0;
+  for (const chunks of fragments(lineOf({ type: "prompt", text: TEXT }))) { for (const c of chunks) sock.emit("data", c); sent++; }
+  assert.deepEqual(channel.drain(), Array(sent).fill({ type: "prompt", text: TEXT }));
 });
