@@ -23,18 +23,19 @@ const BIG = bigBoard()
 type World = { files: Record<string, string>; runs: string[]; toasts: string[]; submits: string[]
   stats: string[]; reads: string[]; sets: string[]; gets: string[]; board: { tickets: { id: string; workingState?: string }[] } | null
   statGate: Promise<void> | null; inFlight: number; most: number
-  answer: (argv: string) => ProcessRunResult | Promise<ProcessRunResult> | undefined; submitGate: Promise<void> | null }
+  answer: (argv: string) => ProcessRunResult | Promise<ProcessRunResult> | undefined; submitGate: Promise<void> | null; drop: string | null
+  sid: string; keys: Set<string>; gone: Set<string> }   // A281: the $.state keys ever written, and those a /clear emptied
 
 function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
   const w: World = { files: { '/r/TICKETS.md': BIG, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n', '/usr/bin/node': 'ELF', ...files },
-    runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null }
+    runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null, drop: null, sid: 'sid-1', keys: new Set(), gone: new Set() }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, { SKILLATOR_ROOT: ROOT, HOME: '/h', PATH: '/usr/bin' })
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
-  on('session.id', () => ({ value: 'sid-1' }))
+  on('session.id', () => ({ value: w.sid }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.stat', async ($, e) => {
@@ -59,8 +60,12 @@ function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
     return names.length ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[d + name]!.length, mtimeMs: 1000 + w.files[d + name]!.length, isLink: false })) } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.write', ($, e) => ({ deny: 'read-only: ' + e.path }))
-  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') w.sets.push(e.key); if (e.key === 'board') w.board = e.value as World['board']; return next(e) })
-  on('state.get', ($, e, next) => { if (e.plugin === 'ops-board') w.gets.push(e.key); return next(e) })
+  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') { w.sets.push(e.key); w.keys.add(e.key); w.gone.delete(e.key) } if (e.key === 'board') w.board = e.value as World['board']; return next(e) })
+  on('state.get', async ($, e, next) => {
+    if (e.plugin === 'ops-board') w.gets.push(e.key)
+    const r = await next(e)
+    return r.value && e.plugin === 'ops-board' && w.gone.has(e.key) ? { value: { ...r.value, value: undefined } } : r
+  })
   on('process.run', async ($, e) => {
     const a = e.argv.join(' ')
     w.runs.push(a)
@@ -71,7 +76,7 @@ function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
     if (a.includes('pull --auto')) return { value: ran('result=off\n') }
     return { value: ran('', 1, 'not in this test') }
   })
-  on('prompt.submit', async ($, e) => { w.submits.push(e.text); await w.submitGate; return { text: e.text } })
+  on('prompt.submit', async ($, e) => { w.submits.push(e.text); await w.submitGate; return w.drop !== null ? { drop: w.drop } : { text: e.text } })
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
@@ -302,5 +307,60 @@ test('B73: a Decided press that rewrites the board keeps the worker states of th
   await clock.advance(4000)
   expect(count(w.runs, ' decided F2')).toBe(1)
   expect(stateOf()).toBe(was)
+  await ui.unmount()
+})
+
+// A281: /clear empties $.state and gives a new session id; no file moves.
+test('A281: after /clear the archive, the team and the yoda level are read again, once', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n- [x] F2 — two\n', '/r/TICKETS-archive.md': '# Archive\n\n- [x] F3 — three\n- [x] F4 — four\n',
+    '/r/.skillator/team.md': '# Team\n\n- @asha: a@example.com\n', '/r/.skillator/grayskull.md': 'code-yoda: full\n' })
+  await start($, clock)
+  await clock.advance(4000)
+  const archiveReads = () => w.reads.filter(p => p === '/r/TICKETS-archive.md').length
+  expect(archiveReads()).toBe(1)
+  const held = ['board', 'archive', 'team', 'yoda']
+  w.sets.length = 0
+  w.gone = new Set(w.keys)
+  w.sid = 'sid-2'
+  await clock.advance(4000)
+  expect(w.sets.filter(k => held.includes(k)).sort()).toEqual([...held].sort())
+  expect(archiveReads()).toBe(2)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:dashboard' })
+  await clock.settle()
+  expect((await ui.find({ key: 'insight:closed' }))?.text ?? '').toContain('3')
+  await clock.advance(2000)
+  w.gets.length = w.sets.length = 0
+  await clock.advance(4000)                        // unchanged ticks: the B73 rule holds after it too
+  expect(w.gets.filter(k => k === 'board' || k === 'archive')).toEqual([])
+  expect(w.sets.filter(k => held.includes(k))).toEqual([])
+  expect(archiveReads()).toBe(2)
+  await ui.unmount()
+})
+
+// A276: Esc over a running turn drops the queued prompt; the engine answers { drop } (it does not throw).
+test('A276: a quick prompt is said sent only once it entered, and a dropped one says so', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n' })
+  await start($, clock)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:dashboard' })
+  await clock.settle()
+  for (const [key, label] of [['quick:continue', 'continue'], ['dash:ask', 'ask MCQ']] as const) {
+    const g = gate()
+    w.submitGate = g.wait
+    w.drop = 'the prompt was removed from the queue'
+    w.toasts.length = 0
+    await ui.press({ key })
+    await clock.settle()
+    expect(w.toasts).toEqual([`Sending: ${label}`])   // queued: not sent yet
+    g.open()
+    await clock.settle()
+    expect(w.toasts.at(-1)).toBe(`✗ Not sent: ${label} - the prompt was removed from the queue`)
+    expect(count(w.toasts, 'Sent to session')).toBe(0)
+    w.drop = null
+    await ui.press({ key })                          // it can be pressed again, and enters
+    await clock.settle()
+    expect(w.toasts.at(-1)).toBe(`✓ Sent to session: ${label}`)
+  }
   await ui.unmount()
 })

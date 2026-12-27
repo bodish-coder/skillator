@@ -226,8 +226,9 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     </>
   )
   const choices = {
-    app: ['all', ...[...new Set((v.board?.tickets ?? []).flatMap(t => t.apps))].sort()],
-    who: ['all', ...v.team.map(p => p.handle)],
+    // A277: each value once - the host refuses a list naming one twice; an app called all is the `all` entry: every ticket
+    app: [...new Set(['all', ...(v.board?.tickets ?? []).flatMap(t => t.apps).sort()])],
+    who: [...new Set(['all', ...v.team.map(p => p.handle)])],
   }
   const pick = (key: 'app' | 'who', val: string) => setFilter(x => key === 'app'
     ? { ...x, app: val === 'all' ? null : val } : { ...x, who: val === 'all' ? null : val, mine: false })

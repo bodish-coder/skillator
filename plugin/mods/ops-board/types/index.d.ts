@@ -276,6 +276,7 @@ declare module 'claude-code' {
       stageDetail: { id: string; n: number } | null   // F273: the one stage whose details are toggled open (run id, stage n)
       pickedRun: string | null   // F283: Workflows top-bar picker selected run id
       runsPickerOpen: boolean    // F283: Workflows fallback picker dropdown open
+      runsPickerPage: number     // A278: the page of runs it shows
        runsOpen: ('runs' | 'workflows' | 'norun' | 'agents' | 'commits')[]   // F76/F273: Workflows tab sections; norun starts collapsed
       machine: Machine | null; usage: Usage | null; watch: Watch; notes: string[]
       profiles: { text: string | null; busy: boolean; at?: number } | null

@@ -36,6 +36,7 @@ const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, []
 const stageDetailA = atom({ plugin: 'ops-board', key: 'stageDetail' } as const, null as { id: string; n: number } | null)
 const pickedRunA = atom({ plugin: 'ops-board', key: 'pickedRun' } as const, null as string | null)
 const runsPickerOpenA = atom({ plugin: 'ops-board', key: 'runsPickerOpen' } as const, false)
+const runsPickerPageA = atom({ plugin: 'ops-board', key: 'runsPickerPage' } as const, 0)   // A278
 
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
@@ -542,6 +543,9 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
   const hasPending = !!current && !fin && current.stages.some(s => s.state !== 'x' && s.state !== '~' && s.state !== '>' && s.state !== 'rejected')
   // Claude counts the placeholder and Start new run toward its 64-option limit.
   const useSelect = !!Select && runs.length + 2 <= 64
+  // A278: the list pages, as the Tickets filter picker does (B35)
+  const pageSize = 10, pages = Math.max(1, Math.ceil(runs.length / pageSize)), page = Math.min(await read($, runsPickerPageA), pages - 1), first = page * pageSize
+  const turn = (by: number) => { void update($, runsPickerPageA, () => (page + by + pages) % pages) }
   const arrow = ascii ? 'v' : '▾'
   const chev = ascii ? '>' : '›'
   const picker = useSelect
@@ -550,7 +554,7 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
         { value: '__new__', label: ascii ? '+ Start new run...' : '+ Start new run…' },
         ...runs.map(r => ({ value: r.id, label: runPickerOptionLabel(r, cols) })),
       ]} onSelect={val => { void onPickRun($, val) }} />
-    : <Button key="runs:picker-btn" plain onPress={() => { void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
+    : <Button key="runs:picker-btn" plain onPress={() => { void update($, runsPickerPageA, () => 0); void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
   return [
     <Box key="runs:bar" flexDirection="column">
       <Box key="runs:bar-row" flexDirection="row" flexWrap="wrap" gap={2}>
@@ -566,9 +570,16 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
       {!useSelect && pickerOpen && (
         <Box key="runs:picker-list" flexDirection="column">
           <Button key="runs:pick:__new__" plain onPress={() => { void onPickRun($, '__new__') }}>{tint(Text, ascii ? '+ Start new run...' : '+ Start new run…')}</Button>
-          {runs.slice(0, 10).map(r => (
+          {runs.slice(first, first + pageSize).map(r => (
             <Button key={'runs:pick:' + r.id} plain onPress={() => { void onPickRun($, r.id) }}>{tint(Text, runPickerOptionLabel(r, cols), { active: current?.id === r.id })}</Button>
           ))}
+          {pages > 1 && (   // both on every page, going round: focus keeps its place in the row, so Enter on Next pages on
+            <Box key="runs:pages" flexDirection="row" flexWrap="wrap" gap={2}>
+              <Button key="runs:pick-previous" plain onPress={() => turn(-1)}>{tint(Text, 'Previous')}</Button>
+              <Button key="runs:pick-next" plain onPress={() => turn(1)}>{tint(Text, 'Next')}</Button>
+              <Text dimColor>{`${page + 1}/${pages}`}</Text>
+            </Box>
+          )}
         </Box>
       )}
     </Box>,

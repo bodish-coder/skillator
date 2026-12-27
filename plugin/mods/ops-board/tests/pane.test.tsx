@@ -1976,3 +1976,33 @@ test('F313: ask MCQ sends the open-questions prompt from the Dashboard, hotkey a
   expect(toasts.at(-1)).toBe('✓ Sent to session: ask MCQ')
   await ui.unmount()
 })
+
+// A277: `[app: all]` put `all` in the app filter twice; the host refuses a list naming one value twice and drew no pane.
+for (const more of [0, 70]) {
+  test(`A277: an app called all and a handle listed twice are one filter entry each, ${more ? 'paged' : 'as Selects'}`, WITH, async ($, on) => {
+    const tickets = ['[app: all]', '[app: web]', '[app: all, web]', ...Array.from({ length: more }, (_, i) => `[app: b${i}]`)].map((tag, i) => `- [ ] F${i + 1} — ticket ${i + 1} ${tag}`)
+    const [, clock] = world(on, { '/r/TICKETS.md': `# Tickets\n\n## Open\n\n${tickets.join('\n')}\n`,
+      '/r/.skillator/team.md': '# Team\n\n- @asha: a@example.com\n- @asha: b@example.com\n' })
+    await start($, clock)
+    const ui = await mountPane($, 'terminal')
+    await ui.press({ key: 'key:filter' })
+    const values = async (key: string) => ((await ui.find({ key }))?.props.options as { value: string }[]).map(o => o.value)
+    expect(await values('sel:who')).toEqual(['all', '@asha'])
+    if (more) {
+      await ui.press({ key: 'sel:app' })
+      expect((await ui.findAll({ type: 'Button' })).filter(b => b.key === 'filter:option:all')).toHaveLength(1)
+      while (!await ui.find({ key: 'filter:option:web' })) await ui.press({ key: 'filter:next' })
+      await ui.press({ key: 'filter:option:web' })
+      expect((await ui.find({ key: 'count' }))?.text).toContain('2 open match')
+      await ui.press({ key: 'sel:app' })
+      await ui.press({ key: 'filter:option:all' })
+    } else {
+      expect(await values('sel:app')).toEqual(['all', 'web'])
+      await ui.select({ key: 'sel:app', value: 'web' })
+      expect((await ui.find({ key: 'count' }))?.text).toContain('2 open match')
+      await ui.select({ key: 'sel:app', value: 'all' })
+    }
+    expect(await state($, 'filter')).toMatchObject({ app: null })   // `all` is every ticket, not the app of that name
+    await ui.unmount()
+  })
+}

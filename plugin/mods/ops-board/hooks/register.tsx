@@ -180,6 +180,18 @@ async function pollOnce($: EngineInterface, force: boolean) {
     if (await read($, yodaA) !== null) await update($, yodaA, () => null)       // F219: no repo, no yoda segment
     return setBoard($, failed('', 'not a git repo - no TICKETS.md board here'))
   }
+  // F97: the F92 session owner file - ticket-meta iam writes it after the mod armed, so it
+  // is stat'ed each poll; the tag follows a /clear (a new session id, no session.start).
+  let tag: string | null = null, sid: string | null = null
+  try {
+    sid = await $.session.id()
+    tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid)
+  } catch { sid = null; tag = null }
+  if (sid !== await read($, sessionIdA)) {   // F310: full host id for HEALTH
+    light = null                               // B73: a /clear starts without the board: looked at again below
+    archiveSeen = yodaSeen = teamSeen = ''     // A281: and without the archive, the yoda level and the team
+    await update($, sessionIdA, () => sid)
+  }
   const root = norm(repo.root)
   const path = root + '/TICKETS.md'
   let st: { mtimeMs: number; size: number } | null = null
@@ -211,17 +223,6 @@ async function pollOnce($: EngineInterface, force: boolean) {
   const teamPath = root + '/.skillator/team.md'
   let seen = 'none'
   try { const st = await $.fs.stat(teamPath); seen = `${st.mtimeMs}:${st.size}` } catch { /* no team file */ }
-  // F97: the F92 session owner file - ticket-meta iam writes it after the mod armed, so it
-  // is stat'ed each poll; the tag follows a /clear (a new session id, no session.start).
-  let tag: string | null = null, sid: string | null = null
-  try {
-    sid = await $.session.id()
-    tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid)
-  } catch { sid = null; tag = null }
-  if (sid !== await read($, sessionIdA)) {   // F310: full host id for HEALTH
-    light = null                               // B73: a /clear may start without the board: the next poll looks again
-    await update($, sessionIdA, () => sid)
-  }
   if (tag !== await read($, sessionA)) await update($, sessionA, () => tag)        // F109: the band shows it
   const ownerPath = tag ? `${root}/.skillator/sessions/${tag}.owner` : null
   let oseen = 'none'

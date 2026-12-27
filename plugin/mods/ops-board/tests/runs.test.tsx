@@ -1540,3 +1540,38 @@ test('B63: two runs with one id still draw the Workflows tab, the picker listing
   expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  2/4 done')
   await ui.unmount()
 })
+
+// A278: past 62 runs the picker is a paged list; it stopped at the first 10.
+test('A278: every one of 70 runs can be reached from the paged picker, and picked', async ($, on) => {
+  const [w, clock] = world(on)
+  const ids = Array.from({ length: 70 }, (_, i) => String(i + 1).padStart(4, '0'))
+  w.list = ids.flatMap(id => [row(id, 'sample', 2, 2), '          resume: continue RUN-' + id]).concat('').join('\n')
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  await ui.press({ key: 'runs:picker-btn' })
+  await clock.settle()
+  const shown = async () => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('runs:pick:RUN-')).map(k => k.slice('runs:pick:RUN-'.length))
+  const first = await shown(), seen = [...first]
+  for (let page = 2; page <= 7; page++) {
+    await ui.press({ key: 'runs:pick-next' })
+    await clock.settle()
+    // both buttons on every page: the host keeps focus by place, so Enter on Next goes on
+    expect((await ui.find({ key: 'runs:pages' }))?.text.replace(/\s+/g, '')).toBe(`PreviousNext${page}/7`)
+    expect((await shown()).length).toBeLessThanOrEqual(10)
+    seen.push(...await shown())
+  }
+  expect(seen).toHaveLength(70)
+  expect([...seen].sort()).toEqual(ids)
+  const last = seen.at(-1)!
+  await ui.press({ key: 'runs:pick-previous' })
+  await clock.settle()
+  expect(await shown()).toEqual(seen.slice(50, 60))
+  for (const key of ['runs:pick-next', 'runs:pick-next', 'runs:pick-previous']) { await ui.press({ key }); await clock.settle() }   // round the end and back
+  await ui.press({ key: 'runs:pick:RUN-' + last })
+  await clock.settle()
+  expect((await ui.find({ key: 'runs:keys' }))?.text).toContain(`RUN-${last} ›`)
+  await ui.press({ key: 'runs:picker-btn' })       // opened again: the first page
+  await clock.settle()
+  expect(await shown()).toEqual(first)
+  await ui.unmount()
+})
