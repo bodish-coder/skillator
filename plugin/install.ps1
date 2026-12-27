@@ -726,7 +726,8 @@ function Test-CmdWrapper([string]$file, [string]$name) {
 function Write-Commands([string]$cli, [string]$dest) {
   $c = Join-Path $PSScriptRoot 'host-commands'
   $names = 'skillator-pending', 'assign-zordon', 'list-ticket-zordon', 'engage-picard', 'archive-zordon', 'sync-zordon', 'skillator-update', 'skillator-update-all', 'team-messages', 'pending-sentinel', 'verify-shifu', 'analyse-shifu', 'gauntlet-plan', 'gauntlet-run', 'team',
-           'code-vader', 'skillator-sync', 'message-uhura', 'decision-matrix', 'peers'
+           'code-vader', 'skillator-sync', 'message-uhura', 'decision-matrix', 'peers',
+           'tube-read', 'tube-search', 'tube-trends', 'tube-script', 'tube-title', 'tube-describe', 'tube-reply', 'tube-plan', 'tube-cuts', 'tube-chapters', 'tube-shorts', 'tube-retention', 'tube-audit'
   $opsNames = @('skillator-ops')
   $fileNames = $names + 'queue-jarvis'
   switch ($cli) {

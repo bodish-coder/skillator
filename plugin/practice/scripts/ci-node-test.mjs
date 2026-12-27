@@ -13,6 +13,10 @@ const CI_TEST_FILES = [
   'plugin/practice/scripts/prose-lint.test.mjs',
   'plugin/skills/skill-prometheus/tests/trigger-eval.test.mjs',
   'plugin/skills/canvas-arwen/tests/render-loop-selftest.test.mjs',
+  'plugin/skills/research-palantir/tests/transcript.test.mjs',
+  'plugin/skills/scout-loki/tests/tube.test.mjs',
+  'plugin/skills/write-loki/tests/title-check.test.mjs',
+  'plugin/skills/cut-loki/tests/tube-lists.test.mjs',
 ];
 
 const files = CI_TEST_FILES.map(rel => resolve(repo, rel));

@@ -191,6 +191,18 @@
         "path": "skills/reel-arwen/SKILL.md"
       },
       {
+        "id": "scout-loki",
+        "path": "skills/scout-loki/SKILL.md"
+      },
+      {
+        "id": "write-loki",
+        "path": "skills/write-loki/SKILL.md"
+      },
+      {
+        "id": "cut-loki",
+        "path": "skills/cut-loki/SKILL.md"
+      },
+      {
         "id": "canvas-arwen",
         "path": "skills/canvas-arwen/SKILL.md"
       }

@@ -1,0 +1,8 @@
+{"_type": "playlist", "id": "UCcccccccccccccccccccccc", "title": "Dock Films - Videos", "extractor_key": "YoutubeTab", "channel": "Dock Films", "channel_id": "UCcccccccccccccccccccccc", "channel_url": "https://www.youtube.com/channel/UCcccccccccccccccccccccc", "entries": [
+  {"_type": "url", "id": "bbbbbbbbbb1", "title": "New one", "duration": 600, "timestamp": 1798243200, "view_count": 2000, "live_status": null},
+  {"_type": "url", "id": "bbbbbbbbbb2", "title": "Four days", "duration": 610, "timestamp": 1797984000, "view_count": 2000, "live_status": null},
+  {"_type": "url", "id": "bbbbbbbbbb3", "title": "Hundred days", "duration": 620, "timestamp": 1789689600, "view_count": 10000, "live_status": null},
+  {"_type": "url", "id": "bbbbbbbbbb4", "title": "Oldest, most views", "duration": 630, "timestamp": 1763769600, "view_count": 12000, "live_status": null},
+  {"_type": "url", "id": "bbbbbbbbbb5", "title": "No view count", "duration": 640, "timestamp": 1797984000, "view_count": null, "live_status": null},
+  {"_type": "url", "id": "bbbbbbbbbb6", "title": "On air now", "duration": null, "timestamp": 1798329600, "view_count": 9999, "live_status": "is_live"}
+]}

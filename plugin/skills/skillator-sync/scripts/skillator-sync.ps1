@@ -316,6 +316,8 @@ switch ("`$op `$repo") {
   'latest nextlevelbuilder/ui-ux-pro-max-skill' { Write-Output 'a3cceff753ff78e86908584bf1c36e4fbfb4365b'; exit 0 }
   'latest phuryn/pm-skills' { Write-Output '8202bdd7f172f55636102768083461e43b6ec359'; exit 0 }
   'latest uditgoenka/autoresearch' { Write-Output '3b18f5e030bb55a46ba4bab3b397e2bf49465cb0'; exit 0 }
+  'latest Jakeschincariol/youtube-agent-skill' { Write-Output 'a2feb2104981a375ffd4f87ee04f4f5344ac43c6'; exit 0 }
+  'latest ZeroPointRepo/youtube-skills' { Write-Output '4f7994b94e7d5e250c3b51102d609992e04d5d0d'; exit 0 }
 }
 exit 2
 "@
@@ -324,7 +326,7 @@ exit 2
     $env:UPSTREAM_CHECK_FETCH = $realStubPath
     $r = Run-Sync @('check')
     Assert-Ok ($r.Rc -eq 0) "real manifests sweep exits 0 under matching stub, got $($r.Rc): $($r.Out)"
-    Assert-Ok ($r.Out -match '(?m)^summary: 20 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 20 pinned upstream rows across the tracked manifests: $($r.Out)"
+    Assert-Ok ($r.Out -match '(?m)^summary: 24 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 24 pinned upstream rows across the tracked manifests: $($r.Out)"
 
     if ($script:failCnt -gt 0) { exit 1 }
     Write-Output "ok - skillator-sync.ps1 selftest ($($script:pass)/$($script:pass) passed)"

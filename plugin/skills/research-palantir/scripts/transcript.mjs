@@ -6,9 +6,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeForAnchor } from './claim-support-check.mjs';
 
@@ -18,7 +18,7 @@ const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', '#39': "'" 
 
 const seconds = (h, m, s, ms) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms.padEnd(3, '0')) / 1000;
 // U+200C and U+200D stay: Persian and Indic words are spelled with them.
-const tidy = (s) => String(s).replace(/\p{Cc}/gu, ' ').replace(/(?![\u200C\u200D])\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+export const tidy = (s) => String(s ?? '').replace(/\p{Cc}/gu, ' ').replace(/(?![\u200C\u200D])\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
 // Caption markup only: a spoken "x < 5 and y > 3" keeps its words.
 const plain = (s) => tidy(String(s)
   .replace(/<\/?(?:[cibuv]|lang|ruby|rt|font)(?:[ .][^<>]*)?>|<[\d:.]+>|\{\\[^}]*\}/gi, '')
@@ -123,6 +123,9 @@ export function evidenceRows(cues, { url = '', file = '', title = '', published 
   }));
 }
 
+// Windows looks for a program in the working folder first, where a project could hold its own yt-dlp.exe. Node's folder is trusted already.
+export const SAFE_CWD = dirname(process.execPath);
+
 /** The captions of a YouTube link, through yt-dlp. The address is rebuilt from the id, so no typed text reaches it. */
 export function fetchCaptions(url, { lang = 'en', run = spawnSync } = {}) {
   const id = videoId(url);
@@ -133,7 +136,7 @@ export function fetchCaptions(url, { lang = 'en', run = spawnSync } = {}) {
     const r = run('yt-dlp', ['--ignore-config', '--no-playlist', '--skip-download', '--no-simulate', '--write-subs', '--write-auto-subs',
       '--sub-langs', `${lang},${lang}-.*`, '--sub-format', 'vtt', '--extractor-args', 'youtube:skip=translated_subs',   // a machine translation is not what was said
       '--print', '%(.{title,upload_date,subtitles})j',
-      '-o', join(dir, '%(id)s'), '--', `https://www.youtube.com/watch?v=${id}`], { encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+      '-o', join(dir, '%(id)s'), '--', `https://www.youtube.com/watch?v=${id}`], { encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, cwd: SAFE_CWD });
     if (r.error?.code === 'ENOENT') throw new Error('yt-dlp is not installed - install it, or give a transcript file');
     if (r.error?.code === 'ETIMEDOUT') throw new Error('yt-dlp did not finish in 90 s');
     const files = readdirSync(dir).filter((f) => f.endsWith('.vtt'));
@@ -178,6 +181,6 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error('transcript: ' + e.message); process.exitCode = 2; }
 }

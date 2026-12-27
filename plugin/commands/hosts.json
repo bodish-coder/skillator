@@ -1,5 +1,18 @@
 {
   "commands": [
+    { "name": "tube-read", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-search", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-trends", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-script", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-title", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-describe", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-reply", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-plan", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-cuts", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-chapters", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-shorts", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-retention", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "tube-audit", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     {
       "name": "assign-zordon",
       "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"]

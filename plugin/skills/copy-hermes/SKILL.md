@@ -39,6 +39,8 @@ node plugin/practice/scripts/prose-lint.mjs <path>
 ## Pipeline (run in order; resume in `docs/copy/<slug>/state.md`)
 
 Create `docs/copy/<slug>/` once (product or bet name). Append; do not delete prior steps.
+Read `docs/copy/<slug>/voice.md` first if it exists: obey its words to use, words to avoid and
+claims not to make (template: `write-loki`, `references/voice-template.md`).
 
 ### 1. Positioning (five steps)
 

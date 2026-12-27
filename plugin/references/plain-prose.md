@@ -14,7 +14,7 @@ read as filler, hype or evasion. Cut them and the writing says what it means.
 
 | Layer | Mechanism |
 |---|---|
-| Apply | The producing skill's SKILL.md cites this file and the agent rewrites to meet it before finishing. Skills: `copy-hermes`, `launch-hermes`, `handoff-cortana`, `teams-uhura`, `spec-watson`. |
+| Apply | The producing skill's SKILL.md cites this file and the agent rewrites to meet it before finishing. Skills: `copy-hermes`, `launch-hermes`, `handoff-cortana`, `teams-uhura`, `spec-watson`, `write-loki`. |
 | Enforce | `node plugin/practice/scripts/prose-lint.mjs <file>` (PowerShell: `prose-lint.ps1`) scans against the rules below and exits non-zero on a tell. Wire it as a `verify-shifu` gate: `gate: prose-lint run="node plugin/practice/scripts/prose-lint.mjs docs/launch/PLAN.md" pass=/0 tells/`. |
 
 ## The four passes (apply)

@@ -76,7 +76,8 @@ describe('transcript', () => {
   });
   it('fetches the captions of a link through yt-dlp, the address rebuilt from the id', () => {
     let argv, tracks = ['en', 'en-orig'], person = {};
-    const run = (cmd, args) => {
+    const run = (cmd, args, { cwd }) => {
+      assert.equal(cwd, dirname(process.execPath));   // never the project's folder
       argv = [cmd, ...args];
       for (const t of tracks) writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', ID) + `.${t}.vtt`, t === 'en-GB' ? rolling.replaceAll('tents', 'marquees') : rolling);
       return { status: 0, stdout: JSON.stringify({ title: 'Tents', upload_date: '20260115', subtitles: person }) + '\n', stderr: '' };

@@ -491,6 +491,12 @@ Deactivating is deleting `.skillator/grayskull.md`.
   is redacted, and turning approvals off is refused with no override. Not for
   Claude Code, which has its own Remote Control. Invoke with `/remote-cerebro`.
 
+- **scout-loki**, **write-loki**, **cut-loki** — the Loki video family. Find and read public
+  YouTube videos with the installed `yt-dlp` (`/tube-read`, `/tube-search`, `/tube-trends`);
+  write a script, title, description, replies and upload plan, never posted (`/tube-script`,
+  `/tube-title`, `/tube-describe`, `/tube-reply`, `/tube-plan`); list cuts, chapters, Shorts
+  and retention drops from a transcript, never changing media (`/tube-cuts`,
+  `/tube-chapters`, `/tube-shorts`, `/tube-retention`, `/tube-audit`).
 - **teams-uhura** — a Microsoft Teams channel beside the board, for a team working
   one repo at once. Teammates @mention a Teams *outgoing webhook*; a dependency-free
   Node listener on `127.0.0.1`, exposed by a Dev Tunnel you run yourself, checks

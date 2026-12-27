@@ -322,14 +322,16 @@ case "\$1 \$2" in
   "latest nextlevelbuilder/ui-ux-pro-max-skill") echo a3cceff753ff78e86908584bf1c36e4fbfb4365b ;;
   "latest phuryn/pm-skills") echo 8202bdd7f172f55636102768083461e43b6ec359 ;;
   "latest uditgoenka/autoresearch") echo 3b18f5e030bb55a46ba4bab3b397e2bf49465cb0 ;;
+  "latest Jakeschincariol/youtube-agent-skill") echo a2feb2104981a375ffd4f87ee04f4f5344ac43c6 ;;
+  "latest ZeroPointRepo/youtube-skills") echo 4f7994b94e7d5e250c3b51102d609992e04d5d0d ;;
   *) exit 2 ;;
 esac
 RSTUB
   export UPSTREAM_CHECK_FETCH="sh $st/real-stub.sh"
   out=$(sh "$me" check 2>&1); rc=$?
   assert_ok "$([ $rc = 0 ] && echo 0 || echo 1)" "real manifests sweep exits 0 under matching stub, got $rc: $out"
-  echo "$out" | grep -q "^summary: 20 unchanged, 0 changed, 0 error$"
-  assert_ok $? "real manifests sweep checks all 20 pinned upstream rows across the tracked manifests: $out"
+  echo "$out" | grep -q "^summary: 24 unchanged, 0 changed, 0 error$"
+  assert_ok $? "real manifests sweep checks all 24 pinned upstream rows across the tracked manifests: $out"
 
   [ $fail_cnt -eq 0 ] || exit 1
   echo "ok - skillator-sync.sh selftest ($pass/$pass passed)"
