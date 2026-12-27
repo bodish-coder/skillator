@@ -57,3 +57,4 @@ it first, or strike it with the reason.
 - [ ] A283 `hooks/lib/inbox.ts`, `pullToast`: the board's `p` shows counts only, with no pointer to `pull --days N`.
 - [ ] A283 the hint: a name over 60 characters or with a control character cannot be linked as it is shown; it does not say to quote the name (not proved: an unquoted hostile name in a shell); `node team.mjs` has no path.
 - [ ] A283 a cut can split an emoji; U+3164 and U+2800 look like an empty name; stacked accents pass; a body of 100 KB of `<` takes 6 s; the comment "Shown by `pull` only" is not exact.
+- [ ] A284 `check-skill-layout.mjs`, `findBrokenLinks`: no test fails without its anchor part or without its call in `main()`. It misses reference-style and HTML links and wrong anchors, and reports links in `~~~` fences, indented code and comments; none of these occur now. A file with 100,000 repeats of `](a` takes 35 s.
