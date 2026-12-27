@@ -203,6 +203,22 @@
         "path": "skills/cut-loki/SKILL.md"
       },
       {
+        "id": "insta-scout-loki",
+        "path": "skills/insta-scout-loki/SKILL.md"
+      },
+      {
+        "id": "insta-write-loki",
+        "path": "skills/insta-write-loki/SKILL.md"
+      },
+      {
+        "id": "insta-cut-loki",
+        "path": "skills/insta-cut-loki/SKILL.md"
+      },
+      {
+        "id": "insta-draw-loki",
+        "path": "skills/insta-draw-loki/SKILL.md"
+      },
+      {
         "id": "canvas-arwen",
         "path": "skills/canvas-arwen/SKILL.md"
       }

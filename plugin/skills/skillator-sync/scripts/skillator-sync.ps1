@@ -326,7 +326,7 @@ exit 2
     $env:UPSTREAM_CHECK_FETCH = $realStubPath
     $r = Run-Sync @('check')
     Assert-Ok ($r.Rc -eq 0) "real manifests sweep exits 0 under matching stub, got $($r.Rc): $($r.Out)"
-    Assert-Ok ($r.Out -match '(?m)^summary: 24 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 24 pinned upstream rows across the tracked manifests: $($r.Out)"
+    Assert-Ok ($r.Out -match '(?m)^summary: 27 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 27 pinned upstream rows across the tracked manifests: $($r.Out)"
 
     if ($script:failCnt -gt 0) { exit 1 }
     Write-Output "ok - skillator-sync.ps1 selftest ($($script:pass)/$($script:pass) passed)"

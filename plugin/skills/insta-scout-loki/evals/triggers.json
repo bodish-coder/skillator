@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "holdout": { "ratio": 0.25, "seed": "insta-scout-loki" },
+  "cases": [
+    { "id": "positive-named", "user": "Run insta-scout-loki on my account.", "expectLoad": true },
+    { "id": "positive-use", "user": "Please use insta-scout-loki to rank my Reels.", "expectLoad": true, "split": "holdout" },
+    { "id": "negative-unrelated", "user": "Water the office plants this afternoon.", "expectLoad": false, "stubPredictLoad": false },
+    { "id": "negative-neighbour", "user": "Write a landing page headline for our app.", "expectLoad": false, "split": "holdout", "stubPredictLoad": false }
+  ]
+}

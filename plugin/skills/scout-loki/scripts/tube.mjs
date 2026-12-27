@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { SAFE_CWD, evidenceRows, fetchCaptions, parseTranscript, tidy, videoId } from '../../research-palantir/scripts/transcript.mjs';
 
 const SITE = 'https://www.youtube.com/';
+const VIDEO_ID = /^[\w-]{11}$/, CHANNEL_ID = /^UC[\w-]{22}$/;
 const MIN_VIDEOS = 4;
 // shortcut: views grow with the square root of age, fit a curve per channel if new or old videos crowd the top
 const AGE_POWER = 0.5;
@@ -37,7 +38,7 @@ export function listTarget(given) {
   const text = full(given);
   const channel = (path) => ({ kind: 'channel', url: `${SITE}${path}/videos` });
   const name = /^[\p{L}\p{M}\p{N}_.·-]*[\p{L}\p{N}][\p{L}\p{M}\p{N}_.·-]*$/u;
-  if (/^UC[\w-]{22}$/.test(text)) return channel(`channel/${text}`);
+  if (CHANNEL_ID.test(text)) return channel(`channel/${text}`);
   if (text.startsWith('@') && name.test(text.slice(1))) return channel('@' + encodeURIComponent(text.slice(1)));
   if (!/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return null;
   if (videoId(text) && !/[?&]list=/.test(text)) throw new Error('that is one video - use tube-read');
@@ -54,9 +55,9 @@ export function listTarget(given) {
   throw new Error('not a YouTube channel or playlist link');
 }
 
-function list(address, limit, run = spawnSync) {
+function list(address, limit, run = spawnSync, id = VIDEO_ID, spare = 0) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('--limit takes a whole number from 1 to 100');
-  const r = run('yt-dlp', ['--ignore-config', '--flat-playlist', '-J', '--playlist-end', String(limit),
+  const r = run('yt-dlp', ['--ignore-config', '--flat-playlist', '-J', '--playlist-end', String(limit + spare),
     '--extractor-args', 'youtubetab:approximate_date', '--', address],   // without it a channel page gives no dates
   { encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, cwd: SAFE_CWD });
   if (r.error?.code === 'ENOENT') throw Object.assign(new Error('yt-dlp is not installed - install it, then run this again'), { stop: true });
@@ -66,15 +67,15 @@ function list(address, limit, run = spawnSync) {
   try { page = JSON.parse(r.stdout); } catch { /* reported below */ }
   if (!Array.isArray(page?.entries)) {
     const why = tidy((r.stderr ?? '').split('\n').findLast((l) => l.startsWith('ERROR'))).slice(0, 200);
-    throw new Error('yt-dlp: ' + (why || 'no list of videos came back'));
+    throw new Error('yt-dlp: ' + (why || 'no list came back'));
   }
-  return { ...page, entries: page.entries.filter((e) => /^[\w-]{11}$/.test(e?.id ?? '')) };
+  return { ...page, entries: page.entries.filter((e) => id.test(e?.id ?? '')) };
 }
 
 const row = (e, page) => ({
   title: tidy(e.title),
   channel: tidy(e.channel ?? page?.channel),
-  channel_url: /^UC[\w-]{22}$/.test(e.channel_id ?? '') ? `${SITE}channel/${e.channel_id}` : tidy(e.channel_url ?? page?.channel_url),
+  channel_url: CHANNEL_ID.test(e.channel_id ?? '') ? `${SITE}channel/${e.channel_id}` : tidy(e.channel_url ?? page?.channel_url),
   views: e.view_count ?? null,
   published_about: e.timestamp ? new Date(e.timestamp * 1000).toISOString().slice(0, 10) : null,
   seconds: e.duration ?? null,
@@ -82,11 +83,25 @@ const row = (e, page) => ({
   ...(/^is_/.test(e.live_status ?? '') && { live: e.live_status }),
 });
 
-/** Videos for words, or the newest of a channel, or a playlist in its order. */
-export function search(text, { limit = 10, run } = {}) {
+/** Videos for words, or the newest of a channel, or a playlist in its order; `in` keeps to one channel, `channels` finds channels. */
+export function search(text, { limit = 10, in: inside, channels, run } = {}) {
   const words = tidy(text);
   if (!words) throw new Error('give words, a channel or a playlist');
   if (words.length > 200) throw new Error('the search words are over 200 characters');
+  if (channels && inside !== undefined) throw new Error('use --in or --channels, not both');
+  if (channels) {
+    // sp is YouTube's own "type: channel" filter
+    const found = list(`${SITE}results?search_query=${encodeURIComponent(words)}&sp=EgIQAg%3D%3D`, limit, run, CHANNEL_ID);
+    return { listed: 'channels', channels: found.entries.map((e) => ({
+      channel: tidy(e.channel ?? e.title), channel_url: `${SITE}channel/${e.id}`, subscribers: e.channel_follower_count ?? null })) };
+  }
+  if (inside !== undefined) {
+    const home = listTarget(tidy(inside));
+    if (home?.kind !== 'channel') throw new Error('--in takes a channel: @name, a channel link or a UC... id');
+    const page = list(home.url.replace(/videos$/, 'search?query=' + encodeURIComponent(words)), limit, run, VIDEO_ID, 20);   // spare: playlists come between the videos
+    if (!CHANNEL_ID.test(page.channel_id ?? '')) throw new Error('YouTube did not say which channel this is');
+    return { listed: 'channel search', videos: page.entries.filter((e) => e.channel_id === page.channel_id).slice(0, limit).map((e) => row(e, page)) };
+  }
   const target = listTarget(words);
   const page = list(target?.url ?? `ytsearch${limit}:${words}`, limit, run);
   return { listed: target?.kind ?? 'search', videos: page.entries.map((e) => row(e, target?.kind === 'channel' ? page : null)) };
@@ -134,26 +149,28 @@ export function trends(channels, { limit = 30, top = 20, run, now = Date.now() }
 
 const USAGE = `usage: tube.mjs read <video link | id | caption file> [--find "words"] [--window 30] [--lang en]
        tube.mjs search <words | channel | playlist link> [--limit 10]
+       tube.mjs search <words> --in <channel> | --channels [--limit 10]
        tube.mjs trends <channel> [<channel> ...] [--limit 30] [--top 20]
 Prints JSON.`;
 
 function main([command, ...argv]) {
-  const allowed = { read: ['find', 'window', 'lang'], search: ['limit'], trends: ['limit', 'top'] }[command];
+  const allowed = { read: ['find', 'window', 'lang'], search: ['limit', 'in', 'channels'], trends: ['limit', 'top'] }[command];
   if (!allowed) { console.error(USAGE); return 2; }
   const opt = {}, rest = [];
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith('--')) { rest.push(argv[i]); continue; }
     const k = argv[i].slice(2);
     if (!allowed.includes(k)) throw new Error(`unknown option ${argv[i]}`);
+    if (k === 'channels') { opt[k] = true; continue; }
     if (argv[++i] === undefined) throw new Error(`--${k} needs a value`);
-    opt[k] = /^(find|lang)$/.test(k) ? argv[i] : Number(argv[i]);
+    opt[k] = /^(find|lang|in)$/.test(k) ? argv[i] : Number(argv[i]);
     if (/^(window|top)$/.test(k) && !(opt[k] > 0)) throw new Error(`--${k} takes a number above 0`);
   }
   if (!rest.length || (command === 'read' && rest.length > 1)) { console.error(USAGE); return 2; }
   const got = command === 'read' ? read(rest[0], opt) : command === 'search' ? search(rest.join(' '), opt) : trends(rest, opt);
   console.log(JSON.stringify(got, null, 1));
-  if ((got.parts ?? got.videos).length) return 0;
-  console.error(command === 'read' ? 'no part of the transcript holds those words' : 'no videos to show');
+  if ((got.parts ?? got.videos ?? got.channels).length) return 0;
+  console.error(command === 'read' ? 'no part of the transcript holds those words' : `no ${got.videos ? 'videos' : 'channels'} to show`);
   return 1;
 }
 

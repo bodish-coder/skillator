@@ -330,8 +330,8 @@ RSTUB
   export UPSTREAM_CHECK_FETCH="sh $st/real-stub.sh"
   out=$(sh "$me" check 2>&1); rc=$?
   assert_ok "$([ $rc = 0 ] && echo 0 || echo 1)" "real manifests sweep exits 0 under matching stub, got $rc: $out"
-  echo "$out" | grep -q "^summary: 24 unchanged, 0 changed, 0 error$"
-  assert_ok $? "real manifests sweep checks all 24 pinned upstream rows across the tracked manifests: $out"
+  echo "$out" | grep -q "^summary: 27 unchanged, 0 changed, 0 error$"
+  assert_ok $? "real manifests sweep checks all 27 pinned upstream rows across the tracked manifests: $out"
 
   [ $fail_cnt -eq 0 ] || exit 1
   echo "ok - skillator-sync.sh selftest ($pass/$pass passed)"

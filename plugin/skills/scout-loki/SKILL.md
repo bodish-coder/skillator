@@ -2,7 +2,7 @@
 name: scout-loki
 description: >-
   Use when an answer needs public YouTube videos: "what does this video say",
-  "get the transcript", "find videos about X", "list this channel" or playlist,
+  "get the transcript", "find videos about X", "find channels about X", "list this channel" or playlist,
   "what is working in this niche", "which of their videos did best", a pasted
   youtu.be link, or /tube-read, /tube-search, /tube-trends. NOT for cited
   research across sources (research-palantir), cuts or chapters of your own
@@ -17,6 +17,8 @@ prints JSON. Run it without asking; it reads public pages only.
 ```text
 node <skill dir>/scripts/tube.mjs read <video link | id | caption file> [--find "words"] [--window 30] [--lang en]
 node <skill dir>/scripts/tube.mjs search <words | channel | playlist link> [--limit 10]
+node <skill dir>/scripts/tube.mjs search <words> --in <channel> [--limit 10]
+node <skill dir>/scripts/tube.mjs search <words> --channels [--limit 10]
 node <skill dir>/scripts/tube.mjs trends <channel> [<channel> ...] [--limit 30] [--top 20]
 ```
 
@@ -43,10 +45,12 @@ so that skill must be installed beside this one.
 |---|---|
 | read | Each part has a link to its second; cite that link. `captions: "auto captions"` means that a machine wrote the words, so names and numbers can be wrong - say so. For a long video, use `--find` first, or a larger `--window`. |
 | search | YouTube chooses the order for words. Word results carry no date. A channel lists its newest first, without Shorts. Channel view counts are rounded. |
+| search `--in` | Only that channel's own videos that match the words, in YouTube's order. Dates are approximate. |
+| search `--channels` | Channels for a topic: name, link and `subscribers`, which YouTube rounds. |
 | trends | `score` compares views divided by the square root of age with the channel's median of the same. 1 is normal for that channel and 3 is three times normal. `times_median` is the same without the age adjustment. Dates are approximate. |
 
-For a topic with no channels named, run `search` first, choose channels from its
-rows and give their `channel_url` to `trends`.
+For a topic with no channels named, run `search --channels` first, choose channels
+from its rows and give their `channel_url` to `trends`.
 
 With `trends`, always report `skipped` (a channel with under four usable videos
 has no fair median) and any `left_out` count. A high score shows that a video

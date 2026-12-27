@@ -13,6 +13,16 @@
     { "name": "tube-shorts", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     { "name": "tube-retention", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     { "name": "tube-audit", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-stats", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-setup", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-caption", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-reel", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-carousel", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-reply", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-plan", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-clips", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-post", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "insta-slides", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     {
       "name": "assign-zordon",
       "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"]

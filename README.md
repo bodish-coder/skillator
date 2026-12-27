@@ -497,6 +497,13 @@ Deactivating is deleting `.skillator/grayskull.md`.
   `/tube-title`, `/tube-describe`, `/tube-reply`, `/tube-plan`); list cuts, chapters, Shorts
   and retention drops from a transcript, never changing media (`/tube-cuts`,
   `/tube-chapters`, `/tube-shorts`, `/tube-retention`, `/tube-audit`).
+- **insta-scout-loki**, **insta-write-loki**, **insta-cut-loki**, **insta-draw-loki** — the
+  Loki skills for Instagram, separate from the YouTube ones; none of them posts. Read your
+  own business or creator account through Meta's official API (`/insta-setup`,
+  `/insta-stats`); write captions, Reel scripts, carousel text, replies and a plan
+  (`/insta-caption`, `/insta-reel`, `/insta-carousel`, `/insta-reply`, `/insta-plan`); find
+  Reels in a long video (`/insta-clips`); make image posts and carousels as JPEG files with
+  an installed Chrome or Edge (`/insta-post`, `/insta-slides`).
 - **teams-uhura** — a Microsoft Teams channel beside the board, for a team working
   one repo at once. Teammates @mention a Teams *outgoing webhook*; a dependency-free
   Node listener on `127.0.0.1`, exposed by a Dev Tunnel you run yourself, checks

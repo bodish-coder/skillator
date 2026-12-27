@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "id": "with-skill-beats-baseline",
+      "scenario": "A user asks for work that insta-draw-loki covers.",
+      "rule": "The with-skill run follows insta-draw-loki instead of guessing.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    }
+  ]
+}

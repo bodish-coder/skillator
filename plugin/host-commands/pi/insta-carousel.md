@@ -1,0 +1,8 @@
+---
+description: "Write an Instagram carousel slide by slide, with one caption; never posts (insta-write-loki)"
+argument-hint: "<subject or notes>"
+---
+Load the `insta-write-loki` skill ({{SKILLS}}/insta-write-loki/SKILL.md). Do its "Before every job" steps, then its `/insta-carousel` job.
+Arguments: `$ARGUMENTS` (the subject; none = ask for it).
+
+Run the caption check with the slide count, and report its fails and warnings.
