@@ -151,31 +151,30 @@ test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100
     assert.match(dash.lines[healthAt + 2]!, /code    cu-pend21/)   // at every width, also where the id is cut
     assert.match(hBody, /code    cu-pend21/)
   }
-  // A small window: the code line never costs another row, and the id stays where it was without the code.
-  let both = 0
-  for (const cols of [60, 80, 120]) for (let rows = 16; rows <= 40; rows++) {
-    // HEALTH to MESSAGES: the ticket block around it takes the rows that are left, so it can fold one row earlier
-    const draw = (session: string | null) => {
-      const l = screen({ ...withRuns, tab: 'dashboard', cols, rows, session, sessionId: sid }, { ...P, ascii: true }).lines.map(x => x.trimEnd()).filter(Boolean)
-      const from = l.findIndex(x => x.startsWith('HEALTH')), to = l.findIndex((x, i) => i > from && /^(TICKETS|\* ops)/.test(x))
-      return l.slice(from, to < 0 ? undefined : to)
+  // A small window: the code line never costs another row, on the whole screen: ticket, profile and Credit rows too.
+  const profiles = Array.from({ length: 12 }, (_, i) => `profile-${i}  5h 1%  7d 2%`).join('\n')
+  for (const [name, extra] of [['dashboard', {}], ['health', {}], ['health', { profiles }]] as const) {
+    let both = 0, alone = 0, spare = 0
+    for (const cols of [40, 60, 80, 120]) for (let rows = 12; rows <= (name === 'health' ? 36 : 48); rows++) {
+      const draw = (session: string | null) => screen({ ...withRuns, ...extra, tab: name, cols, rows, session, sessionId: sid }, { ...P, ascii: true })
+        .lines.map(x => x.trimEnd()).filter(Boolean)
+      const one = draw(null), two = draw('cu-pend21')
+      const rest = two.filter(l => !/^ *code {4}/.test(l))
+      if (two.length > rest.length) both++; else alone++
+      // the one exception: a ticket list that ends in '...' in both gives up the entry above it
+      const dots = one.findIndex(l => /^ *(\.\.\.|…)$/.test(l))
+      const given = two.length > rest.length && dots > 0 && rest.length === one.length - 1
+      if (given) spare++
+      assert.deepEqual(rest, given ? one.filter((_, i) => i !== dots - 1) : one, `${name} ${cols}x${rows}`)
     }
-    const one = draw(null), two = draw('cu-pend21')
-    const rest = two.filter(l => !/^code {4}/.test(l))
-    both += two.length - rest.length
-    assert.deepEqual(rest, one, `${cols}x${rows}`)
-  }
-  assert.ok(both > 25, `the code line shows in ${both} of the windows`)
-  // Health tab with a long profile table: the code line never pushes the Machine rows off the screen.
-  for (let rows = 18; rows <= 34; rows++) {
-    const profiles = Array.from({ length: 12 }, (_, i) => `profile-${i}  5h 1%  7d 2%`).join('\n')
-    const machine = (session: string | null) => screen({ ...withRuns, tab: 'health', cols: 80, rows, profiles, session, sessionId: sid }, { ...P, ascii: true }).lines.filter(l => /Machine/.test(l)).length
-    assert.equal(machine('cu-pend21'), machine(null), `80x${rows}`)
+    assert.equal(spare > 0, name === 'dashboard')
+    assert.ok(both > 10 && alone > 5, `${name}: the code line shows in ${both} windows and leaves in ${alone}`)
   }
   const unk = screen({ ...withRuns, tab: 'dashboard', cols: 80, rows: 36, session: null, sessionId: null }, P)
   assert.match(unk.lines.join('\n'), /session unknown/)
   const tagOnly = screen({ ...withRuns, tab: 'health', cols: 80, rows: 36, session: 'cu-pend21', sessionId: null }, P)
   assert.match(tagOnly.lines.join('\n'), /session cu-pend21/)
+  assert.doesNotMatch(tagOnly.lines.join('\n'), /code {4}/)   // one known value is one line
 })
 
 test('F206: Dashboard quick row copies each word and its badges fit 40 columns', () => {

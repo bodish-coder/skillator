@@ -895,6 +895,19 @@ function machineRows(m: Machine | null, red: boolean, now: number): Seg[][] {
   return out
 }
 
+// F326: in a small window the line with the session code goes first. It stays only when every other row
+// of the body still shows beside it; blank gaps do not count. One exception: a ticket list that is cut
+// anyway, so that it ends in '…', gives up one more entry. Else the code would show in very tall windows only.
+function codeLineLast(s: State, room: number, body: (s: State, room: number) => Seg[][]): Seg[][] {
+  const rows = body(s, room)
+  if (!s.sessionId || !s.session) return rows
+  const without = body({ ...s, session: null }, room)
+  const text = (all: Seg[][]) => all.slice(0, room).map(r => plain(r).trim()).filter(Boolean)
+  const now = text(rows), before = text(without), shown = new Set(now)
+  const spare = now.at(-1) === '…' && before.at(-1) === '…' ? before.length - 2 : -1
+  return before.every((t, i) => shown.has(t) || i === spare) ? rows : without
+}
+
 function healthBody(s: State, room: number): Seg[][] {
   const u = s.usage
   const credit = row('Credit', [dim('not available')])
@@ -920,9 +933,7 @@ function healthBody(s: State, room: number): Seg[][] {
   if (out.length + profiles.length + machine.length + 2 <= room) return [...out, [], ...profiles, [], ...machine]
   // B32: too tall (80x24) - the gaps and the constant Credit row go first, then the profile
   // table's tail behind a '+N more' line, so the Machine rows stay on screen.
-  let lean = out.filter(l => l !== credit)
-  // the session code goes before the profiles do, and the profiles before the Machine rows
-  if (room - lean.length - machine.length < 2) lean = lean.filter(l => !/^ *code {4}/.test(l[0]!.text))
+  const lean = out.filter(l => l !== credit)
   const left = room - lean.length - machine.length
   if (profiles.length > left && left >= 2) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
   return [...lean, ...profiles, ...machine]
@@ -1704,16 +1715,7 @@ function trimWideOverview(prefixIn: Seg[][], split: Seg[][], tail: Seg[][], room
   return body.slice(0, room)
 }
 
-// The line with the session code goes first in a small window: it stays only when no other row has to leave for it.
 function overviewBody(s: State, room: number): Seg[][] {
-  const rows = overviewRows(s, room)
-  if (!s.sessionId || !s.session) return rows
-  const text = (row: Seg[]) => row.map(seg => seg.text).join('').trim()
-  const without = overviewRows({ ...s, session: null }, room), shown = new Set(rows.map(text))
-  return without.every(row => shown.has(text(row))) ? rows : without
-}
-
-function overviewRows(s: State, room: number): Seg[][] {
   // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide.
   // F261: Git sits under Health. Blank gaps go before a panel row does.
   const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)
@@ -2028,8 +2030,8 @@ function bodyOf(s: State, m: Model, h: number): Seg[][] {
         ],
       })
     : s.tab === 'runs' ? runsBody(s, room)
-    : s.tab === 'health' ? healthBody(s, room)
-    : s.tab === 'dashboard' ? dashboardBody(s, room)
+    : s.tab === 'health' ? codeLineLast(s, room, healthBody)
+    : s.tab === 'dashboard' ? codeLineLast(s, room, dashboardBody)
     : s.tab === 'priorities' ? prioritiesBody(s, room)
     : s.tab === 'docs' ? docsBody(s, room)
     : s.tab === 'peers' ? peersBody(s, room)
