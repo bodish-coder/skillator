@@ -23,6 +23,7 @@
     { "name": "insta-clips", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     { "name": "insta-post", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     { "name": "insta-slides", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
+    { "name": "auto-optimus", "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"] },
     {
       "name": "assign-zordon",
       "hosts": ["cursor", "pi", "opencode", "antigravity", "gemini"]

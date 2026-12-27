@@ -504,6 +504,11 @@ Deactivating is deleting `.skillator/grayskull.md`.
   (`/insta-caption`, `/insta-reel`, `/insta-carousel`, `/insta-reply`, `/insta-plan`); find
   Reels in a long video (`/insta-clips`); make image posts and carousels as JPEG files with
   an installed Chrome or Edge (`/insta-post`, `/insta-slides`).
+- **auto-optimus** — takes tickets from testing to done with test programs. It keeps a
+  catalogue of every test program in the repo (`.skillator/test-catalogue.md`), turns each
+  "Done when" into checks for a program or a person, and reuses, extends or repairs a program
+  before it creates one. A person confirms each proved ticket, many in one step; the owner can
+  set `close: auto` per repo. `/auto-optimus preview` changes nothing.
 - **teams-uhura** — a Microsoft Teams channel beside the board, for a team working
   one repo at once. Teammates @mention a Teams *outgoing webhook*; a dependency-free
   Node listener on `127.0.0.1`, exposed by a Dev Tunnel you run yourself, checks

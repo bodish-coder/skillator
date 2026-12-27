@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "holdout": { "ratio": 0.25, "seed": "auto-optimus" },
+  "cases": [
+    { "id": "positive-named", "user": "Run auto-optimus on this board.", "expectLoad": true },
+    { "id": "positive-use", "user": "Please use auto-optimus to prove F12 and F14.", "expectLoad": true, "split": "holdout" },
+    { "id": "negative-coded", "user": "Verify the coded tickets before they go to testing.", "expectLoad": false, "stubPredictLoad": false },
+    { "id": "negative-status", "user": "List the open tickets with their status.", "expectLoad": false, "split": "holdout", "stubPredictLoad": false }
+  ]
+}

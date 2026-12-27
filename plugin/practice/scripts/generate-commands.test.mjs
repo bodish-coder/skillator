@@ -268,11 +268,11 @@ Write-Commands codex $Target
   ok(result);
   assert.equal(result.stderr, '');
   const paths = contract.outputs.filter(p => p.startsWith('host-commands/antigravity/'));
-  assert.equal(paths.length, 44);
+  assert.equal(paths.length, 45);
   // a shipped skill of the same name (code-vader, skillator-sync) keeps its own SKILL.md: no wrapper written
   const shippedNames = new Set(readdirSync(join(plugin, 'skills'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name));
   const skipped = paths.filter(p => shippedNames.has(p.split('/')[2]));
-  assert.deepEqual(skipped.map(p => p.split('/')[2]).sort(), ['code-vader', 'skillator-sync']);
+  assert.deepEqual(skipped.map(p => p.split('/')[2]).sort(), ['auto-optimus', 'code-vader', 'skillator-sync']);
   for (const path of skipped) assert.ok(!existsSync(join(target, path.replace('host-commands/antigravity/', ''))), `${path}: wrapper written over a shipped skill`);
   for (const path of paths.filter(p => !skipped.includes(p))) {
     const actual = readFileSync(join(target, path.replace('host-commands/antigravity/', '')));

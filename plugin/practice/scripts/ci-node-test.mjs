@@ -20,6 +20,7 @@ const CI_TEST_FILES = [
   'plugin/skills/insta-scout-loki/tests/insta.test.mjs',
   'plugin/skills/insta-write-loki/tests/caption-check.test.mjs',
   'plugin/skills/insta-cut-loki/tests/insta-clips.test.mjs',
+  'plugin/skills/auto-optimus/tests/auto-optimus.test.mjs',
 ];
 
 const files = CI_TEST_FILES.map(rel => resolve(repo, rel));
