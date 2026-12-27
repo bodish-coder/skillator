@@ -100,7 +100,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `plugin/skills/tickets-zordon/scripts/ticket-meta.sh` | `sh plugin/skills/tickets-zordon/scripts/ticket-meta.sh selftest` | Each board command on a fixture repo (shell port) | yes | fail 2026-12-27: the computer had no memory for one new process (Win32 error 299), all other checks passed. Repeat it on a quiet computer | - |
+| `plugin/skills/tickets-zordon/scripts/ticket-meta.sh` | `sh plugin/skills/tickets-zordon/scripts/ticket-meta.sh selftest` | Each board command on a fixture repo (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tickets-zordon/scripts/ticket-meta.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/tickets-zordon/scripts/ticket-meta.ps1 selftest` | Each board command on a fixture repo (PowerShell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tickets-zordon/scripts/pending.sh` | `sh plugin/skills/tickets-zordon/scripts/pending.sh --selftest` | The pending report on a fixture repo (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tickets-zordon/scripts/pending.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/tickets-zordon/scripts/pending.ps1 --selftest` | The pending report on a fixture repo (PowerShell port) | yes | pass 2026-12-27 | - |
@@ -111,7 +111,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/queue-jarvis/scripts/queue.test.mjs` | `node --test plugin/skills/queue-jarvis/scripts/queue.test.mjs` | The queue: order, rules, gaps, assignments | yes | pass 2026-12-27: 44 tests | - |
 | `plugin/skills/relay-morpheus/hooks/relay-morpheus.sh` | `sh plugin/skills/relay-morpheus/hooks/relay-morpheus.sh selftest` | The run file and each relay command (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/relay-morpheus/hooks/relay-morpheus.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/relay-morpheus/hooks/relay-morpheus.ps1 selftest` | The run file and each relay command (PowerShell port) | yes | pass 2026-12-27 | - |
-| `plugin/skills/relay-morpheus/tests/*` | `node --test "plugin/skills/relay-morpheus/tests/*.test.mjs"` | Relay dispatch, leases, gates, reviews, plans and follow-up runs | yes | not run: stopped after 9 minutes with no final result, on a busy computer | - |
+| `plugin/skills/relay-morpheus/tests/*` | `node --test "plugin/skills/relay-morpheus/tests/*.test.mjs"` | Relay dispatch, leases, gates, reviews, plans and follow-up runs | yes | pass 2026-12-27 | - |
 | `plugin/skills/peers-uhura/scripts/peers.sh` | `sh plugin/skills/peers-uhura/scripts/peers.sh selftest` | The peer bus tests, then the shell launcher | yes | pass 2026-12-27 | - |
 | `plugin/skills/peers-uhura/scripts/peers.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/peers-uhura/scripts/peers.ps1 selftest` | The peer bus tests, then the PowerShell launcher | yes | pass 2026-12-27 | - |
 | `plugin/skills/peers-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/peers-uhura/scripts/*.test.mjs"` | The peer bus: leases, messages, trust, hooks and one full scenario | yes | pass 2026-12-27: 88 tests | - |
@@ -120,7 +120,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/watch-cortana/hooks/selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/selftest.ps1` | The usage watch in both ports, in a temporary home | yes | pass 2026-12-27 | - |
 | `plugin/skills/watch-cortana/hooks/agy-quota-selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/agy-quota-selftest.ps1` | Antigravity quota windows | yes | pass 2026-12-27 | - |
 | `plugin/skills/watch-cortana/hooks/quota-source-selftest.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/watch-cortana/hooks/quota-source-selftest.ps1` | The usage watch reads the correct quota source | yes | pass 2026-12-27 | - |
-| `plugin/skills/watch-cortana/tests/**` | `node --test "plugin/skills/watch-cortana/tests/*.test.mjs"` | Quota refresh and the shift trigger in both ports | yes | not run: stopped after 9 minutes with no final result, on a busy computer | - |
+| `plugin/skills/watch-cortana/tests/**` | `node --test "plugin/skills/watch-cortana/tests/*.test.mjs"` | Quota refresh and the shift trigger in both ports | yes | fail 2026-12-27: 3 of 92 on a busy computer, two of them time-outs; the same 3 pass alone. Repeat the full run | - |
 | `plugin/skills/handoff-cortana/tests/**` | `node --test "plugin/skills/handoff-cortana/tests/*.test.mjs"` | A sample handoff answers the questions of a new reader | yes | pass 2026-12-27: 1 tests | - |
 
 ## Teams and remote control
