@@ -358,9 +358,9 @@ test('A195: STATUS_ARGS uses -z and parseStatus preserves spaces, arrows, quotes
   assert.equal(parsed[4]!.from, 'renamed old.ts')
 
   // stageArgs / unstageArgs include both source and destination on rename
-  assert.deepEqual(stageArgs(parsed[0]!), ['add', '--', ' leading and trailing.ts '])
-  assert.deepEqual(stageArgs(parsed[4]!), ['add', '--', 'renamed old.ts', 'renamed new.ts'])
-  assert.deepEqual(unstageArgs(parsed[4]!), ['reset', 'HEAD', '--', 'renamed old.ts', 'renamed new.ts'])
+  assert.deepEqual(stageArgs(parsed[0]!), ['--literal-pathspecs', 'add', '--', ' leading and trailing.ts '])
+  assert.deepEqual(stageArgs(parsed[4]!), ['--literal-pathspecs', 'add', '--', 'renamed old.ts', 'renamed new.ts'])
+  assert.deepEqual(unstageArgs(parsed[4]!), ['--literal-pathspecs', 'reset', 'HEAD', '--', 'renamed old.ts', 'renamed new.ts'])
 
   // Failed git add/reset surfaces error on Explorer state while still refreshing status
   const STATUS_NUL = 'M  staged.ts\0'
@@ -714,5 +714,98 @@ test('F261 Task 3: descendant HEAD, incoming fetch, divergence, dirty, branch an
     const pointed = (await import('../state')).point(e.state, { kind: 'git-open', side: 'local' })
     assert.equal(pointed.state.commitView, 'local')
     assert.ok(pointed.state.runsOpen.includes('commits'))
+  } finally { await repo.cleanup() }
+})
+
+// A195 on a real, isolated git: the keys of the app stage and unstage each path, and only that path.
+const WIN = process.platform === 'win32'
+const PATHS = {
+  'spaces, Unicode, signs and an option name': ['with space.txt', ' leading.txt', 'हिन्दी café 🚀.txt', "it's #1 & 50%.txt", '-A', 'arrow - x.txt',
+    ...(WIN ? [] : ['"quoted".txt', 'a -> b.txt', 'line\nbreak.txt', 'tab\there.txt'])],
+  // git reads a path after -- as a pattern: [1].txt also means 1.txt
+  'pattern characters, beside a name that the pattern matches': ['[1].txt', '1.txt', 'app/[id]/page.tsx', 'app/i/page.tsx',
+    ...(WIN ? [] : ['*.md', 'x.md', 'back\\slash.txt', ':(top)x.txt', 'x.txt'])],
+}
+const staged = async (repo: Awaited<ReturnType<typeof tempRepo>>) =>
+  (await repo.ok('diff', '--cached', '--name-status', '-M', '-z')).split('\0').filter(Boolean)
+const moveTo = async (e: ReturnType<typeof engineFor>, item: string) => {
+  for (const way of ['up', 'down']) for (let i = 0; i < 60 && selectedOf(e.state.explorer.x, 'files') !== item; i++) await e.key({ name: way })
+  assert.equal(selectedOf(e.state.explorer.x, 'files'), item)
+}
+const openChanges = async (repo: Awaited<ReturnType<typeof tempRepo>>) => {
+  const e = engineFor(repo)
+  await e.point({ kind: 'tab', tab: 'explorer' })
+  await e.point({ kind: 'git-refresh' })
+  await moveTo(e, 'xs:changes')
+  await e.key({ name: 'return' })
+  return e
+}
+const pressOn = async (e: ReturnType<typeof engineFor>, path: string, key: string) => {
+  const shown = e.state.explorer.x.worktree!.find(f => (f.rawPath ?? f.path) === path)
+  assert.ok(shown, `${JSON.stringify(path)} is not in Changes: ${JSON.stringify(e.state.explorer.x.worktree)}`)
+  await moveTo(e, 'xw:' + shown.path)
+  await e.key({ name: key })
+}
+for (const [what, SPECIAL] of Object.entries(PATHS)) for (const kind of ['new', 'changed'] as const) {
+  test(`A195 real git: ${what}: each ${kind} path is staged and unstaged alone`, async () => {
+    const repo = await tempRepo()
+    try {
+      for (const p of SPECIAL) await repo.write(p, 'one\n')
+      if (kind === 'changed') {
+        await repo.ok('add', '-A')
+        await repo.ok('commit', '-q', '-m', 'special')
+        for (const p of SPECIAL) await repo.write(p, 'two\n')
+      }
+      const e = await openChanges(repo)
+      const wrong: string[] = []
+      const see = async (did: string, want: string[]) => {
+        const got = await staged(repo)
+        if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${did}: staged ${JSON.stringify(got)}, error ${e.state.explorer.x.error}`)
+      }
+      for (const [i, p] of SPECIAL.entries()) {
+        await repo.ok('reset', '-q')                       // a wrong path before this one changes nothing here
+        await e.point({ kind: 'git-refresh' })
+        await pressOn(e, p, i % 2 ? 'space' : 'return')
+        await see(`stage ${JSON.stringify(p)}`, [kind === 'new' ? 'A' : 'M', p])
+        await repo.ok('add', '-A')                         // now all are staged: unstage must take one out
+        await e.point({ kind: 'git-refresh' })
+        await pressOn(e, p, i % 2 ? 'space' : 'return')
+        const left = await staged(repo)
+        const out = SPECIAL.filter(q => !left.includes(q))
+        if (out.length !== 1 || out[0] !== p) wrong.push(`unstage ${JSON.stringify(p)}: taken out ${JSON.stringify(out)}, error ${e.state.explorer.x.error}`)
+      }
+      assert.deepEqual(wrong, [])
+    } finally { await repo.cleanup() }
+  })
+}
+
+test('A195 real git: a staged rename with spaces and Unicode is unstaged and staged with both names', async () => {
+  const repo = await tempRepo()
+  try {
+    const [from, to] = ['old नाम.txt', 'new [1] नाम.txt']
+    await repo.write(from, 'a line that git can follow\n'.repeat(5))
+    await repo.ok('add', '-A')
+    await repo.ok('commit', '-q', '-m', 'before')
+    await repo.ok('mv', from, to)
+    const e = await openChanges(repo)
+    assert.deepEqual(e.state.explorer.x.worktree, [{ path: to, staged: 'R', unstaged: null, isUntracked: false, from }])
+    await pressOn(e, to, 'space')
+    assert.deepEqual(await staged(repo), [])
+    await pressOn(e, to, 'space')
+    await pressOn(e, from, 'space')
+    assert.deepEqual(await staged(repo), ['R100', from, to])
+    assert.equal(e.state.explorer.x.error, null)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a stage that git refuses is said on the screen, and stays after the status is read again', async () => {
+  const repo = await tempRepo()
+  try {
+    await repo.write('with space.txt', 'one\n')
+    const e = await openChanges(repo)
+    await repo.write('.git/index.lock', '')
+    await pressOn(e, 'with space.txt', 'space')
+    assert.deepEqual(await staged(repo), [])
+    assert.match(frame(e.state, { color: false, ascii: false }).join('\n'), /git stage failed: fatal: Unable to create/)   // cut to the width
   } finally { await repo.cleanup() }
 })

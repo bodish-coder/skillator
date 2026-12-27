@@ -90,20 +90,22 @@ export const GIT_DIR_ARGS = ['rev-parse', '--absolute-git-dir']
 export const pushToArgs = (branch: string) => ['for-each-ref', '--format=%(upstream:remotename)%09%(upstream:remoteref)', 'refs/heads/' + branch]
 
 // A195: accept either a path string or a WorkTreeFile so raw paths and rename source paths are preserved.
+// --literal-pathspecs: git reads a path after -- as a pattern, so [1].txt would also take 1.txt.
+const ADD = ['--literal-pathspecs', 'add', '--'], RESET = ['--literal-pathspecs', 'reset', 'HEAD', '--']
 export function stageArgs(pathOrFile: string | WorkTreeFile): string[] {
-  if (typeof pathOrFile === 'string') return ['add', '--', pathOrFile]
+  if (typeof pathOrFile === 'string') return [...ADD, pathOrFile]
   const target = pathOrFile.rawPath ?? pathOrFile.path
   const from = pathOrFile.rawFrom ?? pathOrFile.from
-  if (from && from !== target) return ['add', '--', from, target]
-  return ['add', '--', target]
+  if (from && from !== target) return [...ADD, from, target]
+  return [...ADD, target]
 }
 
 export function unstageArgs(pathOrFile: string | WorkTreeFile): string[] {
-  if (typeof pathOrFile === 'string') return ['reset', 'HEAD', '--', pathOrFile]
+  if (typeof pathOrFile === 'string') return [...RESET, pathOrFile]
   const target = pathOrFile.rawPath ?? pathOrFile.path
   const from = pathOrFile.rawFrom ?? pathOrFile.from
-  if (from && from !== target) return ['reset', 'HEAD', '--', from, target]
-  return ['reset', 'HEAD', '--', target]
+  if (from && from !== target) return [...RESET, from, target]
+  return [...RESET, target]
 }
 
 // in the git dir while a merge, revert, cherry-pick or rebase is stopped (a rebase at an edit step has a clean tree)

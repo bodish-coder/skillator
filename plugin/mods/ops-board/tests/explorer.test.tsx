@@ -55,7 +55,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   // a string: the host rejecting the run (a timeout)
   const local = (args: readonly string[]): ProcessRunResult | string => {
     const a = args.join(' ')
-    if (a === 'add -- src/app.ts') { w.dirty = 'M  src/app.ts\0'; return ran('') }
+    if (a === '--literal-pathspecs add -- src/app.ts') { w.dirty = 'M  src/app.ts\0'; return ran('') }
     if (ACTION.test(args[0] ?? '')) { w.actions.push([...args]); return w.actionResult }
     if (a === 'rev-parse --abbrev-ref HEAD') return w.head ? ran(w.branch + '\n') : ran('HEAD\n', 128, 'fatal: ambiguous argument HEAD')
     if (a === 'branch --show-current') return w.branchError ?? ran(w.branch === 'HEAD' ? '' : w.branch + '\n')
@@ -219,7 +219,7 @@ test('F261: Explorer stages a working file while Workflows owns commit confirmat
   await ui.press({ key: 'xs:changes' }); await clock.settle()
   expect(await ui.find({ key: 'xw:src/app.ts' })).toBeDefined()
   await ui.press({ key: 'xw:src/app.ts' }); await clock.settle()
-  expect(gitRuns(w).some(r => r.argv.slice(1).join(' ') === 'add -- src/app.ts')).toBe(true)
+  expect(gitRuns(w).some(r => r.argv.slice(1).join(' ') === '--literal-pathspecs add -- src/app.ts')).toBe(true)
   await ui.press({ key: 'tab:runs' }); await clock.settle()
   expect(await ui.find({ key: 'key:commit' })).toBeDefined()
   await ui.press({ key: 'key:commit' }); await clock.settle()
@@ -963,8 +963,8 @@ test('A195, F151, F152, F153, F155, F156: special paths, AI review delegate & fa
   expect(parsed).toHaveLength(3)
   expect(parsed[0]!.path).toBe(' spaced.ts ')
   expect(parsed[1]!.path).toBe('arrow -> file.ts')
-  expect(stageArgs(parsed[2]!)).toEqual(['add', '--', 'old.ts', 'new.ts'])
-  expect(unstageArgs(parsed[2]!)).toEqual(['reset', 'HEAD', '--', 'old.ts', 'new.ts'])
+  expect(stageArgs(parsed[2]!)).toEqual(['--literal-pathspecs', 'add', '--', 'old.ts', 'new.ts'])
+  expect(unstageArgs(parsed[2]!)).toEqual(['--literal-pathspecs', 'reset', 'HEAD', '--', 'old.ts', 'new.ts'])
 
   const wt = withWorktree(EMPTY, parsed)
   const commitRev = reviewStagedCommit(wt, { diff: '+ghp_1234567890abcdefghijklmnopqrstuv\n', ticketId: 'F151' })
@@ -994,6 +994,24 @@ test('A195, F151, F152, F153, F155, F156: special paths, AI review delegate & fa
 
   const fmt = formatGitFailure('commit', ['commit', '-m', 'msg'], { code: null, err: 'timed out', timedOut: true })
   expect(fmt.uncertain).toBe(true)
+})
+
+test('A195 the pane: a press sends the exact path to git, and a stage that git refuses is said in the tab and a toast', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  w.dirty = ' M  sp\u00e9cial \u0928\u093e\u092e.ts\0R  new name.ts\0old name.ts\0'
+  w.git = args => /^(add|reset)$/.test(args[1] ?? '') ? ran('', 128, 'fatal: Unable to create index.lock') : answer(args)
+  await start($, clock)
+  const ui = await mountExplorer($, clock, 'terminal')
+  await ui.press({ key: 'xs:changes' }); await clock.settle()
+  const refused = async () => (await ui.findAll({ type: 'Text' })).some(t => (t.text ?? '').includes('Unable to create index.lock'))
+  expect(await refused()).toBe(false)
+  await ui.press({ key: 'xw: sp\u00e9cial \u0928\u093e\u092e.ts' }); await clock.settle()
+  expect(await refused()).toBe(true)
+  expect(w.toasts.some(t => t.includes('Unable to create index.lock'))).toBe(true)
+  await ui.press({ key: 'xw:new name.ts' }); await clock.settle()
+  expect(gitRuns(w).map(r => r.argv.slice(1)).filter(a => a[1] === 'add' || a[1] === 'reset')).toEqual([
+    ['--literal-pathspecs', 'add', '--', ' sp\u00e9cial \u0928\u093e\u092e.ts'], ['--literal-pathspecs', 'reset', 'HEAD', '--', 'old name.ts', 'new name.ts']])
+  await ui.unmount()
 })
 
 // --- F151 / F152: the session's own model ($.model.complete) is the review delegate ---
