@@ -1,0 +1,42 @@
+# A290: small faults from the deep checks of 2026-12-27
+
+Each line comes from the independent check of the named ticket. None of them
+failed its ticket. Line numbers are from the day of the check. "Not proved"
+means that the checker read it in the code and did not reproduce it: reproduce
+it first, or strike it with the reason.
+
+## Medium
+
+- [ ] F319 `write-loki/scripts/title-check.mjs:19`: a decimal such as `3.5M` splits into two words, so good title pairs fail.
+- [ ] F318 `cut-loki/scripts/tube-lists.mjs:55`: a restart has no time limit. A repeat 60 s later is marked `cut`, not `check`.
+- [ ] F324 `insta-cut-loki` `insta-draw.mjs:201-316`: SKILL.md does not name these blind spots: list numbers in the margin, `foreignObject`, form fields, `::first-line`, shadow DOM, perspective, mask, filter, blend mode, `background-clip: text`, a font name without `@font-face`.
+- [ ] F324 its order test passes with a reversed carousel.
+
+## Low: Loki skills and transcripts
+
+- [ ] F318 `tube-lists.mjs:120`: a numbered chapter list is read as 0 chapters. `:40`: a cue that ends before it starts gives a backward row.
+- [ ] F319, F322 the UTF-8 output line of `title-check.ps1` and `caption-check.ps1` has no test that can fail; nor has the `voice.md` rule. `--slides 1` passes.
+- [ ] F320 `scout-loki/scripts/tube.mjs:80`: one bad timestamp stops a whole search. No test for `approximate_date` (`:61`) or `--top` (`:146`).
+- [ ] F321 `tube.mjs:156-172`: the command line of `--in` and `--channels` has no test. The README and `triggers.json` do not name the channel search.
+- [ ] F323 `insta-clips.mjs:48`: with overlapping captions the end can cut a caption without a warning. The cue sort has no test.
+- [ ] F317, F323 `research-palantir/scripts/transcript.mjs`: a UTF-16 file fails without naming the encoding.
+- [ ] F324 no test for the 8 MB check (`:364`) and the junction check (`:75`). A page that refreshes itself stops the run without its name. Accents touch at line-height 1.05.
+- [ ] F325 `insta-scout-loki`: no test for the Reel ranking, for two refreshes at the same time, or for `insta.ps1`.
+
+## Low: ops board and ticket scripts
+
+- [ ] A276 `tests/late-buttons.test.tsx`: the refused path is not asserted, and no band button is pressed.
+- [ ] A276 `hooks/band.tsx:78`: a refused prompt does not name the prompt or say "Not sent".
+- [ ] A276 `hooks/pane.tsx:350`: the Tickets `ask` button passes no short label.
+- [ ] A276, not proved, `hooks/runstab.tsx:150`: says "engaged" before the command is accepted.
+- [ ] A277 its tests do not protect the fixed `all` entry. A zero-width space plus `all` gives a second entry that looks like `all`.
+- [ ] A278 `hooks/runstab.tsx:548`: no test covers the page limit when runs vanish while the list is open.
+- [ ] A278 `hooks/runstab.tsx:112`: a click on another tab leaves the run list open; `/ops <tab>` closes it.
+- [ ] A278, not proved, `hooks/runstab.tsx:577`: focus on a shorter last page.
+- [ ] A279 `ops/tests/app.test.mts`: the Setup login test runs with the real home folder. The cleanup retry is silent, and one held folder leaves the later ones.
+- [ ] A280 `ticket-meta.sh` test: its CRLF label is not proved; it passes without the CR removal.
+- [ ] A280 stage `02` prints as "02" in `sh` and "2" in `ps1`. A run file with a BOM and a stage row on line 1 is missed by `sh`.
+- [ ] A280, not proved: one `awk` call that fails loses all stages, and reconcile still exits 0.
+
+## Added by the later checks
+
