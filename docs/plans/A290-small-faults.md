@@ -47,3 +47,4 @@ it first, or strike it with the reason.
 - [ ] A280 `hooks/register.tsx:868`: a refused close is counted as a close. No test covers the unload close.
 - [ ] A280 no test fails if `ops/nodehost.ts` ignores the shared table of limits. The header of `ticket-meta-a280.test.mjs` still names the 30 s limit.
 - [ ] A281 `hooks/register.tsx:190`: if the session id cannot be read while the state is emptied, nothing is reset until it can be read again. The A281 test does not read the count before `/clear` and does no second `/clear`.
+- [ ] A282 `hooks/lib/explorer.ts:685`: `git name-rev MERGE_HEAD` can give another name for the same commit, such as a tag. `MERGE_MSG` in the git folder holds the merged branch's name.

@@ -34,6 +34,7 @@ const META = '/s/skills/tickets-zordon/scripts/ticket-meta'
 const sh = (...a: string[]) => ['/bin/sh', META + '.sh', ...a]
 
 type World = {
+  failOpen?: boolean
   files: Record<string, string>
   runs: (readonly string[])[]
   opens: { id: string; focus?: true; closeOnEscape?: true }[]
@@ -74,7 +75,7 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
     w.runs.push(e.argv)
     return { value: (await w.answer(e.argv)) ?? ran('', 1, 'unexpected call') }
   })
-  on('ui.open', ($, e) => { w.opens.push({ id: e.id, focus: e.focus, closeOnEscape: e.closeOnEscape }); return { value: { isPlaced: true as const } } })
+  on('ui.open', ($, e) => { if (w.failOpen) throw new Error('cannot open'); w.opens.push({ id: e.id, focus: e.focus, closeOnEscape: e.closeOnEscape }); return { value: { isPlaced: true as const } } })
   on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
@@ -289,7 +290,8 @@ for (const surface of SURFACES) {
     const [w, clock] = world(on, { '/r/TICKETS.md': FIXTURE })
     const submits: string[] = []
     let drop: string | null = 'removed from the queue'
-    on('prompt.submit', ($, e) => { submits.push(e.text); return drop !== null ? { drop } : { text: e.text } })
+    let hold: Promise<void> | null = null
+    on('prompt.submit', async ($, e) => { submits.push(e.text); await hold; return drop !== null ? { drop } : { text: e.text } })
     w.answer = argv => {
       if (argv.includes('--ticket')) return ran('ok -> /r/.skillator/holo/ticket-F91.html (standalone page)\n')
       return ran('')
@@ -345,7 +347,30 @@ for (const surface of SURFACES) {
     await pane.press({ key: 'decide:questions' })                 // A282: dropped - the form stays and says why
     expect(await pane.find({ type: 'Text', text: 'Not sent: removed from the queue' })).toBeTruthy()
     expect(w.toasts.some(t => t.startsWith('✓ Sent to session'))).toBe(false)
-    drop = null; submits.length = 0
+    // A282: the form closed while the prompt waited - the answer is said all the same, and a form opened since stays
+    for (const reopened of [false, true]) for (const why of ['removed from the queue', null]) {
+      let release = () => {}
+      hold = new Promise<void>(r => { release = r }); drop = why
+      const asked = pane.press({ key: 'decide:questions' })
+      while (!submits.length) await clock.settle()
+      await $.command.run({ command: 'close', args: 'ops-board', ...RUN })
+      if (reopened) await pane.press({ key: 'key:decide' })
+      const opens = w.opens.length
+      release(); await asked; await clock.settle()
+      expect(w.toasts.at(-1)!.startsWith(why ? `■ Not sent: ${why} - ` : '✓ Sent to session: ')).toBe(true)
+      expect(w.opens.length).toBe(opens)
+      expect((await pane.find({ key: 'status:title' })) !== undefined).toBe(reopened)
+      if (!reopened) await pane.press({ key: 'key:decide' })
+      submits.length = 0
+    }
+    // a prompt that entered is never said not sent, also when the board cannot be opened again after it
+    hold = null; drop = null; submits.length = 0; w.failOpen = true
+    const said = w.toasts.length
+    await pane.press({ key: 'decide:questions' }).catch(() => {})
+    await clock.settle()
+    expect(w.toasts.slice(said).map(t => t.slice(0, 6))).toEqual(['✓ Sent'])
+    w.failOpen = false; submits.length = 0
+    if (!(await pane.find({ key: 'status:title' }))) await pane.press({ key: 'key:decide' })
     await pane.press({ key: 'decide:questions' })
     expect(w.runs.slice(runsBeforeQ).filter(a => a[0] !== 'git')).toEqual([])
     expect(submits).toHaveLength(1)

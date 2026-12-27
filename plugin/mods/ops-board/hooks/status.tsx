@@ -145,13 +145,12 @@ export async function decideStatusQuestions($: EngineInterface): Promise<void> {
   const t = await resolveTicket($, d.id)
   if (!t) { await finish($, d, 'Type a unique ticket ID first.'); return }
   const text = decideQuestionsPrompt(t.id)
-  try {
-    const r = await $.prompt.submit({ text })
-    if (r.drop !== undefined) { await finish($, d, `Not sent: ${r.drop}`); return }   // A282: the form stays, to press again
-    await update($, flightA, () => null)
-    say($, `✓ Sent to session: ${text}`, { timeoutMs: 8000 })
-    await cancel($)
-  } catch (err) { await finish($, d, String(err)) }
+  // A282: a drop or a refusal keeps the form, to press again; said as a toast too, the form may be closed by now
+  const why = await $.prompt.submit({ text }).then(r => (r.drop === undefined ? null : r.drop), err => String(err))
+  if (why !== null) { say($, `■ Not sent: ${why} - ${text}`, { timeoutMs: 8000 }); await finish($, d, `Not sent: ${why}`); return }
+  say($, `✓ Sent to session: ${text}`, { timeoutMs: 8000 })
+  await update($, flightA, () => null)
+  if ((await read($, statusA))?.generation === d.generation) await cancel($).catch(() => {})   // only its own form: another may be up, or the board closed
 }
 export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement | null> {
   const d = await read($, statusA)
