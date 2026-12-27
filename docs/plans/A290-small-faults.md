@@ -46,3 +46,4 @@ it first, or strike it with the reason.
 - [ ] A280 `ops/state.ts`: `elsewhere` nearly repeats `pointerModal`; make one list. It does not name `gitAutoAsk` or `codex.panel`. No test fails if priorityEdit, autoPriority, ruleEdit or rulesPreview leave it.
 - [ ] A280 `hooks/register.tsx:868`: a refused close is counted as a close. No test covers the unload close.
 - [ ] A280 no test fails if `ops/nodehost.ts` ignores the shared table of limits. The header of `ticket-meta-a280.test.mjs` still names the 30 s limit.
+- [ ] A281 `hooks/register.tsx:190`: if the session id cannot be read while the state is emptied, nothing is reset until it can be read again. The A281 test does not read the count before `/clear` and does no second `/clear`.
