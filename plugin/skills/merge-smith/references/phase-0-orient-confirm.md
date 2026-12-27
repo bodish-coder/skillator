@@ -16,7 +16,7 @@ Establish, then confirm back before touching anything:
   winners, and different blast radii. If the user's phrasing is reversible at all
   ("merge dev and my branch"), ask — this is the one question that is never worth
   guessing.
-- **Pre-flight — run [references/git-procedure.md](references/git-procedure.md)
+- **Pre-flight — run [references/git-procedure.md](git-procedure.md)
   §Phase 0 and stop on any `STOP:` line.** It requires a clean tree (empty
   `git status --porcelain`; never auto-stash — a dirty tree aborts `git merge` and
   corrupts every reconcile), and fast-forwards local `<base>` to `origin/<base>`:
@@ -29,7 +29,7 @@ Establish, then confirm back before touching anything:
 - Confirm the branches exist and their base. Note anything already merged (skip it) or
   wildly stale.
 - **Resuming?** A `MERGE_HEAD`, or an open `merge` run in `relay-morpheus.sh list`,
-  means a session died mid-run: [references/between-merges.md](references/between-merges.md)
+  means a session died mid-run: [references/between-merges.md](between-merges.md)
   §Resume comes first, before the clean-tree check.
 
 Never start merging on an unconfirmed branch list or base.

@@ -6,7 +6,7 @@ you don't know whether the skill prevents the right failure.
 ```
 
 RED-GREEN-REFACTOR, on subagents with fresh context. The full procedure and the
-scenario templates are in [references/testing.md](references/testing.md).
+scenario templates are in [references/testing.md](testing.md).
 
 - **RED** — run the scenario on a subagent **without** the skill. Record the
   exact rationalizations, verbatim. They are your test case and your table rows.

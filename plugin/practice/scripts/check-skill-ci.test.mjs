@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSkillSizes, findSkillMdFiles } from './check-skill-size.mjs';
-import { findLayoutViolations, FORBIDDEN_ROOT_NAMES } from './check-skill-layout.mjs';
+import { findBrokenLinks, findLayoutViolations, FORBIDDEN_ROOT_NAMES } from './check-skill-layout.mjs';
 import { scanText, checkHiddenContent, listSkillMarkdown } from './check-hidden-content.mjs';
 
 test('checkSkillSizes fails new oversize SKILL.md and respects grandfather', () => {
@@ -35,6 +35,18 @@ test('layout flags forbidden root names under a skill', () => {
   const hits = findLayoutViolations({ root });
   assert.ok(hits.some(h => h.path.endsWith('demo/node_modules')));
   assert.ok(FORBIDDEN_ROOT_NAMES.has('node_modules'));
+});
+
+test('A284: a link in a reference is read from the folder of that reference', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-links-'));
+  const refs = join(root, 'plugin/skills/demo/references');
+  mkdirSync(refs, { recursive: true });
+  writeFileSync(join(root, 'plugin/skills/demo/SKILL.md'), '[a](references/a.md) [web](https://x.example/y.md) `[no](code.md)`\n', 'utf8');
+  writeFileSync(join(refs, 'b.md'), '# b\n', 'utf8');
+  writeFileSync(join(refs, 'a.md'), '[good](b.md#part) [bad](references/b.md) [t](gone.md "title") [p](100%.md)\n```md\n[no](example.md)\n```\n- item\n  ```md\n  [no](example.md)\n  ```\n', 'utf8');
+  assert.deepEqual(findBrokenLinks({ root }), [
+    ...['references/b.md', 'gone.md', '100%.md'].map(link => ({ path: 'plugin/skills/demo/references/a.md', reason: `link to a missing file: ${link}` })),
+  ]);
 });
 
 test('hidden scan detects HTML comments and zero-width characters', () => {

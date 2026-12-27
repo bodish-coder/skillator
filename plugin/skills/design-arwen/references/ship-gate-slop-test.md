@@ -72,7 +72,7 @@ built · verified: 1-6 (static) · not verified: 7-12 (no browser available) · 
 Unattended? That line too ends with `· chose for you: <fields picked>`. Never write "done" or "verified" over an unrendered page, and never narrate a render you
 did not perform. `build.md` §6 and `verify.md`'s driver list defer to this paragraph.
 
-**Run this gate, don't recite it** — [references/verify.md](references/verify.md) has the
+**Run this gate, don't recite it** — [references/verify.md](verify.md) has the
 driver, the OKLCH contrast script, the overflow and state-forcing procedures, and the
 report format.
 

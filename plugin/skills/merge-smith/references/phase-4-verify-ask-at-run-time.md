@@ -5,7 +5,7 @@ prove the merge *works*; this proves it is *complete*. It is per hunk — a `--n
 diff lists a path base or another branch also moved either way, absolving a hunk that
 vanished inside it. And it is per merge — checked at the end of a `consolidate` run, a
 later branch legitimately editing what an earlier one added reads as a loss.
-[references/reconcile.sh](references/reconcile.sh) enumerates every path with
+[references/reconcile.sh](reconcile.sh) enumerates every path with
 `--raw -M` (renames under both paths, deletions, submodules compared by commit) and
 checks each; nothing is sampled:
 

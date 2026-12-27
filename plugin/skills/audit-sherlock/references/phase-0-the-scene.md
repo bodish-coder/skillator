@@ -14,7 +14,7 @@ a named PR, inspect `gh pr view`, `gh pr diff` and the affected behavior in
 context. Record the boundary. A whole-system finding can predate the audit.
 A PR finding must be attributable to the change.
 
-Use the [field guide](references/field-guide.md) to build a **coverage ledger**
+Use the [field guide](field-guide.md) to build a **coverage ledger**
 and a **ticket review** before dispatch. Read `TICKETS.md` and
 `TICKETS-archive.md` when present, including closed rows still on the active
 board. Match relevant acceptance criteria and decisions to paths, tests and

@@ -86,6 +86,9 @@ you define or refactor the palette, semantic colour roles, or chart edges. Run
 **Every mode that writes code ends in [references/verify.md](references/verify.md)** —
 the ship gate, executed with a real browser or simulator. Not a checklist you assert.
 
+**Handing a design to an implementer → [references/handoff.md](references/handoff.md)**
+(components, tokens, states, responsive rules, open questions). `build-jarvis` reads it.
+
 **Signature is not a mode.** Forging one (Phase 2) is doctrine on every build and
 redesign. **Adapting across platforms is not a mode either** — [Phase 3](references/phase-3-cross-platform-identity-when-it-ships-more-than-once.md) applies whenever
 the thing ships more than once.

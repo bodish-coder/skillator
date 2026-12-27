@@ -8,4 +8,4 @@ Curated SIL Open Font License families. Each folder holds the font files and `OF
 | Source Sans 3 | `SourceSans3/SourceSans3-Variable.ttf` | Body and OG copy |
 | Source Code Pro | `SourceCodePro/SourceCodePro-Variable.ttf` | Labels and code |
 
-See [references/fonts.md](../references/fonts.md).
+See [references/fonts.md](../../references/fonts.md).

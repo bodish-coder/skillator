@@ -29,7 +29,7 @@ fields, `F2` to browse, and `Enter` to import or generate samples.
 Generate samples writes a new folder with an XLSX workbook, a ticket XML
 template, and a matching ATS XML sample, results JSON and mapping.
 
-Copy [spreadsheet-template.csv](spreadsheet-template.csv) and fill in one row per
+Copy [spreadsheet-template.csv](../spreadsheet-template.csv) and fill in one row per
 draft. Type accepts Bug, Feature, B or F. Type and Title are required.
 Run `ticket-meta intake spreadsheet <file>` with either script twin. CSV uses
 UTF-8. XLSX reads the first worksheet and requires Python 3 on PATH
@@ -48,20 +48,20 @@ commands above.
 
 Run `ticket-meta intake xml <file>` with either script twin and Python 3 on PATH.
 
-- For manual ticket rows, copy [xml-template.xml](xml-template.xml). It carries
+- For manual ticket rows, copy [xml-template.xml](../xml-template.xml). It carries
   the same fields as the spreadsheet template.
 - For JUnit, supply a report rooted at `testsuite` or `testsuites`. Each
   testcase with a `failure` or `error` element produces a bug draft. The suite
   path and testcase name identify duplicates across pending drafts and open
   tickets, even after a title edit.
 - For custom ATS XML, run `ticket-meta intake xml <file.xml> <mapping.json>`.
-  The [scenario example](tests/fixtures/ats-scenarios.xml) and
-  [mapping example](tests/fixtures/ats-mapping.json) produce feature drafts.
+  The [scenario example](../tests/fixtures/ats-scenarios.xml) and
+  [mapping example](../tests/fixtures/ats-mapping.json) produce feature drafts.
   The mapping's `records` path starts at the root. Its `fields` map `title`,
   `sourceId` and optional draft fields to record-relative child paths or
   attributes such as `@id`. Repeated values are joined with newlines. An
   optional `expected` field is appended to the description.
-- The [synthetic ATS results](tests/fixtures/ats-synthetic-results.json)
+- The [synthetic ATS results](../tests/fixtures/ats-synthetic-results.json)
   reuse the scenario fixture's IDs, titles and expectations with invented
   outcomes. Pass this JSON file to the same command without a mapping. The
   format marker is `skillator.synthetic-ats-results.v1`, and only records

@@ -10,7 +10,7 @@ monochrome", "1970s terminal manual". Unnamed ambition collapses into beige.
 
 **Let the user pick the look from mocks.** Before committing the lane on a `build` or
 `redesign`, or when `improve` is asked for a mock, offer the **style menu** in
-[references/styles.md](references/styles.md): Spatial UI, Bento grid, Maximalism, Liquid
+[references/styles.md](styles.md): Spatial UI, Bento grid, Maximalism, Liquid
 glass, Glassmorphism, Brutalism, Minimalism and Skeuomorphism, plus the futuristic family
 (Tactical HUD, Radial reactor HUD, Neon alert, Holo-table console, Cockpit line-art,
 Bio-holographic, Hard-sci-fi ops panel, Neural network). Show all sixteen, mock each

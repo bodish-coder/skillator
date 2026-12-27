@@ -46,5 +46,6 @@ Load the reference that matches the task. Frontmatter `description` triggers thi
 | 6. Anti-patterns | [references/6-anti-patterns.md](references/6-anti-patterns.md) |
 | 7. Structure and token cost | [references/7-structure-and-token-cost.md](references/7-structure-and-token-cost.md) |
 | Checklist | [references/checklist.md](references/checklist.md) |
+| A skill that queries an external service: capabilities, fallbacks, no result versus failed source | [references/connectors.md](references/connectors.md) |
 | Related | [references/related.md](references/related.md) |
 | Reference index (cited search) | [references/reference-index.md](references/reference-index.md) — `scripts/reference-index.mjs` |

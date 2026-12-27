@@ -12,6 +12,6 @@ One identity, **idiomatic per platform** — never a web layout stuffed into a p
   a capability-tiered palette + glyph set (terminal).
 - **Terminal is a platform too — CLI, TUI, tmux status.** It takes a cell grid instead
   of a canvas and no font of your own, so identity moves to glyph vocabulary, density and
-  alignment. Read [references/terminal.md](references/terminal.md) before designing one.
+  alignment. Read [references/terminal.md](terminal.md) before designing one.
 
 ---

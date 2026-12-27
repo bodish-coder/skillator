@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // F289: skill folders must not ship dev artifacts at the skill root (no-dev-files layout).
-import { existsSync, readdirSync } from 'node:fs';
-import { join, resolve, relative } from 'node:path';
+// A284: a link in a skill's Markdown must lead to a file, seen from the file that has the link.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -42,9 +43,36 @@ export function findLayoutViolations({ root = repo, skillsDir = DEFAULT_SKILLS }
   return violations;
 }
 
+const LINK_SKIP = new Set(['node_modules', 'vendor', 'fixtures', 'baselines']);
+
+export function findBrokenLinks({ root = repo, skillsDir = DEFAULT_SKILLS } = {}) {
+  const broken = [];
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) { if (!LINK_SKIP.has(entry.name)) walk(file); continue; }
+      if (!entry.name.endsWith('.md')) continue;
+      const text = readFileSync(file, 'utf8').replace(/^[ \t]*```[\s\S]*?^[ \t]*```/gm, '').replace(/`[^`\n]*`/g, '');
+      for (const [, link] of text.matchAll(/\]\(([^)\s#]+)(?:#[^)\s]*)?(?:\s+["'][^)]*)?\)/g)) {
+        // Not a file of the skill: a web address, an absolute path or a placeholder.
+        if (/^[a-z][a-z+.-]*:|^[/<{$]/i.test(link)) continue;
+        let target = link;
+        try { target = decodeURI(link); } catch { /* a stray % is part of the name */ }
+        if (!existsSync(join(dirname(file), target))) {
+          broken.push({ path: relative(root, file).replace(/\\/g, '/'), reason: `link to a missing file: ${link}` });
+        }
+      }
+    }
+  };
+  const skillsRoot = resolve(root, skillsDir);
+  if (existsSync(skillsRoot)) walk(skillsRoot);
+  return broken.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 function usage() {
   console.error(`usage: check-skill-layout [--skills-dir rel]
-  flags forbidden names at the top level of each plugin/skills/*/ folder.`);
+  flags forbidden names at the top level of each plugin/skills/*/ folder,
+  and links in skill Markdown that lead to no file.`);
 }
 
 function main() {
@@ -58,7 +86,7 @@ function main() {
     usage();
     return 2;
   }
-  const violations = findLayoutViolations({ root: repo, skillsDir });
+  const violations = [...findLayoutViolations({ root: repo, skillsDir }), ...findBrokenLinks({ root: repo, skillsDir })];
   if (!violations.length) {
     console.log('check-skill-layout: ok');
     return 0;

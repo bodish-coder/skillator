@@ -92,7 +92,7 @@ both board files for the same failing behavior and underlying cause.
 ### Render and check the casefile
 
 Keep the run data at the audited repo root in `CASEFILE.json`. Follow the
-[worked data example](scripts/example-casefile.json) for the renderer's format.
+[worked data example](../scripts/example-casefile.json) for the renderer's format.
 Use the evidence from this audit for every entry. Omit the example's
 `preview: true` marker for real evidence.
 Append each dated run to `runs` oldest first and use a unique run ID. Preserve
