@@ -896,16 +896,19 @@ function machineRows(m: Machine | null, red: boolean, now: number): Seg[][] {
 }
 
 // F326: in a small window the line with the session code goes first. It stays only when every other row
-// of the body still shows beside it; blank gaps do not count. One exception: a ticket list that is cut
-// anyway, so that it ends in '…', gives up one more entry. Else the code would show in very tall windows only.
+// of the body still shows beside it; blank gaps do not count. One exception: a block of ticket counts
+// that is cut anyway, so that it ends in '…', gives up one more row. Else the code would show in very tall windows only.
 function codeLineLast(s: State, room: number, body: (s: State, room: number) => Seg[][]): Seg[][] {
   const rows = body(s, room)
   if (!s.sessionId || !s.session) return rows
   const without = body({ ...s, session: null }, room)
   const text = (all: Seg[][]) => all.slice(0, room).map(r => plain(r).trim()).filter(Boolean)
-  const now = text(rows), before = text(without), shown = new Set(now)
-  const spare = now.at(-1) === '…' && before.at(-1) === '…' ? before.length - 2 : -1
-  return before.every((t, i) => shown.has(t) || i === spare) ? rows : without
+  const now = text(rows), before = text(without)
+  // row by row and in order: two profiles can have rows with the same text
+  const at = now.findIndex(t => /^code {4}/.test(t))   // the first one: a profile can have the name 'code'
+  const rest = now.filter((_, i) => i !== at).join('\n')
+  if (rest === before.join('\n')) return rows
+  return before.at(-1) === '…' && rest === before.toSpliced(-2, 1).join('\n') ? rows : without
 }
 
 function healthBody(s: State, room: number): Seg[][] {

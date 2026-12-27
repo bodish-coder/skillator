@@ -153,7 +153,8 @@ test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100
   }
   // A small window: the code line never costs another row, on the whole screen: ticket, profile and Credit rows too.
   const profiles = Array.from({ length: 12 }, (_, i) => `profile-${i}  5h 1%  7d 2%`).join('\n')
-  for (const [name, extra] of [['dashboard', {}], ['health', {}], ['health', { profiles }]] as const) {
+  const twins = Array.from({ length: 4 }, (_, i) => `profile-${i}\n  Opus   0%\n  Fable  0%`).join('\n')   // rows with the same text
+  for (const [name, extra] of [['dashboard', {}], ['health', {}], ['health', { profiles }], ['health', { profiles: twins }]] as const) {
     let both = 0, alone = 0, spare = 0
     for (const cols of [40, 60, 80, 120]) for (let rows = 12; rows <= (name === 'health' ? 36 : 48); rows++) {
       const draw = (session: string | null) => screen({ ...withRuns, ...extra, tab: name, cols, rows, session, sessionId: sid }, { ...P, ascii: true })
@@ -172,6 +173,9 @@ test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100
   }
   const unk = screen({ ...withRuns, tab: 'dashboard', cols: 80, rows: 36, session: null, sessionId: null }, P)
   assert.match(unk.lines.join('\n'), /session unknown/)
+  // a profile with the name 'code' looks like the code line and must not push it out
+  const named = screen({ ...withRuns, tab: 'health', cols: 80, rows: 60, profiles: 'code     1%  2%', session: 'cu-pend21', sessionId: sid }, P)
+  assert.match(named.lines.join('\n'), /code    cu-pend21[^]*code     1%/)
   const tagOnly = screen({ ...withRuns, tab: 'health', cols: 80, rows: 36, session: 'cu-pend21', sessionId: null }, P)
   assert.match(tagOnly.lines.join('\n'), /session cu-pend21/)
   assert.doesNotMatch(tagOnly.lines.join('\n'), /code {4}/)   // one known value is one line
