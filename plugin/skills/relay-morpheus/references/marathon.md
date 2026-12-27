@@ -554,8 +554,8 @@ hook misses, identify the affected surface during code review and request the
 specialist seat before approval. High triage risk raises verification even for
 a plain diff. Resolve the selected tiers through
 [build-jarvis's tier table](../../build-jarvis/SKILL.md) and
-[`PLATFORMS.md`](../../../PLATFORMS.md#role-tiers), using the local model
-mapping if present. Give each read-only reviewer the Workflow template's
+`PLATFORMS.md` §Role tiers (from `../` or `../../` of the skill folder), using the
+local model mapping if present. Give each read-only reviewer the Workflow template's
 `verify(it, { report, gate, route }, seat)` prompt and `REVIEW` schema.
 
 Collect every seat's result. An explicit `CHANGES` goes back to the same

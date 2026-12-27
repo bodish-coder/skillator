@@ -30,10 +30,11 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 |---|---|---|---|---|---|
 | `plugin/practice/scripts/bump-version.mjs` | `node plugin/practice/scripts/bump-version.mjs check skillator` | The manifests of one product have one version. Use `ops-board` for the other product | yes | pass 2026-12-27: both products | - |
 | `plugin/practice/scripts/bump-version.test.mjs` | `node --test plugin/practice/scripts/bump-version.test.mjs` | Version bump in all manifests | yes | pass 2026-12-27: 3 tests | - |
-| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks | yes | pass 2026-12-27: 6 tests | - |
+| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks | yes | pass 2026-12-27: 7 tests | A293 |
 | `plugin/practice/scripts/claude-profiles.test.mjs` | `node --test plugin/practice/scripts/claude-profiles.test.mjs` | Plugin update over several Claude profiles | yes | pass 2026-12-27: 7 tests | - |
 | `plugin/practice/scripts/generate-commands.mjs` | `node plugin/practice/scripts/generate-commands.mjs --check` | The committed command files of the hosts are current | yes | pass 2026-12-27: 226 commands | - |
 | `plugin/practice/scripts/generate-commands.test.mjs` | `node --test plugin/practice/scripts/generate-commands.test.mjs` | Command files for the hosts, and that the committed files are current | yes | pass 2026-12-27: 19 tests | - |
+| `plugin/practice/scripts/installed-links.test.mjs` | `node --test plugin/practice/scripts/installed-links.test.mjs` | Each link of an installed skill leads to a file, after an install by each installer into a temporary home | yes | pass 2026-12-27: 2 tests, about 40 seconds | A293 |
 | `plugin/practice/scripts/muse-installer.test.mjs` | `node --test plugin/practice/scripts/muse-installer.test.mjs` | The Muse install through both installers, in temporary homes | yes | pass 2026-12-27: 47 tests | - |
 | `plugin/practice/scripts/prose-lint.test.mjs` | `node --test plugin/practice/scripts/prose-lint.test.mjs` | The prose linter in both ports | yes | pass 2026-12-27: 8 tests | - |
 | `plugin/practice/scripts/ste100.test.mjs` | `node --test plugin/practice/scripts/ste100.test.mjs` | The CLI style rule is in the current and in new projects | yes | pass 2026-12-27: 2 tests | - |
@@ -91,9 +92,10 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `browse-tars/browse-tars.test.mjs` | `node browse-tars/browse-tars.mjs test` | The browse-tars browser: identity, guards, redirects, start and stop, then the five benchmark checks in 20 sessions | yes | not run: it needs the built program, and the build of the Rust source is too heavy for this pass | - |
+| `browse-tars/browse-tars.test.mjs` | `node browse-tars/browse-tars.mjs test` | The browse-tars browser: identity, guards, redirects, start and stop, then the five benchmark checks in 20 sessions | yes | pass 2026-12-27: 26 tests and the five checks in 20 of 20 sessions. It needs the built program | A287 |
 | `browse-tars/source/**` | `cargo test --manifest-path browse-tars/source/Cargo.toml` | The Rust tests of the browser source and its vendored crates | no: too heavy for a quick pass | not run: it needs a full Rust build | - |
 | `plugin/mods/browser-qa/benchmark/*` | `npm --prefix plugin/mods/browser-qa/benchmark run benchmark -- --engine chromium --sessions 4` | Five page checks and timings in Chromium. Add `--engine obscura --obscura <path>` for Obscura | yes | pass 2026-12-27 | - |
+| `plugin/mods/browser-qa/benchmark/memory.test.mjs` | `node --test plugin/mods/browser-qa/benchmark/memory.test.mjs` | The memory samples never run a `powershell.exe` from the current folder. Windows only | yes | pass 2026-12-27: 1 test | A287 |
 | `plugin/mods/browser-qa/runtime/package.json` `plugin/mods/browser-qa/runtime/runtime.test.mjs` | `npm --prefix plugin/mods/browser-qa/runtime test` | The browser runtime: references, limits, sandbox, no inherited secrets, no other origin or port, no kept download | yes | pass 2026-12-27: 10 tests | F255 |
 | `plugin/mods/browser-qa/worker/job.test.mjs` | `node --test plugin/mods/browser-qa/worker/job.test.mjs` | The browser worker: job checks, origin limits, and the files that its image copies | yes | pass 2026-12-27: 5 tests | - |
 | `plugin/mods/browser-qa/remote/remote.test.mjs` | `node --test plugin/mods/browser-qa/remote/remote.test.mjs` | The remote browser service with a stub worker | yes | pass 2026-12-27: 5 tests | - |

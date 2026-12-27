@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // F289: skill folders must not ship dev artifacts at the skill root (no-dev-files layout).
 // A284: a link in a skill's Markdown must lead to a file, seen from the file that has the link.
+// A293: and it must stay in the skills folder. An install puts PLATFORMS.md, PRACTICE.md and practice/
+// one level nearer than the repo has them, so no such link is right in both places.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +49,7 @@ const LINK_SKIP = new Set(['node_modules', 'vendor', 'fixtures', 'baselines']);
 
 export function findBrokenLinks({ root = repo, skillsDir = DEFAULT_SKILLS } = {}) {
   const broken = [];
+  const skillsRoot = resolve(root, skillsDir);
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const file = join(dir, entry.name);
@@ -58,13 +61,14 @@ export function findBrokenLinks({ root = repo, skillsDir = DEFAULT_SKILLS } = {}
         if (/^[a-z][a-z+.-]*:|^[/<{$]/i.test(link)) continue;
         let target = link;
         try { target = decodeURI(link); } catch { /* a stray % is part of the name */ }
-        if (!existsSync(join(dirname(file), target))) {
+        if (relative(skillsRoot, join(dirname(file), target)).startsWith('..')) {
+          broken.push({ path: relative(root, file).replace(/\\/g, '/'), reason: `link out of the skills folder: ${link}. An install puts that file in another place, so write its path as code` });
+        } else if (!existsSync(join(dirname(file), target))) {
           broken.push({ path: relative(root, file).replace(/\\/g, '/'), reason: `link to a missing file: ${link}` });
         }
       }
     }
   };
-  const skillsRoot = resolve(root, skillsDir);
   if (existsSync(skillsRoot)) walk(skillsRoot);
   return broken.sort((a, b) => a.path.localeCompare(b.path));
 }

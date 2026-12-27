@@ -49,6 +49,17 @@ test('A284: a link in a reference is read from the folder of that reference', ()
   ]);
 });
 
+test('A293: a link out of the skills folder is refused, also when the file is there', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-links-'));
+  for (const skill of ['a', 'b']) mkdirSync(join(root, 'plugin/skills', skill), { recursive: true });
+  writeFileSync(join(root, 'plugin/PLATFORMS.md'), '# p\n', 'utf8');
+  writeFileSync(join(root, 'plugin/skills/b/SKILL.md'), '# b\n', 'utf8');
+  writeFileSync(join(root, 'plugin/skills/a/SKILL.md'), '[b](../b/SKILL.md) [p](../../PLATFORMS.md#tiers)\n', 'utf8');
+  const hits = findBrokenLinks({ root });
+  assert.deepEqual(hits.map(hit => hit.path), ['plugin/skills/a/SKILL.md']);
+  assert.match(hits[0].reason, /^link out of the skills folder: \.\.\/\.\.\/PLATFORMS\.md\./);
+});
+
 test('hidden scan detects HTML comments and zero-width characters', () => {
   const text = 'clean line\n<!-- secret -->\nhas\u200Bwidth\n';
   const findings = scanText(text);

@@ -94,7 +94,7 @@ When querying a connector capability, an agent or consumer must apply determinis
 
 ## 4. Host-specific live evidence gate
 
-In accordance with [PLATFORMS.md](../../../PLATFORMS.md), connector capability status on a host
+In accordance with `PLATFORMS.md` (from `../` or `../../` of the skill folder), connector capability status on a host
 must remain explicit and uninflated:
 
 - **`verified live`**: Only when verified with real credentials and a live endpoint on the specific host.

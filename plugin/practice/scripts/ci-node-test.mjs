@@ -9,6 +9,7 @@ const repo = fileURLToPath(new URL('../../../', import.meta.url));
 // validate.test.mjs runs under validate.mjs (validator-selftest) in the same workflow.
 const CI_TEST_FILES = [
   'plugin/practice/scripts/check-skill-ci.test.mjs',
+  'plugin/practice/scripts/installed-links.test.mjs',
   'plugin/practice/scripts/ste100.test.mjs',
   'plugin/practice/scripts/prose-lint.test.mjs',
   'plugin/skills/skill-prometheus/tests/trigger-eval.test.mjs',

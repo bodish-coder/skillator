@@ -1,6 +1,7 @@
 # remote-cerebro hosts: what can be driven from a phone, and how
 
-Support levels and evidence live in the canonical [remote-route ledger](../../../PLATFORMS.md#remote-routes).
+Support levels and evidence live in the canonical remote-route ledger: `PLATFORMS.md` §Remote routes,
+from `../` or `../../` of the skill folder.
 This file describes routes and risks. **Surface inspected** means help, schema,
 shipped docs or binary text was inspected; it never means a live remote session.
 **Tested with stubs** means offline protocol/lifecycle behavior only. A live
