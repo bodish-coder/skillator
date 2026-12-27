@@ -5,7 +5,9 @@ Use after gather, before writing `evidence.json`.
 ## Normalize URL
 
 Lowercase host. Strip trailing `/`. Remove `utm_*` query params. Treat `http` and
-`https` with the same host+path as one URL.
+`https` with the same host+path as one URL. The `youtu.be/`, `watch?v=`, `shorts/`, `embed/`
+and `live/` links of one YouTube id are one URL, whatever their `t=`: the
+video is ranked once, by its `source`. Its timestamped rows are not duplicates - all of them stay in `evidence.json`.
 
 ## Dedupe
 

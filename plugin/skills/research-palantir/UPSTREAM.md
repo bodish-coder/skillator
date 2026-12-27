@@ -17,6 +17,7 @@ Version numbers are not a signal. The check compares commits, not versions.
 | 199-bio-deep-research | `199-bio/claude-deep-research` | `schemas/*`<br>`verify_claim_support.py` (or equivalent) | *at import* — pin on next port | 2026-12-22 | `references/evidence-schema.md`, `references/claim-support.md`, `scripts/claim-support-check.mjs` |
 | last30days-fusion | `mvanhorn/last30days` | `fusion.py` (RRF, dedupe, recency) | *at import* — pin on next port | 2026-12-22 | `references/fusion-dedupe-recency.md` |
 | claude-ads-verifier | `AgriciDaniel/claude-ads` | source-verifier / confidence patterns | *method only* | 2026-12-22 | `references/confidence-classes.md` |
+| youtube-agent-skill | `Jakeschincariol/youtube-agent-skill` | `skills/yt-edit/deadair.py` | `a2feb210` | 2026-12-27 | `scripts/transcript.mjs` (rewritten: the idea of one reader for SRT, VTT and Whisper JSON; MIT, Copyright (c) 2026 Jake Schincariol) |
 | notebooklm-loop | `PleasePrompto/notebooklm` | follow-up / gap loop (method) | *method only* | 2026-12-22 | `SKILL.md` follow-up step; `references/artifacts.md` `follow-ups.md` |
 
 Notes on the rows:

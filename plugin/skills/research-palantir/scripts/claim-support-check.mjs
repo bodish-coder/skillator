@@ -109,11 +109,12 @@ export function checkClaimSupport(evidenceMap, claimsDoc) {
       }
     }
 
-    if (confidence === 'verified' && evidenceIds.length < 2) {
+    // F317: rows of one video (`source`) are one source, however many are cited
+    if (confidence === 'verified' && (evidenceIds.length < 2 || (linked.length === evidenceIds.length && new Set(linked.map((ev) => ev.source ?? ev.id)).size < 2))) {
       errors.push({
         claim_id: claimId,
         code: 'verified_needs_two',
-        message: 'verified confidence requires at least two evidence_ids',
+        message: 'verified confidence requires at least two evidence_ids from different sources',
       });
     }
 

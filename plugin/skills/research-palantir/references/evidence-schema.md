@@ -25,6 +25,8 @@ Rules:
 
 - `id` is stable for the slug; never reuse ids for a different URL.
 - `snippet` must be long enough for anchor checks (≥ 40 chars when possible).
+- `source` (optional) names what the row was taken from, when several rows share it: every row
+  of one video has `youtube:<id>`, of one local transcript `file:<hash of its text>`, so `verified` never counts one video twice.
 - `fetched_at` is when your session retrieved the page (not the source publish date).
 
 Human index: maintain `evidence-index.md` as a markdown table keyed by `id`.

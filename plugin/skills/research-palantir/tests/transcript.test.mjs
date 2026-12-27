@@ -1,0 +1,117 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { evidenceRows, fetchCaptions, parseTranscript, videoId } from '../scripts/transcript.mjs';
+import { checkClaimSupport, parseEvidenceStore } from '../scripts/claim-support-check.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fx = (f) => join(here, 'fixtures', f);
+const texts = (raw) => parseTranscript(raw).map((c) => c.text);
+const ID = 'dQw4w9WgXcQ';
+const rolling = readFileSync(fx('auto-captions.vtt'), 'utf8');
+
+describe('transcript', () => {
+  it('reads SRT, with CRLF, tags, a digits-only line and no blank line between cues', () => {
+    const srt = '\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>It was</i>\r\n2026\r\n\r\n2\r\n01:00:03,000 --> 01:00:04,000\r\nTom &amp; Ann\r\n3\r\n01:00:05,000 --> 01:00:06,000\r\nend\r\n';
+    assert.deepEqual(parseTranscript(srt), [
+      { start: 1, end: 2.5, text: 'It was 2026' }, { start: 3603, end: 3604, text: 'Tom & Ann' }, { start: 3605, end: 3606, text: 'end' }]);
+  });
+  it('reads VTT without its header, NOTE, STYLE and cue ids', () => {
+    assert.deepEqual(texts('WEBVTT\nKind: captions\n\nNOTE not said\nby anyone\n\nSTYLE\n::cue { color: red }\n\nintro\n00:01.000 --> 00:02.000 align:start\nHello\n\n00:03.000 --> 00:04.000\nNo.\n\n00:04.000 --> 00:05.000\nNo.\n'), ['Hello', 'No.', 'No.']);
+  });
+  it('keeps spoken < and > signs', () => {
+    assert.deepEqual(texts('1\n00:00:01,000 --> 00:00:02,000\n<b>if x < 5 and y > 3</b> then\n'), ['if x < 5 and y > 3 then']);
+    assert.deepEqual(texts('[{"start":0,"end":1,"text":"use <b> &amp; x"}]'), ['use <b> &amp; x']);
+  });
+  it('keeps the joiners that Persian and Indic words are spelled with, and no other hidden character', () => {
+    const word = 'می\u200Cخواهم';
+    const cues = parseTranscript(JSON.stringify([{ start: 0, end: 1, text: `\u202E${word}\u200B` }]));
+    assert.equal(cues[0].text, word);
+    assert.equal(evidenceRows(cues, { find: word }).length, 1);
+  });
+  it('reads Whisper JSON: segments, a bare list, and whisper.cpp offsets', () => {
+    const seg = [{ start: 0, end: 1.5, text: ' Hi there' }];
+    for (const j of [{ segments: seg }, seg, { transcription: [{ offsets: { from: 0, to: 1500 }, text: ' Hi there' }] }])
+      assert.deepEqual(parseTranscript(JSON.stringify(j)), [{ start: 0, end: 1.5, text: 'Hi there' }]);
+    assert.throws(() => parseTranscript('{"a":1}'), /no list of segments/);
+    assert.throws(() => parseTranscript('just words'), /no timed text/);
+  });
+  it('says each line of scrolling automatic captions once', () => {
+    assert.deepEqual(texts(rolling), ['welcome back to the show', 'today we test three tents', 'in heavy rain']);
+  });
+  it('takes every form of one video link as one source, and nothing else', () => {
+    const forms = [`https://youtu.be/${ID}?t=9`, `https://www.youtube.com/watch?app=x&v=${ID}`, `https://m.youtube.com/shorts/${ID}`];
+    const sources = forms.map((url) => evidenceRows([{ start: 5, end: 6, text: 'a' }], { url })[0]);
+    assert.deepEqual([...new Set(sources.map((r) => r.source))], ['youtube:' + ID]);
+    assert.equal(sources[0].url, `https://www.youtube.com/watch?v=${ID}&t=5s`);
+    for (const bad of ['https://youtube.com.evil.io/watch?v=' + ID, 'https://youtu.be/short', 'file:///' + ID, '--exec=x']) assert.equal(videoId(bad), null);
+  });
+  it('makes rows the claim checker accepts: a real quote passes, a changed one fails, one video is not two sources', () => {
+    const items = evidenceRows(parseTranscript(rolling), { url: `https://youtu.be/${ID}`, window: 3 });
+    assert.ok(items.length >= 2);
+    const map = parseEvidenceStore({ items });
+    const check = (claim) => checkClaimSupport(map, { claims: [{ id: 'c1', evidence_ids: items.map((r) => r.id), ...claim }] });
+    assert.equal(check({ anchor_quote: 'we test three tents' }).ok, true);
+    assert.equal(check({ anchor_quote: 'we test four tents' }).errors[0].code, 'anchor_not_found');
+    assert.equal(check({ confidence: 'verified' }).errors[0].code, 'verified_needs_two');
+  });
+  it('tells two files of one name apart, and knows a copy', () => {
+    const src = (text, file) => evidenceRows([{ start: 0, end: 1, text }], { file })[0].source;
+    assert.notEqual(src('one', 'a/transcript.vtt'), src('two', 'b/transcript.vtt'));
+    assert.equal(src('one', 'a/transcript.vtt'), src('one', 'b/copy.vtt'));
+  });
+  it('finds words said across the cut between two rows', () => {
+    const cues = [{ start: 0, end: 5, text: 'the best' }, { start: 40, end: 45, text: 'tent wins' }, { start: 90, end: 95, text: 'bye' }];
+    assert.deepEqual(evidenceRows(cues, { find: 'Best tent' }).map((r) => r.snippet), ['the best tent wins']);
+    assert.deepEqual(evidenceRows(cues, { find: 'cake' }), []);
+    const short = ['so', 'the new', 'tent in', 'heavy rain', 'and the new tent'].map((text, i) => ({ start: i * 4, end: i * 4 + 4, text }));
+    const find = (words) => evidenceRows(short, { find: words, window: 3 }).map((r) => r.snippet);
+    assert.deepEqual(find('the new tent in heavy rain'), ['the new tent in heavy rain']);
+    assert.deepEqual(find('the new tent'), ['the new tent in', 'and the new tent']);
+    assert.deepEqual(find('rain'), ['heavy rain']);
+  });
+  it('fetches the captions of a link through yt-dlp, the address rebuilt from the id', () => {
+    let argv, tracks = ['en', 'en-orig'], person = {};
+    const run = (cmd, args) => {
+      argv = [cmd, ...args];
+      for (const t of tracks) writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', ID) + `.${t}.vtt`, t === 'en-GB' ? rolling.replaceAll('tents', 'marquees') : rolling);
+      return { status: 0, stdout: JSON.stringify({ title: 'Tents', upload_date: '20260115', subtitles: person }) + '\n', stderr: '' };
+    };
+    const got = fetchCaptions(`https://youtu.be/${ID}?x=--exec`, { run });
+    assert.equal(got.title, 'Tents');
+    assert.equal(got.published, '2026-01-15');
+    assert.equal(got.cues.length, 3);
+    assert.equal(got.kind, 'auto captions');
+    assert.ok(argv.includes('youtube:skip=translated_subs'));
+    assert.match(evidenceRows(got.cues, got)[0].notes, /, auto captions$/);
+    [tracks, person] = [['en', 'en-GB', 'en-orig'], { 'en-GB': [{ ext: 'vtt' }] }];
+    const british = fetchCaptions(`https://youtu.be/${ID}`, { run });
+    assert.equal(british.kind, 'uploaded captions');
+    assert.match(british.cues[1].text, /marquees/);
+    assert.ok(argv.includes('en,en-.*'));
+    for (const lang of ['es-419', 'zh-Hant-HK']) assert.throws(() => fetchCaptions(`https://youtu.be/${ID}`, { lang, run: () => ({ status: 0 }) }), /no captions in/);
+    assert.deepEqual(argv.slice(-2), ['--', `https://www.youtube.com/watch?v=${ID}`]);
+  });
+  it('says why a link gave nothing: no yt-dlp, a private video, no captions, a bad language', () => {
+    const f = (r, o = {}) => () => fetchCaptions(`https://youtu.be/${ID}`, { run: () => r, ...o });
+    assert.throws(f({ error: { code: 'ENOENT' } }), /yt-dlp is not installed/);
+    assert.throws(f({ status: 1, stderr: 'WARNING: x\nERROR: [youtube] Private video\n' }), /yt-dlp: ERROR: \[youtube\] Private video/);
+    assert.throws(f({ status: 0, stdout: '', stderr: '' }), /no captions in "en"/);
+    assert.throws(f({}, { lang: 'en,--exec' }), /--lang takes a code/);
+  });
+  it('gives the same rows from both launchers', { skip: process.platform !== 'win32' }, () => {
+    const args = [fx('auto-captions.vtt'), '--url', `https://youtu.be/${ID}`, '--find', 'three tents'];
+    const js = spawnSync(process.execPath, [join(here, '../scripts/transcript.mjs'), ...args], { encoding: 'utf8' });
+    const ps = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, '../scripts/transcript.ps1'), ...args], { encoding: 'utf8' });
+    assert.equal(js.status, 0, js.stderr);
+    const bare = spawnSync(process.execPath, [join(here, '../scripts/transcript.mjs'), args[0], '--url', `youtu.be/${ID}`], { encoding: 'utf8' });
+    assert.equal(bare.status, 2);
+    assert.match(bare.stderr, /--url takes a full link/);
+    assert.equal(JSON.parse(js.stdout).items.length, 1);
+    assert.deepEqual(JSON.parse(ps.stdout), JSON.parse(js.stdout));
+  });
+});
