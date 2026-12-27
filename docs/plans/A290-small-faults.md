@@ -58,3 +58,5 @@ it first, or strike it with the reason.
 - [ ] A283 the hint: a name over 60 characters or with a control character cannot be linked as it is shown; it does not say to quote the name (not proved: an unquoted hostile name in a shell); `node team.mjs` has no path.
 - [ ] A283 a cut can split an emoji; U+3164 and U+2800 look like an empty name; stacked accents pass; a body of 100 KB of `<` takes 6 s; the comment "Shown by `pull` only" is not exact.
 - [ ] A284 `check-skill-layout.mjs`, `findBrokenLinks`: no test fails without its anchor part or without its call in `main()`. It misses reference-style and HTML links and wrong anchors, and reports links in `~~~` fences, indented code and comments; none of these occur now. A file with 100,000 repeats of `](a` takes 35 s.
+- [ ] F326 terminal board and pane: below 44 columns (46 on the terminal Health tab) the session id is cut, so it cannot be copied in full. Older than F326.
+- [ ] F326 `pi/ops.ts:116`, `antigravity/ops.ts:165`: these boards never set the session id or code, so they show `session unknown`. Found by reading, not run.
