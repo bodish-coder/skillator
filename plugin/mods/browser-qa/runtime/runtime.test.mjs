@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { chromium } from 'playwright'
 import { createBrowserRuntime } from './index.mjs'
 import { sandboxArgs, sandboxEnv, stripInheritedSecrets } from './sandbox.mjs'
 
@@ -26,13 +28,16 @@ document.querySelector('#save').onclick = () => {
 
 async function fixture(t, handler = (_request, response) => {
   response.writeHead(200, { 'Content-Type': 'text/html' }).end(page)
-}) {
+}, onUpgrade) {
   const server = createServer(handler)
+  const upgraded = []   // closeAllConnections leaves these open
+  if (onUpgrade) server.on('upgrade', (request, socket) => { upgraded.push(socket); onUpgrade(request, socket) })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)
   })
   t.after(() => new Promise(resolve => {
+    for (const socket of upgraded) socket.destroy()
     server.close(resolve)
     server.closeAllConnections()
   }))
@@ -174,4 +179,96 @@ test('constrained browser blocks cross-origin requests and redirects before the 
   await assert.rejects(session.goto(origin + '/redirect'), /ERR_BLOCKED_BY_CLIENT/)
   assert.equal(deniedHits, 0)
   assert.equal(runtime.activeCount, 0)
+})
+
+test('F255: Chromium starts with its sandbox on and without one inherited secret', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'skillator-bqa-test-'))
+  t.after(() => import('node:fs/promises').then(fs => fs.rm(root, { recursive: true, force: true })))
+  const names = ['GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'SKILLATOR_FIXTURE_PASSWORD', 'UNKNOWN_FIXTURE_NAME']
+  for (const name of names) {
+    const old = process.env[name]
+    process.env[name] = 'fixture-hidden-value'
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old })
+  }
+  const launch = t.mock.method(chromium, 'launch')
+  for (const options of [{}, { allowedOrigin: 'http://127.0.0.1:9' }]) {
+    const runtime = createBrowserRuntime({ artifactRoot: root, ...options })
+    const session = await runtime.open()
+    await session.close()
+    await runtime.close()
+  }
+  assert.equal(launch.mock.callCount(), 2)
+  for (const { arguments: [options] } of launch.mock.calls) {
+    assert.equal(options.chromiumSandbox, true)
+    assert.ok(!(options.args ?? []).some(arg => /no-sandbox|disable-setuid-sandbox/.test(arg)))
+    assert.ok(options.env, 'without env, Playwright gives Chromium the whole parent environment')
+    for (const name of names) assert.ok(!(name in options.env), name)
+    assert.doesNotMatch(JSON.stringify(options.env), /fixture-hidden-value/)
+  }
+})
+
+test('F255: scripts, frames, forms and sockets of an approved page cannot reach another port', async t => {
+  let hits = 0
+  const handler = (_request, response) => { hits++; response.writeHead(200, { 'access-control-allow-origin': '*' }).end('reached') }
+  const denied = await fixture(t, handler, (request, socket) => {   // a real WebSocket answer, so only the limit can refuse it
+    hits++
+    socket.on('error', () => {})
+    const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+  })
+  const port = new URL(denied).port
+  const html = `<iframe src="${denied}/frame"></iframe><iframe name="target"></iframe>
+<form id="form" method="post" target="target" action="${denied}/form"></form><p id="out">waiting</p><script>
+const refused = work => work.then(() => 'reached', () => 'refused')
+const socket = url => new Promise((resolve, reject) => { const s = new WebSocket(url); s.onopen = resolve; s.onclose = s.onerror = reject })
+document.querySelector('#form').submit()
+Promise.all([refused(fetch('${denied}/fetch', { mode: 'no-cors' })), refused(fetch('http://localhost:${port}/name', { mode: 'no-cors' })),
+  refused(socket('ws://127.0.0.1:${port}/socket')), refused(fetch('/own'))])
+  .then(all => { const p = document.createElement('p'); p.id = 'done'; p.textContent = all.join(' '); document.body.append(p) })
+</script>`
+  const origin = await fixture(t, (_request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html))
+  for (const allowedOrigin of [undefined, origin]) {
+    hits = 0
+    const runtime = createBrowserRuntime({ allowedOrigin })
+    t.after(() => runtime.close())
+    const session = await runtime.open()
+    await session.goto(origin)
+    const text = await session.text('#done')
+    await delay(300)
+    if (allowedOrigin) {
+      assert.equal(text, 'refused refused refused reached')
+      assert.equal(hits, 0)
+    } else {
+      assert.match(text, /^reached \S+ reached reached$/)   // the control: without the limit the same page does reach it
+      assert.ok(hits >= 4, `${hits} hits`)
+    }
+    await runtime.close()
+  }
+})
+
+test('F255: a download is not kept, during the session or after it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'skillator-bqa-test-'))
+  t.after(() => import('node:fs/promises').then(fs => fs.rm(root, { recursive: true, force: true })))
+  let downloads = 0
+  const origin = await fixture(t, (request, response) => {
+    if (request.url === '/file') {
+      downloads++
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="report.bin"' }).end('private download body')
+    } else response.writeHead(200, { 'Content-Type': 'text/html' }).end('<a id="get" href="/file">Get</a>')
+  })
+  const runtime = createBrowserRuntime({ allowedOrigin: origin, artifactRoot: root })
+  t.after(() => runtime.close())
+  const session = await runtime.open()
+  await session.goto(origin)
+  await session.click('#get')
+  for (let i = 0; i < 40 && !downloads; i++) await delay(50)
+  assert.equal(downloads, 1)
+  await delay(500)
+  const [own] = await readdir(root)
+  assert.ok(own, 'the session has its own directory')
+  for (const entry of await readdir(join(root, own), { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) assert.fail(`kept ${entry.name}`)
+  }
+  await session.close()
+  assert.deepEqual(await readdir(root), [])
 })

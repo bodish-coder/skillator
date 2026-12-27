@@ -2,6 +2,7 @@
 !runtime/
 !runtime/package.json
 !runtime/package-lock.json
+!runtime/aria-refs.mjs
 !runtime/index.mjs
 !runtime/sandbox.mjs
 !worker/

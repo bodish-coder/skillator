@@ -23,9 +23,3 @@ Tests:
 cd plugin/mods/browser-qa/runtime && npm ci
 node --test ../remote/remote.test.mjs
 ```
-
-Integration with a live worker (optional, needs Chromium):
-
-```sh
-node --test ../remote/remote.integration.test.mjs
-```
