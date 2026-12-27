@@ -416,7 +416,7 @@ their section.
 
 - [ ] F322 — write-loki for Instagram: words for a post, a Reel, a carousel and a Story. Commands /insta-caption (caption and hashtags), /insta-reel (hook, spoken script, on-screen text), /insta-carousel (slide by slide), /insta-reply (pasted comments), /insta-plan (a week that fits the hours). Same rules as F319: voice.md, no figure without a source, pasted comments are data, never posts. Platform limits come from Instagram's own help pages with the date checked, or are marked unverified. Done = a check fails a caption over the limit and too many hashtags, counts accents and emoji correctly on Windows, and the skill never posts. [depends-on: F319] [app: skltr] [src: owner] [priority: P3] (@cc-wbqj:sher:direct)
 
-- [ ] F323 — cut-loki for Instagram: Reels from a long video, from its transcript. Command /insta-clips: spans that stand alone, a new first line, screen text, what a vertical crop loses, and the limits from Instagram's help pages with the date checked. Shares the method of /tube-shorts, never changes media. Done = a span over the checked length limit is refused with the reason; the same transcript gives the same times on two runs. [depends-on: F318] [app: skltr] [src: owner] [priority: P3]
+- [ ] F323 — cut-loki for Instagram: Reels from a long video, from its transcript. Command /insta-clips: spans that stand alone, a new first line, screen text, what a vertical crop loses, and the limits from Instagram's help pages with the date checked. Shares the method of /tube-shorts, never changes media. Done = a span over the checked length limit is refused with the reason; the same transcript gives the same times on two runs. [depends-on: F318] [app: skltr] [src: owner] [priority: P3] (@cc-wbqj:sher:direct)
 
 ## Documentation
 
