@@ -46,7 +46,7 @@ test('F153 a conflicted merge stops with the conflict shown, git\'s state untouc
     assert.match(await read(r, 'README.md'), /^<<<<<<< HEAD/m)
     await keys(e, 'm')                                                     // hand off: no Claude session here
     assert.match(toast(e), /^▲ merge-smith handoff is blocked here \(no Claude session\) - run in Claude Code: \/skillator:merge-smith/)
-    assert.match(toast(e), new RegExp(`branch main \\(HEAD ${mainHead}\\).*Conflicted files: 1 - list them`))
+    assert.match(toast(e), new RegExp(`current branch \\(HEAD ${mainHead}\\).*Conflicted files: 1 - list them`))
     assert.ok(await merging(r))                                            // the handoff changed nothing
     assert.equal(await read(r, 'notes.txt'), 'my own notes\n')
     assert.ok(!argv.flat().some(a => /force|--hard|^-f$/.test(a)))

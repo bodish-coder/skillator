@@ -767,7 +767,7 @@ test('F103 a failed command shows git\'s message; a merge conflict says the merg
   // A282: the handoff runs as a command - the host refuses a slash prompt
   await ui.press({ key: 'xa:merge_smith' }); await clock.settle()
   expect(handed).toHaveLength(1)
-  expect(handed[0]).toStartWith('Resolve git merge conflicts on branch ')
+  expect(handed[0]).toStartWith('Resolve git merge conflicts on the current branch ')
   expect(w.toasts.at(-1)).toBe('✓ Sent conflict resolution handoff to /skillator:merge-smith')
   w.actionResult = ran('', 1, 'fatal: Not possible to fast-forward, aborting.\n')
   await go(ui, clock, 'key:pull')
