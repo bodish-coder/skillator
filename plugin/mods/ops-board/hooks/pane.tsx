@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, Color, ElementConstructor, EngineInterface, RenderElement, RenderInput,
   SelectProps, TextProps } from 'claude-code'
 import type { Board, Filter, FilterPicker, Ticket } from '../types'
-import { canCompleteDocumentation, DOCUMENTATION_FILTER, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR, testerOf } from './lib/board'
+import { canCompleteDocumentation, DOCUMENTATION_FILTER, filterChoices, HEADING, holderChips, isDocumentationId, PRIORITIES, STATE_COLOR, testerOf } from './lib/board'
 import { buildModel, chipsShown, expandedDescription, isTestingBox, groupKey, headKey, isDecidable, isPriorityOuterKey, isPrioritySubgroup, viewIsDefault, toggleGroup, toggleUserSection, UNI, ASCII, cutTo, headText, userHeadText, rowText, chromeRows, windowOf, paneTabs, nextGroupMode, wrapDescription } from './lib/ticketsmodel'
 import type { GroupMode, Model, PANE_TABS, UserSection, View } from './lib/ticketsmodel'
 export { buildModel, lineKey, offsetFor } from './lib/ticketsmodel'
@@ -225,11 +225,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         onPress={() => cycleGroupMode()}>{tint(Text, 'both', { active: mode === 'both' })}</Button>
     </>
   )
-  const choices = {
-    // A277: each value once - the host refuses a list naming one twice; an app called all is the `all` entry: every ticket
-    app: [...new Set(['all', ...(v.board?.tickets ?? []).flatMap(t => t.apps).sort()])],
-    who: [...new Set(['all', ...v.team.map(p => p.handle)])],
-  }
+  const choices = filterChoices(v.board?.tickets ?? [], v.team)
   const pick = (key: 'app' | 'who', val: string) => setFilter(x => key === 'app'
     ? { ...x, app: val === 'all' ? null : val } : { ...x, who: val === 'all' ? null : val, mine: false })
   const setPicker = (p: FilterPicker) => { void update($, filterPickerA, () => p) }

@@ -54,6 +54,21 @@ test('down/up (and j/k) move the selection over headers and visible rows, stoppi
   assert.equal(reduce(done, key('x')).state.filter.showDone, false)
 })
 
+test('A288: the terminal filter has one entry for each app and person, and Down reaches them all', () => {
+  const board = '- [ ] F1 — a [app: all]\n- [ ] F2 — b [app: web]\n- [ ] F3 — c [app: all, zeta]\n'
+  const twice = [team[0]!, { handle: '@asha', emails: ['b@x'] }, team[1]!, { handle: '@zoe', emails: ['z@x'] }]
+  const s = reduce({ ...onBoard(initial(80, 24, 0), parseBoard(board, 'T', 1, 1), twice, '@vidul'), open: ALL }, key('f')).state
+  const walk = (from: typeof s, field: 'app' | 'who', name: string) => {
+    const seen = [from.filter[field]]
+    for (let x = from, i = 0; i < 6; i++) { x = reduce(x, key(name)).state; if (x.filter[field] !== seen.at(-1)) seen.push(x.filter[field]) }
+    return seen
+  }
+  assert.deepEqual(walk(s, 'app', 'down'), [null, 'web', 'zeta'])                          // null = all: every ticket
+  const who = reduce(s, key('right')).state
+  assert.deepEqual(walk(who, 'who', 'down'), [null, '@asha', '@vidul', '@zoe'])
+  assert.deepEqual(walk(press(who, 'down', 'down', 'down'), 'who', 'up'), ['@zoe', '@vidul', '@asha', null])
+})
+
 test('Enter toggles the raw line of the selected row', () => {
   const s = reduce(s0, key('return')).state
   assert.equal(s.expanded, 'F3')

@@ -19,7 +19,7 @@ import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
 import { appliedHead, reconcileReady, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
-import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
+import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, filterChoices, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
@@ -1055,11 +1055,10 @@ function filterKey(s: State, k: Key): Step {
   const step = (by: number) => {
     if (field === 'documentation') return set({ ...f, only: f.only === DOCUMENTATION_FILTER ? null : DOCUMENTATION_FILTER })
     if (field === 'mine') return set({ ...f, mine: !f.mine, who: null })
-    const values: (string | null)[] = field === 'app'
-      ? [null, ...[...new Set((s.board?.tickets ?? []).flatMap(t => t.apps))].sort()]
-      : [null, ...s.team.map(m => m.handle)]
-    const cur = values.indexOf(field === 'app' ? f.app : f.who)
-    const v = values[Math.min(Math.max(0, cur + by), values.length - 1)] ?? null
+    const values = filterChoices(s.board?.tickets ?? [], s.team)[field]
+    const cur = values.indexOf(f[field] ?? 'all')
+    const next = values[Math.min(Math.max(0, cur + by), values.length - 1)]!
+    const v = next === 'all' ? null : next
     return set(field === 'app' ? { ...f, app: v } : { ...f, who: v, mine: false })
   }
   switch (k.name) {

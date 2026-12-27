@@ -2011,6 +2011,18 @@ for (const more of [0, 70]) {
   })
 }
 
+// A288: the host refuses an option with a control character and drew no pane; a zero-width space made a second `all`.
+test('A288: an app name with a control or an invisible character is a normal filter entry', WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one [app: we\x01b]\n- [ ] F2 — two [app: web]\n- [ ] F3 — three [app: all\u200b, \x02]\n' })
+  await start($, clock)
+  const ui = await mountPane($, 'terminal')
+  await ui.press({ key: 'key:filter' })
+  expect(((await ui.find({ key: 'sel:app' }))?.props.options as { value: string }[]).map(o => o.value)).toEqual(['all', 'web'])
+  await ui.select({ key: 'sel:app', value: 'web' })
+  expect((await ui.find({ key: 'count' }))?.text).toContain('2 open match')
+  await ui.unmount()
+})
+
 // F227: the pane draws the same colours as the terminal board (ops/tests/versions.test.mts)
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: F227 the Dashboard - usage by level, owner and app hues, Unowned and zeros dim, sums bold`, WITH, async ($, on) => {

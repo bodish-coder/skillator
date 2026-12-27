@@ -119,7 +119,14 @@ const TICKET = /^([ \t]*)- \[([ ~cb%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:
 // Anchored on the id, so `F3—re-run the GREEN` keeps "re-run the GREEN".
 const ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
 const HIST_ALIAS = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))/
-const handles = (s: string) => s.split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+// A288: no control or invisible character - the host refuses a filter entry with one, and `all` must not come twice
+const handles = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+// The values of the app and who filters, for the pane and the terminal board. `all` comes first and is every
+// ticket, also when an app has that name. A277: each value once - the host refuses a list naming one twice.
+export const filterChoices = (tickets: readonly Ticket[], team: readonly { handle: string }[]) => ({
+  app: [...new Set(['all', ...tickets.flatMap(t => t.apps).sort()])],
+  who: [...new Set(['all', ...team.map(p => p.handle)])],
+})
 // B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes and the (@sid..) trailer,
 // **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>" pointer, each standing alone
 // (blank or line start before it). Scanned from the line's end; the first token that is none of those ends
