@@ -48,3 +48,7 @@ it first, or strike it with the reason.
 - [ ] A280 no test fails if `ops/nodehost.ts` ignores the shared table of limits. The header of `ticket-meta-a280.test.mjs` still names the 30 s limit.
 - [ ] A281 `hooks/register.tsx:190`: if the session id cannot be read while the state is emptied, nothing is reset until it can be read again. The A281 test does not read the count before `/clear` and does no second `/clear`.
 - [ ] A282 `hooks/lib/explorer.ts:685`: `git name-rev MERGE_HEAD` can give another name for the same commit, such as a tag. `MERGE_MSG` in the git folder holds the merged branch's name.
+- [ ] A282, medium: `hooks/status.tsx`, `claim`: while an ask prompt waits, "MCQ decision", "Decision page" and Apply in a new form do nothing and say nothing. Say "still working".
+- [ ] A282 `hooks/status.tsx:149`: no test covers a refused ask prompt; taken as sent, all tests pass.
+- [ ] A282 `hooks/explorertab.tsx`, `handoffConflict`: a refused handoff also removes the retry and abort buttons.
+- [ ] A282, not proved: `finish` and the success paths release the shared claim without a check of their own token, which matters after `/clear`; and a form that opens between the generation check and `cancel` would close.
