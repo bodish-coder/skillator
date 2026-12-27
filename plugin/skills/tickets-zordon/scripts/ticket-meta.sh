@@ -1454,14 +1454,20 @@ cmd_reconcile() {
     echo "${SOH}C"
     git -C "$MAIN" -c log.showSignature=false log -F "$@" --format='%h%x09%s' 2>/dev/null
     echo "${SOH}S"
+    # A280: one awk for every run file - a process per file took 50 s for 69 of them on Windows
+    set --
     for rf in "$MAIN"/.skillator/run-*.md; do
       [ -f "$rf" ] || continue
       rn=${rf##*/}; rn=${rn#run-}; rn=${rn%%-*}; rn=${rn%.md}
       case $rn in ''|*[!0-9]*) continue ;; esac
-      tr -d '\r' < "$rf" | RN=$rn awk -F'|' '/^\| *[0-9]+ *\|/ {
+      set -- "$@" "$rf"
+    done
+    [ $# -eq 0 ] || awk -F'|' '
+      FNR == 1 { rn = FILENAME; sub(/^.*\//, "", rn); sub(/^run-/, "", rn); sub(/[-.].*$/, "", rn) }
+      { gsub(/\r/, "") }
+      /^\| *[0-9]+ *\|/ {
         for (i = 2; i <= 7; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
-        print (ENVIRON["RN"] + 0) "\t" $2 "\t" $4 "\t" $3 "\t" $6 "\t" $7 }'
-    done | sort -t "$(printf '\t')" -k1,1n -k2,2n
+        print (rn + 0) "\t" $2 "\t" $4 "\t" $3 "\t" $6 "\t" $7 }' "$@" | sort -t "$(printf '\t')" -k1,1n -k2,2n
     echo "${SOH}B"
     tr -d '\r' < "$bf"
   } | IDS=$ids NOW=$(date -u +%Y-%m-%dT%H:%MZ) awk -F'\t' '
@@ -2888,6 +2894,16 @@ selftest() {
   [ ! -e TICKETS.md.lock ] || { echo "FAIL: reconcile left a board lock"; fail=1; }
   eq "reconcile given ids" "$(run reconcile f6 F4)" "F6 [ ] -> [~]  1 commit names it, newest $s6"
   eq "reconcile, nothing" "$(run reconcile F4 F11 F12)" "no change: nothing to reconcile"
+  # A280: the processes reconcile starts do not grow with the run files (counted through PATH shims); CRLF files read the same
+  mkdir -p "$T/a280"
+  for t in awk tr sed; do printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$T/a280n" "$(command -v $t)" > "$T/a280/$t"; chmod +x "$T/a280/$t"; done
+  : > "$T/a280n"; PATH="$T/a280:$PATH" sh "$self" reconcile F4 > /dev/null 2>&1; n1=$(grep -c x "$T/a280n")
+  for t in 2 3 4 5 6 7 8 9; do printf -- '| 1 | F4 thing | %s | b | - | sha%s |\r\n' "$([ $t = 9 ] && echo x || echo '!')" $t > ".skillator/run-000$t-x.md"; done
+  : > "$T/a280n"; got=$(PATH="$T/a280:$PATH" sh "$self" reconcile F4 2>&1); n2=$(grep -c x "$T/a280n")
+  eq "A280: the last run's stage decides, CRLF" "$got" "F4 [ ] -> [~]  RUN-0009 stage 1 landed sha9 - start it, then coded"
+  [ "$n1" -gt 0 ] || { echo "FAIL: A280: the shims counted nothing"; fail=1; }
+  eq "A280: processes for 9 run files, as for 1" "$n2" "$n1"
+  rm -f .skillator/run-000[2-9]-x.md
   # review: from a run worktree, a commit on its branch is not main's
   git worktree add -q -b side "$T/f81w" > /dev/null 2>&1 && cd "$T/f81w" || die "cannot add the fixture worktree"
   commit vidul@ikran.in "F4: on a branch" h.txt
