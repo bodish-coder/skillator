@@ -142,6 +142,9 @@ test('F93: the agents show as a section of the Workflows tab, polled while it is
   const ui = await mountTab($, 'terminal', 'workflows', 96)
   const text = async (key: string) => (await ui.find({ key }))?.text
   expect(await ui.find({ key: 'tab:agents' })).toBeUndefined()
+  expect(await text('sect:agents')).toBe('▸ Agents (1)')      // F273, the mock: starts closed
+  expect(await ui.find({ key: 'agent:a-scout' })).toBeUndefined()
+  await ui.press({ key: 'sect:agents' })
   expect(await text('sect:agents')).toBe('▾ Agents (1)')
   expect(await text('agent:a-scout')).toBe(COLS('scout', 'Explore', HAIKU, 'waiting', '14:02:11', '14:02:11', '-'))
   expect(w.lists).toBe(1)

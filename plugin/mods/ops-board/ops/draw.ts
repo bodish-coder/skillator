@@ -156,7 +156,7 @@ type Keyed = { key: string; segs: Seg[] }
 // The window of `h` lines that keeps item `id` (line 'row:'+id and its chips, or a header) in view;
 // when lines are left below it, the last line says so.
 function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets' | 'runs' | 'messages' | 'run' | 'docs'): Seg[][] {
-  if (area) lines = lines.map(l => ({ ...l, segs: /^(row:|head:)/.test(l.key) ? actionLine(l.segs, { kind: 'row', area, id: l.key.startsWith('row:') ? l.key.slice(4) : l.key }) : l.segs }))
+  if (area) lines = lines.map(l => ({ ...l, segs: /^(row:|head:|stage:)/.test(l.key) ? actionLine(l.segs, { kind: 'row', area, id: l.key.startsWith('row:') ? l.key.slice(4) : l.key }) : l.segs }))
   if (lines.length <= h) return lines.map(l => l.segs)
   if (h <= 1) return h ? [lines[0]!.segs] : []
   const m = { lines: lines.map(l => ({ key: l.key, rows: 1 })) } as Pick<Model, 'lines'> as Model

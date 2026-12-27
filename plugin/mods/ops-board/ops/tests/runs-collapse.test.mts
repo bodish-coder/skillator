@@ -5,7 +5,7 @@ import type { LifecycleIO } from '../../hooks/lib/runs'
 import { finishedLine, LIFECYCLE_COLOR, runCollapseHead, runDotColor, runLifecycle, runLines, stageAfterLabel, stageModelLabel, stageStatusLabel, stageSummaryLine, stageSummaryParts } from '../../hooks/lib/runlines'
 import { HEX } from '../../hooks/lib/board'
 import type { RunView } from '../../types'
-import { initial, onRuns, reduce, runsItems } from '../state'
+import { initial, onRuns, point, reduce, runsItems } from '../state'
 import type { State } from '../state'
 import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
@@ -471,4 +471,51 @@ test('F283: top-bar run picker in standalone Workflows works across 25 runs, 40/
       assert.match(screen({ ...base, cols }, P).lines.join('\n'), /\[g RUN-0001 ▾\]/)
     }
   }
+})
+
+// F273, the mock docs/plans/mock-workflows-runs-collapse.html on the standalone board, by key and by mouse
+const rowHit = (s: State, id: string) => {
+  const sc = screen(s, P)
+  const hit = sc.hits.find(h => h.action.kind === 'row' && h.action.area === 'runs' && h.action.id === id)
+  assert.ok(hit, `no mouse target for ${id}\n${sc.lines.join('\n')}`)
+  return { line: sc.lines[hit.y - 1]!, action: hit.action }
+}
+test('F273: each section opens and closes, no run starts closed, each run opens alone', () => {
+  let s = runsState(120, 40)
+  for (const [sec, word, open] of [['runs', 'Runs', true], ['workflows', 'Workflows', true], ['norun', 'no run', false]] as const) {
+    const id = headKey(sec)
+    assert.ok(rowHit(s, id).line.includes(`${open ? '▾' : '▸'} ${word}`), rowHit(s, id).line)
+    const pressed = reduce({ ...s, runsSelected: id }, key('return')).state
+    assert.ok(rowHit(pressed, id).line.includes(`${open ? '▸' : '▾'} ${word}`), rowHit(pressed, id).line)
+    assert.deepEqual(point(s, rowHit(s, id).action).state.runsOpen.toSorted(), pressed.runsOpen.toSorted(), `a click on ${word} does what Enter does`)
+    assert.ok(rowHit(reduce(pressed, key('return')).state, id).line.includes(`${open ? '▾' : '▸'} ${word}`))
+  }
+  assert.ok(rowHit(s, 'RUN-0012').line.includes('▸ ● RUN-0012'))
+  s = point(s, rowHit(s, 'RUN-0012').action).state
+  assert.deepEqual(s.openRunIds, ['RUN-0012'])
+  assert.ok(rowHit(s, 'RUN-0012').line.includes('▾ ● RUN-0012'))
+  assert.ok(screen(s, P).lines.some(l => /s2 F47.*pending · after \S+ · —/.test(l)), 'its stages, with status, after and model')
+  assert.ok(!screen(s, P).lines.some(l => /s1 B2/.test(l)), 'the other run stays closed')
+  s = point(s, rowHit(s, 'RUN-0012').action).state
+  assert.deepEqual(s.openRunIds, [])
+})
+test('F273: Enter on a stage shows and hides its details, and nothing shows them before', () => {
+  const chain = CHAINS['RUN-0012'].replace('tickets: F47', 'tickets: F47 build/sonnet\nfiles: src/only-in-details.ts')
+  const s: State = { ...onRuns(runsState(120, 40), RUNS, { ...CHAINS, 'RUN-0012': chain }), openRunIds: ['RUN-0012'], runsSelected: 'stage:RUN-0012:2' }
+  const shown = (x: State) => screen(x, P).lines.join('\n').includes('only-in-details.ts')
+  assert.equal(shown(s), false)
+  const on = reduce(s, key('return')).state
+  assert.equal(shown(on), true)
+  assert.equal(shown(reduce(on, key('return')).state), false)
+})
+test('F273: the cursor never stops on a section that is not drawn', () => {
+  const s = runsState(120, 40)
+  assert.deepEqual(runsItems(s).filter(id => !at(s, id).lines.some(l => l.includes('›'))), [])
+})
+test('F273: one click on a stage selects it; details need a second click', () => {
+  const s: State = { ...runsState(120, 40), openRunIds: ['RUN-0012'], runsSelected: 'RUN-0012' }
+  const once = point(s, rowHit(s, 'stage:RUN-0012:2').action).state
+  assert.equal(once.runsSelected, 'stage:RUN-0012:2')
+  assert.equal(once.stageDetail, null, 'the mock: click stage = select, dblclick stage = details only')
+  assert.deepEqual(point(once, rowHit(once, 'stage:RUN-0012:2').action).state.stageDetail, { id: 'RUN-0012', n: 2 })
 })

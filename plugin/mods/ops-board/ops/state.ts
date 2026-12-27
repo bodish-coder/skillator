@@ -237,7 +237,11 @@ export function point(s: State, a: PointerAction): Step {
   let next = s
   if (a.area === 'tickets' && s.tab === 'tickets' && !s.showTeam && buildModel(viewOf(s)).items.includes(a.id)) next = { ...s, selected: a.id }
   else if (a.area === 'team' && s.tab === 'tickets' && s.showTeam && s.team.some(m => m.handle === a.id)) return { state: reselect({ ...s, teamSelected: a.id, me: a.id }), effects: [] }
-  else if (a.area === 'runs' && s.tab === 'runs' && runsItems(s).includes(a.id)) next = { ...s, runsSelected: a.id }
+  else if (a.area === 'runs' && s.tab === 'runs' && runsItems(s).includes(a.id)) {
+    next = { ...s, runsSelected: a.id }
+    // F273: a click on a stage selects it; a click on the selected stage shows its details
+    if (a.id.startsWith('stage:') && runsCursor(s) !== a.id) return { state: next, effects: [] }
+  }
   else if (a.area === 'messages' && s.tab === 'messages' && s.messages.some(m => m.id === a.id)) next = { ...s, msgSelected: a.id }
   else if (a.area === 'explorer' && s.tab === 'explorer') next = { ...s, explorer: { ...s.explorer, x: { ...s.explorer.x, selected: a.id } } }
   else if (a.area === 'run' && s.tab === 'run' && s.runFile?.entries.some(e => e.id === a.id)) next = { ...s, runSel: a.id }
@@ -1289,7 +1293,7 @@ export function runsItems(s: State): string[] {
     return rows
   }) : []
   return [...RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' ? runRows : [])]),
-    headKey('norun'), headKey('agents'), headKey('commits'), ...commitCursorItems(s)]
+    headKey('norun'), headKey('commits'), ...commitCursorItems(s)]
 }
 export function runsCursor(s: State): string {
   const items = runsItems(s)

@@ -1588,3 +1588,47 @@ test('A278: every one of 70 runs can be reached from the paged picker, and picke
   expect(await shown()).toEqual(first)
   await ui.unmount()
 })
+
+// F273, the mock docs/plans/mock-workflows-runs-collapse.html in the pane
+for (const surface of SURFACES) {
+  test(`${surface}: F273 every section opens and closes, no run starts closed, each run opens alone`, async ($, on) => {
+    const [, clock] = world(on)
+    await start($, clock)
+    const ui = await runsTab($, surface)
+    const text = async (key: string) => (await ui.find({ key }))?.text
+    for (const [key, word, open] of [['sect:runs', 'Runs', true], ['sect:workflows', 'Workflows', true], ['sect:norun', 'no run', false], ['sect:agents', 'Agents', false]] as const) {
+      expect(await text(key)).toStartWith(`${open ? '▾' : '▸'} ${word}`)
+      await ui.press({ key })
+      expect(await text(key)).toStartWith(`${open ? '▸' : '▾'} ${word}`)
+      await ui.press({ key })
+      expect(await text(key)).toStartWith(`${open ? '▾' : '▸'} ${word}`)
+    }
+    expect(await ui.find({ key: 'stage:RUN-0014:1' })).toBeUndefined()
+    await openRun(ui, 'RUN-0014')
+    expect(await text('run:RUN-0014')).toStartWith('▾ ● RUN-0014')
+    expect(await text('run:RUN-0012')).toStartWith('▸ ● RUN-0012')
+    expect(await text('stage:RUN-0014:1')).toBe('  ● s1 F46 tickets pane pending · after — · build/sonnet')
+    expect(await ui.find({ key: 'stage:RUN-0012:1' })).toBeUndefined()
+    await openRun(ui, 'RUN-0014')
+    expect(await text('run:RUN-0014')).toStartWith('▸ ● RUN-0014')
+    expect(await ui.find({ key: 'stage:RUN-0014:1' })).toBeUndefined()
+    await ui.unmount()
+  })
+  test(`${surface}: F273 the first press on a stage selects it, the second shows its details, the third hides them`, async ($, on) => {
+    const [, clock] = world(on)
+    await start($, clock)
+    const ui = await runsTab($, surface)
+    await openRun(ui, 'RUN-0014')
+    const key = 'stage:RUN-0014:3'
+    const shown = async () => (await ui.findAll({ type: 'Box' })).some(b => b.text.includes('mods/ops-board/hooks/band.tsx'))
+    await ui.press({ key })
+    expect(await shown()).toBe(false)
+    await focusOn($, key); await ui.redraw()   // the test host reports the focus that the first press asked for
+    expect(await shown()).toBe(false)
+    await ui.press({ key })
+    expect(await shown()).toBe(true)
+    await ui.press({ key })
+    expect(await shown()).toBe(false)
+    await ui.unmount()
+  })
+}

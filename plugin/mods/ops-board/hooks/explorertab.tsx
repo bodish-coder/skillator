@@ -32,7 +32,7 @@ const activityA = atom({ plugin: 'ops-board', key: 'gitActivity' } as const, { r
 const seenA = atom({ plugin: 'ops-board', key: 'gitSeen' } as const, null as { root: string; branch: string; head: string } | null)
 const autoFetchA = atom({ plugin: 'ops-board', key: 'autoFetch' } as const, false)
 const commitViewA = atom({ plugin: 'ops-board', key: 'commitView' } as const, 'local' as 'local' | 'incoming')
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'commits'])
 const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
 

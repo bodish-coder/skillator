@@ -79,5 +79,6 @@ export async function mountTab($: Engine, surface: (typeof SURFACES)[number], ta
   const ui = await $.ui.mount({ plugin: 'ops-board', surface, component: 'Pane', requestId: 'ops-board',
     props: { title: 'ops board', isFocused: true, bodyColumns, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
   await ui.press({ key: 'tab:runs' })   // F76 / F93: Workflows and Agents are sections of the Workflows tab (id runs)
+  if (tab === 'agents') await ui.press({ key: 'sect:agents' })   // F273: Agents starts closed
   return ui
 }

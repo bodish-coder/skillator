@@ -25,10 +25,15 @@ for (const surface of SURFACES) {
     const ui = await mountTab($, surface, 'workflows', 54)
     const text = async (key: string) => (await ui.find({ key }))?.text
     expect(await text('wf:count')).toBe('1 workflow run')
-    expect(await text('wf:wf_r1')).toBe('● deep-review  started 14:02:11')
+    expect(await text('wf:wf_r1')).toBe('▸ ● deep-review  running  started 14:02:11')
+    expect(await text('wfc:wf_r1')).toBeUndefined()        // F273, the mock: a workflow run starts closed
+    await ui.press({ key: 'wf:wf_r1' })
+    expect(await text('wf:wf_r1')).toBe('▾ ● deep-review  running  started 14:02:11')
     expect(await text('wfc:wf_r1')).toBe('    1 done · 1 running · 2 failed  wf_r1')
     expect(JSON.stringify(await ui.find({ key: 'wfc:wf_r1' }))).toContain('"color":"error"')
     expect(await text('wf:phase')).toBe('phase: not shown - the engine reports no workflow phase')
+    await ui.press({ key: 'wf:wf_r1' })
+    expect(await text('wfc:wf_r1')).toBeUndefined()
     expect(w.lists).toBe(1)                                // F93: read once on entering, for its Agents section
     await ui.unmount()
   })
@@ -61,6 +66,9 @@ for (const surface of SURFACES) {
     await clock.settle()
     const ui = await mountTab($, surface, 'workflows', 96)
     const dot = async (key: string) => dotColor(await ui.find({ key }))
+    await ui.press({ key: 'wf:wf_run' })                   // F273: one opens alone
+    expect(await ui.find({ key: 'wfc:wf_run' })).toBeDefined()
+    expect(await ui.find({ key: 'wfc:wf_done' })).toBeUndefined()
     expect(await dot('wf:wf_done')).toBe(HEX.green)       // every agent ended, none failed: completed
     expect(await dot('wf:wf_run')).toBe(HEX.yellow)        // an agent running
     expect(await dot('wf:wf_new')).toBe(HEX.orange)         // no agent started yet: pending
@@ -77,6 +85,7 @@ test('live: the counts move as its agents start and end, while the tab is shown'
   await start($, clock)
   await $.tool.call({ tool: 'Workflow', name: 'deep-review', tool_use_id: 'tu-wf' })
   const ui = await mountTab($, 'terminal', 'workflows', 96)
+  await ui.press({ key: 'wf:wf_r1' })
   const counts = async () => (await ui.find({ key: 'wfc:wf_r1' }))?.text
   expect(await counts()).toBe('    0 done · 0 running · 0 failed  wf_r1')
   await $.agent.spawn(wfAgent('r1', 1))
@@ -99,11 +108,11 @@ test('a run met first through its agents shows its id, then its name once the Wo
   await clock.settle()
   const ui = await mountTab($, 'terminal', 'workflows', 96)
   const text = async (key: string) => (await ui.find({ key }))?.text
-  expect(await text('wf:wf_r1')).toBe('● wf_r1  started 14:02:11')
+  expect(await text('wf:wf_r1')).toBe('▸ ● wf_r1  running  started 14:02:11')
   await clock.advance(3000)
   await $.tool.call({ tool: 'Workflow', name: 'deep-review', tool_use_id: 'tu-wf' })
   await clock.settle()
-  expect(await text('wf:wf_r1')).toBe('● deep-review  started 14:02:11')     // started stays the earliest seen
+  expect(await text('wf:wf_r1')).toBe('▸ ● deep-review  running  started 14:02:11')     // started stays the earliest seen
   expect(await text('wf:count')).toBe('1 workflow run')
   await ui.unmount()
 })
@@ -115,7 +124,8 @@ test('a remote run: no runId and its agents not reported here - said, not counte
   await $.tool.call({ tool: 'Workflow', name: 'cloud-sweep', tool_use_id: 'tu-cloud' })
   await clock.settle()
   const ui = await mountTab($, 'terminal', 'workflows', 96)
-  expect((await ui.find({ key: 'wf:call:tu-cloud' }))?.text).toBe('● cloud-sweep  started 14:02:11')
+  expect((await ui.find({ key: 'wf:call:tu-cloud' }))?.text).toBe('▸ ● cloud-sweep  running  started 14:02:11')
+  await ui.press({ key: 'wf:call:tu-cloud' })
   expect((await ui.find({ key: 'wfc:call:tu-cloud' }))?.text).toBe('    remote - its agents run in the cloud, not reported here')
   await ui.unmount()
 })
@@ -127,7 +137,8 @@ test('a Workflow call that failed its check shows the engine\'s error, in red', 
   await $.tool.call({ tool: 'Workflow', name: 'broken', tool_use_id: 'tu-bad' })
   await clock.settle()
   const ui = await mountTab($, 'terminal', 'workflows', 96)
-  expect((await ui.find({ key: 'wf:call:tu-bad' }))?.text).toBe('● Workflow call  started 14:02:11')
+  expect((await ui.find({ key: 'wf:call:tu-bad' }))?.text).toBe('▸ ● Workflow call  failed  started 14:02:11')
+  await ui.press({ key: 'wf:call:tu-bad' })
   expect((await ui.find({ key: 'wfc:call:tu-bad' }))?.text).toBe('    ■ meta must be a pure literal')
   expect(JSON.stringify(await ui.find({ key: 'wfc:call:tu-bad' }))).toContain('"color":"error"')
   await ui.unmount()
@@ -157,6 +168,6 @@ test('/ops workflows opens the pane on Workflows, its Workflows section open', a
   await clock.settle()
   expect((await ui.find({ key: 'tab:runs' }))?.props.variant).toBe('primary')
   expect((await ui.find({ key: 'sect:workflows' }))?.text).toBe('▾ Workflows (1)')
-  expect((await ui.find({ key: 'wf:wf_r1' }))?.text).toBe('● deep-review  started 14:02:11')
+  expect((await ui.find({ key: 'wf:wf_r1' }))?.text).toBe('▸ ● deep-review  pending  started 14:02:11')
   await ui.unmount()
 })

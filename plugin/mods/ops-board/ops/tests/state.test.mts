@@ -426,8 +426,7 @@ test('F76: runs and workflows sections - both start open, Enter on a header clos
   assert.equal(runsCursor(press(s, 'up', 'up')), 'head:runs')
   assert.equal(runsCursor(press(s, 'down', 'down')), 'head:workflows')
   assert.equal(runsCursor(press(s, 'down', 'down', 'down')), 'head:norun')
-  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down')), 'head:agents')
-  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down', 'down')), 'head:commits')
+  assert.equal(runsCursor(press(s, 'down', 'down', 'down', 'down')), 'head:commits')
   // Enter on the Runs header closes it; the cursor stays on the header; down goes to Workflows
   const shut = press(s, 'up', 'return')
   assert.deepEqual(shut.runsOpen, ['workflows'])

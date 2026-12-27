@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, AgentSpawnResult, AgentStatus, BoxProps, Color, ElementConstructor, EngineInterface,
-  RenderElement, TextProps, ToolCallResult, TurnCompleteReason } from 'claude-code'
+  ButtonProps, RenderElement, TextProps, ToolCallResult, TurnCompleteReason } from 'claude-code'
 import type { AgentRow, Board, RunView, WorkflowRow } from '../types'
 import { agentLead, agentOrder, countsOf, hms, launched, listed, runSeen, spawned, touched, turnEnded, turnStarted, workflowStatus } from './lib/agents'
 import { shortTitle, stageLead, statusColor } from './lib/runlines'
@@ -14,6 +14,7 @@ import { shortTitle, stageLead, statusColor } from './lib/runlines'
 
 const agentsA = atom({ plugin: 'ops-board', key: 'agents' } as const, [])
 const workflowsA = atom({ plugin: 'ops-board', key: 'workflows' } as const, [])
+const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
 
 export const AGENTS_POLL_MS = 5000
 export const WIDE = 96
@@ -94,8 +95,8 @@ export async function readAgents($: EngineInterface, cols: number): Promise<Agen
 }
 
 type Seg = { text: string; color?: Color; dim?: boolean; bold?: boolean }
-type Line = { key: string; segs: Seg[] }
-type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps> }
+type Line = { key: string; segs: Seg[]; press?: boolean }   // press: a button that opens and closes its row
+type Els = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Button: ElementConstructor<ButtonProps> }
 
 const STATUS_ORDER: AgentStatus[] = ['pending', 'running', 'waiting', 'idle', 'completed', 'failed', 'killed']
 const STATUS_COLOR: Record<AgentStatus, Color> = {
@@ -150,14 +151,17 @@ export function agentLines(v: AgentsView): Line[] {
   return lines
 }
 
-export function workflowLines(v: AgentsView): Line[] {
+// F273: each workflow run starts closed and opens alone, as a relay run; `open` holds the row keys.
+export function workflowLines(v: AgentsView, open: string[]): Line[] {
   if (!v.workflows.length) return [{ key: 'wf:none', segs: [{ text: 'no workflow run in this session yet', dim: true }] }]
   const runs = v.workflows.map((r, i) => ({ r, i })).sort((a, b) => b.r.startedAt - a.r.startedAt || a.i - b.i).map(x => x.r)
   const lines: Line[] = [{ key: 'wf:count', segs: [{ text: plural(runs.length, 'workflow run') }] }]
   const count = (k: number, w: string, color: Color): Seg => (k ? { text: `${k} ${w}`, color } : { text: `${k} ${w}`, dim: true })
   for (const r of runs) {
-    lines.push({ key: '', segs: [] })
-    lines.push({ key: 'wf:' + r.key, segs: [{ text: '●', color: statusColor(workflowStatus(v.agents, r)) }, { text: ' ' }, { text: r.name ?? r.runId ?? 'Workflow call', bold: true }, { text: '  started ' + hms(r.startedAt), dim: true }] })
+    const key = 'wf:' + r.key, on = open.includes(key), st = workflowStatus(v.agents, r)
+    lines.push({ key, press: true, segs: [{ text: (on ? '▾' : '▸') + ' ', dim: true }, { text: '●', color: statusColor(st) }, { text: ' ' },
+      { text: r.name ?? r.runId ?? 'Workflow call', bold: true }, { text: `  ${st}  started ${hms(r.startedAt)}`, dim: true }] })
+    if (!on) continue
     if (r.error) lines.push({ key: 'wfc:' + r.key, segs: [{ text: '    ■ ' + r.error, color: 'error' }] })
     else if (r.remote) lines.push({ key: 'wfc:' + r.key, segs: [{ text: '    remote - its agents run in the cloud, not reported here', dim: true }] })
     else {
@@ -170,12 +174,17 @@ export function workflowLines(v: AgentsView): Line[] {
   return lines
 }
 
-function draw(els: Els, lines: Line[]): RenderElement[] {
-  const { Box, Text } = els
-  return lines.map(l => l.key
-    ? <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text></Box>
-    : <Text> </Text>)
+function draw(els: Els, lines: Line[], onPress?: (key: string) => void): RenderElement[] {
+  const { Box, Text, Button } = els
+  return lines.map(l => {
+    if (!l.key) return <Text> </Text>
+    const text = <Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim} bold={s.bold}>{s.text}</Text>)}</Text>
+    return l.press ? <Button key={l.key} plain onPress={() => onPress?.(l.key)}>{text}</Button> : <Box key={l.key}>{text}</Box>
+  })
 }
 
 export const AgentsTab = (els: Els, v: AgentsView): RenderElement[] => draw(els, agentLines(v))
-export const WorkflowsTab = (els: Els, v: AgentsView): RenderElement[] => draw(els, workflowLines(v))
+export async function WorkflowsTab($: EngineInterface, els: Els, v: AgentsView): Promise<RenderElement[]> {
+  return draw(els, workflowLines(v, await read($, openRunIdsA)),
+    key => { void update($, openRunIdsA, xs => xs.includes(key) ? xs.filter(x => x !== key) : [...xs, key]) })
+}

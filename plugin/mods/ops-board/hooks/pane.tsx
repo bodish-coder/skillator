@@ -173,7 +173,7 @@ export async function collapseTickets($: EngineInterface, keepSections = false) 
 }
 const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)   // F109: register.tsx sets it
 // F76: the Workflows tab's open sections (Runs, Workflows, F93 Agents), this session; all start open.
-const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'agents', 'commits'])
+const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'commits'])
 const runsA = atom({ plugin: 'ops-board', key: 'runs' } as const, null)
 const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
 const autoPreviewA = atom({ plugin: 'ops-board', key: 'gitAutoPreview' } as const, false)
@@ -556,7 +556,7 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number, asci
         <Text bold color={st ? statusColor(st) : undefined}>{cut(sectionHead(sec, on, n), cols - 4)}</Text>
       </Button>,
     )
-    if (on) out.push(...(sec === 'runs' ? await RunsTab($, els, runs, agents) : sec === 'workflows' ? WorkflowsTab(els, agents)
+    if (on) out.push(...(sec === 'runs' ? await RunsTab($, els, runs, agents) : sec === 'workflows' ? await WorkflowsTab($, els, agents)
       : sec === 'norun' ? treeLines(null, runs.runs, agents.agents, agents.workflows, runs.board).map(l =>
         <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>)
       : sec === 'agents' ? AgentsTab(els, { ...agents, runs: active, board: runs.board }) : await CommitsTab($, els, cols)))
