@@ -19,7 +19,7 @@ import type { Tab } from './pane'
 import { ASCII, UNI, chromeRows, windowOf } from './lib/ticketsmodel'
 import { boardMoved, boardWritten, cancelPerson, clearForm, isFormUp, runAutoPriority } from './assign'
 import { applyStatus } from './status'
-import { applyReconcile } from './reconcile'
+import { applyReconcile, notePaneClosed } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
 import { agePeers, arrowMessages, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, minutePull, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
@@ -864,8 +864,9 @@ export const register: Register = on => {
       await closeRecentList($)
       return { value: undefined }
     }
-    if (e.id !== PANE_ID || !(await isFormUp($))) return next(e)
-    if (e.origin.kind === 'unload') { await clearForm($); return next(e) }
+    if (e.id !== PANE_ID) return next(e)
+    if (!(await isFormUp($))) { notePaneClosed(); return next(e) }
+    if (e.origin.kind === 'unload') { notePaneClosed(); await clearForm($); return next(e) }
     if (await closeRulePicker($)) return { value: undefined }        // F203: Esc closes the value picker first
     await cancelPerson($)                                   // what the form's Cancel does
     return { value: undefined }

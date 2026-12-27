@@ -2,16 +2,10 @@ import type { FsEntry, ProcessRunInit, ProcessRunResult, SessionRepo, SessionUsa
 import type { Usage } from '../../types'
 import { usageFrom, usageFromFlags } from './facts'
 import type { Flag } from './facts'
-import { argvFor, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from './calls'
+import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from './calls'
 import type { Call } from './calls'
 
-// The process timeout for a call. F176: ops-status may read several profiles, each up to 55 s.
-// B62: relay-list reads every run file - 30 s was too short for a repo with ~40 runs under Git Bash.
-export const callTimeoutMs = (call: Call, args: readonly string[]): number =>
-  call === 'pending-machine' ? 15000 : call === 'ops-status' ? 300000 : call === 'team-graph-wait' ? 600000
-  : call === 'intake-files' && args[0] === 'pick' ? 130000 : call === 'relay-list' ? 120000 : 30000
-
-export { argvFor, findNode, NO_SCRIPTS } from './calls'
+export { argvFor, callTimeoutMs, findNode, NO_SCRIPTS } from './calls'
 export type { Call } from './calls'
 
 // $-using: the platform, where skillator's scripts live (the skills dir), and running a

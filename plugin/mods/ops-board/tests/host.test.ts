@@ -295,6 +295,7 @@ test('B62: relay-list gets 120 s - it reads every run file; other calls keep the
   expect(callTimeoutMs('relay-resume', ['RUN-0001'])).toBe(30000)
   expect(callTimeoutMs('pending-machine', [])).toBe(15000)
   expect(callTimeoutMs('ops-status', [])).toBe(300000)
+  expect(callTimeoutMs('meta-reconcile', [])).toBe(120000)   // A280
 })
 test('runCall: a command that cannot start or times out resolves code -1', async () => {
   const [$] = fake({ exists: ['/s/skills' + META], run: () => { throw new Error('timed out after 30000 ms') } })

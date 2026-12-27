@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat as fsStat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { argvFor, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from '../hooks/lib/calls'
+import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from '../hooks/lib/calls'
 import { findBins } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import type { Call } from '../hooks/lib/calls'
@@ -27,7 +27,7 @@ export type Host = {
   appDir?: string                                    // A222: the app's own folder; installed, <dest>/ops-board/ops
   repoRoot: string                                   // board root: local TICKETS.md wins
   inboxDir?: string | null                          // common Git storage; absent/null = unavailable
-  run(call: Call, args: string[], stdin?: string): Promise<RunResult> // never rejects; 30 s / 15 s budgets; cwd = repoRoot; stdin (F66) written then closed
+  run(call: Call, args: string[], stdin?: string): Promise<RunResult> // never rejects; budgets: callTimeoutMs; cwd = repoRoot; stdin (F66) written then closed
   stat(path: string): Promise<{ mtimeMs: number; size: number } | null>
   read(path: string): Promise<string>
   list?(dir: string): Promise<string[]>              // F276: a folder's names; [] on any error
@@ -347,7 +347,7 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
         if (!sh) return { code: 127, out: '', err: NO_SH, argv: [] }
         bin = sh
       }
-      return spawnArgv(argvFor(call, win, skillsDir, args, bin), repoRoot, call === 'pending-machine' ? 15000 : call === 'team-graph-wait' ? 600000 : call === 'intake-files' && args[0] === 'pick' ? 130000 : 30000, stdin)
+      return spawnArgv(argvFor(call, win, skillsDir, args, bin), repoRoot, callTimeoutMs(call, args), stdin)
     },
     async stat(path) {
       try { const s = await fsStat(abs(path)); return { mtimeMs: s.mtimeMs, size: s.size } } catch { return null }

@@ -38,7 +38,7 @@ type World = {
   closes: string[]
   toasts: string[]
   writes: string[]
-  answer: (argv: readonly string[]) => ProcessRunResult | null
+  answer: (argv: readonly string[]) => ProcessRunResult | null | Promise<ProcessRunResult>
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -62,13 +62,13 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
     return f !== undefined ? { value: f } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.write', ($, e) => { w.writes.push(e.path); return { deny: 'the mod must not write files' } })
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     if (e.argv.join(' ') === 'git config user.email') return { value: ran('vidul@ikran.in\n') }
     // F245: the board opening reads the Teams inbound mode (graph show) - a background read, as pending's is
     if (e.argv.some(a => /(pending|relay-morpheus)\.(sh|ps1)$/.test(a)) || e.argv.includes('--git-common-dir') || e.argv.includes('@{upstream}..HEAD')
       || (/team\.mjs$/.test(e.argv[1] ?? '') && e.argv[2] === 'graph' && e.argv[3] === 'show')) return { value: ran('', 1, 'not in this test') }
     w.runs.push(e.argv)
-    return { value: w.answer(e.argv) ?? ran('', 1, 'unexpected call') }
+    return { value: (await w.answer(e.argv)) ?? ran('', 1, 'unexpected call') }
   })
   on('ui.open', ($, e) => { w.opens.push({ id: e.id, focus: e.focus, closeOnEscape: e.closeOnEscape }); return { value: { isPlaced: true as const } } })
   on('ui.close', ($, e) => { w.closes.push(e.id); return { value: undefined } })
@@ -251,6 +251,32 @@ for (const surface of SURFACES) {
     await pane.unmount()
   })
 }
+
+test('A280 a late reconcile answer never opens over another tab or form: a toast says it is ready', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  let open = () => {}
+  let held = new Promise<void>(r => { open = r })
+  w.answer = argv => argv[2] === 'reconcile' ? held.then(() => ran(PROPOSALS)) : null
+  const pane = await start($, clock, 'terminal')
+  for (const away of ['tab:health', 'key:team', 'closed', 'key:status']) {
+    held = new Promise<void>(r => { open = r })
+    const press = pane.press({ key: 'key:reconcile' })
+    await clock.settle()
+    expect(w.toasts.at(-1)).toBe('Checking the board against its evidence…')
+    if (away === 'closed') await $.command.run({ command: 'close', args: 'ops-board', ...RUN })
+    else await pane.press({ key: away })
+    const opens = w.opens.length
+    open()
+    await press
+    await clock.settle()
+    expect(await form($)).toBeNull()
+    expect(w.toasts.at(-1)).toBe('ops board: reconcile: 4 tickets to change - press c on Tickets to see them')
+    expect(w.opens.length).toBe(opens)                                  // a closed board stays closed
+    if (away === 'tab:health') await pane.press({ key: 'tab:tickets' })
+    if (away === 'key:team') await pane.press({ key: 'team:back' })
+  }
+  await pane.unmount()
+})
 
 test('B16 reconcile with only stays rows: a toast naming each row and why, no dead form', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })

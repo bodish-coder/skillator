@@ -17,7 +17,7 @@ import { ASK_MCQ, quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/da
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
-import { appliedHead, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
+import { appliedHead, reconcileReady, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
@@ -275,6 +275,7 @@ export type State = {
   teamSelected: string | null                         // the Team view's row
   teamConfirm: string | null                          // the handle the Team view asks to remove (y/n)
   reconcile: (Reconcile & { index: number }) | null   // F81: the reconcile box, its cursor row
+  reconcileBusy: boolean                              // A280: its ticket-meta run has not answered yet
   intake: { draft?: Draft; offset: number; busy?: boolean; picking?: boolean; paths?: IntakePaths; field?: keyof IntakePaths; edit?: { title: string; description: string; field: 'title' | 'description' } } | null
   toast: string | null; notes: string[]
   cols: number; rows: number; now: number; quit: boolean
@@ -361,7 +362,7 @@ export const initial = (cols: number, rows: number, now: number): State => ({
   selected: null, expanded: null, showTeam: false, open: [],
   machine: null, usage: null, watch: { level: 'green', reasons: [] }, profile: null, relay: null, versions: null,
   runs: [], runsSelected: null, openRunIds: [], stageDetail: null, runsOpen: ['runs', 'workflows'], runsRead: false, runMode: 'parallel', engage: null, startRun: null,
-  dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, toast: null, notes: [],
+  dialog: null, dialogIndex: 0, dialogField: 'who', decide: null, person: null, personField: 'handle', teamSelected: null, teamConfirm: null, reconcile: null, reconcileBusy: false, toast: null, notes: [],
   intake: null,
   cols, rows, now, quit: false, repo: null, decidedLine: null, holdOutcome: null, lockSig: '',
   messages: [], msgRead: null, msgSelected: null, msgExpanded: null, msgMentions: false, peers: null, shift: null, shiftSeen: null, teamsCfg: null, graphCfg: null, teamsArm: null, armBusy: false, ackAfter: null, armSeq: 0, pullBusy: false, autoWhy: null, profiles: null, profilesBusy: false, setup: null, setupField: 'token',
@@ -984,14 +985,22 @@ export function reconcileLines(s: State): string[] {
   })]
 }
 
+// A280: the answer can take two minutes on a slow computer. It opens only over the plain
+// Tickets tab: there `a` means accept all, and the owner may be typing somewhere else.
+const elsewhere = (s: State): boolean => s.tab !== 'tickets' || s.showTeam || !!(s.help || s.setup || s.person || s.dialog || s.decide
+  || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview)
+
 function openReconcile(s: State): Step {
-  const then: Then = r => x => {
+  if (s.reconcileBusy) return { state: toast(s, 'ops board: still working - one moment'), effects: [] }
+  const then: Then = r => y => {
+    const x = { ...y, reconcileBusy: false }
     if (r.code !== 0) return toast(x, `✗ ticket-meta reconcile refused: ${why(r, 'ticket-meta')}`)
     const rows = parseReconcile(r.out)
     if (!rows.length) return toast(x, 'reconcile - every [!] [ ] [~] row matches its evidence')
+    if (elsewhere(x)) return toast(x, reconcileReady(rows.filter(canApply).length))
     return { ...x, reconcile: { rows, picked: [], index: Math.max(0, rows.findIndex(canApply)) } }
   }
-  return { state: s, effects: [run('meta-reconcile', [], then)] }
+  return { state: { ...toast(s, 'Checking the board against its evidence…'), reconcileBusy: true }, effects: [run('meta-reconcile', [], then)] }
 }
 
 // all: every row that changes; else the picked ones. Each one's ticket-meta run adds its

@@ -716,6 +716,23 @@ test('F81 c opens the reconcile box from ticket-meta reconcile; nothing to chang
   assert.equal(no.reconcile, null)
 })
 
+test('A280 reconcile on a slow computer: c says it is checking, a second c starts nothing, a late answer never opens over other work', () => {
+  const r = reduce(s0, key('c'))
+  assert.equal(r.state.toast, 'Checking the board against its evidence…')
+  const again = reduce(r.state, key('c'))
+  assert.deepEqual([again.effects, again.state.toast], [[], 'ops board: still working - one moment'])
+  const late = (s: State) => settle(r.effects[0]!.then(ok(PROPOSALS))(s)).state
+  const ready = 'reconcile: 2 tickets to change - press c on Tickets to see them'
+  for (const s of [press(r.state, 'a'), press(r.state, '1'), press(r.state, 'd'), press(r.state, 'f'), press(r.state, 't')]) {
+    const x = late(s)
+    assert.deepEqual([x.reconcile, x.toast, x.reconcileBusy], [null, ready, false])
+    assert.deepEqual([x.dialog, x.tab, x.decide, x.filterField], [s.dialog, s.tab, s.decide, s.filterField])
+  }
+  assert.notEqual(late(press(r.state, 'down')).reconcile, null)          // a move on Tickets is not other work
+  const no = settle(r.effects[0]!.then({ code: -1, out: '', err: 'timed out', argv: ['sh'] })(r.state)).state
+  assert.equal(reduce(no, key('c')).effects.length, 1)                   // after a refusal c works again
+})
+
 test('F81 reconcile: a accepts all - each row its subcommand, the toast says each, then the board is read', () => {
   const r0 = reduce(s0, key('c'))
   const s = settle(r0.effects[0]!.then(ok(PROPOSALS))(r0.state)).state

@@ -3,8 +3,8 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { Proposal } from '../types'
 import { STATE_NAME } from './lib/board'
 import { runCall } from './lib/host'
-import { appliedHead, appliedLine, applyOf, canApply, parseReconcile } from './lib/ticketsmodel'
-import { closeForm } from './assign'
+import { appliedHead, appliedLine, applyOf, canApply, parseReconcile, reconcileReady } from './lib/ticketsmodel'
+import { closeForm, isFormUp } from './assign'
 import { paint, tint } from './paint'
 import { say } from './logtab'
 
@@ -19,9 +19,15 @@ const PANE = 'ops-board'
 const PANE_NAME = 'ops board'
 const reconcileA = atom({ plugin: 'ops-board', key: 'reconcile' } as const, null)   // assign.tsx's twin: the hooks scan reads only this file's consts
 
+const tabA = atom({ plugin: 'ops-board', key: 'tab' } as const, 'tickets')
+const teamViewA = atom({ plugin: 'ops-board', key: 'teamView' } as const, null)
+let paneCloses = 0   // A280: how often the board was closed (register.tsx's ui.close says so)
+export const notePaneClosed = () => { paneCloses++ }
+
 const why = (r: { code: number; out: string; err: string }) => r.err.trim() || r.out.trim() || `exit ${r.code}`
 
 export async function openReconcile($: EngineInterface) {
+  const closes = paneCloses
   const r = await runCall($, 'meta-reconcile', [])
   if (r.code !== 0) { say($, `✗ ticket-meta reconcile refused: ${why(r)}`, { timeoutMs: 8000 }); return }
   const rows = parseReconcile(r.out)
@@ -30,6 +36,8 @@ export async function openReconcile($: EngineInterface) {
     say($, ['ops board: reconcile - nothing to change', ...rows.map(p => `${p.id} stays - ${p.why}`)].join('\n'), { timeoutMs: 10000 })
     return
   }
+  // A280: an answer that comes late never opens over another tab, view or form, nor opens a closed board
+  if (closes !== paneCloses || await read($, tabA) !== 'tickets' || await read($, teamViewA) !== null || await isFormUp($)) { say($, 'ops board: ' + reconcileReady(rows.filter(canApply).length)); return }
   await update($, reconcileA, () => ({ rows, picked: [] }))
   await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
   const first = rows.find(canApply)

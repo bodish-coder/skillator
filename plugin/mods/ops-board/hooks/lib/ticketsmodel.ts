@@ -524,6 +524,8 @@ export const applyOf = (p: Proposal): { call: Call; args: string[] } =>
     : { call: 'meta-block', args: [p.id, p.why] }
 // The apply toast's lines, the pane's and the ops app's: one per row (err null: written), the head over them.
 export const appliedLine = (p: Proposal, err: string | null) => err === null ? `✓ ${p.id} now ${STATE_NAME[p.to]}` : `✗ ${p.id} refused: ${err}`
+// A280: the answer came when the owner had gone on to another tab or form
+export const reconcileReady = (n: number) => `reconcile: ${n} ticket${n === 1 ? '' : 's'} to change - press c on Tickets to see them`
 export const appliedHead = (ok: number, n: number) => `${ok === n ? '✓' : '✗'} reconcile: ${ok} of ${n} applied`
 
 // The first line of the window that keeps `item` (a ticket's row and its chips, or a
