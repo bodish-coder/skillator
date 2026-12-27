@@ -428,6 +428,20 @@ test('B48: resume-cli with an open run submits continue RUN-n as a prompt', asyn
   await ui.unmount()
 })
 
+test('A282: a dropped resume prompt is not said sent', async ($, on) => {
+  const [w, clock] = world(on)
+  on('prompt.submit', () => ({ drop: 'removed from the queue' }))
+  await start($, clock)
+  const ui = await health($, 'terminal')
+  await ui.press({ key: 'key:resume-cli' })
+  await clock.settle()
+  await new Promise<void>(r => setTimeout(r, 0))
+  expect(w.toasts.at(-1)).toStartWith('■ Resume not sent: continue RUN-0012')
+  expect(w.toasts.at(-1)).toEndWith('- removed from the queue')
+  expect(w.toasts.some(t => t.startsWith('✓ Resume sent'))).toBe(false)
+  await ui.unmount()
+})
+
 test('B48: resume-cli with no open run runs /skillator:relay-morpheus resume through command.run', async ($, on) => {
   const [w, clock] = world(on)
   w.relayList = ''

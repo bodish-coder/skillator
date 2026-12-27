@@ -160,7 +160,8 @@ export async function engageGo($: EngineInterface): Promise<void> {
     return
   }
   say($, `✓ ${g.id} queued${said ? ` - ${said}` : ''}. Its continue prompt runs as the next turn.${ran}`)
-  void $.prompt.submit({ text: continuePrompt(g.id) })
+  const unsent = (why: string) => say($, `■ ${g.id} stays queued, its continue prompt was not sent: ${why}`)   // A282
+  void $.prompt.submit({ text: continuePrompt(g.id) }).then(r => { if (r.drop !== undefined) unsent(r.drop) }, err => { unsent(String(err)) })
   void pollRuns($).catch(() => {})
 }
 

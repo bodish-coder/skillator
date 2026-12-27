@@ -288,7 +288,8 @@ for (const surface of SURFACES) {
   test(`${surface}: F174 Decide opens chooser and routes (a) assign, (h) holo-ticket read-only, (q) CLI questions prompt, Esc and unknown-ID`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': FIXTURE })
     const submits: string[] = []
-    on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
+    let drop: string | null = 'removed from the queue'
+    on('prompt.submit', ($, e) => { submits.push(e.text); return drop !== null ? { drop } : { text: e.text } })
     w.answer = argv => {
       if (argv.includes('--ticket')) return ran('ok -> /r/.skillator/holo/ticket-F91.html (standalone page)\n')
       return ran('')
@@ -341,6 +342,10 @@ for (const surface of SURFACES) {
 
     // 6. (q) Decide by questions in CLI submits plain ticket-naming prompt via $.prompt.submit, closes chooser, no board write
     const runsBeforeQ = w.runs.length
+    await pane.press({ key: 'decide:questions' })                 // A282: dropped - the form stays and says why
+    expect(await pane.find({ type: 'Text', text: 'Not sent: removed from the queue' })).toBeTruthy()
+    expect(w.toasts.some(t => t.startsWith('✓ Sent to session'))).toBe(false)
+    drop = null; submits.length = 0
     await pane.press({ key: 'decide:questions' })
     expect(w.runs.slice(runsBeforeQ).filter(a => a[0] !== 'git')).toEqual([])
     expect(submits).toHaveLength(1)

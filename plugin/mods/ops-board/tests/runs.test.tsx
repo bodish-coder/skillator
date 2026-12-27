@@ -95,7 +95,7 @@ type World = {
   list: string
   queue: ProcessRunResult
   runs: (readonly string[])[]
-  submits: string[]
+  submits: string[]; drop?: string
   toasts: string[]
   inFlight: number; maxInFlight: number   // resume calls running at once
   resume: Record<string, string>          // F85: a run's resume text, over the CHAIN_* ones
@@ -201,7 +201,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     if (a.includes('decide')) return { value: ran('UNOBSERVABLE\n') }
     return { value: ran('', 1, 'not in this test') }
   })
-  on('prompt.submit', ($, e) => { w.submits.push(e.text); return { text: e.text } })
+  on('prompt.submit', ($, e) => { w.submits.push(e.text); return w.drop !== undefined ? { drop: w.drop } : { text: e.text } })
   // F85: a slash command goes through command.run, the way a person's /command does
   on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
   // B60: no bare 'gauntlet-run' here - the host registers plugin commands only as skillator:<name>, so Start Run must call that
@@ -1538,6 +1538,19 @@ test('B63: two runs with one id still draw the Workflows tab, the picker listing
   await start($, clock)
   const ui = await runsTab($, 'terminal')
   expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  2/4 done')
+  await ui.unmount()
+})
+
+// A282: the run is queued, but its continue prompt was dropped (Esc over a running turn).
+test('A282: a dropped continue prompt says the run stays queued', async ($, on) => {
+  const [w, clock] = world(on)
+  w.drop = 'removed from the queue'
+  await start($, clock)
+  const ui = await runsTab($, 'terminal')
+  await act(ui, $, 'RUN-0014', 'key:engage')
+  await ui.press({ key: 'engage:go' })
+  await clock.settle()
+  expect(w.toasts.at(-1)).toBe('■ RUN-0014 stays queued, its continue prompt was not sent: removed from the queue')
   await ui.unmount()
 })
 

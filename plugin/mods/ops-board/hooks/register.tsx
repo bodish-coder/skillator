@@ -525,7 +525,7 @@ async function resumeCli($: EngineInterface) {
   // as engageGo does - the sent toast follows the host's acceptance, a refusal says so instead
   const sent = runId ? $.prompt.submit({ text: cmd }) : $.command.run({ command: 'skillator:relay-morpheus', args: 'resume' })
   await Promise.resolve(sent).then(
-    () => { say($, `✓ Resume sent to CLI: ${cmd}${redNote}`) },
+    r => { say($, r && 'drop' in r && r.drop !== undefined ? `■ Resume not sent: ${cmd} - ${r.drop}` : `✓ Resume sent to CLI: ${cmd}${redNote}`) },   // A282
     err => { say($, `■ Resume not sent: ${cmd} - ${err instanceof Error ? err.message : String(err)}`) })
 }
 

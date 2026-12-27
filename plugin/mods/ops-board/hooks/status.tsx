@@ -146,7 +146,8 @@ export async function decideStatusQuestions($: EngineInterface): Promise<void> {
   if (!t) { await finish($, d, 'Type a unique ticket ID first.'); return }
   const text = decideQuestionsPrompt(t.id)
   try {
-    await $.prompt.submit({ text })
+    const r = await $.prompt.submit({ text })
+    if (r.drop !== undefined) { await finish($, d, `Not sent: ${r.drop}`); return }   // A282: the form stays, to press again
     await update($, flightA, () => null)
     say($, `✓ Sent to session: ${text}`, { timeoutMs: 8000 })
     await cancel($)

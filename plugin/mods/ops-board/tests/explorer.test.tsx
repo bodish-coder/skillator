@@ -751,7 +751,10 @@ test('F103 every action: fetch, push, revert of the selected commit, merge and s
 })
 
 test('F103 a failed command shows git\'s message; a merge conflict says the merge stopped', WITH, async ($, on) => {
-  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
+  const [w, clock] = world(on);
+  const handed: string[] = []
+  on('command.run', { command: 'skillator:merge-smith' }, ($, e) => { handed.push(e.args ?? ''); return { text: 'ok' } })
+  await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
   w.actionResult = ran('', 1, 'CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed; fix conflicts and then commit the result.\n')
   await ui.press({ key: 'key:merge' }); await clock.settle(); await ui.press({ key: 'xb:feature/x' }); await clock.settle()
   await ui.press({ key: 'xa:go' }); await clock.settle()
@@ -761,6 +764,11 @@ test('F103 a failed command shows git\'s message; a merge conflict says the merg
   // F153: conflict handoff and abort buttons are rendered
   expect(await ui.find({ key: 'xa:merge_smith' })).toBeDefined()
   expect(await ui.find({ key: 'xa:abort' })).toBeDefined()
+  // A282: the handoff runs as a command - the host refuses a slash prompt
+  await ui.press({ key: 'xa:merge_smith' }); await clock.settle()
+  expect(handed).toHaveLength(1)
+  expect(handed[0]).toStartWith('Resolve git merge conflicts on branch ')
+  expect(w.toasts.at(-1)).toBe('✓ Sent conflict resolution handoff to /skillator:merge-smith')
   w.actionResult = ran('', 1, 'fatal: Not possible to fast-forward, aborting.\n')
   await go(ui, clock, 'key:pull')
   expect(w.toasts.at(-1)).toBe('■ git pull --ff-only --no-rebase failed: fatal: Not possible to fast-forward, aborting.')

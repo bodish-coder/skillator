@@ -511,7 +511,8 @@ export async function handoffConflict($: EngineInterface): Promise<void> {
   conflictPlan = null
   await cancelAction($)
   try {
-    await $.prompt.submit({ text: plan.prompt })
+    // A282: run as a command - the host refuses a slash prompt, so this handoff never arrived (B48's rule)
+    await $.command.run({ command: 'skillator:merge-smith', args: plan.prompt.replace(/^\S+ /, '') })
     say($, '✓ Sent conflict resolution handoff to /skillator:merge-smith')
     return
   } catch { /* fallback to toast */ }
