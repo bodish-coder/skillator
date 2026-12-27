@@ -62,7 +62,7 @@ did well on its channel. It does not show why; mark a reason as your reading.
 |---|---|
 | `yt-dlp is not installed` | Say so. Offer the install command for this computer, or take a caption file (SRT, VTT, Whisper JSON) for `read`. Install only when the user agrees. |
 | `this video has no captions in "en"` | Try `--lang` once if the video is in another language. Otherwise say that there is no transcript; do not summarise from the title. |
-| `yt-dlp: ERROR: ...` | Give the message. A "not a bot", 403 or 429 message is YouTube's limit: wait, do not repeat. An old `yt-dlp` can also cause it. |
+| `yt-dlp: ...`, `yt-dlp failed (...)`, `yt-dlp could not run (...)` | Give the message; it does not mean that the video has no captions. A "not a bot", 403 or 429 message is YouTube's limit: wait, do not repeat. An old `yt-dlp` can also cause it. |
 
 ## Related
 

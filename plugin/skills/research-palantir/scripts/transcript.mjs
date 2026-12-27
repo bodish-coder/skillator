@@ -142,9 +142,10 @@ export function fetchCaptions(url, { lang = 'en', run = spawnSync } = {}) {
     if (r.error) throw new Error(`yt-dlp could not run (${r.error.code ?? 'unknown error'})`);
     const files = readdirSync(dir).filter((f) => f.endsWith('.vtt'));
     if (!files.length) {
-      // only a run that succeeded can say that there are no captions
+      // only a run that succeeded, with no warning about the captions, can say that there are none
       const said = (r.stderr ?? '').split('\n').filter((l) => l.trim());
-      const why = plain(said.findLast((l) => l.startsWith('ERROR')) ?? (r.status === 0 ? '' : said.at(-1) ?? '')).slice(0, 200);
+      const why = plain(said.findLast((l) => l.startsWith('ERROR')) ?? said.findLast((l) => /^WARNING.*(subtitle|caption)/i.test(l))
+        ?? (r.status === 0 ? '' : said.findLast((l) => !l.startsWith('WARNING')) ?? '')).slice(0, 200);
       if (why) throw new Error('yt-dlp: ' + why);
       throw new Error(r.status === 0 ? `this video has no captions in "${lang}"` : `yt-dlp failed (${r.signal ?? 'exit code ' + r.status})`);
     }

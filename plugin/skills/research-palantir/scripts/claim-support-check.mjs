@@ -110,8 +110,10 @@ export function checkClaimSupport(evidenceMap, claimsDoc) {
       }
     }
 
-    // F317: rows of one video (`source`) are one source, however many are cited; A285: also when a row has only the link
-    const sourceOf = (ev) => ev.source ?? (videoId(ev.url) ? `youtube:${videoId(ev.url)}` : ev.id);
+    // F317: rows of one video (`source`) are one source, however many are cited; A285: also when a row has only the link,
+    // on any site; a start time (#t=30s) is the same video
+    const nameOf = (v) => (videoId(v) ? `youtube:${videoId(v)}` : String(v ?? '').trim().replace(/#t=[^#]*$/, ''));
+    const sourceOf = (ev) => nameOf(ev.source) || nameOf(ev.url) || ev.id;
     if (confidence === 'verified' && (evidenceIds.length < 2 || (linked.length === evidenceIds.length && new Set(linked.map(sourceOf)).size < 2))) {
       errors.push({
         claim_id: claimId,

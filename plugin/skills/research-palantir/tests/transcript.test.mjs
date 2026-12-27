@@ -65,6 +65,13 @@ describe('transcript', () => {
     assert.equal(pair(web('w1', `https://youtu.be/${ID}`), web('w2', `https://www.youtube.com/watch?v=${ID}&t=9s`)).errors[0]?.code, 'verified_needs_two');
     assert.equal(pair(items[0], web('w1', 'https://example.org/tents')).ok, true);
     assert.equal(pair(items[0], web('w1', 'https://youtu.be/bbbbbbbbbb2')).ok, true);
+    // also a video on another site, with or without a start time; an empty source is no source
+    const other = 'https://vimeo.com/76979871', told = evidenceRows([{ start: 0, end: 1, text: 'one' }], { url: other })[0];
+    assert.equal(pair(told, web('w1', other)).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(told, web('w1', other + '#t=30s')).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(told, { ...web('w1', other), source: ' ' }).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(told, web('w1', 'https://vimeo.com/76979872')).ok, true);
+    assert.equal(pair({ ...web('w1', 'https://example.org/a'), source: '' }, { ...web('w2', 'https://example.org/b'), source: '' }).ok, true);
   });
   it('tells two files of one name apart, and knows a copy', () => {
     const src = (text, file) => evidenceRows([{ start: 0, end: 1, text }], { file })[0].source;
@@ -117,7 +124,11 @@ describe('transcript', () => {
       [{ status: null, error: { code: 'ENOBUFS' } }, /yt-dlp could not run \(ENOBUFS\)/],
       [{ status: 1, stdout: '', stderr: '' }, /yt-dlp failed \(exit code 1\)/],
       [{ status: null, signal: 'SIGKILL', stderr: '' }, /yt-dlp failed \(SIGKILL\)/],
+      [{ status: 1, stderr: 'WARNING: your version is old\n' }, /yt-dlp failed \(exit code 1\)$/],
+      // yt-dlp ends well, but says that it could not get the captions
+      [{ status: 0, stderr: 'WARNING: [youtube] x: There are missing subtitles languages because a PO token was not provided. Subtitles for these languages are missing: en.\nWARNING: your version is old\n' }, /yt-dlp: WARNING: .*missing subtitles/],
     ]) assert.throws(f(r), (e) => says.test(e.message) && !/no captions/.test(e.message), JSON.stringify(r));
+    assert.throws(f({ status: 0, stderr: 'WARNING: your version is older than 90 days\nDeprecated Feature: an old Python\n' }), /^Error: this video has no captions in "en"$/);
     assert.throws(f({}, { lang: 'en,--exec' }), /--lang takes a code/);
   });
   it('gives the same rows from both launchers', { skip: process.platform !== 'win32' }, () => {
