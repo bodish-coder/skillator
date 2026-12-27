@@ -68,3 +68,7 @@ it first, or strike it with the reason.
 - [ ] A285 `transcript.mjs:147`: with no ERROR line, the last line of a warning over several lines is taken as the reason and hides the exit code or signal; a subtitle warning wins over the true last line of a failed run; exit 0 with another warning, such as "Unable to download API page", still says "no captions" (that yt-dlp ends with 0 there is not proved).
 - [ ] A285 `claim-support-check.mjs:115`: a `url` or `source` that is an object becomes `[object Object]` or stops the checker; two rows with the url `n/a` are one source.
 - [ ] A285 tests: none fails when the warning is tried before ERROR, or when `source` is not used at all.
+- [ ] A286 `insta.mjs`: with `NODE_DEBUG=fetch` or `undici` set by the user, Node itself prints the refresh address with the token. Refuse to run, or clear it.
+- [ ] A286 `insta.mjs`, `saveToken`: a `subst` drive that leads into a repo is accepted; try `realpathSync.native`.
+- [ ] A286 `insta.mjs`, `freshToken`: if the refresh fails while a setup stores a newer token, this one run still uses the old token or asks for a new one.
+- [ ] A286 `insta.mjs`, `hide`: a token in base64, or split into pieces under 16 characters over two fields, is not found.
