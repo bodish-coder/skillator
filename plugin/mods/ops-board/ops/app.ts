@@ -8,7 +8,7 @@
 // --once draws one frame to stdout and exits 0, without raw mode - the smoke test and the
 // screenshot helper. It reads only: of the effects the polls ask for it runs relay's
 // decision (a read) and nothing else, so it never sets or releases the watchdog hold.
-import { emitKeypressEvents } from 'node:readline'
+import { emitKeypressEvents, type Interface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { readdirSync, readFileSync, realpathSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +20,7 @@ import { makeHost } from './nodehost'
 import { initial, openHelp } from './state'
 import { frame, paintScreen, screen } from './draw'
 import type { Hit } from './draw'
-import { mouseInput, mouseTarget, MOUSE_ON, MOUSE_OFF } from './mouse'
+import { mouseInput, mouseTarget, MOUSE_ON, MOUSE_OFF, type Mouse } from './mouse'
 import { makeEngine } from './engine'
 import { ownProfile, status } from './status'
 import { reset } from './reset'
@@ -104,6 +104,23 @@ export function keyOf(str: string | undefined, key: RawKey): Key | null {
   return key?.meta ? { ...k, meta: true } : k   // alt+<key>: readline's meta
 }
 
+// A289: how long readline holds an Esc for the rest of a key sequence, after mouse.ts held it for 40 ms. Its own
+// 500 ms made a key that came soon after Esc into alt+key. 100 ms still joins an arrow key that comes in parts.
+const ESC_MS = 100
+
+// The bytes of the terminal as keys and mouse reports.
+export function terminalInput(onKey: (key: Key) => void, onMouse: (event: Mouse) => void) {
+  const keyboard = new PassThrough()
+  // readline reads only this field of its second parameter here; the types want a whole Interface
+  emitKeypressEvents(keyboard, { escapeCodeTimeout: ESC_MS } as unknown as Interface)
+  keyboard.on('keypress', (str: string | undefined, key: RawKey) => {
+    const k = keyOf(str, key)
+    if (k) onKey(k)
+  })
+  const input = mouseInput(text => keyboard.write(text), onMouse)
+  return { write: input.write, close() { input.close(); keyboard.destroy() } }
+}
+
 // The tab bar's "ops · <repo>": the repo root's basename.
 export const repoName = (root: string): string | null => root.split('/').filter(Boolean).pop() ?? null
 
@@ -164,9 +181,7 @@ export async function main(argv: string[]): Promise<number> {
   // --- the terminal: alt screen, hidden cursor, raw keys; restored on every way out ---
   let restored = false
   let shutdown: void | Promise<void>
-  const keyboard = new PassThrough()
-  emitKeypressEvents(keyboard)
-  const input = mouseInput(text => keyboard.write(text), event => {
+  const input = terminalInput(k => { void engine.key(k) }, event => {
     const action = mouseTarget(event, hits, engine.state.cols, engine.state.rows)
     if (action) void engine.point(action)
   })
@@ -175,7 +190,6 @@ export async function main(argv: string[]): Promise<number> {
     restored = true
     live = false
     input.close()
-    keyboard.destroy()
     shutdown = engine.stop()
     stdin.pause()
     try { stdin.setRawMode(false) } catch { /* already gone */ }
@@ -200,10 +214,6 @@ export async function main(argv: string[]): Promise<number> {
   stdin.setEncoding('utf8')
   stdin.resume()
   stdin.on('data', (text: string) => input.write(text))
-  keyboard.on('keypress', (str: string | undefined, key: RawKey) => {
-    const k = keyOf(str, key)
-    if (k) void engine.key(k)
-  })
   out.on('resize', () => {
     if (!live) return
     const z = size()

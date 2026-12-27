@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSyn
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { keyOf, parseArgs, USAGE } from '../app'
+import { keyOf, parseArgs, terminalInput, USAGE } from '../app'
 const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(prefix); tmpDirs.push(d); return d }
 // A279: a poll's child process can hold its folder for a moment after the app quits; rmSync does not retry EBUSY there
@@ -305,6 +305,30 @@ for (const cols of [40, 60, 80, 100, 120]) {
   })
 }
 
+// A289: mouse.ts and then readline each held a lone Esc, some 540 ms together, so a key in that time became alt+key.
+// Each case: what the terminal sends, with the gap in ms before each part, and what the board must get.
+// readline marks a lone Esc as meta too; the board reads only its name.
+const INPUT: [string, [number, string][], string[]][] = [
+  ['Esc, then q after 300 ms', [[0, '\x1b'], [300, 'q']], ['escape', 'q']],
+  ['Esc alone', [[0, '\x1b']], ['escape']],
+  ['an arrow key', [[0, '\x1b[A']], ['up']],
+  ['an arrow key in three parts', [[0, '\x1b'], [20, '['], [20, 'A']], ['up']],
+  ['an arrow key, its last bytes after the mouse wait', [[0, '\x1b'], [70, '[A']], ['up']],
+  ['alt+q', [[0, '\x1bq']], ['alt+q']],
+  ['alt+q in two parts', [[0, '\x1b'], [20, 'q']], ['alt+q']],
+  ['a paste in two parts', [[0, 'ab'], [20, 'c\x1b[Bd']], ['a', 'b', 'c', 'down', 'd']],
+  ['a mouse press in parts, then a key', [[0, '\x1b[<0;1'], [20, '2;3M'], [20, 'x']], ['mouse 12,3', 'x']],
+]
+for (const [name, parts, want] of INPUT) test(`A289 terminal input: ${name}`, async () => {
+  const got: string[] = []
+  const input = terminalInput(k => got.push((k.meta && k.name !== 'escape' ? 'alt+' : '') + k.name), e => got.push(`mouse ${e.x},${e.y}`))
+  const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+  for (const [gap, text] of parts) { if (gap) await wait(gap); input.write(text) }
+  await wait(700)      // longer than both waits: nothing more can come
+  input.close()
+  assert.deepEqual(got, want)
+})
+
 test('live: Setup login confirmation cancels without launching or saving at 60 columns', async () => {
   const s = fixtureSkills()
   const child = spawn(process.execPath, ['--import', FAKE_TTY, '--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'),
@@ -319,7 +343,7 @@ test('live: Setup login confirmation cancels without launching or saving at 60 c
     else if (stage === 2 && />\s*\[ Sign in to Dev Tunnels/.test(plain)) { stage = 3; child.stdin.write('\r') }
     else if (stage === 3 && plain.includes('y sign in')) { stage = 4; child.stdin.write('n') }
     else if (stage === 4 && plain.includes('enter activate/save')) { stage = 5; child.stdin.write('\x1b') }
-    // A279: q only once Esc closed the form - Esc is a key after some 540 ms, and a q read before that makes it alt+q
+    // A279: q only once Esc closed the form - Esc is a key after some 140 ms (A289), and a q read before that makes it alt+q
     else if (stage === 5 && plain.includes('Dashboard') && !plain.includes('enter activate/save')) { stage = 6; child.stdin.write('q') }
   })
   const timer = setTimeout(() => child.kill(), 60000)
