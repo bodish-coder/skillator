@@ -64,3 +64,7 @@ it first, or strike it with the reason.
 - [ ] F326 drawing: the Dashboard body is drawn twice for the rule; at 120x40 on the real board that is 38 to 54 ms.
 - [ ] A285 `transcript.mjs`, `videoId`: `/watch/?v=`, `/v/ID`, `gaming.youtube.com` and a link without `https://` are not known, so they count as another source; `embed/videoseries?list=A` and `?list=B` are taken for one video.
 - [ ] A285 `transcript.mjs`, `fetchCaptions`: a line of a Python traceback can show a home path in the local message.
+- [ ] A285, medium: `claim-support-check.mjs:115`: links to one page or non-YouTube video still count as two when they differ in a trailing slash, `?t=30`, `www.`, http or https, upper case in the host, or a fragment other than `#t=`. The schema text promises slightly more than the code does.
+- [ ] A285 `transcript.mjs:147`: with no ERROR line, the last line of a warning over several lines is taken as the reason and hides the exit code or signal; a subtitle warning wins over the true last line of a failed run; exit 0 with another warning, such as "Unable to download API page", still says "no captions" (that yt-dlp ends with 0 there is not proved).
+- [ ] A285 `claim-support-check.mjs:115`: a `url` or `source` that is an object becomes `[object Object]` or stops the checker; two rows with the url `n/a` are one source.
+- [ ] A285 tests: none fails when the warning is tried before ERROR, or when `source` is not used at all.
