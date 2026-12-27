@@ -470,7 +470,14 @@ async fn run_cli() -> anyhow::Result<()> {
         }
     }
 
-    let global_proxy = args.proxy.clone();
+    // OBSCURA_PROXY applies to each command, so a proxy can be supplied without
+    // putting credentials on the command line. The multi-worker load balancer
+    // passes the proxy to each worker this way (issue #366).
+    let global_proxy = args.proxy.clone().or_else(|| {
+        std::env::var("OBSCURA_PROXY")
+            .ok()
+            .filter(|s| !s.is_empty())
+    });
     let global_user_agent = args.user_agent.clone();
     let global_storage_dir = args.storage_dir.clone();
     // browse-tars has no stealth mode. Upstream passes this flag to its constructors.
@@ -512,14 +519,7 @@ async fn run_cli() -> anyhow::Result<()> {
             if policy.max_rss_mb.is_some() && !cfg!(target_os = "linux") {
                 tracing::warn!("--worker-max-rss is only supported on Linux and is ignored");
             }
-            // Fall back to OBSCURA_PROXY so a proxy can be supplied without
-            // putting credentials on the command line. The multi-worker load
-            // balancer passes the proxy to each worker this way (issue #366).
-            let proxy = merge_proxy(global_proxy.clone(), proxy).or_else(|| {
-                std::env::var("OBSCURA_PROXY")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-            });
+            let proxy = merge_proxy(global_proxy.clone(), proxy);
             configure_font_directories(&font_dirs)?;
             if ready_file.is_some() && workers != 1 {
                 anyhow::bail!("--ready-file requires --workers 1");
@@ -693,10 +693,10 @@ async fn run_cli() -> anyhow::Result<()> {
         }
         None => {
             print_banner(args.port);
-            if let Some(ref proxy) = args.proxy {
+            if let Some(ref proxy) = global_proxy {
                 tracing::info!("Using proxy: {}", redact_proxy_url(proxy));
             }
-            obscura_cdp::start_with_options(args.port, args.proxy, stealth).await?;
+            obscura_cdp::start_with_options(args.port, global_proxy, stealth).await?;
         }
     }
 

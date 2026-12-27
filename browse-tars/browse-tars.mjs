@@ -4,6 +4,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { get } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -70,19 +71,35 @@ function pidExists(pid) {
   try { return process.kill(pid, 0) } catch (error) { return error.code === 'EPERM' }
 }
 
+/** Read the version page. `fetch` can send the token to a proxy of the shell. A new agent (`agent: false`) never does. */
+const readVersion = (state) => new Promise((done, fail) => {
+  const signal = AbortSignal.timeout(3_000)
+  get(`${state.endpoint}/json/version`, { agent: false, headers: headers(state), signal }, (response) => {
+    let body = ''
+    response.setEncoding('utf8').on('data', (data) => { body += data }).on('error', fail).on('end', () => done(body))
+  }).on('error', fail)
+})
+
 /** True: our server answers. False: it is gone. A server that is only busy throws, so its state is kept. */
 async function answers(state) {
   try {
-    const response = await fetch(`${state.endpoint}/json/version`, { headers: headers(state), signal: AbortSignal.timeout(3_000) })
-    return /^browse-tars\//u.test(JSON.parse(await response.text())?.Browser)
+    return /^browse-tars\//u.test(JSON.parse(await readVersion(state))?.Browser)
   } catch (error) {
     // Another service can have the port after a restart: its answer is not JSON (SyntaxError) or not HTTP (HPE_*).
-    if (error instanceof SyntaxError || /^(ECONNREFUSED|HPE_)/u.test(error.cause?.code) || !pidExists(state.pid)) return false
+    if (error instanceof SyntaxError || /^(ECONNREFUSED|HPE_)/u.test(error.code) || !pidExists(state.pid)) return false
     throw new Error(`browse-tars (pid ${state.pid}) does not answer. Its state stays in ${stateFile}`, { cause: error })
   }
 }
 
-const readState = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null
+function readState() {
+  if (!existsSync(stateFile)) return null
+  const text = readFileSync(stateFile, 'utf8')
+  try {
+    const state = JSON.parse(text)
+    if (Number.isInteger(state.pid) && state.pid > 0 && URL.canParse(state.endpoint) && typeof state.token === 'string') return state
+  } catch { /* the message below says what to do */ }
+  throw new Error(`${stateFile} is damaged. If an obscura process still runs, stop it. Then delete the file`)
+}
 
 /** One start or stop at a time, or the state of one server replaces the other and nothing can stop it. */
 async function locked(action) {
@@ -132,7 +149,8 @@ function playwright() {
   return createRequire(join(benchmark, 'package.json'))('playwright').chromium
 }
 
-export const connect = (server) => playwright().connectOverCDP(server.endpoint, { headers: headers(server), timeout: 10_000 })
+/** Connect with the ws address: for an http address, Playwright sends the token to the proxy of the shell. */
+export const connect = (server) => playwright().connectOverCDP(`${server.endpoint.replace(/^http/u, 'ws')}/devtools/browser`, { headers: headers(server), timeout: 10_000 })
 
 /**
  * Run `job(browser)` in browse-tars. With `allowPrivateNetwork`, a job that fails there runs once

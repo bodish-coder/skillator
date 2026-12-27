@@ -1,14 +1,17 @@
 import { execFile } from 'node:child_process'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
 const options = { timeout: 2_000, windowsHide: true }
+// By its full path: Windows looks for a bare name in the current folder first.
+const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const windowsCommand = 'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { '
   + '"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))" }'
 
 async function processRows() {
   if (process.platform === 'win32') {
-    const result = await execute('powershell.exe', [
+    const result = await execute(powershell, [
       '-NoProfile', '-NonInteractive', '-Command', windowsCommand,
     ], options)
     return result.stdout

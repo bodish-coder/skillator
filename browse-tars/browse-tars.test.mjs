@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
@@ -295,5 +296,99 @@ test('old state that now points to another service does not block stop', async (
     writeFileSync(tokenIn, JSON.stringify({ pid: process.pid, endpoint: `http://127.0.0.1:${other.address().port}`, token: 'x' }))
     assert.equal((await stop()).stopped, false)
     other.close()
+  }
+})
+
+test('each server has its own random token', async () => {
+  const other = await launch({ directory: join(directory, 'token') })
+  const exited = once(other.child, 'exit')
+  other.child.kill()
+  await exited
+  for (const { token } of [server, other]) assert.match(token, /^[0-9a-f]{64}$/u)
+  assert.notEqual(other.token, server.token)
+})
+
+/** Run `action(address, urls)` with a proxy that answers each request itself and records it. */
+async function withProxy(action) {
+  const urls = []
+  const proxy = createServer((request, response) => {
+    urls.push(request.url)
+    response.setHeader('content-type', 'text/html')
+    response.end('<title>from the proxy</title>')
+  }).listen(0, '127.0.0.1')
+  proxy.on('connect', (request, socket) => {
+    urls.push(request.url)
+    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
+  })
+  await once(proxy, 'listening')
+  try { return await action(`http://127.0.0.1:${proxy.address().port}`, urls) } finally { proxy.close() }
+}
+
+test('proxies and settings of the shell do not reach the local requests or the server', () => withProxy(async (address, urls) => {
+  const script = `
+    const { run, start, stop } = await import(${JSON.stringify(new URL('browse-tars.mjs', import.meta.url).href)})
+    const failure = (error) => error.message
+    const title = async (browser) => {
+      const page = await browser.newPage()
+      await page.goto(${JSON.stringify(origin)})
+      return page.title()
+    }
+    const { pid } = await start()
+    const second = await start().catch(failure)
+    const stopped = await stop().catch(failure)
+    if (!stopped.stopped) process.kill(pid)
+    const opened = await run(title, { allowPrivateNetwork: true })
+    const refused = await run(title).catch(failure)
+    console.log(JSON.stringify({ second, stopped: stopped.stopped, opened, refused }))`
+  const env = {
+    ...process.env, BROWSE_TARS_RUN_DIR: join(directory, 'proxied'), NO_PROXY: '', no_proxy: '',
+    HTTP_PROXY: address, HTTPS_PROXY: address, ALL_PROXY: address, NODE_USE_ENV_PROXY: '1',
+    OBSCURA_PROXY: address, OBSCURA_ALLOW_PRIVATE_NETWORK: '1',
+  }
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env, stdio: ['ignore', 'pipe', 'inherit'] })
+  let output = ''
+  child.stdout.on('data', (data) => { output += data })
+  await once(child, 'close')
+  const { second, stopped, opened, refused } = JSON.parse(output)
+  assert.deepEqual(urls, [])
+  assert.match(second, /already runs/u)
+  assert.equal(stopped, true)
+  assert.deepEqual(opened, { engine: 'browse-tars', fallback: false, value: 'fixture' })
+  assert.match(refused, /Chromium did not run/u)
+}))
+
+test('a session with its own proxy is refused, and does not connect directly', () => withProxy(async (address) => {
+  await assert.rejects(browser.newContext({ proxy: { server: address } }), /proxy of a browser context is not supported/u)
+}))
+
+test('fetch uses OBSCURA_PROXY, and --proxy wins', () => withProxy((address, urls) => withProxy(async (other, otherUrls) => {
+  const fetchTitle = async (...options) => {
+    const child = spawn(binary, ['fetch', 'http://93.184.215.14/', '--timeout', '10', '--eval', 'document.title', ...options],
+      { env: { ...process.env, OBSCURA_PROXY: address }, stdio: ['ignore', 'pipe', 'ignore'] })
+    let output = ''
+    child.stdout.on('data', (data) => { output += data })
+    await once(child, 'close')
+    return output.trim()
+  }
+  assert.equal(await fetchTitle(), 'from the proxy')
+  assert.deepEqual([urls, otherUrls], [['http://93.184.215.14/'], []])
+  assert.equal(await fetchTitle('--proxy', other), 'from the proxy')
+  assert.deepEqual([urls.length, otherUrls.length], [1, 1])
+})))
+
+test('a damaged state file says what to do, and is kept', async () => {
+  const { tokenIn } = await start()
+  const state = readFileSync(tokenIn, 'utf8')
+  try {
+    for (const damaged of ['', '{"pid":', 'null', '{}', JSON.stringify({ ...JSON.parse(state), endpoint: 'x' })]) {
+      writeFileSync(tokenIn, damaged)
+      for (const action of [start, stop]) {
+        await assert.rejects(action(), (error) => error.message.includes(`${tokenIn} is damaged`) && error.message.includes('Then delete the file'), damaged)
+      }
+      assert.equal(readFileSync(tokenIn, 'utf8'), damaged)
+    }
+  } finally {
+    writeFileSync(tokenIn, state)
+    assert.equal((await stop()).stopped, true)
   }
 })

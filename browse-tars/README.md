@@ -19,6 +19,15 @@ build takes about 30 minutes with two jobs (`CARGO_BUILD_JOBS`), and downloads a
 Send it as `Authorization: Bearer <token>`. Pages cannot open private or local addresses unless you
 start with `--allow-private-network`. Use that only to test your own local app.
 
+**Token file on Windows:** `state.json` gets the rights of its folder. If other people use this
+computer and can read this repo, set `BROWSE_TARS_RUN_DIR` to a folder in your user profile before
+`start` and `stop`. On Linux and macOS, only you can read the file.
+
+**Proxy:** `browse-tars.mjs` does not use the proxy of the shell: not for its requests to the server,
+and not for the pages. One proxy for all pages works when you start the program directly, with
+`--proxy <address>` or `OBSCURA_PROXY`. A session with its own proxy (`newContext({ proxy })`) is
+refused.
+
 **Use it for your own apps and for pages that you trust.** It is a young browser. It runs the frames
 of all sites in one engine, without the process sandbox of Chrome. We found and fixed four security
 faults in it on 2026-12-27 (see [UPSTREAM.md](UPSTREAM.md)), and there can be more. Do not log in to

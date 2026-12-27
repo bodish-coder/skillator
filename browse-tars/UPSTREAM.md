@@ -62,7 +62,9 @@ browser now checks this itself. Upstream trusts a value that the page can write,
 report the address of another site.
 
 **Local patch, proxy:** a proxy address that is not valid, or has an unknown scheme, stops the
-request. Upstream then sends it without the proxy.
+request. Upstream then sends it without the proxy. `Target.createBrowserContext` with a `proxyServer`
+is refused. Upstream ignores the value, and the pages connect without the proxy. `OBSCURA_PROXY`
+applies to each command. In upstream, only `serve` and the scrape workers read it.
 
 **Local patch, removed frames:** code that still runs in a removed frame gets an empty document
 without cookies, storage or client. Upstream gives it the state of the page, so a frame of another

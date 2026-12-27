@@ -130,7 +130,8 @@ async function withObscura(settings, chromium, run) {
     let stderr = ''
     child.stderr.on('data', (data) => { stderr = (stderr + data).slice(-2_000) })
     const port = await awaitPort(child, readyPath, readPort, () => stderr)
-    const browser = await chromium.connectOverCDP(`http://${host}:${port}`, { timeout: timeoutMs })
+    // With an http address, Playwright sends its first request to the proxy of the shell.
+    const browser = await chromium.connectOverCDP(`ws://${host}:${port}/devtools/browser`, { timeout: timeoutMs })
     const coldConnectMs = +(performance.now() - boot).toFixed(2)
     return await run({
       browser, version: details.version, coldConnectMs, pid: child.pid,

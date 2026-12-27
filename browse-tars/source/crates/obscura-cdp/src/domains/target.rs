@@ -1,3 +1,4 @@
+// Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
 use serde_json::{json, Value};
 
 use crate::dispatch::CdpContext;
@@ -252,6 +253,10 @@ pub async fn handle(
             Ok(json!({ "browserContextIds": ids }))
         }
         "createBrowserContext" => {
+            // Without this error, the pages of the context would connect without the proxy.
+            if params.get("proxyServer").is_some_and(|proxy| !proxy.is_null()) {
+                return Err("The proxy of a browser context is not supported. Start the server with --proxy.".to_string());
+            }
             let id = ctx.create_browser_context();
             Ok(json!({ "browserContextId": id }))
         }
@@ -459,6 +464,19 @@ mod tests {
             .await
             .expect("context listing should succeed");
         assert_eq!(listed["browserContextIds"], json!([context_id]));
+    }
+
+    #[tokio::test]
+    async fn a_browser_context_with_its_own_proxy_is_refused() {
+        let mut ctx = CdpContext::new();
+        let error = handle("createBrowserContext", &json!({"proxyServer": "http://127.0.0.1:9"}), &mut ctx, &None)
+            .await
+            .expect_err("the proxy must not be ignored");
+        assert!(error.contains("proxy"), "{error}");
+        assert!(ctx.browser_contexts.is_empty());
+        handle("createBrowserContext", &json!({"proxyServer": null}), &mut ctx, &None)
+            .await
+            .expect("no proxy is asked for");
     }
 
     #[tokio::test]

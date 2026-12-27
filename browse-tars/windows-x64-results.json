@@ -19,17 +19,17 @@
       "version": "obscura 0.2.8",
       "protocol": "CDP",
       "release": "v0.2.8",
-      "binarySha256": "8986c29f64f932c8ae2c29942f7c6fdbb942960437025dd5115ad02046279b2f",
-      "coldConnectMs": 133.73,
+      "binarySha256": "a68c5c807df27adec42986120c224c331be560456e40ee20e5e10549e7b2d4dc",
+      "coldConnectMs": 235.12,
       "sessionStartup": {
         "samples": 20,
-        "p50Ms": 61.07,
-        "p95Ms": 129.21
+        "p50Ms": 59.01,
+        "p95Ms": 85.35
       },
       "firstAction": {
         "samples": 20,
-        "p50Ms": 243.07,
-        "p95Ms": 310.15
+        "p50Ms": 243.47,
+        "p95Ms": 270.23
       },
       "startupFailures": {
         "count": 0
@@ -40,9 +40,9 @@
       "peakMemory": {
         "metric": "process-tree working set",
         "intervalMs": 500,
-        "samples": 3,
-        "peakMiB": 94.28,
-        "sampleError": "Command failed: powershell.exe -NoProfile -NonInteractive -Command Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))\" }"
+        "samples": 0,
+        "peakMiB": null,
+        "sampleError": "Command failed: C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))\" }"
       },
       "compatibility": {
         "html": {
