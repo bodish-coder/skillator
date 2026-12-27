@@ -594,6 +594,7 @@ function DoList {
     $plan  = ($lines[1] -replace '^plan: *', '')
     $tot = 0; $dn = 0; $open = @()
     foreach ($l in $lines) {
+      if (-not "$l".StartsWith('|')) { continue }   # A280: two function calls per line took most of the time
       $n = RowNum $l
       if ($null -ne $n) {
         $tot++
@@ -607,10 +608,16 @@ function DoList {
     if ($open) { $row += "  (stage $($open -join ',') open)" }
     $row
     "          plan: $plan"
+    # A280: the header of the lines at hand, as HdrField reads it
+    $hdr = @{}
+    foreach ($l in $lines) {
+      if ($l -like '## *') { break }
+      foreach ($k in 'owner', 'worktree') { if (-not $hdr.ContainsKey($k) -and $l -like "${k}: *") { $hdr[$k] = $l.Substring($k.Length + 2) } }
+    }
     if ($lines -match '^seat: ') { "          gauntlet-usage: yes" }
-    $ow = HdrField $f.FullName 'owner'
+    $ow = $hdr['owner']
     if ($ow) { "          owner: $ow" }
-    $wl = HdrField $f.FullName 'worktree'
+    $wl = $hdr['worktree']
     if ($wl) { "          worktree: $wl" }
     "          resume: continue RUN-$id"
   }
