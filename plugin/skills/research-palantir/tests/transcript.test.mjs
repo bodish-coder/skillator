@@ -58,6 +58,13 @@ describe('transcript', () => {
     assert.equal(check({ anchor_quote: 'we test three tents' }).ok, true);
     assert.equal(check({ anchor_quote: 'we test four tents' }).errors[0].code, 'anchor_not_found');
     assert.equal(check({ confidence: 'verified' }).errors[0].code, 'verified_needs_two');
+    // A285: a row that names no source gets it from its video link
+    const web = (id, url) => ({ ...items[0], id, url, source: undefined });
+    const pair = (...rows) => checkClaimSupport(parseEvidenceStore({ items: rows }), { claims: [{ id: 'c1', evidence_ids: rows.map((r) => r.id), confidence: 'verified' }] });
+    assert.equal(pair(items[0], web('w1', `https://youtu.be/${ID}`)).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(web('w1', `https://youtu.be/${ID}`), web('w2', `https://www.youtube.com/watch?v=${ID}&t=9s`)).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(items[0], web('w1', 'https://example.org/tents')).ok, true);
+    assert.equal(pair(items[0], web('w1', 'https://youtu.be/bbbbbbbbbb2')).ok, true);
   });
   it('tells two files of one name apart, and knows a copy', () => {
     const src = (text, file) => evidenceRows([{ start: 0, end: 1, text }], { file })[0].source;
@@ -102,6 +109,15 @@ describe('transcript', () => {
     assert.throws(f({ error: { code: 'ENOENT' } }), /yt-dlp is not installed/);
     assert.throws(f({ status: 1, stderr: 'WARNING: x\nERROR: [youtube] Private video\n' }), /yt-dlp: ERROR: \[youtube\] Private video/);
     assert.throws(f({ status: 0, stdout: '', stderr: '' }), /no captions in "en"/);
+    // A285: a run that failed never says that the video has no captions
+    for (const [r, says] of [
+      [{ status: 2, stderr: 'Usage: yt-dlp [OPTIONS] URL\n\nyt-dlp.exe: error: no such option: --print\n' }, /yt-dlp: .*no such option: --print/],
+      [{ status: null, error: { code: 'EACCES' } }, /yt-dlp could not run \(EACCES\)/],
+      [{ status: null, error: { code: 'EPERM' } }, /yt-dlp could not run \(EPERM\)/],
+      [{ status: null, error: { code: 'ENOBUFS' } }, /yt-dlp could not run \(ENOBUFS\)/],
+      [{ status: 1, stdout: '', stderr: '' }, /yt-dlp failed \(exit code 1\)/],
+      [{ status: null, signal: 'SIGKILL', stderr: '' }, /yt-dlp failed \(SIGKILL\)/],
+    ]) assert.throws(f(r), (e) => says.test(e.message) && !/no captions/.test(e.message), JSON.stringify(r));
     assert.throws(f({}, { lang: 'en,--exec' }), /--lang takes a code/);
   });
   it('gives the same rows from both launchers', { skip: process.platform !== 'win32' }, () => {

@@ -6,6 +6,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { videoId } from './transcript.mjs';
 
 /**
  * @param {string} text
@@ -109,8 +110,9 @@ export function checkClaimSupport(evidenceMap, claimsDoc) {
       }
     }
 
-    // F317: rows of one video (`source`) are one source, however many are cited
-    if (confidence === 'verified' && (evidenceIds.length < 2 || (linked.length === evidenceIds.length && new Set(linked.map((ev) => ev.source ?? ev.id)).size < 2))) {
+    // F317: rows of one video (`source`) are one source, however many are cited; A285: also when a row has only the link
+    const sourceOf = (ev) => ev.source ?? (videoId(ev.url) ? `youtube:${videoId(ev.url)}` : ev.id);
+    if (confidence === 'verified' && (evidenceIds.length < 2 || (linked.length === evidenceIds.length && new Set(linked.map(sourceOf)).size < 2))) {
       errors.push({
         claim_id: claimId,
         code: 'verified_needs_two',

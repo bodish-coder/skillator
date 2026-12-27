@@ -139,10 +139,14 @@ export function fetchCaptions(url, { lang = 'en', run = spawnSync } = {}) {
       '-o', join(dir, '%(id)s'), '--', `https://www.youtube.com/watch?v=${id}`], { encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, cwd: SAFE_CWD });
     if (r.error?.code === 'ENOENT') throw new Error('yt-dlp is not installed - install it, or give a transcript file');
     if (r.error?.code === 'ETIMEDOUT') throw new Error('yt-dlp did not finish in 90 s');
+    if (r.error) throw new Error(`yt-dlp could not run (${r.error.code ?? 'unknown error'})`);
     const files = readdirSync(dir).filter((f) => f.endsWith('.vtt'));
     if (!files.length) {
-      const why = plain((r.stderr ?? '').split('\n').findLast((l) => l.startsWith('ERROR')) ?? '').slice(0, 200);
-      throw new Error(why ? 'yt-dlp: ' + why : `this video has no captions in "${lang}"`);
+      // only a run that succeeded can say that there are no captions
+      const said = (r.stderr ?? '').split('\n').filter((l) => l.trim());
+      const why = plain(said.findLast((l) => l.startsWith('ERROR')) ?? (r.status === 0 ? '' : said.at(-1) ?? '')).slice(0, 200);
+      if (why) throw new Error('yt-dlp: ' + why);
+      throw new Error(r.status === 0 ? `this video has no captions in "${lang}"` : `yt-dlp failed (${r.signal ?? 'exit code ' + r.status})`);
     }
     let info = {};
     try { info = JSON.parse((r.stdout ?? '').trim().split('\n').at(-1)); } catch { /* captions without their title */ }
