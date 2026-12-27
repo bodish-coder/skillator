@@ -18,7 +18,7 @@ import { openIntake, renderIntake } from './intake'
 import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
-import { hostingProfileName } from './lib/healthlines'
+import { hostingProfileName, sessionRow } from './lib/healthlines'
 import { DiagnoseView, EngageConfirm, openRuns, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
@@ -668,7 +668,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const git = gitSummary(await readGitActivity($), await readExplorer($))
     const panelSource = dashboardPanels({ health: { ...health, cols }, runs, unread, workflow, listener, room: cols, ...(wide ? { cell: half } : {}) })
     const healthHoldWide = /^(Watchdog hold|Relay hold|Watchdog off|Watchdog muted)$/
-    const sessionHoldWide = /^session /
+    const sessionHoldWide = sessionRow
     const lineRow = (l: (typeof panelSource)[number]['lines'] extends (infer U)[] | undefined ? U : never, room: number, j: number) =>
       <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>
     const gitHealth = (room: number) => (

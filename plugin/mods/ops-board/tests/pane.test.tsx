@@ -786,7 +786,11 @@ test('F310: Dashboard HEALTH shows this session id under HEALTH at 40 and 100', 
     const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
     const healthAt = texts.findIndex(t => t === 'HEALTH')
     expect(healthAt).toBeGreaterThan(-1)
-    expect(texts.some(t => t === 'session sid-1 · cc-icym' || t.startsWith('session sid-1'))).toBe(true)
+    // owner 2026-12-27: the code has its own line under the id, and both stay above SYSTEM
+    const idAt = texts.lastIndexOf('session sid-1')   // a row and its text both carry it
+    expect(idAt).toBeGreaterThan(healthAt)
+    expect(texts[idAt + 1]).toMatch(/^code {4}cc-\w+$/)
+    if (bodyColumns === 100) expect(texts.indexOf('SYSTEM')).toBeGreaterThan(idAt + 1)
     expect(texts.join('\n')).not.toMatch(/session unknown/)
     await ui.unmount()
   }

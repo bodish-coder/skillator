@@ -1,6 +1,6 @@
 import type { Color } from 'claude-code'
 import type { Level, Machine, Usage, Window } from '../../types'
-import { cells, cut } from './cells'
+import { cut } from './cells'
 import { modelName, strengthName, yodaSeg } from './bandlines'
 import type { Seg, Yoda } from './bandlines'
 import { ageText, DISK, figure, gb, GiB, holdWords, isStale, levelLine, MEM, MUTED_HOW, mutedWords } from './facts'
@@ -13,20 +13,20 @@ export type HealthView = { usage: Usage | null; machine: Machine | null; relay: 
   models?: { name: string; pct: number; at: number }[]   // F225: per-model 7-day windows (watch-cortana's quota cache)
   model?: string | null; effort?: string | number | null   // F312: this session's own; null not known yet, undefined no session (the ops app)
   versions?: string | null   // `skillator <v> · ops-board <v>` (dashboard.ts pluginVersions) - moved here from the Dashboard 2026-12-03
-  sessionId?: string | null; session?: string | null; cols?: number }   // F310: full host id and F109 tag for sessionLine
-export function sessionLine(
+  sessionId?: string | null; session?: string | null; cols?: number }   // F310: full host id and F109 tag for sessionLines
+/** A row that sessionLines made: it keeps the full width above SYSTEM and GIT. */
+export const sessionRow = /^(?:session |code {4})/
+// The full id, then the short code under it (owner 2026-12-27), so that a narrow pane never drops the code.
+export function sessionLines(
   full: string | null | undefined,
   tag: string | null | undefined,
   room: number,
   cutFn: (s: string, room: number) => string = cut,
-): string {
+): string[] {
   const f = (full ?? '').trim() || null
   const t = (tag ?? '').trim() || null
-  if (!f && !t) return cutFn('session unknown', room)
-  if (f && (!t || t === f)) return cutFn(`session ${f}`, room)
-  if (!f && t) return cutFn(`session ${t}`, room)
-  const both = `session ${f} · ${t}`
-  return cells(both) <= room ? both : cutFn(`session ${f}`, room)
+  const lines = [`session ${f ?? t ?? 'unknown'}`, ...(f && t && t !== f ? [`code    ${t}`] : [])]
+  return lines.map(l => cutFn(l, room))
 }
 export type Line = { key: string; segs: Seg[] }
 
@@ -212,7 +212,7 @@ export function healthLines(v: HealthView): Line[] {
   const u = v.usage
   const lines: Line[] = [{ key: 'h:usage', segs: [{ text: 'USAGE', bold: true }] }]
   const sessionRoom = v.cols ?? 1e9
-  lines.push({ key: 'session', segs: [{ text: sessionLine(v.sessionId, v.session, sessionRoom) }] })
+  sessionLines(v.sessionId, v.session, sessionRoom).forEach((text, i) => lines.push({ key: i ? 'session:code' : 'session', segs: [{ text }] }))
   // F225: one label width for every bar - a model name longer than '5-hour ' widens them all (and the profile line), a space kept before each bar
   const lw = Math.max(LABEL, ...(v.models ?? []).map(m => m.name.length + 1))
   lines.push(profileLine(v, lw))

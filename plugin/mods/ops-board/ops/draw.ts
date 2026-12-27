@@ -10,7 +10,7 @@ import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
 import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
 import { shiftText } from '../hooks/lib/shift'
 import { cells, cut, prefix } from '../hooks/lib/cells'
-import { sessionLine } from '../hooks/lib/healthlines'
+import { sessionLines, sessionRow } from '../hooks/lib/healthlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
 import type { State, PointerAction, SkillGuide, HelpItem } from './state'
@@ -900,7 +900,7 @@ function healthBody(s: State, room: number): Seg[][] {
   const credit = row('Credit', [dim('not available')])
   const out: Seg[][] = [
     [{ text: 'Usage'.padEnd(15), bold: true }, dim('from watch-cortana usage-watch level')],
-    [{ text: '  ' + sessionLine(s.sessionId, s.session, s.cols - 2, cut) }],
+    ...sessionLines(s.sessionId, s.session, s.cols - 2, cut).map((text): Seg[] => [{ text: '  ' + text }]),
     profileRow(s),
     ...(s.versions ? [row('Plugins', [dim(s.versions)])] : []),   // moved here from the Dashboard 2026-12-03
     usageRow('5-hour', u?.five ?? null, FIVE_HOLD_PCT, s.now),
@@ -920,7 +920,9 @@ function healthBody(s: State, room: number): Seg[][] {
   if (out.length + profiles.length + machine.length + 2 <= room) return [...out, [], ...profiles, [], ...machine]
   // B32: too tall (80x24) - the gaps and the constant Credit row go first, then the profile
   // table's tail behind a '+N more' line, so the Machine rows stay on screen.
-  const lean = out.filter(l => l !== credit)
+  let lean = out.filter(l => l !== credit)
+  // the session code goes before the profiles do, and the profiles before the Machine rows
+  if (room - lean.length - machine.length < 2) lean = lean.filter(l => !/^ *code {4}/.test(l[0]!.text))
   const left = room - lean.length - machine.length
   if (profiles.length > left && left >= 2) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
   return [...lean, ...profiles, ...machine]
@@ -1654,7 +1656,7 @@ function healthSystemGitSplit(health: Seg[][], git: { core: Seg[][]; extra: Seg[
   const textOf = (row: Seg[]) => row.map(seg => seg.text).join('')
   let i = 1
   const fullWidth: Seg[][] = []
-  while (i < health.length && (/^session /.test(textOf(health[i]!)) || HOLD_WIDE.test(textOf(health[i]!)))) {
+  while (i < health.length && (sessionRow.test(textOf(health[i]!)) || HOLD_WIDE.test(textOf(health[i]!)))) {
     fullWidth.push(fitSegs(health[i]!, cols))
     i++
   }
@@ -1679,7 +1681,7 @@ function trimWideOverview(prefixIn: Seg[][], split: Seg[][], tail: Seg[][], room
   }
   while (body.length > room && dropBlank()) { /* gaps first */ }
   while (body.length > room) {
-    const si = prefix.findIndex((row, i) => i > 0 && /^session /.test(textOf(row)))
+    const si = prefix.findIndex((row, i) => i > 0 && sessionRow.test(textOf(row)))
     if (si < 0) break
     prefix = prefix.filter((_, j) => j !== si)
     body = [...prefix, ...split, ...tail]
@@ -1702,7 +1704,16 @@ function trimWideOverview(prefixIn: Seg[][], split: Seg[][], tail: Seg[][], room
   return body.slice(0, room)
 }
 
+// The line with the session code goes first in a small window: it stays only when no other row has to leave for it.
 function overviewBody(s: State, room: number): Seg[][] {
+  const rows = overviewRows(s, room)
+  if (!s.sessionId || !s.session) return rows
+  const text = (row: Seg[]) => row.map(seg => seg.text).join('').trim()
+  const without = overviewRows({ ...s, session: null }, room), shown = new Set(rows.map(text))
+  return without.every(row => shown.has(text(row))) ? rows : without
+}
+
+function overviewRows(s: State, room: number): Seg[][] {
   // owner 2026-12-03: Health takes the full width; Workflows | Messages share a row when wide.
   // F261: Git sits under Health. Blank gaps go before a panel row does.
   const wide = s.cols >= DASHBOARD_WIDE, half = Math.floor((s.cols - 4) / 2)

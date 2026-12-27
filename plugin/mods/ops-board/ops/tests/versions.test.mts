@@ -57,7 +57,7 @@ test('F310: Dashboard Health shows full id and tag when both fit', () => {
   const health = { usage: null, machine: null, relay: null, now: 0,
     sessionId: '982c2a-ab12-cd34-EF56-session-full', session: 'cu-pend21', cols: 80 }
   const lines = dashboardPanels({ health, runs: null, unread: 0, room: 80 })[0]!.lines!.map(l => l.text)
-  assert.equal(lines[0], 'session 982c2a-ab12-cd34-EF56-session-full · cu-pend21')
+  assert.deepEqual(lines.slice(0, 2), ['session 982c2a-ab12-cd34-EF56-session-full', 'code    cu-pend21'])
 })
 
 test('F220/F226: the Dashboard Health panel - machine and usage as lined-up pairs; the versions on the Health tab', () => {

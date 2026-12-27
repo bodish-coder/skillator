@@ -1205,7 +1205,7 @@ test('F310: Health tab frame with sessionId and session contains the full id', (
     ...initial(80, 24, 0), tab: 'health',
     sessionId: '982c2a-ab12-cd34-EF56-session-full', session: 'cu-pend21',
   }, P).join('\n')
-  assert.match(health, /session 982c2a-ab12-cd34-EF56-session-full · cu-pend21/)
+  assert.match(health, /session 982c2a-ab12-cd34-EF56-session-full *\n +code    cu-pend21/)
 })
 
 test('F176: the Health tab shows the profile table once read, and how to read it before', () => {

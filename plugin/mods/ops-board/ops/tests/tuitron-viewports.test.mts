@@ -148,8 +148,29 @@ test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100
       assert.ok(dash.lines.some(l => /^session /.test(l) && !/\bGIT\b/.test(l)), `${cols}: session line stayed full width`)
     }
     if (cols === 40) assert.match(dash.lines[healthAt + 1]!, /\.\.\.$/)
-    if (cols >= 60) assert.match(dash.lines[healthAt + 1]!, /cu-pend21/)
-    if (cols >= 60) assert.match(hBody, /session 982c2a-ab12-cd34-EF56-session-full . cu-pend21/)
+    assert.match(dash.lines[healthAt + 2]!, /code    cu-pend21/)   // at every width, also where the id is cut
+    assert.match(hBody, /code    cu-pend21/)
+  }
+  // A small window: the code line never costs another row, and the id stays where it was without the code.
+  let both = 0
+  for (const cols of [60, 80, 120]) for (let rows = 16; rows <= 40; rows++) {
+    // HEALTH to MESSAGES: the ticket block around it takes the rows that are left, so it can fold one row earlier
+    const draw = (session: string | null) => {
+      const l = screen({ ...withRuns, tab: 'dashboard', cols, rows, session, sessionId: sid }, { ...P, ascii: true }).lines.map(x => x.trimEnd()).filter(Boolean)
+      const from = l.findIndex(x => x.startsWith('HEALTH')), to = l.findIndex((x, i) => i > from && /^(TICKETS|\* ops)/.test(x))
+      return l.slice(from, to < 0 ? undefined : to)
+    }
+    const one = draw(null), two = draw('cu-pend21')
+    const rest = two.filter(l => !/^code {4}/.test(l))
+    both += two.length - rest.length
+    assert.deepEqual(rest, one, `${cols}x${rows}`)
+  }
+  assert.ok(both > 25, `the code line shows in ${both} of the windows`)
+  // Health tab with a long profile table: the code line never pushes the Machine rows off the screen.
+  for (let rows = 18; rows <= 34; rows++) {
+    const profiles = Array.from({ length: 12 }, (_, i) => `profile-${i}  5h 1%  7d 2%`).join('\n')
+    const machine = (session: string | null) => screen({ ...withRuns, tab: 'health', cols: 80, rows, profiles, session, sessionId: sid }, { ...P, ascii: true }).lines.filter(l => /Machine/.test(l)).length
+    assert.equal(machine('cu-pend21'), machine(null), `80x${rows}`)
   }
   const unk = screen({ ...withRuns, tab: 'dashboard', cols: 80, rows: 36, session: null, sessionId: null }, P)
   assert.match(unk.lines.join('\n'), /session unknown/)

@@ -2,7 +2,7 @@ import type { Color } from 'claude-code'
 import type { AgentRow, ArmView, Explorer, GitActivity, RunView, WorkflowRow } from '../../types'
 import { HEADING } from './board'
 import { ageText, classify, DISK, figure, isStale, MEM } from './facts'
-import { FIVE_HOLD_PCT, sessionLine, usageColor, WEEKLY_STOP_PCT } from './healthlines'
+import { FIVE_HOLD_PCT, sessionLines, usageColor, WEEKLY_STOP_PCT } from './healthlines'
 import type { HealthView } from './healthlines'
 import { cut } from './cells'
 import { runStatus, statusColor } from './runlines'
@@ -16,7 +16,7 @@ type DashboardView = {
   workflow?: { agents: AgentRow[]; workflows: WorkflowRow[] }
   listener?: ArmView | null   // F229: what teams-uhura setup --status last said; null - not read yet
   cell?: number               // F233: the width Workflows is drawn in when beside Messages - the shared column keeps its pair inside
-  room?: number               // F310: Health full width for sessionLine
+  room?: number               // F310: Health full width for sessionLines
 }
 
 export type DashboardPanel = {
@@ -161,7 +161,7 @@ export function dashboardPanels({ health, runs, unread, workflow, listener, cell
     summary: hold ?? watchdog ?? (mach!.pair ? mach!.pair.map(plain).join(' · ') : mach!.text),
     warning: !!hold || machineAmber,
     lines: [
-      line([{ text: sessionLine(health.sessionId, health.session, sessionRoom, cut) }]),
+      ...sessionLines(health.sessionId, health.session, sessionRoom, cut).map(text => line([{ text }])),
       ...(hold || watchdog ? [{ text: (hold ?? watchdog)!, warning: !!hold || machineAmber }] : []),
       mach!,
       // F227 review: amber for a reason no figure shows (a stale lock, a hold still set) - its words, amber
