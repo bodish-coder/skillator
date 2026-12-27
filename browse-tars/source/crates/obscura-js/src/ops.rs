@@ -1369,6 +1369,8 @@ pub type SharedState = Rc<RefCell<ObscuraState>>;
 /// writes to the *parent's* DOM.
 #[derive(Default)]
 pub struct RealmStates {
+    /// The realm of the page itself. Only this realm may use the page's state by default.
+    main: Option<v8::Global<v8::Context>>,
     entries: Vec<(v8::Global<v8::Context>, u32, SharedState)>,
     frame_timers: HashMap<u32, FrameTimers>,
     frame_contexts: HashMap<u32, FrameContext>,
@@ -1392,6 +1394,10 @@ struct FrameContext {
 }
 
 impl RealmStates {
+    pub(crate) fn for_main(main: v8::Global<v8::Context>) -> Self {
+        Self { main: Some(main), ..Default::default() }
+    }
+
     #[cfg(all(feature = "native-webgl", target_os = "linux"))]
     pub(crate) fn discard_native_canvases(&self) {
         for (_, _, state) in &self.entries {
@@ -1717,14 +1723,26 @@ impl RealmStates {
 /// id and passes it, which is both correct here and cheaper than asking V8:
 /// a page with no frames resolves on `frame_id == 0` alone.
 pub fn frame_state(op_state: &OpState, frame_id: u32) -> SharedState {
-    let page = || op_state.borrow::<SharedState>().clone();
     if frame_id == 0 {
-        return page();
+        return op_state.borrow::<SharedState>().clone();
     }
-    match op_state.try_borrow::<Rc<RefCell<RealmStates>>>() {
-        Some(registry) => registry.borrow().by_frame_id(frame_id).unwrap_or_else(page),
-        None => page(),
-    }
+    op_state.try_borrow::<Rc<RefCell<RealmStates>>>()
+        .and_then(|registry| registry.borrow().by_frame_id(frame_id))
+        .unwrap_or_else(detached_state)
+}
+
+/// No live frame has this id. It must not be 0, because 0 is the page.
+const REMOVED_FRAME_ID: u32 = u32::MAX;
+
+/// The state for a frame that is gone. Its code can still run, from a promise or a
+/// reference that another realm keeps. It gets no document, cookies, storage or
+/// client, and an opaque origin. It must never get the state of the page.
+fn detached_state() -> SharedState {
+    let mut state = ObscuraState::new();
+    state.frame_id = REMOVED_FRAME_ID;
+    state.inherited_origin = Some("null".to_string());
+    state.sandbox_opaque_origin = true;
+    Rc::new(RefCell::new(state))
 }
 
 /// The state of the realm running right now, or the page's when the caller is
@@ -1739,19 +1757,23 @@ pub fn realm_state(scope: &mut v8::PinScope, op_state: &OpState) -> SharedState 
         None => return page(),
     };
     let registry = registry.borrow();
-    if registry.entries.is_empty() {
+    // Not `entries.is_empty()`: that is also true after the last frame is removed.
+    if registry.last_frame_context == 0 && registry.entries.is_empty() {
         return page();
     }
     // Not `get_current_context`: an op is a native function bound in the page
     // realm, so V8 reports that realm as current no matter who called it. This
     // one answers "whose code is running", which is the question.
     let current = scope.get_entered_or_microtask_context();
+    if registry.main.as_ref().is_some_and(|main| *main == current) {
+        return page();
+    }
     registry
         .entries
         .iter()
         .find(|(context, _, _)| *context == current)
         .map(|(_, _, state)| state.clone())
-        .unwrap_or_else(page)
+        .unwrap_or_else(detached_state)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -4255,9 +4277,7 @@ fn build_request_client(proxy_url: Option<&str>) -> Result<reqwest::Client, Stri
         .pool_idle_timeout(std::time::Duration::from_secs(300))
         .tcp_keepalive(std::time::Duration::from_secs(60));
     if let Some(proxy) = proxy_url {
-        let p = reqwest::Proxy::all(proxy)
-            .map_err(|e| format!("Invalid op_fetch_url proxy '{}': {}", proxy, e))?;
-        builder = builder.proxy(p);
+        builder = builder.proxy(obscura_net::parse_proxy(proxy).map_err(|e| e.to_string())?);
     }
     builder
         .build()
@@ -4971,7 +4991,8 @@ async fn fetch_url_inner(
     let body = override_body.unwrap_or(body);
 
     let client = match &http_client {
-        Some(client) => client.request_client().await,
+        Some(client) => client.request_client().await
+            .map_err(|error| deno_error::JsErrorBox::generic(error.to_string()))?,
         None => {
             cached_request_client(proxy_url.as_deref()).map_err(deno_error::JsErrorBox::generic)?
         }
@@ -7490,6 +7511,9 @@ fn op_post_frame_message(
     let source = realm_state(scope, state);
     let source = source.borrow();
     let source_frame_id = source.frame_id;
+    if source_frame_id == REMOVED_FRAME_ID {
+        return true; // Dropped: a removed frame has no window that could be the sender.
+    }
     if source_frame_id == 0 && target_frame_id == 0 {
         return false; // The page's self-post uses its existing local task queue.
     }
@@ -7573,6 +7597,9 @@ fn op_frame_document_ready(
     // at the page.
     let parent = realm_state(scope, state);
     let parent_frame_id = parent.borrow().frame_id;
+    if parent_frame_id == REMOVED_FRAME_ID {
+        return 0;
+    }
     let gs = state.borrow::<SharedState>().clone();
     let mut gs = gs.borrow_mut();
     let bytes = url.len().saturating_add(html.len());
@@ -7818,6 +7845,9 @@ fn op_initial_frame(
         let registry = state.borrow::<Rc<RefCell<RealmStates>>>().clone();
         let page = state.borrow::<SharedState>().clone();
         let parent_state = frame_state(state, parent_frame_id);
+        if parent_state.borrow().frame_id == REMOVED_FRAME_ID {
+            return 0;
+        }
         let frame_url = if srcdoc.is_some() { "about:srcdoc" } else { "about:blank" };
         let bytes = frame_url.len().saturating_add(srcdoc.as_ref().map_or(0, String::len));
         if registry.borrow().live_count() >= max_live_frames()

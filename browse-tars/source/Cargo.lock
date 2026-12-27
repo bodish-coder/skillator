@@ -2020,6 +2020,7 @@ dependencies = [
  "async-trait",
  "compression-codecs",
  "encoding_rs",
+ "http",
  "obscura-ssrf",
  "psl",
  "rcgen",

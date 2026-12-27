@@ -10903,12 +10903,20 @@ fn object_fit_dest_positioned(
     }
 }
 
+/// Options for every SVG that a page supplies. By default usvg opens an image
+/// `href` as a path on this computer, also a network path. Only `data:` stays.
+fn svg_options() -> usvg::Options<'static> {
+    let mut opts = usvg::Options::default();
+    opts.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    opts
+}
+
 /// The intrinsic `(width, height)` of an SVG image from its size/`viewBox`,
 /// used to preserve aspect ratio under `object-fit`. Parses the SVG once; the
 /// eventual raster re-parses in `render_svg` (only reached for a non-`fill`
 /// object-fit on an SVG image, which is rare).
 fn svg_intrinsic(bytes: &[u8]) -> Option<(f32, f32)> {
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(bytes, &svg_options()).ok()?;
     let size = tree.size();
     if size.width() > 0.0 && size.height() > 0.0 {
         Some((size.width(), size.height()))
@@ -10926,7 +10934,7 @@ fn svg_image_intrinsic_metadata(bytes: &[u8]) -> Option<crate::ReplacedIntrinsic
     // which `Tree::size()` necessarily resolves. It must not, however, turn a
     // malformed XML prefix that merely resembles an SVG root into successful
     // image metadata. Use the same parser as paint as the validity gate first.
-    let _validated = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let _validated = usvg::Tree::from_data(bytes, &svg_options()).ok()?;
     let source = std::str::from_utf8(bytes).ok()?;
     let mut remaining = source.trim_start_matches('\u{feff}').trim_start();
     let tail = loop {
@@ -11301,7 +11309,7 @@ fn render_svg_with_font_database(
     if width == 0 || height == 0 {
         return None;
     }
-    let mut opts = usvg::Options::default();
+    let mut opts = svg_options();
     // The outer replaced element supplies the SVG document viewport. Force
     // that used CSS size onto the root before usvg resolves `viewBox`:
     // a missing height is represented as 100%, which usvg otherwise resolves

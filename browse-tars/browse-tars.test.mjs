@@ -168,6 +168,47 @@ test('without the option, no engine sends a request to a private address', async
   assert.equal(requests.length, before)
 })
 
+test('a page cannot take the URL of another site', async () => {
+  const page = await (await browser.newContext()).newPage()
+  const other = origin.replace('127.0.0.1', 'localhost')
+  await page.goto(`${origin}/start`)
+  await page.evaluate((url) => { globalThis.__virtualUrl = url }, `${other}/forged`)
+  await page.evaluate(() => 1)
+  assert.equal(page.url(), `${origin}/start`)
+  await page.evaluate((url) => globalThis.__obscuraNavigateToFragment?.(url, false), `${other}/forged#x`)
+  await page.evaluate(() => 1)
+  assert.equal(page.url(), `${origin}/start`)
+  // Normal routing of a single-page app still works.
+  await page.goto(`${origin}/start`)
+  await page.evaluate(() => history.pushState(null, '', '/next'))
+  await page.waitForURL(`${origin}/next`, { timeout: 5_000 })
+  // A refused address gives an error in the page, so its history and the browser's stay the same.
+  const push = (url) => page.evaluate((to) => {
+    try { history.pushState(null, '', to) } catch (error) { return error.name }
+    return location.href
+  }, url)
+  assert.equal(await push(origin.replace('//', '//user@')), 'SecurityError')
+  await page.goto('data:text/html,<p>x')
+  assert.equal(await push('data:text/html,<p>y'), 'SecurityError')
+  assert.match(await push('#part'), /^data:.*#part$/u)
+  assert.match(await page.evaluate(() => location.href), /#part$/u)
+})
+
+test('an SVG cannot show a file of this computer', async () => {
+  const file = join(directory, 'private.svg')
+  writeFileSync(file, '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="red"/></svg>')
+  const page = await (await browser.newContext()).newPage()
+  const shot = async (href) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="50"><image width="50" height="50" xlink:href="${href}"/></svg>`
+    await page.setContent(`<body style="margin:0;background:#fff"><img width="50" height="50" src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}">`)
+    return page.screenshot({ clip: { x: 0, y: 0, width: 50, height: 50 } })
+  }
+  const empty = await shot('')
+  assert.deepEqual(await shot(file.replaceAll('\\', '/')), empty)
+  // The check can see a picture: one inside the SVG is still drawn.
+  assert.notDeepEqual(await shot(`data:image/svg+xml;base64,${readFileSync(file).toString('base64')}`), empty)
+})
+
 test('a redirect to a private address is not followed', async () => {
   // The proxy plays a public server, so the first hop is allowed without internet access.
   const before = requests.length

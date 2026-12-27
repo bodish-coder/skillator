@@ -757,12 +757,13 @@ impl ObscuraJsRuntime {
             });
 
             {
+                let main = runtime.main_context();
                 let op_state = runtime.op_state();
                 let mut op_state = op_state.borrow_mut();
                 op_state.put(state_clone);
                 // Empty until a frame realm exists, which is what keeps the
                 // lookup free for pages that have no frames.
-                op_state.put(Rc::new(RefCell::new(crate::ops::RealmStates::default())));
+                op_state.put(Rc::new(RefCell::new(crate::ops::RealmStates::for_main(main))));
             }
 
             let isolate_handle = runtime.v8_isolate().thread_safe_handle();
@@ -25021,7 +25022,7 @@ mod tests {
             if configured > 0 {
                 assert_eq!(actual_agent, [if configured == 2 { "HeaderBrowser/2.0" } else { "ConfiguredBrowser/1.0" }]);
             } else {
-                assert!(actual_agent[0].contains("Chrome/"), "{request}");
+                assert!(actual_agent[0].contains("browse-tars/"), "{request}");
             }
             assert_eq!(agents(&preflight), actual_agent, "stealth={stealth}: {preflight}");
             let preflight = preflight.to_ascii_lowercase();

@@ -54,5 +54,26 @@ for all requests still go to each address that a page opens directly, as in Chro
 connection. Upstream does not, so on Windows about one client in five got a connection reset and not
 the 401 or 403 response.
 
+**Local patch, SVG files:** an `<image>` in an SVG loads only `data:` addresses. Upstream lets a web
+page draw picture files of this computer, or of a network path.
+
+**Local patch, page address:** a page can change its own address only inside its own origin. The
+browser now checks this itself. Upstream trusts a value that the page can write, so a page could
+report the address of another site.
+
+**Local patch, proxy:** a proxy address that is not valid, or has an unknown scheme, stops the
+request. Upstream then sends it without the proxy.
+
+**Local patch, removed frames:** code that still runs in a removed frame gets an empty document
+without cookies, storage or client. Upstream gives it the state of the page, so a frame of another
+site could read the text, the cookies and the storage of the page that removed it.
+
+Look for these four in upstream at each update. Keep the patches until upstream has the same rules.
+
+**Unit tests:** run them with `cargo test -p <crate> --lib`. On Windows
+`read_body_capped_reads_body_within_cap` fails because its test server closes too early. Some tests
+change settings of the whole process, so about eight fail in a full run and pass alone. Run a failed
+test alone (`-- --exact <name>`) before you trust the failure.
+
 **Fonts:** Liberation 2.1.5 (SIL OFL 1.1) replaces 1.07.4 (GPLv2 with exceptions), by the owner's
 ruling of 2026-12-27.

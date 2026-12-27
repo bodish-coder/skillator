@@ -1,3 +1,4 @@
+// Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -397,23 +398,23 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn with_full_options_falls_back_to_chrome_default() {
+    async fn with_full_options_falls_back_to_the_true_default() {
         let ctx = BrowserContext::with_full_options(
             "test".to_string(),
             None,
             false,
             None,
         );
-        assert!(ctx.user_agent.contains("Chrome"));
+        assert!(ctx.user_agent.contains("browse-tars/"));
         let client_ua = ctx.http_client.user_agent.read().await.clone();
-        assert!(client_ua.contains("Chrome"));
+        assert!(client_ua.contains("browse-tars/"));
         assert_eq!(ctx.user_agent, client_ua);
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn with_options_keeps_default_user_agent() {
         let ctx = BrowserContext::with_options("test".to_string(), None, false);
-        assert!(ctx.user_agent.contains("Chrome"));
+        assert!(ctx.user_agent.contains("browse-tars/"));
     }
 
     fn temp_storage_dir(name: &str) -> PathBuf {

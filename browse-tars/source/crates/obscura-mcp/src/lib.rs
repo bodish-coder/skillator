@@ -1,3 +1,4 @@
+// Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
 // The tools/list JSON literal expanded by serde_json::json! is large
 // enough now (32 tool definitions) that the default macro recursion
 // limit (128) overflows. Bumping for this crate only.
@@ -2280,7 +2281,8 @@ async fn fetch_web_search(
     keyless: bool,
 ) -> Result<Value, String> {
     // The context's client carries the configured proxy, CA roots and SSRF guard.
-    let client = state.context.http_client.request_client().await;
+    let client = state.context.http_client.request_client().await
+        .map_err(|error| error.to_string())?;
     let mut builder = client.post(request.url).body(request.body);
     for (name, value) in request.headers {
         builder = builder.header(name, value);

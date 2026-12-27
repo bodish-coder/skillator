@@ -19,17 +19,17 @@
       "version": "obscura 0.2.8",
       "protocol": "CDP",
       "release": "v0.2.8",
-      "binarySha256": "4a822992b70214ff43dbd937d7635062cbe8f4c26924f29c5d0ec687b1d79265",
-      "coldConnectMs": 110,
+      "binarySha256": "8986c29f64f932c8ae2c29942f7c6fdbb942960437025dd5115ad02046279b2f",
+      "coldConnectMs": 133.73,
       "sessionStartup": {
         "samples": 20,
-        "p50Ms": 54.48,
-        "p95Ms": 89.81
+        "p50Ms": 61.07,
+        "p95Ms": 129.21
       },
       "firstAction": {
         "samples": 20,
-        "p50Ms": 214.87,
-        "p95Ms": 234.86
+        "p50Ms": 243.07,
+        "p95Ms": 310.15
       },
       "startupFailures": {
         "count": 0
@@ -40,8 +40,9 @@
       "peakMemory": {
         "metric": "process-tree working set",
         "intervalMs": 500,
-        "samples": 5,
-        "peakMiB": 93.59
+        "samples": 3,
+        "peakMiB": 94.28,
+        "sampleError": "Command failed: powershell.exe -NoProfile -NonInteractive -Command Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.WorkingSetSize / 1024))\" }"
       },
       "compatibility": {
         "html": {

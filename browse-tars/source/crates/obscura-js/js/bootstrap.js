@@ -13584,11 +13584,19 @@ globalThis.atob = globalThis.atob || ((s) => {
     // Same-origin restriction (HTML spec): pushState/replaceState may only
     // rewrite the URL within the document's origin. Without this a page could
     // spoof its own URL to a cross-origin or file:// value, which the host then
-    // adopts as page.url via sync_virtual_url (#1055). Opaque-origin documents
-    // (about:blank, file:) have no comparable origin, so they are left as-is.
+    // adopts as page.url via sync_virtual_url (#1055). Documents without an
+    // origin (about:, data:, file:) keep all but the fragment, and a file also
+    // its query. Keep this the same as `may_rewrite_url` in fork_virtual_url.rs:
+    // the host refuses the rest, and then the two histories would differ.
     let baseUrl = null;
     try { baseUrl = new URL(base); } catch (e) {}
-    if (baseUrl && baseUrl.origin && baseUrl.origin !== "null" && target.origin !== baseUrl.origin) {
+    const fixedPart = (u) => {
+      const user = u.username + ":" + u.password + "@";
+      if (u.origin && u.origin !== "null") return user + u.origin;
+      const whole = __stripFragment(u.href);
+      return user + (u.protocol === "file:" ? whole.split("?")[0] : whole);
+    };
+    if (baseUrl && fixedPart(target) !== fixedPart(baseUrl)) {
       throw new DOMException(
         "Failed to execute '" + method + "' on 'History': A history state object with URL '" +
           target.href + "' cannot be created in a document with origin '" + baseUrl.origin + "'.",

@@ -1967,6 +1967,37 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_frame_never_gets_the_state_of_the_page() {
+        let mut parent = page("https://parent.example/", "<title>private title</title><p id=p>private text</p>");
+        let jar = std::sync::Arc::new(obscura_net::CookieJar::new());
+        jar.set_cookie("sid=secret; Path=/", &url::Url::parse("https://parent.example/").unwrap());
+        parent.set_cookie_jar(jar);
+        parent.evaluate("localStorage.setItem('k', 'private value')").unwrap();
+        let frame = FrameRealm::new(&mut parent, 1, 0, "https://evil.example/", "<title>evil</title>").unwrap();
+        let read = "(() => { const t = (f) => { try { return String(f()) } catch (e) { return 'error' } };
+            return [t(() => document.title), t(() => document.cookie), t(() => localStorage.getItem('k')),
+                t(() => document.querySelector('p')?.textContent), t(() => document.documentElement?.outerHTML)].join('|'); })()";
+        let before = frame.evaluate(&mut parent, read).unwrap().to_string();
+        assert!(before.contains("evil") && !before.contains("private") && !before.contains("secret"), "{before}");
+        parent.forget_frame_state(frame.frame_id());
+        let after = frame.evaluate(&mut parent, read).unwrap().to_string();
+        assert!(!after.contains("private") && !after.contains("secret"), "{after}");
+        // It must not send a message that looks as if the page sent it. A live frame can send.
+        let live = FrameRealm::new(&mut parent, 2, 0, "https://other.example/", "<p>live</p>").unwrap();
+        live.execute_script(&mut parent, "parent.postMessage('from live', '*')").unwrap();
+        assert_eq!(parent.take_pending_frame_messages().len(), 1);
+        frame.execute_script(&mut parent, "parent.postMessage('forged', '*')").unwrap();
+        assert!(parent.take_pending_frame_messages().is_empty());
+        let created = frame.evaluate(&mut parent, "(() => { try { const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f); } catch (e) {} return 1; })()");
+        assert!(created.is_ok());
+        assert!(parent.take_pending_frames().is_empty(), "a removed frame cannot open a frame");
+        parent.forget_frame_state(live.frame_id());
+        // The page keeps its own state, also when no frame is left.
+        assert_eq!(parent.evaluate("[document.title, document.cookie, localStorage.getItem('k')].join('|')").unwrap(),
+            serde_json::json!("private title|sid=secret|private value"));
+    }
+
+    #[test]
     fn opaque_origin_frames_are_never_same_origin() {
         let mut parent = page("https://parent.example/", "<html><body></body></html>");
         let frame = FrameRealm::new(

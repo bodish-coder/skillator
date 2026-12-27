@@ -19,6 +19,11 @@ build takes about 30 minutes with two jobs (`CARGO_BUILD_JOBS`), and downloads a
 Send it as `Authorization: Bearer <token>`. Pages cannot open private or local addresses unless you
 start with `--allow-private-network`. Use that only to test your own local app.
 
+**Use it for your own apps and for pages that you trust.** It is a young browser. It runs the frames
+of all sites in one engine, without the process sandbox of Chrome. We found and fixed four security
+faults in it on 2026-12-27 (see [UPSTREAM.md](UPSTREAM.md)), and there can be more. Do not log in to
+a real account and open an unknown site in the same session. For unknown sites, use Chrome.
+
 **In a script,** `run` with `allowPrivateNetwork: true` falls back to Chromium and says so. The job
 can run twice, so it must be safe to repeat. Without that option there is no fallback, because
 Chromium cannot block private addresses. The job then fails with the reason.

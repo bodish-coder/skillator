@@ -370,6 +370,22 @@ pub(crate) fn serialized_request_origin(
         .unwrap_or_else(|| "null".to_string())
 }
 
+/// The proxy for all requests. An address that cannot work is an error: without the
+/// proxy the requests would leave from this computer. `Proxy::all` alone is not enough.
+/// It accepts any URL, reads it again as `http::Uri`, and uses no proxy if that fails.
+pub fn parse_proxy(address: &str) -> Result<reqwest::Proxy, ObscuraNetError> {
+    let invalid = || ObscuraNetError::Network("The proxy address is not valid".into());
+    let with_scheme = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
+    let url = Url::parse(&with_scheme).map_err(|_| invalid())?;
+    let known = matches!(url.scheme(), "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h");
+    let uri: http::Uri = url.as_str().parse().map_err(|_| invalid())?;
+    let host = uri.authority().map_or("", |authority| authority.as_str().rsplit('@').next().unwrap_or(""));
+    if !known || host.is_empty() || host.parse::<http::uri::Authority>().is_err() {
+        return Err(invalid());
+    }
+    reqwest::Proxy::all(url).map_err(|_| invalid())
+}
+
 pub(crate) fn redirect_taints_origin(
     request: &ResourceRequest,
     current: &Url,
@@ -1149,8 +1165,8 @@ impl ObscuraHttpClient {
         self.allow_file_access.store(allow, Ordering::Relaxed);
     }
 
-    async fn get_client(&self) -> &Client {
-        self.client.get_or_init(|| async {
+    async fn get_client(&self) -> Result<&Client, ObscuraNetError> {
+        self.client.get_or_try_init(|| async {
             let mut builder = Client::builder()
                 .redirect(Policy::none())
                 .timeout(self.timeout)
@@ -1171,12 +1187,10 @@ impl ObscuraHttpClient {
             }
 
             if let Some(ref proxy) = self.proxy_url {
-                if let Ok(p) = reqwest::Proxy::all(proxy.as_str()) {
-                    builder = builder.proxy(p);
-                }
+                builder = builder.proxy(parse_proxy(proxy)?);
             }
 
-            builder.build().expect("failed to build HTTP client")
+            Ok(builder.build().expect("failed to build HTTP client"))
         }).await
     }
 
@@ -1185,8 +1199,8 @@ impl ObscuraHttpClient {
     /// Scripted fetch/XHR uses the same pool as navigation instead of a
     /// process-global client. This keeps its async network state inside the
     /// same ownership boundary as the V8 runtime (issue #453).
-    pub async fn request_client(&self) -> Client {
-        self.get_client().await.clone()
+    pub async fn request_client(&self) -> Result<Client, ObscuraNetError> {
+        self.get_client().await.cloned()
     }
 
     /// Read-only accessor for the proxy URL the client was configured with
@@ -1687,7 +1701,7 @@ impl ObscuraHttpClient {
 
             drop(extra_headers);
             let default_form_type = method == Method::POST && !headers.contains_key(reqwest::header::CONTENT_TYPE);
-            let mut req_builder = self.get_client().await.request(method.clone(), current_url.as_str())
+            let mut req_builder = self.get_client().await?.request(method.clone(), current_url.as_str())
                 .headers(headers);
 
             if let Some(ref b) = body {
@@ -3308,6 +3322,34 @@ mod ssrf_tests {
                 "status={status} headers={headers:?}",
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_proxy_address_that_is_not_valid_stops_the_request() {
+        let (url, mut seen) = http_fixture(vec![ok_response("", "direct")]).await;
+        for address in [
+            "http://[", "", "socks://127.0.0.1:9", "sock5://127.0.0.1:9", "ftp://127.0.0.1:9", "http://${PROXY_HOST}:9",
+            "http://{host}:9", "socks5://pröxy.example:9", "socks5://a%20b:9", "socks5://", "socks5:///x", "http://a b:9",
+        ] {
+            let client = ObscuraHttpClient::with_full_options(Arc::new(CookieJar::new()), Some(address), true);
+            let error = client.fetch(&url).await.unwrap_err();
+            assert!(error.to_string().contains("proxy"), "{address}: {error}");
+            assert!(client.request_client().await.is_err());
+        }
+        // These are accepted, and a proxy that does not answer is not skipped.
+        let mut refused = tokio::task::JoinSet::new();
+        for address in ["127.0.0.1:9", "user:p%40ss@127.0.0.1:9", "http://us{er:pa@ss@127.0.0.1:9", "socks5://user:pass@127.0.0.1:9",
+            "socks5://us{er:pa@ss@127.0.0.1:9", "http://[::1]:9", "http://127.0.0.1:9", "SOCKS5://127.0.0.1:9", "socks5h://127.0.0.1:9", "socks4a://127.0.0.1:9"] {
+            let client = ObscuraHttpClient::with_full_options(Arc::new(CookieJar::new()), Some(address), true);
+            assert!(client.request_client().await.is_ok(), "{address}");
+            let url = url.clone();
+            refused.spawn(async move { (address, client.fetch(&url).await.is_err()) });
+        }
+        while let Some(result) = refused.join_next().await {
+            let (address, failed) = result.unwrap();
+            assert!(failed, "{address}");
+        }
+        assert!(seen.try_recv().is_err(), "no request may go out directly");
     }
 
     #[tokio::test]
