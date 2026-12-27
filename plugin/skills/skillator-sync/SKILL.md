@@ -25,7 +25,7 @@ Run the helper script from this skill's `scripts/` folder (`$SYNC` below):
 
 Flags:
 - `[SKILL...]` — optional skill names (e.g. `code-yoda design-arwen`); omit to
-  sweep every `skills/*/UPSTREAM.md`.
+  sweep every `skills/*/UPSTREAM.md`, and in a checkout also `browse-tars/UPSTREAM.md`.
 - `--daily` / `-Daily` — pass through per-skill daily stamp throttle.
 - `--skills-dir <DIR>` / `-SkillsDir <DIR>` — override the skills root.
 

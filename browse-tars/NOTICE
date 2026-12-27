@@ -1,0 +1,24 @@
+browse-tars
+
+This directory contains a modified copy of Obscura.
+  Source:  https://github.com/h4ckf0r0day/obscura, release v0.2.8
+  Licence: Apache License 2.0 (source/LICENSE)
+Files with the first line "Modified by the skillator project for browse-tars"
+were changed. UPSTREAM.md lists the changes and the removed parts.
+
+Vendored libraries, each under its own licence:
+  source/vendor/taffy        MIT (source/vendor/taffy/LICENSE)
+  source/vendor/cosmic-text  MIT or Apache-2.0 (LICENSE-MIT, LICENSE-APACHE)
+
+Fonts in source/crates/obscura-render/assets, compiled into the program:
+  liberation-*.ttf      Liberation Fonts 2.1.5, unmodified, SIL OFL 1.1
+                        (licenses/Liberation-Fonts-OFL-1.1.txt)
+  dejavu-sans*.ttf      DejaVu Fonts, Bitstream Vera and Arev licences
+                        (licenses/DejaVu-Fonts.txt)
+  noto-color-emoji.ttf  Noto Color Emoji, SIL OFL 1.1
+                        (source/crates/obscura-render/assets/LICENSE-NOTO-COLOR-EMOJI.txt)
+
+The Rust dependencies are not in this directory. Cargo downloads them at the
+versions in source/Cargo.lock. They have permissive licences or MPL-2.0. No
+program built from this directory is distributed. A distribution would have to
+include the licence text of each dependency.

@@ -1,0 +1,27 @@
+# Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
+[package]
+name = "obscura-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+render = ["obscura-browser/render", "dep:base64"]
+
+[dependencies]
+obscura-browser = { workspace = true }
+obscura-dom = { workspace = true }
+obscura-net = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+base64 = { workspace = true, optional = true }
+
+# Upstream code still names features that browse-tars removed (UPSTREAM.md).
+[lints.rust]
+unexpected_cfgs = "allow"

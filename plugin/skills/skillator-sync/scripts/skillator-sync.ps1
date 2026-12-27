@@ -26,6 +26,12 @@ function Fail-Die([string]$msg, [int]$code = 2) {
 
 function Test-Sha40([string]$s) { return $s -cmatch '^[0-9a-f]{40}$' }
 
+# browse-tars is not a skill: its source stays outside the plugin (F315).
+function Get-ManifestPath([string]$dir, [string]$name) {
+  if ($name -eq 'browse-tars') { return (Join-Path $dir '..\..\browse-tars\UPSTREAM.md') }
+  return (Join-Path (Join-Path $dir $name) 'UPSTREAM.md')
+}
+
 function Invoke-Sweep([string[]]$rest) {
   $daily = $false
   $skillsDir = $defaultSkillsDir
@@ -51,7 +57,7 @@ function Invoke-Sweep([string[]]$rest) {
   $manifests = @()
   if ($filters.Count -gt 0) {
     foreach ($s in $filters) {
-      $m = Join-Path (Join-Path $skillsDir $s) 'UPSTREAM.md'
+      $m = Get-ManifestPath $skillsDir $s
       if (-not (Test-Path -LiteralPath $m -PathType Leaf)) { Fail-Die "manifest not found for skill '$s': $m" 2 }
       $manifests += $m
     }
@@ -61,6 +67,8 @@ function Invoke-Sweep([string[]]$rest) {
       $m = Join-Path $d.FullName 'UPSTREAM.md'
       if (Test-Path -LiteralPath $m -PathType Leaf) { $manifests += $m }
     }
+    $m = Get-ManifestPath $skillsDir 'browse-tars'
+    if (Test-Path -LiteralPath $m -PathType Leaf) { $manifests += $m }
   }
 
   if ($manifests.Count -eq 0) { Fail-Die "no UPSTREAM.md manifests found in $skillsDir" 2 }
@@ -134,7 +142,7 @@ function Invoke-Absorb([string[]]$rest) {
   if (-not (Test-Sha40 $newsha)) { Fail-Die "absorb: commit must be a 40-hex sha, got '$newsha'" 2 }
   if ($day -notmatch '^\d{4}-\d{2}-\d{2}$') { Fail-Die "absorb: date must be YYYY-MM-DD, got '$day'" 2 }
 
-  $manifest = Join-Path (Join-Path $skillsDir $skill) 'UPSTREAM.md'
+  $manifest = Get-ManifestPath $skillsDir $skill
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { Fail-Die "absorb: manifest not found: $manifest" 2 }
 
   $lines = [IO.File]::ReadAllLines($manifest, [Text.Encoding]::UTF8)
@@ -315,6 +323,7 @@ switch ("`$op `$repo") {
   'latest pbakaus/impeccable' { Write-Output '96376d862041ae75b72d1dd751907ded25ffe11e'; exit 0 }
   'latest nextlevelbuilder/ui-ux-pro-max-skill' { Write-Output 'a3cceff753ff78e86908584bf1c36e4fbfb4365b'; exit 0 }
   'latest phuryn/pm-skills' { Write-Output '8202bdd7f172f55636102768083461e43b6ec359'; exit 0 }
+  'latest h4ckf0r0day/obscura' { Write-Output '2a79d28c6cca58949a96f54c859be32d075ee3e2'; exit 0 }
   'latest uditgoenka/autoresearch' { Write-Output '3b18f5e030bb55a46ba4bab3b397e2bf49465cb0'; exit 0 }
   'latest Jakeschincariol/youtube-agent-skill' { Write-Output 'a2feb2104981a375ffd4f87ee04f4f5344ac43c6'; exit 0 }
   'latest ZeroPointRepo/youtube-skills' { Write-Output '4f7994b94e7d5e250c3b51102d609992e04d5d0d'; exit 0 }
@@ -326,7 +335,7 @@ exit 2
     $env:UPSTREAM_CHECK_FETCH = $realStubPath
     $r = Run-Sync @('check')
     Assert-Ok ($r.Rc -eq 0) "real manifests sweep exits 0 under matching stub, got $($r.Rc): $($r.Out)"
-    Assert-Ok ($r.Out -match '(?m)^summary: 27 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 27 pinned upstream rows across the tracked manifests: $($r.Out)"
+    Assert-Ok ($r.Out -match '(?m)^summary: 28 unchanged, 0 changed, 0 error$') "real manifests sweep checks all 28 pinned upstream rows across the tracked manifests: $($r.Out)"
 
     if ($script:failCnt -gt 0) { exit 1 }
     Write-Output "ok - skillator-sync.ps1 selftest ($($script:pass)/$($script:pass) passed)"

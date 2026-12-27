@@ -1,0 +1,47 @@
+# Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
+[package]
+name = "obscura-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "obscura"
+path = "src/main.rs"
+
+[[bin]]
+name = "obscura-worker"
+path = "src/worker.rs"
+
+[features]
+default = []
+render = ["obscura-browser/render", "obscura-cdp/render", "obscura-mcp/render"]
+
+[dependencies]
+obscura-browser = { workspace = true }
+obscura-mcp = { workspace = true }
+obscura-cdp = { workspace = true }
+obscura-dom = { workspace = true }
+obscura-net = { workspace = true }
+obscura-js = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+tokio-tungstenite = { workspace = true }
+futures-util = "0.3"
+
+# Upstream code still names features that browse-tars removed (UPSTREAM.md).
+[lints.rust]
+unexpected_cfgs = "allow"

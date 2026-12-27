@@ -1,5 +1,6 @@
 {
   "exclude": [
+    "browse-tars/source/**",
     ".skillator/reports/**",
     ".skillator/worktrees/**",
     ".taskwork/**",

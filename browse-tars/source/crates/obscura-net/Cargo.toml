@@ -1,0 +1,40 @@
+# Modified by the skillator project for browse-tars, 2026-12-27. See browse-tars/UPSTREAM.md.
+[package]
+name = "obscura-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+
+[dependencies]
+obscura-ssrf = { workspace = true }
+reqwest = { workspace = true }
+# Keep embedded consumers above the vulnerable transitive zstd requirements.
+compression-codecs = { version = "0.4.46", default-features = false }
+tokio = { workspace = true }
+url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+async-trait = "0.1"
+encoding_rs = "0.8"
+tempfile = "3"
+psl = "2"
+
+[dev-dependencies]
+socket2 = "0.6"
+# TLS fixtures for the configured-roots tests: rcgen mints a throwaway CA + leaf,
+# tokio-rustls serves one HTTPS response with them. Pinned to the ring
+# provider so the test binary has a single rustls CryptoProvider (reqwest's
+# rustls also uses ring; adding aws-lc-rs would make provider auto-selection
+# panic).
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+
+# Upstream code still names features that browse-tars removed (UPSTREAM.md).
+[lints.rust]
+unexpected_cfgs = "allow"

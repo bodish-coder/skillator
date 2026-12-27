@@ -7,7 +7,8 @@
 #   skillator-sync.sh --selftest
 #
 # Sweeps every <skills-dir>/*/UPSTREAM.md (default: sibling skills under ../,
-# sorted by skill name) or only the named SKILLs. Delegates per-manifest commit
+# sorted by skill name) or only the named SKILLs. In a checkout, it also sweeps
+# browse-tars/UPSTREAM.md at the repo root (F315). Delegates per-manifest commit
 # comparison to practice/scripts/upstream-check.sh (or ../<skill>/upstream-check.sh)
 # and prefixes each output line with the skill name:
 #   unchanged <skill> <name> <sha7>
@@ -40,6 +41,11 @@ is_sha40() {
   printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{40}$'
 }
 
+# browse-tars is not a skill: its source stays outside the plugin (F315).
+manifest_of() {
+  if [ "$2" = browse-tars ]; then echo "$1/../../browse-tars/UPSTREAM.md"; else echo "$1/$2/UPSTREAM.md"; fi
+}
+
 do_check() {
   daily=0
   skills_dir=$default_skills_dir
@@ -62,12 +68,12 @@ do_check() {
   manifests=
   if [ -n "$filters" ]; then
     for s in $filters; do
-      m="$skills_dir/$s/UPSTREAM.md"
+      m=$(manifest_of "$skills_dir" "$s")
       [ -f "$m" ] || die "manifest not found for skill '$s': $m" 2
       manifests="$manifests $m"
     done
   else
-    for m in "$skills_dir"/*/UPSTREAM.md; do
+    for m in "$skills_dir"/*/UPSTREAM.md "$(manifest_of "$skills_dir" browse-tars)"; do
       [ -f "$m" ] || continue
       manifests="$manifests $m"
     done
@@ -160,7 +166,7 @@ $1"
   is_sha40 "$newsha" || die "absorb: commit must be a 40-hex sha, got '$newsha'" 2
   printf '%s\n' "$day" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || die "absorb: date must be YYYY-MM-DD, got '$day'" 2
 
-  manifest="$skills_dir/$skill/UPSTREAM.md"
+  manifest=$(manifest_of "$skills_dir" "$skill")
   [ -f "$manifest" ] || die "absorb: manifest not found: $manifest" 2
   [ -w "$manifest" ] || die "absorb: manifest is not writable: $manifest" 2
 
@@ -324,14 +330,15 @@ case "\$1 \$2" in
   "latest uditgoenka/autoresearch") echo 3b18f5e030bb55a46ba4bab3b397e2bf49465cb0 ;;
   "latest Jakeschincariol/youtube-agent-skill") echo a2feb2104981a375ffd4f87ee04f4f5344ac43c6 ;;
   "latest ZeroPointRepo/youtube-skills") echo 4f7994b94e7d5e250c3b51102d609992e04d5d0d ;;
+  "latest h4ckf0r0day/obscura") echo 2a79d28c6cca58949a96f54c859be32d075ee3e2 ;;
   *) exit 2 ;;
 esac
 RSTUB
   export UPSTREAM_CHECK_FETCH="sh $st/real-stub.sh"
   out=$(sh "$me" check 2>&1); rc=$?
   assert_ok "$([ $rc = 0 ] && echo 0 || echo 1)" "real manifests sweep exits 0 under matching stub, got $rc: $out"
-  echo "$out" | grep -q "^summary: 27 unchanged, 0 changed, 0 error$"
-  assert_ok $? "real manifests sweep checks all 27 pinned upstream rows across the tracked manifests: $out"
+  echo "$out" | grep -q "^summary: 28 unchanged, 0 changed, 0 error$"
+  assert_ok $? "real manifests sweep checks all 28 pinned upstream rows across the tracked manifests: $out"
 
   [ $fail_cnt -eq 0 ] || exit 1
   echo "ok - skillator-sync.sh selftest ($pass/$pass passed)"
