@@ -9,7 +9,7 @@ import { selectTickets } from '../../tickets-zordon/scripts/shifu.mjs';
 
 export const catalogueFile = '.skillator/test-catalogue.md';
 export const settingFile = '.skillator/auto-optimus.md';
-export const caseTypes = ['normal', 'empty', 'boundary', 'invalid', 'error', 'repeated', 'permissions', 'platform', 'original-bug'];
+export const caseTypes = ['normal', 'empty', 'boundary', 'invalid', 'error', 'repeated', 'order', 'permissions', 'platform', 'original-bug'];
 const usage = `usage: node auto-optimus.mjs <command>    (all commands only read)
   discover                       list the test programs in the repo, and those the catalogue misses
   check                          compare ${catalogueFile} with the repo; exit 1 on a problem
@@ -166,7 +166,7 @@ export function closingSetting(repo) {
 
 const text = value => typeof value === 'string' && value.trim() !== '';
 const choice = /^(reuse|extend|repair|create): \S/;
-const caseResult = /^(pass|fail|n\/a): \S/;
+const caseResult = /^(pass|fail|n\/a|open): \S/;
 // Words that say a person or a real thing must decide. A machine item that has one is never closed without a person.
 const personWords = /\b(?:owner|person|human|by hand|by eye|live|real|phone|device|looks?)\b/i;
 
@@ -193,18 +193,18 @@ export function uncovered(whole, quotes) {
 function gaps(item, isProgram) {
   const missing = [];
   if (!isProgram(item.program)) missing.push('a program that is in the catalogue and in the repo');
-  for (const key of ['command', 'evidence', 'fault']) if (!text(item[key])) missing.push(key);
+  for (const key of ['command', 'evidence', 'fault', 'control']) if (!text(item[key])) missing.push(key);
   if (!choice.test(item.choice ?? '')) missing.push('choice');
   if (!['pass', 'fail'].includes(item.result)) missing.push('result pass or fail');
   const cases = caseTypes.filter(type => !caseResult.test(item.cases?.[type] ?? ''));
-  if (cases.length) missing.push(`cases with "pass: ..", "fail: .." or "n/a: <reason>": ${cases.join(', ')}`);
-  if (/^n\/a/.test(item.cases?.normal ?? '')) missing.push('a normal case, which always applies');
+  if (cases.length) missing.push(`cases with "pass: ..", "fail: ..", "open: <what is not tested>" or "n/a: <reason>": ${cases.join(', ')}`);
+  if (/^(?:n\/a|open)/.test(item.cases?.normal ?? '')) missing.push('a normal case, which always applies');
   return missing;
 }
 
 /** Decide one ticket. `close` is "auto" only when no rule asks for a person. */
 export function judge(ticket, rows, setting, isProgram) {
-  const { id, items, noLive, background = [] } = ticket;
+  const { id, items, noLive, background = [], replaced = [] } = ticket;
   const answer = (status, why = []) => ({ id, status, why, close: 'no' });
   if (rows.length !== 1) return answer('incomplete', ['it is not one [%] ticket on the board']);
   if (!Array.isArray(items) || !items.length) return answer('incomplete', ['no Done-when items']);
@@ -220,14 +220,16 @@ export function judge(ticket, rows, setting, isProgram) {
   if (!['system-test', 'not-possible'].includes(noLive)) incomplete.push('noLive is system-test or not-possible');
   const promise = doneWhen(rows[0].line);
   if (!Array.isArray(background) || !background.every(text)) incomplete.push('background is a list of quotes');
+  else if (!Array.isArray(replaced) || !replaced.every(part => text(part?.from) && /^[A-Z]{1,3}\d+[a-z]?$/.test(part.by) && (!promise || promise.includes(part.from)))) incomplete.push('replaced is a list of { "from": an exact quote, "by": the newer ticket ID }');
   else if (promise) {
     for (const item of items) if (!text(item?.from) || !promise.includes(item.from)) incomplete.push(`${item?.text}: "from" is not an exact quote from the Done when of the ticket`);
-    for (const part of uncovered(promise, [...items.map(item => item?.from), ...background].filter(text))) incomplete.push(`no item for this part of Done when: ${part}`);
+    for (const part of uncovered(promise, [...items.map(item => item?.from), ...background, ...replaced.map(part => part.from)].filter(text))) incomplete.push(`no item for this part of Done when: ${part}`);
   }
   if (incomplete.length) return answer('incomplete', incomplete);
+  const why = replaced.map(part => `replaced by ${part.by}: ${part.from}`);
+  for (const item of items) for (const [type, value] of Object.entries(item.cases ?? {})) if (/^open: /.test(value)) why.push(`not tested: ${item.text}: ${type}, ${value.slice(6)}`);
   const person = items.filter(item => item.kind === 'person');
-  if (person.length) return answer('person', person.map(item => item.text));
-  const why = [];
+  if (person.length) return answer('person', [...person.map(item => item.text), ...why]);
   if (/\[verified:\s*OWNER\b/i.test(rows[0].line)) why.push('an earlier check said that the owner must look');
   if (!promise) why.push('the ticket has no Done when: compare the items with the ticket');
   for (const part of background) why.push(`left out as background: ${part}`);

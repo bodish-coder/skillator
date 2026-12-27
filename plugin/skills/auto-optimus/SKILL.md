@@ -66,7 +66,8 @@ result yet. Write only a result that you saw.
 Do not drop, join or weaken a part. Put the exact words of that part in `from`; `ready`
 refuses a ticket with words that no item quotes. Text that promises nothing goes in the
 `background` list of the ticket, and a person then confirms it. No "Done when": use what the
-ticket promises, and say so.
+ticket promises, and say so. Read [references/proof.md](references/proof.md) now: it has the rules for
+a promise in another document, a replaced promise and a check that cannot run here.
 
 - `machine`: a program can decide it.
 - `person`: taste, real hardware, a live account, or the owner's own look. "Looks right"
@@ -82,6 +83,7 @@ ticket promises, and say so.
 | `invalid` | Wrong type, broken input, hostile text? |
 | `error` | A program, disk or network that fails? |
 | `repeated` | Twice, or two at the same time? |
+| `order` | Events in another order: data after the exit, an answer after the cancel? |
 | `permissions` | A user or a folder without the right? |
 | `platform` | Windows and POSIX, both ports of a script? |
 | `original-bug` | The exact steps of the report? |
@@ -103,10 +105,10 @@ code, and a note on what it covers. No secret, no personal data, no large binary
 left in a temporary folder. Connect it to the normal test run, or propose a gate for
 `.skillator/verify.md`.
 
-**6. Prove that it can fail.** Run it on the code before the fix, in a separate worktree. If
-that is not possible, put one fault in a copy of the code and run it there. It must fail for
-the reason in the ticket. If it passes, it proves nothing: extend it. Then run it on the
-current code. A test that already fails there needs the opposite proof: in the copy, put the
+**6. Prove that it can fail**, also when it is an old test. Make a copy of the current code and run
+the test there: this control must pass. Then put in one fault at a time. Undo each part of the fix by
+itself, and look for a fault that the fix brought in. The test must fail for the reason in the ticket.
+If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
 Add the new or changed program to the catalogue now; `ready` accepts only programs that are in it.
@@ -119,15 +121,18 @@ Add the new or changed program to the catalogue now; `ready` accepts only progra
     "kind": "machine", "result": "pass",
     "program": "test/cart.test.mjs", "command": "node --test test/cart.test.mjs",
     "evidence": "2026-12-27: 6 pass, 0 fail", "fault": "removed the limit: 'over 100' failed, -50 is not 0",
+    "control": "the same copy without the fault: 6 pass",
     "choice": "extend: the file tests total() but not the limit",
     "cases": { "normal": "pass: 10 percent", "empty": "pass: no prices gives 0", "boundary": "pass: 100 and 101",
-      "invalid": "n/a: the caller checks the type", "error": "n/a: no I/O", "repeated": "n/a: pure function",
+      "invalid": "n/a: the caller checks the type", "error": "n/a: no I/O", "repeated": "n/a: pure function", "order": "n/a: no events",
       "permissions": "n/a: no user or file", "platform": "n/a: no system call", "original-bug": "pass: 150 gave -50" } },
   { "text": "the message looks right on a phone", "from": "the message looks right on a phone", "kind": "person" } ] }]
 ```
 
 `noLive` is why no live test follows: `system-test` (one is planned) or `not-possible`.
-Each case starts with `pass: `, `fail: ` or `n/a: ` and the reason.
+Each case starts with `pass: `, `fail: `, `n/a: ` or `open: ` and the reason. `n/a` means that the case
+cannot occur. When it can occur and nobody tested it, write `open: `; a person then sees it.
+A promise that a newer ticket replaced goes in `"replaced": [{ "from": "exact words", "by": "F232" }]`.
 Do not change a true answer to make `ready` accept it. "Incomplete" means more work.
 
 **8. Record on the board**, only with `ticket-meta` (`tickets-zordon`), one ticket at a time.

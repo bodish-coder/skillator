@@ -41,11 +41,11 @@ test('only the exact setting gives auto; missing, malformed and unknown values g
 
 const cases = Object.fromEntries(caseTypes.map(type => [type, 'pass: done']));
 const machine = extra => ({ text: 'it adds', from: 'it adds', kind: 'machine', result: 'pass', program: 'test/a.test.mjs', command: 'node --test test/a.test.mjs',
-  evidence: '3 pass', fault: 'removed the limit, it failed', choice: 'reuse: it fits', cases, ...extra });
+  evidence: '3 pass', fault: 'removed the limit, it failed', control: 'the same copy without the fault: 3 pass', choice: 'reuse: it fits', cases, ...extra });
 const person = { text: 'looks right', from: 'it adds', kind: 'person' };
 const board = `- [%] F1 — One. Done when: it adds. [app: web] (built, not proved)\n- [%] F2 — Two. Done when: it adds. [app: web, api] [verified: OWNER 2026-12-01]\n- [c] F3 — Three.\n- [%] B4 — Four. Done when: it adds. [app: api] [verified: PASS 2026-12-01]\n- [x] F5 — Five.\n`;
 const programs = path => path === 'test/a.test.mjs';
-const decide = (items, { setting = 'auto', id = 'F1', noLive = 'not-possible', rows = board, background } = {}) => readyList([{ id, noLive, items, background }], rows, setting, programs)[0];
+const decide = (items, { setting = 'auto', id = 'F1', noLive = 'not-possible', rows = board, background, replaced } = {}) => readyList([{ id, noLive, items, background, replaced }], rows, setting, programs)[0];
 
 test('a proved ticket follows the setting', () => {
   const auto = decide([machine()]);
@@ -69,7 +69,7 @@ test('auto never closes a ticket with a failed item, also when the rest passed o
 test('auto never closes a ticket with missing evidence', () => {
   const broken = { 'no items': [], 'items is not a list': undefined, 'null item': [null], 'no text': [machine({ text: ' ' })], 'unknown kind': [machine({ kind: 'robot' })], 'no kind': [machine({ kind: undefined })],
     'no result': [machine({ result: undefined })], 'unknown result': [machine({ result: 'ok' })], 'program not in the catalogue': [machine({ program: 'src/a.mjs' })], 'no program': [machine({ program: undefined })],
-    'no command': [machine({ command: '' })], 'no evidence': [machine({ evidence: '  ' })], 'evidence is not text': [machine({ evidence: true })], 'no proof that it can fail': [machine({ fault: undefined })],
+    'no command': [machine({ command: '' })], 'no evidence': [machine({ evidence: '  ' })], 'evidence is not text': [machine({ evidence: true })], 'no proof that it can fail': [machine({ fault: undefined })], 'no control run': [machine({ control: undefined })], 'an open case without a reason': [machine({ cases: { ...cases, order: 'open: ' } })],
     'no choice': [machine({ choice: undefined })], 'choice without a reason': [machine({ choice: 'create: ' })], 'one good, one bad': [machine(), machine({ evidence: undefined })] };
   for (const type of caseTypes) for (const value of ['', 'done', 'not run', 'pass:', 'n/a: ']) broken[`case ${type} ${value}`] = [machine({ cases: { ...cases, [type]: value } })];
   broken['no normal case'] = [machine({ cases: { ...cases, normal: 'n/a: no' } })];
@@ -82,6 +82,25 @@ test('auto never closes a ticket with missing evidence', () => {
 
 test('a case that failed makes the ticket failed, also when the item says pass', () => {
   for (const value of ['fail: off by one', 'FAILED', ' fail']) assert.equal(decide([machine({ cases: { ...cases, boundary: value } })]).status, 'failed', value);
+});
+
+test('a case that nobody tested is told to a person, and auto does not close the ticket', () => {
+  assert.ok(caseTypes.includes('order'), 'events in another order are a case of their own');
+  const row = decide([machine({ cases: { ...cases, order: 'open: data after the exit' } })]);
+  assert.deepEqual([row.status, row.close], ['ready', 'confirm']);
+  assert.match(row.why.join(), /not tested: it adds: order, data after the exit/);
+});
+
+test('a part that a newer ticket replaced is told to a person, and is not a pass', () => {
+  const rows = '- [%] F1 — One. Done when: it adds; the total is blue. [app: web]\n';
+  const row = decide([machine()], { rows, replaced: [{ from: 'the total is blue', by: 'F232' }] });
+  assert.deepEqual([row.status, row.close], ['ready', 'confirm']);
+  assert.match(row.why.join(), /replaced by F232: the total is blue/);
+  const seen = decide([machine({ cases: { ...cases, order: 'open: late data' } }), person], { rows, replaced: [{ from: 'the total is blue', by: 'F232' }] });
+  assert.equal(seen.status, 'person');
+  assert.match(seen.why.join(), /looks right.*replaced by F232.*not tested: it adds: order/, 'the person sees them too');
+  for (const replaced of ['x', [null], [{ from: 'the total is blue' }], [{ from: 'the total is blue', by: 'a newer one' }], [{ from: 'the total is red', by: 'F232' }]])
+    assert.equal(decide([machine()], { rows, replaced }).status, 'incomplete', JSON.stringify(replaced));
 });
 
 test('every part of Done when on the board needs an item with its exact words', () => {

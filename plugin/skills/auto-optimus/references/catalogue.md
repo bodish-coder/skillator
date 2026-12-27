@@ -35,8 +35,9 @@ reason:
 
 1. Run `discover`. It finds test names, test and fixture folders, self-test flags, `node:test`
    and similar imports, `package.json` test scripts and CI files.
-2. It cannot see a program with an unusual name. Search also in the README, the CI files, the
-   build files and the notes of the project for commands that check something.
+2. It cannot see a program with an unusual name, or a normal tool with a check mode, such as
+   `generate.mjs --check`. Read each command that the CI files, the build files, a validator, the README
+   and the notes of the project start. If it can fail, it needs a row.
 3. Write one row for each program or for each folder that one command runs.
 4. Read a program before you run it. Run each safe one once, with a time limit, at most two heavy
    ones at a time. Write the result and date that you saw.
