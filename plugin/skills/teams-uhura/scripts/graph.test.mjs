@@ -1204,6 +1204,9 @@ test('F245: consent missing for one scope fails that call with code consent and 
 })
 
 test('F245: whyAuth names blocked client, policy, declined and expired in fixed words', () => {
+  for (const n of [53000, 53003, 50076, 50079]) assert.equal(whyAuth({ error: 'invalid_grant', error_codes: [n] }, 400).code, 'policy', String(n))
+  for (const n of [65001, 65004, 90094]) assert.equal(whyAuth({ error: 'invalid_grant', error_codes: [n] }, 400).code, 'consent', String(n))
+  for (const n of [700016, 7000218, 50105, 500011]) assert.equal(whyAuth({ error: 'invalid_request', error_codes: [n] }, 400).code, 'blocked-client', String(n))
   assert.equal(whyAuth({ error: 'unauthorized_client', error_codes: [700016] }, 400).code, 'blocked-client')
   assert.equal(whyAuth({ error: 'invalid_grant', error_codes: [53003] }, 400).code, 'policy')
   assert.equal(whyAuth({ error: 'authorization_declined' }, 400).code, 'declined')
@@ -1627,4 +1630,43 @@ test('B64: link-bot writes the link in the git dir, only for an email on team.md
   assert.deepEqual(JSON.parse(readFileSync(join(r, '.git/skillator/teams-bots.json'), 'utf8')), { [WORKFLOWS]: { 'asha rao': 'asha@x.com' } })
   assert.match(run([WORKFLOWS, 'asha@x.com', 'Asha Rao']).stdout, /already linked/)
   assert.ok(!existsSync(join(r, '.skillator/teams-bots.json')))                                           // never a repo file
+})
+
+test('F245: the whole Connect on one stubbed Graph - device code, sign-in, teams, channels, save, link, first pull; no step shows a secret', async () => {
+  const r = repo()
+  writeFileSync(join(r, '.git/skillator/teams-ids.json'), '{}')                         // nobody is linked yet
+  const e = env({})                                                                      // nothing saved yet
+  const org = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/'
+  const net = fakeFetch({
+    [org + 'devicecode']: [deviceAnswer],
+    [org + 'token']: [() => json({ error: 'authorization_pending' }, 400), () => json({ access_token: 'AT-x', refresh_token: 'RT-x', expires_in: 3600, scope: 'ChannelMessage.Read.All Team.ReadBasic.All Channel.ReadBasic.All TeamMember.Read.All ChannelMessage.Send' })],
+    'https://graph.microsoft.com/v1.0/me/joinedTeams': [() => json({ value: [{ id: TEAM_ID, displayName: 'Skillator' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/channels?$select=id,displayName,membershipType`]: [() => json({ value: [{ id: CHAN, displayName: 'General', membershipType: 'standard' }] })],
+    [`https://graph.microsoft.com/v1.0/teams/${TEAM_ID}/members`]: [() => json({ value: [{ userId: AAD_ASHA, email: 'asha@x.com', displayName: 'Asha Rao' }, { userId: AAD_EVE, email: 'eve@x.com', displayName: 'Eve' }] })],
+    [BASE]: [() => json({ value: [msg('1733300000011', new Date().toISOString()), msg('1733300000012', new Date().toISOString(), { from: { user: { id: AAD_EVE, displayName: 'Eve' } } })] })],
+  })
+  const said = []
+  const step = async (name, work) => { const out = await work; said.push([name, out]); return out }
+  const start = await step('start', graphSigninStart({ env: e, fetch: net.f, open: true, opener: () => true }))
+  assert.equal(start.code, 'ABCD-1234')
+  assert.deepEqual(await step('wait', graphSigninWait({ env: e, fetch: net.f, sleep: async () => {} })), { result: 'signedin' })
+  const { teams } = await step('teams', graphTeams({ env: e, fetch: net.f }))
+  const { channels } = await step('channels', graphChannels(teams[0].id, { env: e, fetch: net.f }))
+  assert.equal((await step('pull before save', pullInbox({ root: r, env: e, fetch: net.f }))).result, 'off')
+  // the save is the real command, its values on stdin as the board sends them; it makes no request
+  const cli = (args, input) => { const o = spawnSync(process.execPath, [join(HERE, 'team.mjs'), ...args], { cwd: r, input, encoding: 'utf8', env: { ...process.env, ...e } }); assert.equal(o.status, 0, o.stderr); said.push([args.join(' '), o.stdout + o.stderr]); return o.stdout }
+  cli(['graph', 'save'], JSON.stringify({ mode: 'delegated', teamId: teams[0].id, channelId: channels[0].id, inbound: 'view', outbound: 'graph' }))
+  const shown = JSON.parse(cli(['graph', 'show']))
+  assert.deepEqual([shown.configured, shown.signedIn, shown.inbound, shown.outbound], [true, true, 'view', 'graph'])
+  const linked = await step('link', linkMembers({ root: r, env: e, fetch: net.f }))
+  assert.deepEqual([linked.linked.map(l => l.handle), linked.others.map(o => o.name)], [['@asha'], ['Eve']])
+  const pulled = await step('pull', pullInbox({ root: r, env: e, fetch: net.f }))
+  assert.deepEqual([pulled.result, pulled.pulled], ['pulled', 1])                        // Asha is linked, Eve is not
+  const inbox = readInbox(join(r, '.git/skillator'))
+  assert.equal(inbox.length, 1)
+  assert.match(JSON.stringify(inbox[0]), /asha@x\.com.*message 1733300000011|message 1733300000011.*asha@x\.com/)
+  NO_LEAK(said)
+  NO_LEAK(inbox)
+  for (const c of net.calls) assert.ok(!/AT-x|RT-x|DEVICE-SECRET/.test(c.url), c.url)
+  rmSync(r, { recursive: true, force: true })
 })

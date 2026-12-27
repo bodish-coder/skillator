@@ -160,6 +160,19 @@ test('child runtime preserves non-Windows environments and explicitly blocks mis
   assert.equal(JSON.stringify(report).includes('do-not-report'), false);
 });
 
+test('the slow gates have a longer limit on Windows, and only there', t => {
+  const real = process.platform;
+  t.after(() => Object.defineProperty(process, 'platform', { value: real }));
+  const minutes = platform => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const checks = registry('/repo', '/evidence');
+    return ['reliability-parity', 'codex-selftest', 'ops-application'].map(id => checks.find(c => c.id === id).timeoutMs / 60000);
+  };
+  const [parity, codex, ops] = minutes('win32');
+  assert.ok(parity >= 60 && codex >= 10 && ops >= 40, `Windows minutes: ${[parity, codex, ops]}`);
+  assert.deepEqual(minutes('linux'), [30, 3, 10]);
+});
+
 test('Windows board selftest survives system32 sort preceding Git without changing parent PATH', { skip: process.platform !== 'win32' ? 'Windows utility collision only' : false }, async () => {
   const f = fixture();
   const keys = Object.keys(process.env).filter(key => key.toLowerCase() === 'path');

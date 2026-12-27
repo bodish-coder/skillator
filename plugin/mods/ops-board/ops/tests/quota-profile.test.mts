@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, utimesSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { row } from '../status'
 import type { Reader } from '../status'
@@ -98,6 +100,38 @@ for (const port of ['ps1', 'sh']) {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 }
+
+// B51: the whole command, `ops --status --refresh`, over a temporary home with a stand-in agy. As the real agy does,
+// it reads the token file of its own profile only when SSH_CONNECTION is set, and else the one login of the OS keyring.
+for (const port of process.platform === 'win32' ? ['ps1', 'sh'] : ['sh']) test(`${port}: B51 ops --status --refresh gives each agy profile its own numbers, or says why it has none`, () => {
+  const root = mkdtempSync(join(tmpdir(), 'ops-agy-status-'))
+  try {
+    const home = join(root, 'home'), bin = join(root, 'bin'), app = '.gemini/antigravity-cli'
+    mkdirSync(bin); mkdirSync(join(home, app), { recursive: true })
+    for (const [name, token] of [['.agy-one', '11'], ['.agy-two', '22'], ['.agy-bare', '']] as const) {
+      mkdirSync(join(home, name, app), { recursive: true })
+      if (token) writeFileSync(join(home, name, app, 'antigravity-oauth-token'), token)
+    }
+    writeFileSync(join(root, 'agy.cjs'), `const { existsSync, readFileSync } = require('node:fs')
+      const token = process.env.ANTIGRAVITY_APP_DATA_DIR + '/antigravity-oauth-token'
+      const week = process.env.SSH_CONNECTION && existsSync(token) ? Number(readFileSync(token, 'utf8')) : 42
+      console.log(JSON.stringify({ command: { data: { groups: [{ name: 'All', buckets: [{ window: '5h', remaining_fraction: 0.97 }, { window: 'week', remaining_fraction: 1 - week / 100 }] }] } } }))`)
+    writeFileSync(join(bin, 'agy.cmd'), `@"${process.execPath}" "${join(root, 'agy.cjs')}"\r\n`)
+    writeFileSync(join(bin, 'agy'), `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'agy.cjs')}"\n`, { mode: 0o755 })
+    const env: Record<string, string | undefined> = { ...process.env, HOME: home, USERPROFILE: home, SKILLATOR_OPS_SHELL: port }
+    for (const name of [...selectors, 'ANTIGRAVITY_GEMINI_DIR', 'SSH_CONNECTION', 'SKILLATOR_NO_REFRESH', 'SKILLATOR_QUOTA_REFRESH_WAIT']) delete env[name]
+    const path = Object.keys(env).find(name => name.toLowerCase() === 'path') ?? 'PATH'
+    env[path] = bin + delimiter + env[path]
+    const ops = fileURLToPath(new URL('..', import.meta.url))
+    const out = execFileSync(process.execPath, ['--import', './loader.mjs', 'app.ts', '--status', '--refresh'], { cwd: ops, env, encoding: 'utf8', timeout: 180_000 })
+    const rows = Object.fromEntries(out.split(/\r?\n/).filter(line => /^agy/.test(line)).map(line => { const [name, ...rest] = line.trim().split(/\s{2,}/); return [name, rest.join(' ')] }))
+    assert.match(rows.agy ?? out, /^3% 42%/)
+    assert.match(rows['agy-one'] ?? out, /^3% 11%/)
+    assert.match(rows['agy-two'] ?? out, /^3% 22%/)
+    assert.match(rows['agy-bare'] ?? out, /^- - not logged in/)
+  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
+})
+
 function read(port: string, script: string, env: Record<string, string | undefined>): string {
   return execFileSync(port === 'ps1' ? 'powershell' : 'sh', port === 'ps1' ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Mode', 'level'] : [script, 'level'], { env, encoding: 'utf8', timeout: port === 'ps1' ? 30000 : 10000 }).trim()
 }

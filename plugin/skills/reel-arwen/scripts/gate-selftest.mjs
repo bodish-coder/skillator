@@ -55,6 +55,44 @@ export function validateExplicitAskGate(skillMdText) {
 }
 
 /**
+ * F301: the markers above can stand anywhere, so read the rules themselves:
+ * the Default column of the gate table, the preview steps and the encode gates.
+ * @param {string} skillText
+ * @param {string} renderText
+ */
+export function validateGateRules(skillText, renderText) {
+  const wrong = [];
+  const rows = (text, heading) => {
+    const lines = text.replaceAll('\r\n', '\n').split('\n');
+    const from = lines.findIndex((line) => line.startsWith(`## ${heading}`));
+    if (from < 0) return [];
+    const next = lines.findIndex((line, i) => i > from && line.startsWith('## '));
+    return lines.slice(from + 1, next < 0 ? undefined : next);
+  };
+  const cells = (line) => line.split('|').slice(1, -1).map((cell) => cell.trim());
+  const table = rows(skillText, 'Explicit-ask gate').filter((line) => line.startsWith('|')).map(cells);
+  const expect = (word, start) => {
+    const found = table.filter(([action]) => action.includes(word));
+    if (found.length !== 1 || !found[0][1]?.startsWith(start)) wrong.push(`gate table: ${word} must be ${start}`);
+    return found[0]?.[2] ?? '';
+  };
+  expect('remotion studio', '**Yes**');
+  const allowed = expect('remotion render', '**No**');
+  for (const word of ['remotion bundle', 'ffmpeg']) expect(word, '**No**');
+  if (!/\bUser clearly asks\b/.test(allowed)) wrong.push('gate table: render needs a clear ask of the user');
+  expect('@remotion/', '**Never**');
+  const preview = rows(skillText, 'Preview through live-friday').join('\n');
+  if (!/Start in the background\*\* per `skillator:live-friday`/.test(preview)) wrong.push('preview: start through live-friday');
+  if (!/^If the user did not ask to render, stop at preview\b/m.test(skillText)) wrong.push('skill: stop at preview when nobody asked to render');
+  if (!/do not export until they ask/.test(preview)) wrong.push('preview: no export at the end');
+  const encode = rows(renderText, 'Encode loop (explicit ask only)');
+  const gate = (id) => encode.findIndex((line) => cells(line)[0] === id);
+  if (gate('G0') < 0 || gate('G3') < gate('G0') || !encode[gate('G3')]?.includes('remotion render')) wrong.push('encode: G0 comes before the render in G3');
+  if (!encode.some((line) => /If G0 fails, stop at preview/.test(line))) wrong.push('encode: stop when G0 fails');
+  return { ok: wrong.length === 0, wrong };
+}
+
+/**
  * @param {string} root
  */
 export function validateLayout(root = skillRoot) {
@@ -84,6 +122,9 @@ export function validateLayout(root = skillRoot) {
       missing.push({ id: 'encode-gate', rel: 'references/render-and-look.md (G0 row)' });
     }
     encodeGate = text.includes('explicit ask only');
+    if (existsSync(skillPath)) {
+      for (const rel of validateGateRules(readFileSync(skillPath, 'utf8'), text).wrong) missing.push({ id: 'gate-rule', rel });
+    }
   }
 
   return {

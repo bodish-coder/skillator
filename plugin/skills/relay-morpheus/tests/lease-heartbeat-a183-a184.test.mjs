@@ -236,6 +236,33 @@ test('A183 (Shell): duplicate same-stage dispatches with declared files retain w
   }
 });
 
+// The other writer lands row n: state x, a SHA, and an old heartbeat that the waiting heartbeat must refresh.
+const OLD_BEAT = '2026-01-01T00:00Z';
+const landRow = (text, n, sha) => text.replace(
+  new RegExp(`^\\|\\s*${n}\\s*\\|([^|]+)\\|[^|]+\\|([^|]+)\\|[^|]+\\|[^|]+\\|`, 'm'),
+  `| ${n} |$1| x |$2| ${OLD_BEAT} | ${sha} |`
+);
+
+// Row n may differ in its heartbeat cell only, and the file in its updated: stamp only.
+function assertOnlyHeartbeat(before, after, n, port) {
+  const mask = (text) => text.replace(/updated: \S+/, 'updated: T').split(/\r?\n/).map((l) => {
+    if (!new RegExp(`^\\|\\s*${n}\\s*\\|`).test(l)) return l;
+    const c = l.split('|'); c[5] = ' T '; return c.join('|');
+  });
+  assert.deepEqual(mask(after), mask(before), `${port} heartbeat changed more than its own cell`);
+  const beat = after.split(/\r?\n/).find((l) => new RegExp(`^\\|\\s*${n}\\s*\\|`).test(l)).split('|')[5].trim();
+  assert.match(beat, /^\d{4}-\d\d-\d\dT/, `${port} heartbeat is no time: ${beat}`);
+  assert.notEqual(beat, OLD_BEAT, `${port} heartbeat was not refreshed`);
+}
+
+// A fixed wait can end before a slow process has read anything, and then a stale read is not seen.
+// So time one free heartbeat, and hold the lock for longer than that.
+const holdFor = (beat) => {
+  const t0 = Date.now(); const res = beat();
+  assert.equal(res.status, 0, `free heartbeat failed: ${res.stderr}`);
+  return (Date.now() - t0) * 2 + 1000;
+};
+
 test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock without overwriting landed state or SHA', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'a184-'));
   try {
@@ -257,6 +284,8 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
     // Acquire runFile.lock simulating a concurrent landing writer, start heartbeat (which must block on lock,
     // NOT read stale ~ state before lock), then write landed state 'x' + SHA 'deadbeef' and release lock.
     const lockFile = `${runFile}.lock`;
+    const holdPs1 = holdFor(() => runPs1(tmp, ['-Mode', 'heartbeat', '-N', s1, '-Run', runFile]));
+    let doneEarly = false;
     writeFileSync(lockFile, `${process.pid} ps1\n`, 'ascii');
 
     const hbPromise = new Promise((resolve) => {
@@ -273,18 +302,16 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
       );
       let stderr = '';
       child.stderr.on('data', (d) => { stderr += d; });
-      child.on('close', (status) => resolve({ status, stderr: stderr.trim() }));
+      child.on('close', (status) => { doneEarly = true; resolve({ status, stderr: stderr.trim() }); });
     });
 
-    // Wait 300ms so the heartbeat process has started and reached Lock
-    await new Promise((r) => setTimeout(r, 300));
+    // Hold the lock until the heartbeat process has certainly started and reached Lock
+    await new Promise((r) => setTimeout(r, holdPs1));
+    assert.equal(doneEarly, false, 'PowerShell heartbeat must wait for the lock');
 
     // Now simulate the lock holder landing stage s1 as 'x' with SHA 'deadbeef' and removing its In-flight block, then unlocking
     const content = readFileSync(runFile, 'utf8');
-    const landedContent = content.replace(
-      new RegExp(`^\\|\\s*${s1}\\s*\\|([^|]+)\\|[^|]+\\|([^|]+)\\|([^|]+)\\|[^|]+\\|`, 'm'),
-      `| ${s1} |$1| x |$2|$3| deadbeef |`
-    );
+    const landedContent = landRow(content, s1, 'deadbeef');
     writeFileSync(runFile, landedContent, 'utf8');
     rmSync(lockFile, { force: true });
 
@@ -299,6 +326,8 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
     assert.equal(cellsPs1[4], 'build:sonnet', `Heartbeat must preserve owner, got row: ${rowPs1}`);
     assert.equal(cellsPs1[6], 'deadbeef', `Heartbeat must preserve landed SHA, got row: ${rowPs1}`);
 
+    assertOnlyHeartbeat(landedContent, afterPs1, s1, 'PowerShell');
+
     // Now test Shell port with the same deterministic lock-held interleaving on stage s2
     if (SH_BIN) {
       // A bare '~' argv from a native Windows parent is rewritten to $HOME by the MSYS runtime; pass it inside -c,
@@ -312,6 +341,8 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
         });
       assert.equal(stSh.status, 0, stSh.stderr);
 
+      const holdSh = holdFor(() => runSh(tmp, ['heartbeat', s2], { RELAY_RUN: runFile.replace(/\\/g, '/') }));
+      let shDoneEarly = false;
       writeFileSync(lockFile, `${process.pid} ps1\n`, 'ascii');
       const hbShPromise = new Promise((resolve) => {
         const child = spawn(
@@ -328,16 +359,14 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
         );
         let stderr = '';
         child.stderr.on('data', (d) => { stderr += d; });
-        child.on('close', (status) => resolve({ status, stderr: stderr.trim() }));
+        child.on('close', (status) => { shDoneEarly = true; resolve({ status, stderr: stderr.trim() }); });
       });
 
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, holdSh));
+      assert.equal(shDoneEarly, false, 'Shell heartbeat must wait for the lock');
 
       const content2 = readFileSync(runFile, 'utf8');
-      const landedContent2 = content2.replace(
-        new RegExp(`^\\|\\s*${s2}\\s*\\|([^|]+)\\|[^|]+\\|([^|]+)\\|([^|]+)\\|[^|]+\\|`, 'm'),
-        `| ${s2} |$1| x |$2|$3| cafe1234 |`
-      );
+      const landedContent2 = landRow(content2, s2, 'cafe1234');
       writeFileSync(runFile, landedContent2, 'utf8');
       rmSync(lockFile, { force: true });
 
@@ -351,6 +380,7 @@ test('A184 (PowerShell & Shell): heartbeat reads and updates under one lock with
       assert.equal(cellsSh[3], 'x', `Shell heartbeat interleaved with landing must NOT revert state 'x' back to '~', got row: ${rowSh}`);
       assert.equal(cellsSh[4], 'build:opus', `Shell heartbeat must preserve owner, got row: ${rowSh}`);
       assert.equal(cellsSh[6], 'cafe1234', `Shell heartbeat must preserve landed SHA, got row: ${rowSh}`);
+      assertOnlyHeartbeat(landedContent2, afterSh, s2, 'Shell');
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });

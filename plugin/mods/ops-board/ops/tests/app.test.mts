@@ -190,6 +190,46 @@ test('--help prints the usage and the launcher line, exit 0', () => {
   assert.match(r.stdout, /Ctrl\+minus/)
 })
 
+// F102: the font size of the installed Windows Terminal profile, in a temporary LOCALAPPDATA
+const FRAG = 'Microsoft/Windows Terminal/Fragments/skillator/ops.json'
+for (const [kind] of launchers) {
+  test(`${kind}: F102 --font-size writes only the size of the installed profile, 6 to 72, and starts no board`, { skip: !win || (kind === 'sh' && !hasSh) }, () => {
+    const lad = mkTmp(join(tmpdir(), 'ops-lad-'))
+    const env = { ...process.env, LOCALAPPDATA: lad }
+    const shipped = readFileSync(join(ops, 'wt-fragment.json'), 'utf8')
+    const repo = fixtureRepo()
+    const none = launch(kind, repo, ['--font-size', '9'], env)
+    assert.equal(none.code, 2)
+    assert.match(none.err, /no 'skillator ops' profile installed/)
+    assert.ok(!existsSync(join(lad, FRAG)))
+    mkdirSync(join(lad, FRAG, '..'), { recursive: true })
+    writeFileSync(join(lad, FRAG), shipped)
+    const read = () => readFileSync(join(lad, FRAG), 'utf8')
+    for (const n of [9, 6, 72, 14, 14]) {
+      const r = launch(kind, repo, ['--font-size', String(n)], env)
+      assert.equal(r.code, 0, r.err)
+      assert.match(r.out, new RegExp(`^skillator ops font size ${n} - `))
+      assert.doesNotMatch(r.out, /1 Dashboard/)
+      assert.equal(read(), shipped.replace('"size": 11', `"size": ${n}`))
+      assert.equal(JSON.parse(read()).profiles[0].font.size, n)
+    }
+    for (const bad of [['--font-size', '5'], ['--font-size', '73'], ['--font-size', '-1'], ['--font-size', '9.5'], ['--font-size', 'big'], ['--font-size']]) {
+      const r = launch(kind, repo, bad, env)
+      assert.equal(r.code, 2, bad.join(' '))
+      assert.match(r.err, /font size must be 6\.\.72/)
+    }
+    assert.equal(JSON.parse(read()).profiles[0].font.size, 14)
+  })
+}
+test('F102: ops --help and the README say how to zoom and that the in-session pane has the font of its terminal', () => {
+  const help = spawnSync(process.execPath, ['--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'), '--help'], { encoding: 'utf8' }).stdout
+  const readme = readFileSync(join(ops, '..', 'README.md'), 'utf8')
+  for (const [name, text] of [['help', help], ['README', readme]] as const) {
+    const flat = text.replace(/\s+/g, ' ')
+    for (const re of [/ops --font-size/, /install\.ps1 -OpsFontSize/, /Ctrl\+minus/, /Ctrl\+scroll/, /any Windows Terminal or herdr tab live/, /in-session pane draws in the host terminal's font/, /update keeps/]) assert.match(flat, re, name)
+  }
+})
+
 // B30: the plugin cache is reached through a link (~/.claude-<profile>/plugins -> ~/.claude/plugins);
 // argv[1] keeps the link's spelling, import.meta.url the real path, so main never ran.
 test('B30: --help still prints through a linked ops directory, the way ops.sh starts it', t => {

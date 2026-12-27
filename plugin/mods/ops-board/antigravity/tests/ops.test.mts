@@ -275,3 +275,38 @@ test('the extension manifest and the entry agree with the commands ops.ts regist
   assert.match(entry, /'\.\.', 'ops', 'loader\.mjs'/)
   assert.match(entry, /exports\.activate = async function activate\(context, api\)/)
 })
+
+test('F57: the packed shim activates in a fake IDE; Tab and d reach the board; a changed board is polled in', async () => {
+  const folder = repo()
+  const f = fakeIde(folder)
+  const shim = (vsixEntries(appDir) as [string, Buffer][]).find(e => e[0] === 'extension/extension.cjs')![1].toString('utf8')
+  const dir = mkTmp('ops-agy-shim-')
+  writeFileSync(join(dir, 'shim.cjs'), shim.replace("require('vscode')", 'globalThis.__f57vscode'))
+  const g = globalThis as Record<string, unknown>
+  g.__f57vscode = f.api
+  try {
+    await createRequire(join(dir, 'x.cjs'))(join(dir, 'shim.cjs')).activate(f.ctx)
+  } finally { delete g.__f57vscode }
+  assert.deepEqual([...f.cmds.keys()], [OPEN, ONCE])
+  await f.cmds.get(OPEN)!(noSkills())
+  const until = async (re: RegExp, what: string) => {
+    for (let i = 0; i < 200 && !re.test(f.lastFrame()); i++) await new Promise(r => setTimeout(r, 50))
+    assert.match(f.lastFrame(), re, what)
+  }
+  f.send({ type: 'size', cols: 100, rows: 24 })
+  await until(/▸ Pending \(1\)/, 'the first board read')
+  writeFileSync(join(folder, 'TICKETS.md'), readFileSync(join(folder, 'TICKETS.md'), 'utf8').trimEnd() + '\n- [ ] F91 — added while the panel is open\n')
+  await until(/▸ Pending \(2\)/, 'no key was pressed: the poll read it')
+  f.send({ type: 'key', key: 'Tab' })
+  await until(/Usage .*from watch-cortana/, 'Tab goes from Tickets to Health')
+  f.send({ type: 'key', key: '2' })
+  f.send({ type: 'key', key: 'ArrowDown' })
+  f.send({ type: 'key', key: 'Enter' })
+  f.send({ type: 'key', key: 'ArrowDown' })
+  f.send({ type: 'key', key: 'd' })
+  await until(/Decide F9[01]|[Dd]ecide.*F9[01]/, 'd opens the decide dialog on the selected ticket')
+  f.send({ type: 'key', key: 'Escape' })
+  f.send({ type: 'key', key: 'q' })
+  for (let i = 0; i < 40 && !f.disposed; i++) await new Promise(r => setTimeout(r, 50))
+  assert.equal(f.disposed, 1)
+})

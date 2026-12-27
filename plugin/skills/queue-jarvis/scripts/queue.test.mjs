@@ -705,3 +705,40 @@ test('B49: a lone CR inside a row - auto log ranks it, rules preview lists it, o
   assert.deepEqual(auto(cwd, 'log', 'B1'), ['PRIORITY B1 unranked -> P2 rule 1']);
   assert.equal(readFileSync(path, 'utf8'), board.replace('Stray\r [LANDED] [app: a]', 'Stray [LANDED] [app: a] [priority: P2] [priority-rule: 1]'));
 });
+
+const F200_BOARD = '# TICKETS\n\n- [ ] B1 - App row [app: web, api]\n- [ ] B2 - Source row [src: tester]\n- [ ] B3 - Owner row [owner: @asha]\n- [ ] F4 - Type row\n- [%] B5 - Status row\n- [ ] B6 - Severity row [severity: high]\n- [ ] B7 - Release row [release: R2]\n- [ ] B8 - Dependency row [depends-on: B1, B2]\n- [ ] B9 - Other row [priority: P3]\n';
+for (const [selector, id] of [['app=api', 'B1'], ['src=tester', 'B2'], ['owner=@asha', 'B3'], ['type=feature', 'F4'], ['status=dev', 'B5'],
+  ['severity=high', 'B6'], ['release=R2', 'B7'], ['depends-on=B2', 'B8']]) {
+  test(`F200: ${selector} alone previews, applies and lists only ${id}`, t => {
+    const { cwd, board } = fixture(t);
+    writeFileSync(board, F200_BOARD);
+    const preview = run(cwd, 'preview', 'P1', selector);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(readFileSync(board, 'utf8'), F200_BOARD);   // a preview writes nothing
+    const token = preview.stdout.match(/[a-f0-9]{64}/)?.[0];
+    assert.ok(token, preview.stdout);
+    // no approval token, or one that no preview gave: refused, nothing written
+    for (const args of [['apply', 'P1', selector], ['apply', 'f'.repeat(64), 'P1', selector]]) {
+      assert.notEqual(run(cwd, ...args).status, 0);
+      assert.equal(readFileSync(board, 'utf8'), F200_BOARD);
+    }
+    const apply = run(cwd, 'apply', token, 'P1', selector);
+    assert.equal(apply.status, 0, apply.stderr);
+    const rows = readFileSync(board, 'utf8').split('\n');
+    const old = F200_BOARD.split('\n');
+    assert.deepEqual(rows.flatMap((row, i) => row === old[i] ? [] : [row.match(/ ([BF]\d) /)[1]]), [id]);
+    assert.match(rows.find(row => row.includes(` ${id} `)), /\[priority: P1\]/);
+    // the resulting queue: the new P1 first, then P3, then the unranked rows
+    const listed = [...run(cwd, 'list').stdout.matchAll(/^([BF]\d) /gm)].map(m => m[1]);
+    assert.deepEqual(listed.slice(0, 2), [id, 'B9']);
+    assert.equal(listed.length, 9);
+  });
+}
+
+test('F200: a selector that matches nothing gives no token; a wrong or empty selector is refused', t => {
+  const { cwd, board } = fixture(t);
+  writeFileSync(board, F200_BOARD);
+  assert.doesNotMatch(run(cwd, 'preview', 'P1', 'app=none').stdout, /[a-f0-9]{64}/);
+  for (const args of [['preview', 'P1'], ['preview', 'P9', 'app=web'], ['preview', 'P1', 'colour=red'], ['preview', 'P1', 'app=']]) assert.notEqual(run(cwd, ...args).status, 0, args.join(' '));
+  assert.equal(readFileSync(board, 'utf8'), F200_BOARD);
+});

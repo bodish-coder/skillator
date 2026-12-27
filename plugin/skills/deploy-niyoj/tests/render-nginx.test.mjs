@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -144,13 +144,42 @@ test('allowlisted envsubst preserves $uri, $host, $maintenance and replaces plac
   assert.doesNotMatch(rendered, /try_files\s+\s+\/index\.html/);
 });
 
-test('validate resulting config or explicitly report unavailable nginx', () => {
+// substitute() above only imitates envsubst. This runs the lines of deploy.sh itself, as a shell reads them.
+// The export line comes from there too: envsubst sees only exported variables.
+const hasEnvsubst = spawnSync('sh', ['-c', 'command -v envsubst'], { encoding: 'utf8' }).status === 0;
+test('the envsubst line of deploy.sh, run by a real shell, changes the placeholders and nothing else', { skip: !hasEnvsubst && 'UNAVAILABLE: sh or envsubst is not on PATH' }, () => {
+  const md = readFileSync(TEMPLATES_PATH, 'utf8').replace(/\r\n/g, '\n');
+  const template = extractNginxTemplate(md);
+  const [command, target] = extractEnvsubstLine(md).split(/\s>\s/);
+  const exports = md.slice(0, md.indexOf(command)).trimEnd().split('\n').at(-1);
+  assert.match(target, /^\/etc\/nginx\/sites-available\//);
+  const tmpDir = mkdtempSync(join(tmpdir(), 'nginx-render-'));
+  try {
+    mkdirSync(join(tmpDir, 'deploy'));
+    writeFileSync(join(tmpDir, 'deploy/nginx.conf.template'), template);
+    writeFileSync(join(tmpDir, 'render.sh'), `${exports}\n${command}\n`);
+    for (const [app, host] of [['/opt/myapp', 'myapp.example.com'], ['/srv/a b', 'x.test']]) {
+      // Variables with the names that nginx uses must not leak into the file.
+      const run = spawnSync('sh', ['-c', 'APP_DIR=$1 SUBDOMAIN=$2; . ./render.sh', 'sh', app, host], { cwd: tmpDir, encoding: 'utf8',
+        env: { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*', APP_DIR: undefined, SUBDOMAIN: undefined, uri: 'LEAK', host: 'LEAK', maintenance: 'LEAK' } });
+      assert.equal(run.status, 0, run.stderr);
+      const expected = template.replaceAll('$APP_DIR', app).replaceAll('$SUBDOMAIN', host);
+      assert.equal(run.stdout.replace(/\r\n/g, '\n'), expected);
+      for (const name of ['$uri', '$host', '$maintenance']) assert.ok(run.stdout.includes(name), `${name} is gone`);
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('validate resulting config or explicitly report unavailable nginx', (t) => {
   const md = readFileSync(TEMPLATES_PATH, 'utf8');
   const template = extractNginxTemplate(md);
   const env = { APP_DIR: '/opt/myapp', SUBDOMAIN: 'myapp.example.com' };
   const rendered = substitute(template, '$APP_DIR $SUBDOMAIN', env);
 
   const result = validateNginxConfig(rendered);
+  t.diagnostic(result.report);
   assert.ok(typeof result.available === 'boolean');
   assert.ok(typeof result.report === 'string' && result.report.length > 0);
 

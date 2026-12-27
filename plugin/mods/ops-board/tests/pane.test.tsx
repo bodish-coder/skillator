@@ -5,7 +5,7 @@ import { INSIGHT_BOARD, TAGS_BOARD } from './fixtures'
 import { HEX } from '../hooks/lib/board'
 import { BUTTON_FG } from '../hooks/paint'
 import { decideQuestionsPrompt } from '../hooks/lib/calls'
-import { dayText, isoDay } from '../hooks/lib/insights'
+import { dayText, hueOf, isoDay } from '../hooks/lib/insights'
 
 // The pane of mock `m-tickets`: one ticket per state, seven closed ones.
 const OPEN = `# Tickets
@@ -2007,6 +2007,36 @@ for (const more of [0, 70]) {
       await ui.select({ key: 'sel:app', value: 'all' })
     }
     expect(await state($, 'filter')).toMatchObject({ app: null })   // `all` is every ticket, not the app of that name
+    await ui.unmount()
+  })
+}
+
+// F227: the pane draws the same colours as the terminal board (ops/tests/versions.test.mts)
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: F227 the Dashboard - usage by level, owner and app hues, Unowned and zeros dim, sums bold`, WITH, async ($, on) => {
+    const board = ['# Tickets', '- [ ] F1 — one [owner: @ikran] [app: ops-board] [priority: P1]', '- [~] F2 — two [app: skillator] [priority: P2]', ''].join('\n')
+    const [, clock] = world(on, { '/r/TICKETS.md': board })
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [
+      { kind: 'five_hour', percentUsed: 75, isEnforced: true }, { kind: 'seven_day', percentUsed: 97, isEnforced: true }] } }))
+    await start($, clock)
+    await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
+    await clock.settle()
+    const ui = await mountPane($, surface, { ...PANE, bodyColumns: 120 })
+    const texts = await ui.findAll({ type: 'Text' })
+    const style = (text: string | RegExp) => {
+      const t = texts.filter(x => typeof text === 'string' ? x.text.trim() === text : text.test(x.text)).at(-1)   // a line of one part gives two nodes; the inner one has the style
+      return t && { color: t.props.color, dim: !!t.props.dimColor, bold: !!t.props.bold }
+    }
+    expect(style('75%')).toEqual({ color: 'warning', dim: false, bold: false })
+    expect(style('97%')).toEqual({ color: 'error', dim: false, bold: false })
+    expect(style('0 unread')?.dim).toBe(true)
+    expect(style('@ikran')).toEqual({ color: hueOf('@ikran'), dim: false, bold: false })
+    expect(style(/^ops-board +1$/)?.color).toBe(hueOf('ops-board'))
+    expect(style('Unowned')).toEqual({ color: undefined, dim: true, bold: false })
+    expect(style('Total')?.bold).toBe(true)
+    const zeros = texts.filter(t => t.text.trim() === '·' && t.props.color === undefined)
+    expect(zeros.length).toBeGreaterThan(0)
+    expect(zeros.every(t => t.props.dimColor === true)).toBe(true)
     await ui.unmount()
   })
 }

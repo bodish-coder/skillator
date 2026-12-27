@@ -171,6 +171,39 @@ test('UPSTREAM.md contains Modifications section and Apache-2.0 License notice',
   assert.match(content, /Apache License, Version 2\.0/i, 'must include Apache License notice');
 });
 
+// One upstream range that was taken in: the text files that changed under the watched path, and the
+// rules that UPSTREAM.md says came from them. Add a range here when a later one is taken in.
+const IMPECCABLE = {
+  ticket: 'A267', from: 'fe62323', to: '96376d862041ae75b72d1dd751907ded25ffe11e',
+  changed: ['SKILL.src.md', 'foundations.md', 'critique.md', 'doctor.md', 'generate.md', 'hooks.md', 'init.md', 'live.md', 'live-setup.md', 'visualize.md', 'impeccable-manual-edit-applier.md'],
+  rules: {
+    'critique.md': [/^\*\*Evidence steps that did not run\.\*\*[^]*?skipped or failed evidence step with the observed reason and the fallback/m, /An empty\s+or missing detector run is never "clean"/, /detector hits feed triage, they do not replace\s+judgment/],
+    'verify.md': [/^\*\*Mechanical scan[^]*?Two tiers, in order: \(1\)[^]*?`impeccable detect --json`[^]*?\(2\) triage hits with craft judgment/m, /Never treat a skipped or empty scan as a clean pass/, /^\*\*Skipped or failed steps\.\*\*[^]*?step · observed reason · fallback used/m],
+  },
+};
+
+test('UPSTREAM.md pins the absorbed impeccable commit and gives a verdict for each changed text file', () => {
+  const { ticket, from, to, changed } = IMPECCABLE;
+  const lines = readFileSync(UPSTREAM_MD, 'utf8').split(/\r?\n/);
+  const pinned = lines.filter(line => line.startsWith('| impeccable |')).map(line => line.split('|')[4].trim());
+  assert.deepEqual(pinned, ['`' + to + '`']);
+  assert.ok(lines.some(line => line.includes(`\`${from}..${to.slice(0, 7)}\``)), 'the range is not named');
+  const rows = lines.filter(line => line.startsWith(`| ${ticket}`)).map(line => line.split('|').map(cell => cell.trim()));
+  for (const file of changed) {
+    const row = rows.find(cells => new RegExp(`(?:^|[\`/ ])${file.replaceAll('.', '\\.')}\``).test(cells[2]));
+    assert.ok(row, `no row for ${file}`);
+    assert.match(row[3], /^(?:adopt|adapt|reject)/, file);
+    assert.ok(row[4], `no reason for ${file}`);
+  }
+});
+
+test('the rules that UPSTREAM.md says were adapted from impeccable are in the references', () => {
+  for (const [file, rules] of Object.entries(IMPECCABLE.rules)) {
+    const text = readFileSync(join(ARWEN_ROOT, 'references', file), 'utf8');
+    for (const rule of rules) assert.match(text, rule, file);
+  }
+});
+
 test('Critique validator: screenshot-only valid report passes', () => {
   const report = `Stage: Refinement
 Evidence: Screenshot-only (320px, tablet, desktop captures)

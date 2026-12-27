@@ -206,3 +206,57 @@ test('Dashboard layout: Health alone, then Workflows | Messages; Disk over Plann
   const short = frame({ ...initial(80, 9, 0), tab: 'dashboard', machine, runsRead: true, runs: [] }, { color: false, ascii: false, plain: true })
   assert.ok(short.length <= 9)
 })
+
+test('F227: the colour steps are at 70 and 80 for 5h, 87 and 97 for 7d; a stale or unknown figure is dim', async () => {
+  const { fitParts } = await import('../../hooks/lib/dashboard')
+  const w = (pct: number, at = NOW) => ({ pct, resetsAt: null, source: 'host' as const, at })
+  const colors = (five: ReturnType<typeof w> | null, seven: ReturnType<typeof w> | null, now = NOW) => {
+    const usage = { five, seven, spendLimitPct: null, costUsd: null, decision: null }
+    const pair = dashboardPanels({ health: { usage, machine: null, relay: null, now }, runs: [], unread: 0 })[0]!.lines!.at(-1)!
+    const parts = fitParts(pair, 80).filter(p => /^\d+%|unavailable/.test(p.text))
+    return parts.map(p => p.color ?? (p.dim ? 'dim' : 'plain'))
+  }
+  const steps: [number, number, string, string][] = [[0, 0, 'success', 'success'], [69, 86, 'success', 'success'], [70, 87, 'warning', 'warning'],
+    [79, 96, 'warning', 'warning'], [80, 97, 'error', 'error'], [100, 100, 'error', 'error']]
+  for (const [five, seven, a, b] of steps) assert.deepEqual(colors(w(five), w(seven)), [a, b], `${five}% ${seven}%`)
+  assert.deepEqual(colors(null, null), ['dim', 'dim'])
+  assert.deepEqual(colors(w(95), w(99), 30 * 24 * 3600_000), ['dim', 'dim'])
+})
+
+test('F227: workflow counts in the run colours, a zero dim; the name hues are never a state colour', async () => {
+  const { fitParts } = await import('../../hooks/lib/dashboard')
+  const { HUES } = await import('../../hooks/lib/insights')
+  const { HEX } = await import('../../hooks/lib/board')
+  const { statusColor } = await import('../../hooks/lib/runlines')
+  const run = (id: string, done: number, planned: boolean) => ({ id, title: 'x', done, total: 2, owner: null, stages: [], planned, decisions: [], mode: null, driver: null, flights: [], phases: null })
+  const counts = (runs: ReturnType<typeof run>[]) => {
+    const p = dashboardPanels({ health: { usage: null, machine: null, relay: null, now: NOW }, runs, unread: 0 })[1]!
+    return p.lines!.slice(0, 2).flatMap(l => fitParts(l, 80)).filter(x => /^\d+$/.test(x.text)).map(x => [x.text, x.color ?? (x.dim ? 'dim' : 'plain')])
+  }
+  assert.deepEqual(counts([run('RUN-0001', 1, false), run('RUN-0002', 0, true), run('RUN-0003', 0, true), run('RUN-0004', 2, false)]),
+    [['1', statusColor('running')], ['2', statusColor('pending')], ['1', statusColor('completed')]])
+  assert.deepEqual(counts([]), [['0', 'dim'], ['0', 'dim'], ['0', 'dim']])
+  assert.equal(new Set([statusColor('running'), statusColor('pending'), statusColor('completed')]).size, 3)
+  const states = [...Object.values(HEX), 'success', 'warning', 'error', HEADING] as string[]
+  for (const hue of HUES) assert.ok(!states.includes(hue as string), String(hue))
+})
+
+test('F227: the terminal board draws it - owner hues, Unowned and zero cells dim, the Total line bold', async () => {
+  const { screen } = await import('../draw')
+  const board = ['# Tickets', '- [ ] F1 — one [owner: @ikran] [app: ops-board] [priority: P1]', '- [~] F2 — two [app: skillator] [priority: P2]', ''].join('\n')
+  const { parseBoard } = await import('../../hooks/lib/board')
+  const { hueOf } = await import('../../hooks/lib/insights')
+  const s = { ...initial(120, 60, NOW), tab: 'dashboard' as const, board: parseBoard(board, 'T', 1, 1) }
+  const lines = screen(s, { color: true, ascii: false, plain: false }).lines
+  const row = (re: RegExp) => { const l = lines.find(x => re.test(x.replace(/\x1b\[[\d;]*m/g, ''))); assert.ok(l, String(re)); return l }
+  // each run of text with the codes in force
+  const runs = (l: string) => { const out: { t: string; c: string[] }[] = []; let c: string[] = []; for (const p of l.split(/(\x1b\[[\d;]*m)/)) { const m = /^\x1b\[([\d;]*)m$/.exec(p); if (m) c = m[1] === '0' || m[1] === '' ? [] : [...c, m[1]!]; else if (p) out.push({ t: p, c }) } return out }
+  const xterm = (hex: string) => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).map(v => (v < 95 ? 0 : (v - 55) / 40)); return `38;5;${16 + 36 * r! + 6 * g! + b!}` }
+  const owner = runs(row(/^@ikran /))
+  assert.ok(owner.find(x => x.t.includes('@ikran'))!.c.some(c => c.includes(xterm(hueOf('@ikran') as string))), JSON.stringify(owner[0]))
+  const none = runs(row(/^Unowned /))
+  assert.deepEqual(none.find(x => x.t.includes('Unowned'))!.c, ['2'])
+  assert.ok(none.filter(x => x.t.includes('·')).every(x => x.c.includes('2')) && none.some(x => x.t.includes('·')), JSON.stringify(none))
+  const total = runs(lines.filter(x => /^Total .*│/.test(x.replace(/\x1b\[[\d;]*m/g, '')))[0]!)
+  assert.ok(total.find(x => x.t.includes('Total'))!.c.includes('1'), JSON.stringify(total[0]))
+})
