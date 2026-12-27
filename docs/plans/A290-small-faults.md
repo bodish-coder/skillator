@@ -52,3 +52,8 @@ it first, or strike it with the reason.
 - [ ] A282 `hooks/status.tsx:149`: no test covers a refused ask prompt; taken as sent, all tests pass.
 - [ ] A282 `hooks/explorertab.tsx`, `handoffConflict`: a refused handoff also removes the retry and abort buttons.
 - [ ] A282, not proved: `finish` and the success paths release the shared claim without a check of their own token, which matters after `/clear`; and a form that opens between the generation check and `cancel` would close.
+- [ ] A283, medium: `teams-uhura/scripts/team.mjs`, `SKIPPED_MAX = 20`: with more skipped posts, a busy bot hides a teammate's post, and no option lists the rest. Group by sender, or list all on request.
+- [ ] A283, medium: `graph.test.mjs`: no test fails if `cmdPull` does not print the list, if unlinked bots or unlinked people are left out, or if the oldest 20 are kept.
+- [ ] A283 `hooks/lib/inbox.ts`, `pullToast`: the board's `p` shows counts only, with no pointer to `pull --days N`.
+- [ ] A283 the hint: a name over 60 characters or with a control character cannot be linked as it is shown; it does not say to quote the name (not proved: an unquoted hostile name in a shell); `node team.mjs` has no path.
+- [ ] A283 a cut can split an emoji; U+3164 and U+2800 look like an empty name; stacked accents pass; a body of 100 KB of `<` takes 6 s; the comment "Shown by `pull` only" is not exact.
