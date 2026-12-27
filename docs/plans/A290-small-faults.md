@@ -72,3 +72,7 @@ it first, or strike it with the reason.
 - [ ] A286 `insta.mjs`, `saveToken`: a `subst` drive that leads into a repo is accepted; try `realpathSync.native`.
 - [ ] A286 `insta.mjs`, `freshToken`: if the refresh fails while a setup stores a newer token, this one run still uses the old token or asks for a new one.
 - [ ] A286 `insta.mjs`, `hide`: a token in base64, or split into pieces under 16 characters over two fields, is not found.
+- [ ] A286 `insta.mjs`, `saveToken`: if another program holds the lock file open, removing it throws after a good write; the note then says that the token was not stored, and the lock stays. Catch it and try again a few times.
+- [ ] A286 `insta.mjs`, `saveToken`: the lock has no mark of its run, so a run can remove another one's lock after somebody deleted its own by hand. `real()` in the lock path looks redundant.
+- [ ] A286 tests: none fails without the joiner step in `hide()` or without `inRepo(real(dirname(path)))`.
+- [ ] A286 `insta.mjs`: `hide()` misses a token that is %-encoded twice, in HTML entities or split by spaces; `setup` with a link to a folder that is gone gives a raw ENOENT.
