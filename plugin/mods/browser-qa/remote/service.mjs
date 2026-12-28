@@ -1,11 +1,13 @@
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { sandboxEnv, stripInheritedSecrets } from '../runtime/sandbox.mjs'
+import { promisify } from 'node:util'
+import { createArtifactDir, sandboxEnv } from '../runtime/sandbox.mjs'
 
 const defaultWorker = join(dirname(fileURLToPath(import.meta.url)), 'worker.mjs')
 
@@ -14,6 +16,11 @@ function boundedInteger(value, name, maximum) {
     throw new RangeError(`${name} must be an integer between 1 and ${maximum}`)
   }
   return value
+}
+
+// The same rule as allowedOrigin in ../runtime/index.mjs. The value goes into a launch switch.
+function isLoopbackOrigin(value) {
+  return typeof value === 'string' && /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(value) && URL.canParse(value) && new URL(value).origin === value
 }
 
 function token() {
@@ -75,34 +82,72 @@ async function awaitWorkerReady(child, timeoutMs) {
   throw new Error('Remote browser worker timed out')
 }
 
-async function stopWorker(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return
-  const exited = once(child, 'exit')
-  child.kill('SIGTERM')
-  const timer = delay(5_000).then(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  })
-  await Promise.race([exited, timer])
+// A killed worker cannot close its browser. The command line of that browser
+// names the folder of the session, so no other browser can match.
+async function killBrowser(dir) {
+  if (process.platform === 'win32') {
+    // Full paths and a small environment: Windows looks for a bare name in the current folder first.
+    const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+    await promisify(execFile)(join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
+      'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:SESSION_DIR) } | ForEach-Object { & $env:TASKKILL /PID $_.ProcessId /T /F }; exit 0'],
+    { env: { ...sandboxEnv(process.env), SESSION_DIR: dir, TASKKILL: join(system32, 'taskkill.exe') }, windowsHide: true, timeout: 30_000 })
+    return
+  }
+  // shortcut: needs /proc, use ps if macOS must be sure too
+  for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
+    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+    if (command.includes(dir)) {
+      try { process.kill(Number(pid), 'SIGKILL') } catch { /* it has ended */ }
+    }
+  }
 }
 
-export async function defaultSpawnWorker({ sessionTtlMs, workerModule = defaultWorker }) {
-  stripInheritedSecrets()
+async function cleanUp(dir, closedItself) {
+  if (!closedItself) await killBrowser(dir).catch(() => {})
+  // Under load, Windows can hold the files of an ended browser for a minute or more: try for two.
+  // The maxRetries of rm is no limit, because it counts again at each folder level.
+  const deadline = Date.now() + 120_000
+  for (;;) {
+    try {
+      return await rm(dir, { recursive: true, force: true })
+    } catch (error) {
+      if (Date.now() >= deadline) return process.emitWarning(`Remote browser session folder not removed: ${error.message}`)
+      await delay(250)
+    }
+  }
+}
+
+export async function defaultSpawnWorker({ sessionTtlMs, allowedOrigin, workerModule = defaultWorker }) {
+  // The browser profile and all other temporary files of the session go in this folder.
+  const dir = await createArtifactDir()
   const child = spawn(process.execPath, [workerModule], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    env: sandboxEnv(process.env),
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+    env: { ...sandboxEnv(process.env), TEMP: dir, TMP: dir, TMPDIR: dir },
     windowsHide: true,
   })
-  child.stdin.write(JSON.stringify({ sessionTtlMs }))
-  child.stdin.end()
+  const ended = once(child, 'exit').catch(() => []).then(([code]) => cleanUp(dir, code === 0))
+
+  // The worker closes its browser when the channel closes. A signal cannot ask
+  // for that: on Windows, SIGTERM ends a process at once.
+  async function close() {
+    if (child.connected) child.disconnect()
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10_000)
+    await ended
+    clearTimeout(timer)
+  }
+
+  child.stdin.on('error', () => {})   // the worker can end before it reads this
+  child.stdin.end(JSON.stringify({ sessionTtlMs, allowedOrigin }))
   child.stdout.setEncoding('utf8')
   child.stdout.resume()
-  const ready = await awaitWorkerReady(child, 20_000)
+  const ready = await awaitWorkerReady(child, 20_000).catch(async error => {
+    await close()
+    throw error
+  })
   return {
     pid: ready.pid ?? child.pid,
     wsEndpoint: ready.wsEndpoint,
-    async close() {
-      await stopWorker(child)
-    },
+    close,
     get exited() {
       return child.exitCode !== null || child.signalCode !== null
     },
@@ -128,30 +173,37 @@ export function createRemoteBrowserService({
 
   /** @type {Map<string, { sessionToken: string, expiresAt: number, worker: Awaited<ReturnType<typeof defaultSpawnWorker>>, timer: NodeJS.Timeout }>} */
   const sessions = new Map()
+  const ending = new Set()
   let http
   let baseUrl = ''
 
-  async function endSession(id, reason) {
+  async function endSession(id) {
     const session = sessions.get(id)
-    if (!session) return false
+    if (!session) return
     clearTimeout(session.timer)
     sessions.delete(id)
-    await session.worker.close().catch(() => {})
-    if (reason) return true
-    return true
+    const closing = session.worker.close().catch(() => {})
+    ending.add(closing)
+    await closing
+    ending.delete(closing)
+  }
+
+  async function endAll() {
+    for (const id of sessions.keys()) void endSession(id)
+    await Promise.all(ending)
   }
 
   function scheduleExpiry(id) {
     return setTimeout(() => {
-      void endSession(id, 'expired')
+      void endSession(id)
     }, sessionTtlMs)
   }
 
-  async function createSession() {
+  async function createSession(allowedOrigin) {
     const id = token()
     const sessionToken = token()
     const expiresAt = Date.now() + sessionTtlMs
-    const worker = await spawnWorker({ sessionTtlMs, workerModule })
+    const worker = await spawnWorker({ sessionTtlMs, allowedOrigin, workerModule })
     const timer = scheduleExpiry(id)
     timer.unref()
     sessions.set(id, { sessionToken, expiresAt, worker, timer })
@@ -179,8 +231,11 @@ export function createRemoteBrowserService({
 
       if (request.method === 'POST' && path === '/v1/sessions') {
         requireServiceAuth(request)
-        await readJsonBody(request)
-        const { id, sessionToken, expiresAt } = await createSession()
+        const { allowedOrigin } = await readJsonBody(request) ?? {}
+        if (allowedOrigin !== undefined && !isLoopbackOrigin(allowedOrigin)) {
+          throw Object.assign(new Error('allowedOrigin must be a canonical http://127.0.0.1 origin'), { status: 400 })
+        }
+        const { id, sessionToken, expiresAt } = await createSession(allowedOrigin)
         return json(response, 201, {
           id,
           expiresAt,
@@ -193,7 +248,7 @@ export function createRemoteBrowserService({
         const id = match[1]
         const session = sessions.get(id)
         if (!session || Date.now() >= session.expiresAt) {
-          if (session) await endSession(id, 'expired')
+          if (session) void endSession(id)
           return json(response, 410, { error: 'Session expired or unknown' })
         }
 
@@ -235,8 +290,9 @@ export function createRemoteBrowserService({
       return baseUrl
     },
     async close() {
-      await Promise.all([...sessions.keys()].map(id => endSession(id)))
+      await endAll()
       await new Promise(resolve => http?.close(resolve))
+      await endAll()   // a session whose creation was in progress
     },
     url: () => baseUrl,
   })

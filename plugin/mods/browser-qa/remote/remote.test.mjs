@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createSocket } from 'node:dgram'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createRemoteBrowserService, remoteCdpClientHints } from './service.mjs'
+import { promisify } from 'node:util'
+import { createRemoteBrowserService, defaultSpawnWorker, remoteCdpClientHints } from './service.mjs'
+
+const { chromium } = createRequire(new URL('../runtime/package.json', import.meta.url))('playwright')
 
 const serviceToken = 'test-service-token-32bytes-long!'
 
@@ -100,5 +110,181 @@ test('deleting a session cleans up its dedicated worker', async () => {
     assert.equal(removed.status, 204)
     assert.equal(closed, true)
     assert.equal(service.activeSessions, 0)
+  })
+})
+
+// Processes whose command line names this folder. The query itself does not name it.
+async function processesOf(dir) {
+  if (process.platform === 'win32') {
+    const { stdout } = await promisify(execFile)('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      '(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:TEST_DIR) }).ProcessId'],
+    { env: { ...process.env, TEST_DIR: dir }, windowsHide: true })
+    return stdout.split(/\s+/).filter(Boolean).map(Number)
+  }
+  const found = []
+  for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
+    if ((await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).includes(dir)) found.push(Number(pid))
+  }
+  return found
+}
+
+function setEnv(t, values) {
+  for (const [name, value] of Object.entries(values)) {
+    const old = process.env[name]
+    process.env[name] = value
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old })
+  }
+}
+
+// Gives the sessions of one test their own temporary folder, so that leftovers can be counted.
+async function ownTemp(t) {
+  const root = await mkdtemp(join(tmpdir(), 'skillator-remote-test-'))
+  t.after(async () => {
+    for (const pid of await processesOf(root)) { try { process.kill(pid, 'SIGKILL') } catch {} }
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  })
+  setEnv(t, { TEMP: root, TMP: root, TMPDIR: root })
+  return root
+}
+
+async function connect(service, body) {
+  const created = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken, body })
+  assert.equal(created.status, 201)
+  const { payload } = await request(service.url(), `/v1/sessions/${created.payload.id}/cdp`, { token: created.payload.cdp.token })
+  return chromium.connect(payload.wsEndpoint)
+}
+
+test('A299: a session leaves the environment of the host process unchanged', async t => {
+  await ownTemp(t)
+  setEnv(t, { MY_TOKEN: 'fixture', AWS_REGION: 'fixture' })
+  const names = () => Object.keys(process.env).sort()   // names only: a failure prints them, and values can be secrets
+  const before = names()
+  await withService({ sessionTtlMs: 120_000 }, async service => {
+    const browser = await connect(service)
+    await browser.close()
+  })
+  assert.deepEqual(names(), before)
+  assert.equal(process.env.MY_TOKEN, 'fixture')
+})
+
+test('A299: no browser and no folder of a session stays after close, delete, expiry or a killed worker', async t => {
+  const ends = {
+    close: service => service.close(),
+    delete: (service, _worker, id) => request(service.url(), `/v1/sessions/${id}`, { method: 'DELETE', token: serviceToken }),
+    expiry: () => {},
+    'killed worker': (_service, worker) => process.kill(worker.pid, 'SIGKILL'),
+  }
+  for (const [name, end] of Object.entries(ends)) {
+    await t.test(name, async t => {
+      const root = await ownTemp(t)
+      let worker
+      const service = createRemoteBrowserService({
+        authToken: serviceToken,
+        sessionTtlMs: name === 'expiry' ? 45_000 : 120_000,
+        spawnWorker: async options => (worker = await defaultSpawnWorker(options)),
+      })
+      await service.listen(0)
+      t.after(() => service.close())
+      const created = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken })
+      assert.equal(created.status, 201)
+      const browser = await processesOf(root)
+      assert.ok(browser.length, 'the control: the browser of this session is found')
+      assert.ok((await readdir(root)).length, 'the control: the folder of this session is found')
+      await end(service, worker, created.payload.id)
+      if (name === 'expiry' || name === 'killed worker') {
+        for (let i = 0; i < 2000 && (await readdir(root)).length; i++) await delay(100)
+      }
+      assert.deepEqual(await readdir(root), [])
+      const alive = () => browser.filter(pid => { try { return process.kill(pid, 0) } catch { return false } })
+      for (let i = 0; i < 50 && alive().length; i++) await delay(100)
+      assert.deepEqual(alive(), [])
+      assert.deepEqual(await processesOf(root), [])
+    })
+  }
+})
+
+test('A299: a worker that is killed while it starts leaves nothing, and the service reports the failure', async t => {
+  const scripts = await mkdtemp(join(tmpdir(), 'skillator-remote-worker-'))
+  t.after(() => rm(scripts, { recursive: true, force: true }))
+  const workerModule = join(scripts, 'worker.mjs')
+  await writeFile(workerModule, `import { spawn } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+const profile = mkdtempSync(join(tmpdir(), 'profile-'))   // a stand-in for the browser and its profile
+spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', profile], { detached: true, stdio: 'ignore', windowsHide: true })
+  .once('spawn', () => process.kill(process.pid, 'SIGKILL'))
+`)
+  const root = await ownTemp(t)
+  await withService({ workerModule }, async service => {
+    const created = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken })
+    assert.equal(created.status, 500)
+    assert.deepEqual(await readdir(root), [])
+    assert.deepEqual(await processesOf(root), [])
+  })
+})
+
+test('A299: a session limited to one origin contacts no other address', async t => {
+  await ownTemp(t)
+  const hits = new Set()
+  async function listen(handler) {
+    const server = createServer(handler)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => { server.closeAllConnections(); server.close() })
+    return `http://127.0.0.1:${server.address().port}`
+  }
+  const other = await listen((incoming, response) => { hits.add(new URL(incoming.url, 'http://x').pathname); response.end('other') })
+  const udp = createSocket('udp4', () => hits.add('WebRTC'))
+  await new Promise(resolve => udp.bind(0, '127.0.0.1', resolve))
+  t.after(() => udp.close())
+  const own = await listen((incoming, response) => {
+    if (incoming.url === '/redirect') response.writeHead(302, { location: `${other}/redirect` }).end()
+    else if (incoming.url === '/own') response.end('reached')
+    else response.writeHead(200, { 'content-type': 'text/html' }).end(`<p id="own"></p><img src="${other}/image"><img src="/redirect"><script>
+fetch('${other}/fetch', { mode: 'no-cors' }).catch(() => {})
+new Worker(URL.createObjectURL(new Blob(["fetch('${other}/worker', { mode: 'no-cors' }).catch(() => {})"])))
+const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp.address().port}' }] })
+peer.createDataChannel('x'); peer.createOffer().then(offer => peer.setLocalDescription(offer))
+fetch('/own').then(response => response.text()).then(text => { document.querySelector('#own').textContent = text })
+</script>`)
+  })
+  const ways = ['/fetch', '/image', '/navigation', '/node', '/proxy', '/redirect', '/worker', 'WebRTC']
+  await withService({ sessionTtlMs: 120_000 }, async service => {
+    let wait = 0
+    for (const body of [undefined, { allowedOrigin: own }]) {
+      hits.clear()
+      const browser = await connect(service, body)
+      const page = await browser.newPage()
+      const start = Date.now()
+      await page.goto(own)
+      await page.locator('#own', { hasText: 'reached' }).waitFor()
+      await page.request.get(`${other}/node`).catch(() => {})
+      await (await browser.newPage()).goto(`${other}/navigation`).catch(() => {})
+      const proxied = await browser.newContext({ proxy: { server: other } })
+      await (await proxied.newPage()).goto('http://name.invalid/proxy').catch(() => {})
+      if (!body) {   // the control: without the limit every way makes contact
+        while (hits.size < ways.length && Date.now() - start < 30_000) await delay(100)
+        wait = Date.now() - start + 1000
+        assert.deepEqual([...hits].sort(), ways)
+      } else {
+        await delay(wait)
+        assert.deepEqual([...hits], [])
+      }
+      await browser.close()
+    }
+  })
+})
+
+test('A299: a limit that is not one loopback origin is refused before a worker starts', async () => {
+  const seen = []
+  const spawnWorker = async options => { seen.push(options.allowedOrigin); return { pid: 1, wsEndpoint: 'ws://127.0.0.1:9/ws', async close() {} } }
+  await withService({ spawnWorker }, async service => {
+    for (const allowedOrigin of ['https://127.0.0.1:1', 'http://localhost:1', 'http://127.0.0.1:1/', 'http://127.0.0.1:1,MAP * 127.0.0.1', '', null, 5]) {
+      const refused = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken, body: { allowedOrigin } })
+      assert.equal(refused.status, 400, String(allowedOrigin))
+    }
+    const made = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken, body: { allowedOrigin: 'http://127.0.0.1:1' } })
+    assert.equal(made.status, 201)
+    assert.deepEqual(seen, ['http://127.0.0.1:1'])
   })
 })

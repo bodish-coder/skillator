@@ -10,7 +10,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createBrowserRuntime } from './index.mjs'
-import { keepAllowedEnv, sandboxArgs, sandboxEnv, stripInheritedSecrets } from './sandbox.mjs'
+import { keepAllowedEnv, sandboxArgs, sandboxEnv } from './sandbox.mjs'
 
 const page = `<!doctype html>
 <title>Local Browser QA fixture</title>
@@ -138,9 +138,6 @@ test('sandbox env drops inherited secrets and an approved origin stays on loopba
     AWS_SECRET_ACCESS_KEY: 'hidden', GITHUB_TOKEN: 'hidden', NPM_TOKEN: 'hidden', MY_PASSWORD: 'hidden',
   })
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright' })
-  const parent = { PATH: '/usr/bin', GITHUB_TOKEN: 'hidden', AWS_SECRET_ACCESS_KEY: 'hidden' }
-  stripInheritedSecrets(parent)
-  assert.deepEqual(parent, { PATH: '/usr/bin' })
   assert.ok(sandboxArgs('http://127.0.0.1:9').length)
   assert.deepEqual(sandboxArgs(undefined), [])
 })
