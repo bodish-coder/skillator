@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
-const options = { timeout: 2_000, windowsHide: true }
+// Windows: PowerShell alone takes 7 to 12 s to answer on a busy computer.
+const options = { timeout: process.platform === 'win32' ? 30_000 : 2_000, windowsHide: true }
 // By its full path: Windows looks for a bare name in the current folder first.
 const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const windowsCommand = 'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { '
@@ -46,12 +47,14 @@ export function sampleMemory(pid) {
   let samples = 0
   let failure
   let pending
+  let gaveUp = false   // after one query that hung: no 30 s wait for each batch
   function sample() {
     pending = (async () => {
       try {
         peakKiB = Math.max(peakKiB, sumTree(await processRows(), pid))
         samples++
       } catch (error) {
+        gaveUp ||= error.killed === true
         failure ??= (error.stderr?.trim() || error.message).split('\n')[0].trim()
       } finally {
         pending = undefined
@@ -61,11 +64,11 @@ export function sampleMemory(pid) {
   }
   const intervalMs = process.platform === 'win32' ? 500 : 100
   const timer = setInterval(() => {
-    if (!pending) sample()
+    if (!pending && !gaveUp) sample()
   }, intervalMs)
   return {
     async capture() {
-      await (pending ?? sample())
+      if (pending || !gaveUp) await (pending ?? sample())
     },
     async stop() {
       clearInterval(timer)

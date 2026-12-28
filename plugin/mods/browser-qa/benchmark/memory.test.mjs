@@ -16,7 +16,7 @@ test('a powershell.exe in the caller\'s folder does not run', { skip: process.pl
       const { sampleMemory } = await import(${JSON.stringify(new URL('memory.mjs', import.meta.url).href)})
       let result
       // One query can pass its time limit on a busy computer.
-      for (let i = 0; i < 20 && !result?.samples; i++) {
+      for (let i = 0; i < 3 && !result?.samples; i++) {
         const memory = sampleMemory(process.pid)
         await memory.capture()
         result = await memory.stop()
