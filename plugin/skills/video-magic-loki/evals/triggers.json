@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "holdout": {
+    "ratio": 0.25,
+    "seed": "video-magic-loki"
+  },
+  "cases": [
+    {
+      "id": "positive-named",
+      "user": "Run video-magic-loki on this task.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-weekly",
+      "user": "Make this week's video.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-avatar",
+      "user": "Storyboard this video on the attached paper, with my HeyGen avatar.",
+      "expectLoad": true,
+      "split": "holdout"
+    },
+    {
+      "id": "negative-remotion",
+      "user": "Add a scene to the Remotion composition in this repo.",
+      "expectLoad": false,
+      "stubPredictLoad": false
+    },
+    {
+      "id": "negative-lesson",
+      "user": "Build an interactive onboarding lesson for our invoice screen.",
+      "expectLoad": false,
+      "split": "holdout",
+      "stubPredictLoad": false
+    }
+  ]
+}

@@ -112,6 +112,7 @@ re-check anything an agent asserts without evidence.
 | App Store / Google Play listing images - plan, design, export or review a store screenshot set or gallery variants, never publishing | `launch-hermes` |
 | An interactive product tutorial or onboarding practice lesson - learners try one real workflow and get feedback | `tutorial-merlin` |
 | Tickets that wait in testing and a program could prove - "get these from testing to done", "automate the testing", "which tests do we have", the test catalogue, `/auto-optimus` | `auto-optimus` (a person confirms each proved ticket unless the owner set `close: auto`; `[c]` tickets go to `/verify-shifu`) |
+| "make this week's video", video topics, a storyboard, an avatar or AI-footage video from research to publishing | `video-magic-loki` (a code-only Remotion piece is `reel-arwen`) |
 | Ready to merge a branch | `mergeprep-oracle`, then `merge-smith` |
 | Ship to a VPS / set up deployment | `deploy-merlin`, then `deploy-niyoj` |
 | "Help me, Obi-Wan", "help me obiwan", "help me obi wan kenobi" - alone, with RUN-n or a ticket - or a run, its parked decisions, a plan or a design wanted as a diagram, several owner decisions to answer at once (the decision wizard), **even when a relay run is parked** - output as an Artifact, an HTML file, Markdown+Mermaid or SVG, named or asked once | `holo-r2d2` (draws the page; relay-morpheus keeps the questions and writes the answers) |
