@@ -89,6 +89,8 @@ let decidedLine: string | null = null      // the level line relay-morpheus last
 let holdOutcome: string | null = null      // while red: '' held, else why the hold failed; null = not red
 let yodaSeen = ''                           // F219: grayskull.md's path|mtime:size last read
 let archiveSeen = ''                        // F235: TICKETS-archive.md's path|mtime:size last read
+let escCloses = false                       // A302: a form is up, so Esc closes the pane; as last drawn, kept over a /clear
+let escDue = false                          // A302: a /clear took that form: Esc is to be the board's own again
 const mainRoots: Record<string, string> = {} // F219: repo root -> its main checkout, resolved once
 
 // B73: what a poll needs of the board in $.state - its stamp, its worked tickets, its counts - so an
@@ -198,6 +200,11 @@ async function pollOnce($: EngineInterface, force: boolean) {
     await forgetMessages($)
     await restoreJob($)                        // A295: and without the running Build job
     asciiDue = true
+    if (escCloses) {                           // A302: and without the form, whose Esc still closes the pane
+      escDue = true
+      escCloses = false
+      $.clock.after(0, () => { void freeEsc($).catch(() => {}) })   // on its own: a press that polls still reads the form
+    }
     await update($, sessionIdA, () => sid)
   }
   if (asciiDue) asciiDue = !await loadAscii($)   // a failed read is tried again on the next poll
@@ -641,10 +648,22 @@ async function arm($: EngineInterface) {
   })
 }
 
+// A form (or the recent list) is up: Esc is its Cancel.
+async function isEscTaken($: EngineInterface): Promise<boolean> {
+  return (await isFormUp($)) || (await isRunFormUp($)) || (await isEngageUp($)) || (await isActionUp($)) || (await isRecentUp($))
+}
+
+// A302: after a /clear the board opened once more without closeOnEscape. No focus: the keys stay where they are.
+// The two flags are read last: a board closed meanwhile stays closed, a form drawn meanwhile keeps its Esc.
+async function freeEsc($: EngineInterface) {
+  if (!(await isEscTaken($)) && !(await isSetupUp($)) && escDue && !escCloses) await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+  escDue = false
+}
+
 // closeOnEscape is set anew by every ui.open: while a form is up it stays, so Esc is
 // still the form's Cancel after a re-open.
 async function openPane($: EngineInterface, asked: boolean) {
-  const esc = (await isFormUp($)) || (await isRunFormUp($)) || (await isEngageUp($)) || (await isActionUp($)) || (await isRecentUp($)) ? { closeOnEscape: true as const } : {}
+  const esc = await isEscTaken($) ? { closeOnEscape: true as const } : {}
   const r = await $.ui.open(asked ? { id: PANE_ID, title: PANE_TITLE, focus: true, ...esc } : { id: PANE_ID, title: PANE_TITLE, ...esc })
   await update($, narrowA, () => !r.isPlaced)
   if (r.isPlaced && ['dashboard', 'runs'].includes(await read($, tabA))) void pollGitActivity($).catch(() => {})
@@ -775,6 +794,10 @@ export const register: Register = on => {
     if (!armed) $.clock.after(0, () => { void arm($).catch(() => {}) })
     lastScroll = e.props.scroll
     lastCols = Math.max(20, e.props.bodyColumns)
+    // A302: a mod's own ui.open raises no hook of its own, so the draw notes the form. No session id in the
+    // state: a /clear took the form, and the poll has yet to look.
+    const isUp = (await isEscTaken($)) || (await isSetupUp($))
+    if (isUp || await read($, sessionIdA) !== null) escCloses = isUp
     return renderPane($, e)
   }))
 
@@ -854,6 +877,7 @@ export const register: Register = on => {
   // the pane closeOnEscape) or the close mark is its Cancel: the form goes, the
   // view it came from is back, the board stays open. An unload passes, form cleared.
   on('ui.close', ($, e, next) => honoured(next.signal, async () => {
+    if (e.id === PANE_ID && e.origin.kind === 'unload') escCloses = escDue = false   // A302: the board is gone
     // F66: the Teams setup form up - Esc is its Cancel (an unload just drops it)
     if (e.id === PANE_ID && (await isSetupUp($))) {
       await closeSetup($)
@@ -886,7 +910,7 @@ export const register: Register = on => {
       return { value: undefined }
     }
     if (e.id !== PANE_ID) return next(e)
-    if (!(await isFormUp($))) { notePaneClosed(); return next(e) }
+    if (!(await isFormUp($))) { notePaneClosed(); escCloses = escDue = false; return next(e) }
     if (e.origin.kind === 'unload') { notePaneClosed(); await clearForm($); return next(e) }
     if (await closeRulePicker($)) return { value: undefined }        // F203: Esc closes the value picker first
     await cancelPerson($)                                   // what the form's Cancel does
