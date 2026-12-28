@@ -8,7 +8,7 @@
 // --once draws one frame to stdout and exits 0, without raw mode - the smoke test and the
 // screenshot helper. It reads only: of the effects the polls ask for it runs relay's
 // decision (a read) and nothing else, so it never sets or releases the watchdog hold.
-import { emitKeypressEvents, type Interface } from 'node:readline'
+import { emitKeypressEvents } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { readdirSync, readFileSync, realpathSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -104,20 +104,21 @@ export function keyOf(str: string | undefined, key: RawKey): Key | null {
   return key?.meta ? { ...k, meta: true } : k   // alt+<key>: readline's meta
 }
 
-// A289: how long readline holds an Esc for the rest of a key sequence, after mouse.ts held it for 40 ms. Its own
-// 500 ms made a key that came soon after Esc into alt+key. 100 ms still joins an arrow key that comes in parts.
-const ESC_MS = 100
-
 // The bytes of the terminal as keys and mouse reports.
 export function terminalInput(onKey: (key: Key) => void, onMouse: (event: Mouse) => void) {
   const keyboard = new PassThrough()
-  // readline reads only this field of its second parameter here; the types want a whole Interface
-  emitKeypressEvents(keyboard, { escapeCodeTimeout: ESC_MS } as unknown as Interface)
+  emitKeypressEvents(keyboard)
   keyboard.on('keypress', (str: string | undefined, key: RawKey) => {
     const k = keyOf(str, key)
     if (k) onKey(k)
   })
-  const input = mouseInput(text => keyboard.write(text), onMouse)
+  // A289, A300: mouse.ts alone waits for the rest of an Esc. One that it gives out last is the Esc key; readline would
+  // hold it again and make the next key alt+key.
+  const input = mouseInput(text => {
+    const keys = text.replace(/\x1b+$/, '')
+    if (keys) keyboard.write(keys)
+    for (let i = keys.length; i < text.length; i++) keyboard.emit('keypress', undefined, { name: 'escape' })
+  }, onMouse)
   return { write: input.write, close() { input.close(); keyboard.destroy() } }
 }
 

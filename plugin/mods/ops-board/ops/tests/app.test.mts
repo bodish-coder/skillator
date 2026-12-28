@@ -307,7 +307,6 @@ for (const cols of [40, 60, 80, 100, 120]) {
 
 // A289: mouse.ts and then readline each held a lone Esc, some 540 ms together, so a key in that time became alt+key.
 // Each case: what the terminal sends, with the gap in ms before each part, and what the board must get.
-// readline marks a lone Esc as meta too; the board reads only its name.
 const INPUT: [string, [number, string][], string[]][] = [
   ['Esc, then q after 300 ms', [[0, '\x1b'], [300, 'q']], ['escape', 'q']],
   ['Esc alone', [[0, '\x1b']], ['escape']],
@@ -318,13 +317,43 @@ const INPUT: [string, [number, string][], string[]][] = [
   ['alt+q in two parts', [[0, '\x1b'], [20, 'q']], ['alt+q']],
   ['a paste in two parts', [[0, 'ab'], [20, 'c\x1b[Bd']], ['a', 'b', 'c', 'down', 'd']],
   ['a mouse press in parts, then a key', [[0, '\x1b[<0;1'], [20, '2;3M'], [20, 'x']], ['mouse 12,3', 'x']],
+  // A300: the rest of a key that comes after its Esc went out as a key is dropped, not typed
+  ['A300 a late left arrow, then a key', [[0, '\x1b'], [250, '[D'], [20, 'x']], ['escape', 'x']],
+  ['A300 a late left arrow in application mode', [[0, '\x1b'], [250, 'OD']], ['escape']],
+  ['A300 a late left arrow after the old 540 ms', [[0, '\x1b'], [650, '[D']], ['escape']],
+  ['A300 a late ctrl+left', [[0, '\x1b'], [250, '[1;5D']], ['escape']],
+  ['A300 a late Home and End', [[0, '\x1b'], [250, '[H'], [20, '\x1b'], [250, '[4~']], ['escape', 'escape']],
+  ['A300 a late F1 and F5', [[0, '\x1b'], [250, 'OP'], [20, '\x1b'], [250, '[15~']], ['escape', 'escape']],
+  ['A300 a late F1 of the Linux console', [[0, '\x1b'], [250, '[[A']], ['escape']],
+  ['A300 a late left arrow in three parts', [[0, '\x1b'], [250, '['], [250, 'D']], ['escape']],
+  ['A300 a late F5 in three parts', [[0, '\x1b'], [250, '[1'], [250, '5~']], ['escape']],
+  ['A300 a late last byte only', [[0, '\x1b['], [250, 'D']], ['left']],
+  ['A300 a part between, then a late last byte', [[0, '\x1b'], [100, '['], [100, 'D']], ['left']],
+  ['A300 a late last byte of ctrl+left', [[0, '\x1b[1;'], [250, '5D']], ['left']],
+  ['A300 a mouse press 70 ms late', [[0, '\x1b'], [70, '[<0;12;3M']], ['mouse 12,3']],
+  ['A300 a mouse press 400 ms late', [[0, '\x1b'], [400, '[<0;12;3M']], ['escape']],
+  ['A300 the late digits of a mouse press', [[0, '\x1b[<0;1'], [500, '2;3M'], [20, 'x']], ['x']],
+  ['A300 a late mouse press in three parts', [[0, '\x1b'], [250, '[<0;1'], [250, '2;3M']], ['escape']],
+  ['A300 typed [ after Esc', [[0, '\x1b'], [300, '[']], ['escape', '[']],
+  ['A300 typed O after Esc', [[0, '\x1b'], [300, 'O']], ['escape', 'O']],
+  ['A300 typed digit after Esc', [[0, '\x1b'], [300, '2']], ['escape', '2']],
+  ['A300 typed [ q, O q and [ 5 q after Esc', [[0, '\x1b'], [300, '['], [50, 'q'], [0, '\x1b'], [300, 'Oq'], [0, '\x1b'], [300, '['], [50, '5'], [50, 'q']],
+    ['escape', '[', 'q', 'escape', 'O', 'q', 'escape', '[', '5', 'q']],
+  ['A300 typed [ D with no Esc before', [[0, '['], [50, 'D'], [50, 'OD']], ['[', 'D', 'O', 'D']],
+  ['A300 a key and two Esc in one read, then q', [[0, 'x\x1b\x1b'], [300, 'q']], ['x', 'escape', 'escape', 'q']],
+  ['A300 Enter after a sequence cut short', [[0, '\x1b['], [250, '\r']], ['return']],
+  ['A300 alt+up as two Esc', [[0, '\x1b\x1b[A']], ['up']],
+  ['A300 alt+up as two Esc in two parts', [[0, '\x1b\x1b'], [20, '[A']], ['up']],
+  ['A300 Esc and at once a mouse press', [[0, '\x1b'], [20, '\x1b[<0;12;3M']], ['escape', 'mouse 12,3']],
+  ['A300 typed [ 5 after Esc, then nothing', [[0, '\x1b'], [300, '['], [50, '5']], ['escape', '[', '5']],
+  ['A300 a late F5 that never ends', [[0, '\x1b'], [250, '[1;5']], ['escape']],
 ]
 for (const [name, parts, want] of INPUT) test(`A289 terminal input: ${name}`, async () => {
   const got: string[] = []
   const input = terminalInput(k => got.push((k.meta && k.name !== 'escape' ? 'alt+' : '') + k.name), e => got.push(`mouse ${e.x},${e.y}`))
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
   for (const [gap, text] of parts) { if (gap) await wait(gap); input.write(text) }
-  await wait(700)      // longer than both waits: nothing more can come
+  await wait(1300)     // longer than both waits: nothing more can come
   input.close()
   assert.deepEqual(got, want)
 })
