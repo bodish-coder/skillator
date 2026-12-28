@@ -177,11 +177,10 @@ disabled sandbox.
   Not covered:
   - Any encoding not listed here (hex, gzip, a secret the agent re-types with
     changes), and a secret split over two messages.
-  - A sign-in link that is itself the secret, on the line below `token:`,
-    `api_key:` or a sentence ("To reset your password:"). Hosts print their
-    sign-in page there, and the two look the same. Below a key named secret,
-    password, passphrase or private (`webhook_secret:`), or with `=` (`X_TOKEN=`),
-    the link is hidden.
+  - A link that is itself the secret, on the line below the plain word `token:`
+    ("Open this page to get a token:"). Hosts print their sign-in page there, and
+    the two look the same. Below each other name (`api_key:`, `access_token:`,
+    `password:`, `X_TOKEN=`) the link is hidden, also when it is a sign-in page.
   - YAML that needs a full parser: words after the first in a value without quotes
     on the line of its key, a quoted value over several lines, list items below a
     key without a tag or comment, a `? key`, and a nested key with a harmless
@@ -194,12 +193,19 @@ disabled sandbox.
   - XML with the secret name in an attribute (`<entry key="password">`), the text
     before an element of the same name inside an element, and an element whose
     closing tag is not in the text.
-  - In output that comes line by line, XML that looks the same as the usage text
-    `<token> <file>`, which must show, if there is no closing tag on that line: a
-    child (`<value>`) that is alone on its line without a larger indent than
-    `<password>`, that is on a line below a tag that follows other text (code has
-    `Promise<Token>`), or that has a space or text before it. For the same reason, only 4 K characters are
-    hidden while a child has not shown a closing tag.
+  - In output that comes line by line, XML that looks the same as usage text or
+    code, which must show, if there is no closing tag on that line: a child with a
+    space or other text before it (`<password> <value>`, as in `<token> <file>`),
+    and a child on a line below a tag in a line that starts with "usage" or in a
+    type (`Promise<Token>`).
+  - Line by line, a third block that opens inside two others, if both end first.
+  - More than 4 K characters of plain text in an element that starts after other
+    text on its line, line by line: "Authorization: Bearer <token>" looks the same.
+
+  The other side of this: line by line, text after a line that ends with `<token>`
+  (alone in a list of arguments, or `Bearer <token>`) is hidden if the next line
+  starts with a tag (`<file>`, `<html>`), up to 64 K characters,
+  because it looks the same as an element with a child. A notice shows the place.
 - **Scrubbed child environment:** every `CEREBRO_*` variable is removed before the
   CLI starts; the four gate keys above are put back for pi only; the extension
   deletes them (and the attach nonce) from `process.env` before any tool runs.

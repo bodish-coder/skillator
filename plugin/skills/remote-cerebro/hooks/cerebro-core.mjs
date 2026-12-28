@@ -530,7 +530,6 @@ const ASSIGNED = new RegExp(String.raw`${NAME_START}(${SECRET_NAME}["']?\s*[:=]\
 // CLI flags: --password hunter2, --token=x (the = form is ASSIGNED's).
 const FLAG = /(^|\s)(--(?:password|passwd|passphrase|token|secret|api-key|apikey|access-token|auth-token|client-secret)\s+)(?!\[redacted|-)(\S{4,})/gi;
 const BASIC_AUTH = /\b(Authorization:\s*Basic\s+)[A-Za-z0-9+/]{6,}=*/gi;
-const HARD_NAME = /secret|passw|passphrase|private/i;
 const LINK = /^\s*["']?https?:\/\//i;
 /** Replaces the values of ASSIGNED or QUOTED_ASSIGNED, but not a sign-in link below its line (see valueEnd). */
 function redactAssigned(s, re) {
@@ -551,13 +550,15 @@ const XML_CLOSE = /<\/([\w:.-]{1,400})\s*(?:>|$)/g; // "$": the ">" can be on th
 // In XML_OPEN and below: <x/> and <x a={b}/> have no text, but <x a=http://y/> has.
 const XML_CHILD_TEXT = /^<[^<>]+>[^\s<\].,:;|)/]/; // <value>x, not "<file>  the path"
 const XML_CLOSE_AT = new RegExp(XML_CLOSE.source, "y");
-/** Reads s from i, inside the element st = { name, until, sure, weak, text, indent }. Returns where it
+/** Reads s from i, inside the element st = { name, until, sure, weak, text, usage, glued }. Returns where it
  *  ends, -1 = not in s. st.close = the end of its closing tag; not set = this was no element.
  *  until: the end of the tag, CDATA or comment that is open. sure: this is XML, only its closing
  *  tag ends it. Without that, "<token>  <file>" is a usage line: a child must have a closing tag (at
- *  lastClose) after it, come directly after the tag, have a larger indent, or have its text directly
- *  after it. After other text it must touch that text, or the closing tag of st must follow on the line.
- *  glued: a type such as Promise<Token>. weak: only a child shows that it is XML, so less is hidden if there is no end. */
+ *  lastClose) after it, come directly after the tag, or start a later line. After other text it must
+ *  touch that text, or the closing tag of st must follow on the line. usage: the line starts
+ *  with "usage", so a child on a later line must have its text directly after it. glued: a type such as
+ *  Promise<Token>, a tag on a later line is no child.
+ *  weak: only a child shows that it is XML. */
 function xmlWalk(s, i, st, lastClose) {
   let fresh = i || -1; // where the tag ended, if it is in s
   for (;;) {
@@ -582,7 +583,7 @@ function xmlWalk(s, i, st, lastClose) {
       if (st.glued && fresh < 0) return j;
       const child = whole || (st.text
         ? lastClose > j && (/\S/.test(s[j - 1] || " ") || s.slice(j, j + 1000).toLowerCase().includes(`</${st.name}`))
-        : lastClose > j || (fresh >= 0 ? j === fresh : j > st.indent || XML_CHILD_TEXT.test(s.slice(j, j + 500))));
+        : lastClose > j || (fresh >= 0 ? j === fresh : !st.usage || XML_CHILD_TEXT.test(s.slice(j, j + 500))));
       if (!child) return j;
       st.sure = st.weak = true;
     } else if (s[j + 1] === "/" && !st.text) st.weak = false;
@@ -607,21 +608,17 @@ function redactXml(s) {
 // YAML: a key without its value on the line. mode "block" (password: |): the more-indented
 // lines are the value. "value" (password: !!str # comment): they are, but not if the first is a
 // link or a nested key. "bare" (password:): only a comment makes it a "value", ASSIGNED does the rest.
-const YAML_KEY = new RegExp(String.raw`^([ \t]*)(?:- +)*(["']?)(${SECRET_NAME})\2[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#.*|\s*)$`, "i");
+const YAML_KEY = new RegExp(String.raw`^([ \t]*)(?:- +)*(["']?)(${SECRET_NAME})\2[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
 const YAML_NESTED = /^\s*(?:- +)*(?:"[^"]*"|'[^']*'|[\w./-]+)\s*:(?:\s|$)/;
 const YAML_COMMENT = /^\s*#/;
-const YAML_MARKER = /^\s+(?:[!&]\S+|[|>][-+0-9]*)(?:\s+(?:[!&]\S+|[|>][-+0-9]*|#.*))*\s*$/; // !!str, &a or | alone below its key
+const YAML_MARKER = /^\s+(?:[!&]\S+|[|>][-+0-9]*)(?:\s+(?:[!&]\S+|[|>][-+0-9]*))*(?:\s+#[^]*|\s*)$/; // !!str, &a or | alone below its key
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].length;
 function yamlKey(line) {
-  const m = YAML_KEY.exec(line.slice(0, 1000).replace(/\r$/, "")); if (!m) return null;
-  return { indent: m[1].length, mode: m[5] ? "block" : m[4] || m[6].trim() ? "value" : "bare", hard: HARD_NAME.test(m[3]), item: /^\s*-/.test(line) };
+  const m = YAML_KEY.exec(line.slice(0, 1000)); if (!m) return null;
+  return { indent: m[1].length, mode: m[5] ? "block" : m[4] || m[6].trim() ? "value" : "bare", hard: !/^tokens?$/i.test(m[3]), item: /^\s*-/.test(line) };
 }
-/** Below `password:` or `X_TOKEN=` a link is the value. Below `token:`, or below a sentence
- *  ("To reset your password:"), it is a sign-in page. */
-function hidesLink(line) {
-  const m = /([\w.-]*)["']?\s*([:=])\s*$/.exec(line.slice(-200));
-  return !!m && (m[2] === "=" || HARD_NAME.test(m[1]) && !/[A-Za-z,]\s+$/.test(line.slice(-200).slice(0, m.index)));
-}
+/** Only below the plain word "token:" is a link a sign-in page. Below each other name it is the value. */
+const hidesLink = (line) => !/(?<![\w.-])tokens?["']?\s*:\s*$/i.test(line.slice(-200));
 /** Is this line (not blank) a part of the value of key st? null = a comment before the value. */
 function yamlValue(l, st) {
   const indent = indentOf(l), item = !st.item && indent === st.indent && /^\s*- /.test(l); // a list can have the indent of its key
@@ -633,14 +630,14 @@ function yamlValue(l, st) {
 }
 function redactYamlBlocks(s) {
   if (!/[|>#!&]/.test(s)) return s;
-  const lines = s.split("\n"); let st = null;
-  for (let i = 0; i < lines.length; i++) {
+  const lines = s.split(/(\r\n?|\n)/); let st = null; // line, line end, line, ...
+  for (let i = 0; i < lines.length; i += 2) {
     const l = lines[i]; if (!l.trim()) continue;
     const hide = st ? yamlValue(l, st) : false;
     if (hide) lines[i] = l.slice(0, indentOf(l)) + "[redacted:yaml-block]";
     else if (hide === false) st = yamlKey(l);
   }
-  return lines.join("\n");
+  return lines.join("");
 }
 // base64 of a secret inside a longer base64 run: the characters that depend only on
 // the secret's bytes, for each of the three byte alignments it can sit at.
@@ -724,8 +721,8 @@ const BLOCKS = {
       for (const m of l.matchAll(XML_OPEN)) {
         if (m.index < pos) continue;
         // "usage: login <token>" is most probably no XML: hide less if there is no end.
-        const prose = !/(?:^|>)\s*$/.test(l.slice(Math.max(0, m.index - 200), m.index));
-        const st = { name: m[1].toLowerCase(), until: m[0].endsWith(">") ? "" : ">", indent: prose ? Infinity : indentOf(l), glued: /\w/.test(l[m.index - 1] || "") };
+        const before = l.slice(Math.max(0, m.index - 200), m.index), prose = !/(?:^|>)\s*$/.test(before);
+        const st = { name: m[1].toLowerCase(), until: m[0].endsWith(">") ? "" : ">", usage: prose && /^\s*usage\b/i.test(l), glued: /\w$/.test(before) };
         const i = xmlWalk(l, after(m), st, lastClose);
         if (i < 0) return { at: m.index, max: prose ? USAGE_MAX : BLOCK_MAX, st };
         pos = st.close || after(m);
@@ -777,8 +774,8 @@ export function blockFilter() {
         if (open.st.mode === "value" && !inner) { last = l.slice(-200); return line; } // one more comment
         open.wait = false; return `${l.slice(0, indentOf(l))}${notice(inner || open)}${eol}`;
       }
-      if (i < 0 && size <= (open.st?.weak ? USAGE_MAX : open.max)) return "";
-      if (i < 0 || inner) { open = inner; inner = null; size = 0; return ""; }
+      if (i < 0 && size <= (open.st?.sure && !(open.st.usage && open.st.weak) ? BLOCK_MAX : open.max)) return "";
+      if (i < 0 || inner) { open = inner; inner = inner && openBlock(l.slice(j < 0 ? 0 : j + inner.at + 1)); size = 0; return ""; }
       // Base64 has no end marker: the cut word can be the name of the next secret, so drop the line but read it whole.
       drop = open.kind === "private-key-b64" && i > 0;
       scan = !!open.wait; // nothing was withheld: this is a usual line
@@ -797,10 +794,11 @@ export function blockFilter() {
     last = last.slice(-200); out += l;
     return out && !drop ? out + eol : "";
   };
-  return (line) => {
+  const one = (line) => {
     const out = cr && line === "\n" ? line : step(line); // the rest of a CRLF that was shown
     cr = out.endsWith("\r"); return out;
   };
+  return (line) => line.split(/(?<=\r)(?!\n|$)/).map(one).join(""); // a lone CR ends a line too
 }
 
 /** Telegram caps a message at 4096 characters; a turn is capped at 20 chunks. */

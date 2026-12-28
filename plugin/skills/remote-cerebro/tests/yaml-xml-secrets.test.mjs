@@ -40,11 +40,18 @@ const SECRETS = {
   "YAML quoted key, block": '"password": |\n  hidden one\n  hidden two',
   "YAML single-quoted key, block": "db:\n  - 'api_key': >-\n      hidden one\n\n      hidden two",
   "YAML quoted key, comment": '"password": # prod\n  hidden one',
+  "YAML comment with a line separator": "password: # a\u2028b\n  hidden one",
+  "YAML lone CR": "password: # prod\r  hidden one\r  hidden two\r",
   "YAML CRLF": "password: # prod\r\n  hidden one\r\n  hidden two",
   "link below password": "webhook_secret:\n  https://hooks.example/hidden/x",
   "base64 key, indented": "tls.key: |\n    LS0tLS1CRUdJTiBhidden\n    hiddenDDDD\n    hiddenEE==",
   "base64 key, then a secret": "k: |\n  LS0tLS1CRUdJTiBhidden\n  hiddenEE==\npassword: hidden-value",
   "link below a name with =": "webhook_secret=\n  https://hooks.example/hidden/x",
+  "link below api_key": "api_key:\n  https://hooks.example/hidden/x",
+  "link below access_key": "access_key:\nhttps://hooks.example/hidden/x",
+  "link below credential": "credential:\nhttps://hooks.example/hidden/x",
+  "link below github_token": "github_token: # c\n  https://hooks.example/hidden/x",
+  "link below a flag": "run --api-key\nhttps://hooks.example/hidden/x",
   "link below a JSON name": '{"webhook_secret":\n  "https://hooks.example/hidden/x"}',
   "link below an env name": "API_TOKEN=\nhttps://hooks.example/hidden/x",
   "a value below a comment that ends with a name": "api_token: # c\n# Authorization: Bearer\nhidden-value12",
@@ -62,6 +69,12 @@ const SECRETS = {
   "XML text before a child": "<password>hidden<b>hidden</b>hidden</password>",
   "XML text before a child, over lines": "<password>\nhidden<b>x</b>hidden\n</password>",
   "XML child without indent, text on its line": "<password>\n<value>hidden\n</value>\n</password>",
+  "XML child alone on its line, same indent": "<password>\n<value>\nhidden\n</value>\n</password>",
+  "XML child alone on its line, smaller indent": "  <password>\n<value>\nhidden\n</value>\n  </password>",
+  "XML child alone on its line, after a sentence": "Here it is: <password>\n<value>\nhidden\n</value>\n</password>",
+  "XML child, usage in an attribute": '<key usage="sign"><privateKey>\n  <value>\n    hidden\n  </value>\n</privateKey></key>',
+  "XML child, usage in the text before": "disk usage 5%, <password>\n  <value>\nhidden\n</value></password>",
+  "XML child with its text, below a usage line": "usage: login <password>\n<value>hidden\n</value></password>",
   "XML closing tag over lines": "<password>hidden</password\n>",
   "XML CDATA": "<password><![CDATA[hidden-value]]></password>",
   "XML CDATA with tags": "<password><![CDATA[hidden</password><b>hidden]]>hidden</password>",
@@ -92,7 +105,6 @@ const NORMAL = [
   "Open this page to get a token:\n  https://example.com/device",
   "token:\n  https://example.com/device?user_code=ABCD-EFGH",
   "token: # sign in\n  https://example.com/device",
-  "To reset your password:\nhttps://example.com/reset",
   "usage: login <token> <file>\n  <file>   the path\n  -h       help",
   "usage: login [<token>|<file>] <dir>", "  <token> <file>  copy the file",
   "credentials: # who\n  user: bob\n  host: db1", "password:\n# Next part\nnormal text", "<token /> <b>x</b>\n<c>y</c>",
@@ -102,8 +114,7 @@ test("A297: normal output is not changed", () => {
   for (const s of [...NORMAL, NORMAL.join("\n\n")]) for (const [p, out] of Object.entries(paths(s))) assert.equal(text(out), text(`${s}\n`), p);
 });
 test("A297: usage text with <token> at the end of a line, or with its own help, shows the lines after it", () => {
-  for (const s of ["Arguments:\n  <TOKEN>\n  <FILE>\n\nOptions: -h", "Arguments:\n  <TOKEN>\n          The token to use\n\n  <FILE>\n          The path\nOptions: -h",
-    "Arguments:\n  <TOKEN>\n  <FILE>  The path\nOptions: -h",
+  for (const s of ["Arguments:\n  <TOKEN>\n          The token to use\n\n  <FILE>\n          The path\nOptions: -h",
     "  <token>  The token to use\n  <file>   The path\nOptions: -h", "usage: login <token>\n             <file>\nOptions: -h"]) {
     assert.equal(redact(s), s);
     for (const [p, out] of Object.entries(paths(s))) assert.match(out, /<file>[^]*Options: -h/i, `${p}: ${out}`);
@@ -112,7 +123,8 @@ test("A297: usage text with <token> at the end of a line, or with its own help, 
 
 test("A297: a <token> does not take the closing tag of a later one", () => {
   for (const s of ["usage: login <token> <file>\nshown 1\n<token>hidden</token>", "<token>\n<file>\nshown 1\n<token>hidden</token>"]) {
-    for (const [p, out] of Object.entries(paths(s))) assert.ok(out.includes("<file>\nshown 1\n") && !out.includes("hidden"), `${p}: ${out}`);
+    // Line by line, the second one looks the same as an element with a child.
+    for (const [p, out] of Object.entries(s[0] === "u" ? paths(s) : { whole: redact(s) })) assert.ok(out.includes("<file>\nshown 1\n") && !out.includes("hidden"), `${p}: ${out}`);
   }
 });
 test("A297: code with a tag or a type that has a secret name shows the lines after it", () => {
@@ -122,12 +134,26 @@ test("A297: code with a tag or a type that has a secret name shows the lines aft
     for (const [p, out] of Object.entries(paths(s))) assert.match(out, /<Button>Go<\/Button>[^]*end/, `${p}: ${out}`);
   }
 });
-test("A297: text that is withheld by mistake leaves a notice and has a small limit", () => {
-  for (const s of ["password: # c\n  # see <token>\n  user: bob\n", "Arguments:\n  <TOKEN>\n      <FILE>\n"]) {
+test("A297: a lone CR in one event does not end a YAML block", () => {
+  const f = blockFilter(), out = ["password: |\r  hidden one", "  hidden two", "end"].map((l) => redact(f(l))).join("\n");
+  assert.ok(!out.includes("hidden") && out.includes("end"), out);
+});
+test("A297: an element that opens where a withheld block takes over from another stays hidden", () => {
+  const out = redact(stream('usage: login <token>\n"password": |\n  hidden one\n  <password>\n<value>\nhidden\n</value>\n  </password>\nend\n'.split(/(?<=\n)/)));
+  assert.ok(!out.includes("hidden") && out.includes("end"), out);
+});
+test("A297: a long secret in a child element stays hidden after the limit for usage text", () => {
+  for (const [a, b] of [["<password>\n  <value>\n", "  </value>\n</password>"], ["note: <password><value>\n", "</value></password>"], ["<password>\n<value>\n", "</value>\n</password>"], ["usage: <password><![CDATA[\n", "]]></password>"]]) {
+    const s = `${a}${`${"QUJD".repeat(19)}\n`.repeat(70)}hidden\n${b}\nend\n`;
+    for (const out of [redact(s), stream([s]), stream(s.split(/(?<=\n)/))]) assert.ok(!/hidden|QUJD/.test(out) && out.includes("end"), out.slice(0, 300));
+  }
+});
+test("A297: text that is withheld by mistake leaves a notice and has a limit", () => {
+  for (const s of ["password: # c\n  # see <token>\n  user: bob\n", "Arguments:\n  <TOKEN>\n  <FILE>\n"]) {
     const f = blockFilter(); let out = s.split(/(?<=\n)/).map((l) => f(l)).join(""), n = 0;
     assert.match(out, /until its end\]/);
     while (!out.includes("normal")) { out += f("a normal line\n"); n++; }
-    assert.ok(n < 400, `${n} lines`);
+    assert.ok(n * 14 < 70000, `${n} lines`);
   }
 });
 
@@ -138,5 +164,15 @@ test("A297: long text does not block the bridge", () => {
     const s = u.repeat(size / u.length), l = `${s.replace(/\n/g, " ")}\n`, f = blockFilter(), t0 = performance.now();
     redact(s); f(l); f(l);
     assert.ok(performance.now() - t0 < 10000, `${JSON.stringify(u)} ${size}: ${performance.now() - t0} ms`); // quadratic = minutes
+  }
+});
+
+test("A297: a line that almost matches does not take exponential time", () => {
+  const starts = ["password: ", '"password": ', "password: !a", "  !a", "  - ", "<token ", "<password>", "<token a='", "LS0tLS1CRUdJTi", "token:", ""];
+  const pumps = [" #", " !a", " &a", " |", " >", " - ", "- ", " ", "\t", "#", "a: ", "' ", "\"", "=/", "a.", "\u2028", "\r", "<a ", "a\n"];
+  for (const a of starts) for (const p of pumps) for (const end of ["\u2028x", "\u2029x", "\rx", "x"]) for (const before of ["", "password:\n"]) {
+    const s = `${before}${a}${p.repeat(2000)}${end}`, f = blockFilter(), t0 = performance.now();
+    redact(s); for (const l of s.split(/(?<=\n)/)) f(l);
+    assert.ok(performance.now() - t0 < 3000, JSON.stringify([before, a, p, end]));
   }
 });
