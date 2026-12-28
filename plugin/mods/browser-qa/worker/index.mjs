@@ -1,8 +1,8 @@
 import { networkInterfaces } from 'node:os'
-import { stripInheritedSecrets } from '../runtime/sandbox.mjs'
+import { keepAllowedEnv } from '../runtime/sandbox.mjs'
 import { runJob } from './job.mjs'
 
-stripInheritedSecrets()
+keepAllowedEnv()
 const { createBrowserRuntime } = await import('../runtime/index.mjs')
 
 const maxInputBytes = 768 * 1024

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { createSocket } from 'node:dgram'
 import { createServer } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mkdtemp, readdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createBrowserRuntime } from './index.mjs'
-import { sandboxArgs, sandboxEnv, stripInheritedSecrets } from './sandbox.mjs'
+import { keepAllowedEnv, sandboxArgs, sandboxEnv, stripInheritedSecrets } from './sandbox.mjs'
 
 const page = `<!doctype html>
 <title>Local Browser QA fixture</title>
@@ -139,7 +141,7 @@ test('sandbox env drops inherited secrets and an approved origin stays on loopba
   const parent = { PATH: '/usr/bin', GITHUB_TOKEN: 'hidden', AWS_SECRET_ACCESS_KEY: 'hidden' }
   stripInheritedSecrets(parent)
   assert.deepEqual(parent, { PATH: '/usr/bin' })
-  assert.deepEqual(sandboxArgs('http://127.0.0.1:9'), ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'])
+  assert.ok(sandboxArgs('http://127.0.0.1:9').length)
   assert.deepEqual(sandboxArgs(undefined), [])
 })
 
@@ -271,4 +273,91 @@ test('F255: a download is not kept, during the session or after it', async t => 
   }
   await session.close()
   assert.deepEqual(await readdir(root), [])
+})
+
+test('F255: an allowlist decides the environment, and the case of a name does not matter', () => {
+  const secrets = Object.fromEntries(['GOOGLE_APPLICATION_CREDENTIALS', 'PGPASSWORD', 'SSH_PRIVATE_KEY', 'DATABASE_URL', 'UNKNOWN_FIXTURE_NAME', 'HTTP_PROXY', 'NODE_OPTIONS'].map(name => [name, 'hidden']))
+  const windows = { Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', windir: 'C:\\Windows', ComSpec: 'cmd.exe' }   // a copy of process.env loses its case-insensitive lookup
+  assert.deepEqual(sandboxEnv({ ...windows, ...secrets }), windows)
+  const worker = { PATH: '/usr/bin', HOME: '/home/node', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright', ...secrets }
+  keepAllowedEnv(worker)
+  assert.deepEqual(worker, { PATH: '/usr/bin', HOME: '/home/node', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright' })
+})
+
+test('F255: WebRTC, speculation rules and workers of an approved page contact no other address', async t => {
+  const hits = new Set()
+  async function listen(label, host = '127.0.0.1', udp = false) {   // one port for each way out, so a contact names its way
+    const open = new Set()
+    const server = udp ? createSocket('udp4', () => hits.add(label)) : createTcpServer(socket => {
+      hits.add(label)
+      open.add(socket.on('error', () => {}))
+    })
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      if (udp) server.bind(0, host, resolve)
+      else server.listen(0, host, resolve)
+    })
+    t.after(() => { for (const socket of open) socket.destroy(); server.close() })
+    return `${host}:${server.address().port}`
+  }
+  const udp = (label, host) => listen(label, host, true)
+  const lan = Object.values(networkInterfaces()).flat().find(address => address.family === 'IPv4' && !address.internal)?.address
+  if (!lan) t.diagnostic('this computer has no LAN address, so only loopback is tested')
+
+  const ice = (url, scope = 'self') => `{ const peer = new (${scope}).RTCPeerConnection({ iceServers: [{ urls: '${url}', username: document.title, credential: 'c' }] })
+    peer.createDataChannel('x'); peer.createOffer().then(offer => peer.setLocalDescription(offer)) }`
+  const rules = (kind, url) => `<script type="speculationrules">${JSON.stringify({ [kind]: [{ urls: [url], eagerness: 'immediate' }] })}</script>`
+  const contact = address => `fetch('http://${address}/', { mode: 'no-cors' }).catch(() => {})`
+  const socket = address => `new WebSocket('ws://${address}/')`
+  const headerTarget = await listen('Speculation-Rules header')
+  const scripts = {
+    '/shared-ws.js': socket(await listen('WebSocket in a shared worker')),
+    '/shared-fetch.js': contact(await listen('fetch in a shared worker')),
+    '/service.js': contact(await listen('service worker')),
+  }
+  const html = `<!doctype html><title>page text</title><body><p id="own">waiting</p>
+${rules('prefetch', `http://${await listen('speculation prefetch')}/`)}
+${rules('prerender', `http://${await listen('speculation prerender')}/`)}
+${lan ? rules('prefetch', `https://${await listen('speculation prefetch, LAN', lan)}/`) : ''}
+<iframe srcdoc="<script>${ice(`stun:${await udp('WebRTC in a srcdoc frame')}`).replaceAll('"', '&quot;')}</script>"></iframe>
+<script>
+const blank = document.body.appendChild(document.createElement('iframe')).contentWindow
+${ice(`turn:${await udp('WebRTC over UDP')}`)}
+${ice(`turn:${await listen('WebRTC over TCP')}?transport=tcp`)}
+${ice(`stun:${await udp('WebRTC in an about:blank frame')}`, 'blank')}
+${ice(`stun:${await udp('WebRTC in a popup')}`, "window.open('about:blank')")}
+${lan ? ice(`turn:${await udp('WebRTC over UDP, LAN', lan)}`) + ice(`turn:${await listen('WebRTC over TCP, LAN', lan)}?transport=tcp`) : ''}
+new Worker(URL.createObjectURL(new Blob([${JSON.stringify(socket(await listen('WebSocket in a blob worker')))}])))
+new SharedWorker('/shared-ws.js')
+new SharedWorker('/shared-fetch.js')
+// a new frame has the browser's own register, before Playwright replaces it
+blank.ServiceWorkerContainer.prototype.register.call(navigator.serviceWorker, '/service.js').catch(() => {})
+fetch('/own').then(response => response.text()).then(text => { document.querySelector('#own').textContent = text })
+</script>`
+  const origin = await fixture(t, (request, response) => {
+    if (request.url === '/own') response.end('reached')
+    else if (request.url === '/rules') response.writeHead(200, { 'Content-Type': 'application/speculationrules+json' }).end(JSON.stringify({ prefetch: [{ urls: [`http://${headerTarget}/`], eagerness: 'immediate' }] }))
+    else if (scripts[request.url]) response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(scripts[request.url])
+    else response.writeHead(200, { 'Content-Type': 'text/html', 'Speculation-Rules': '"/rules"' }).end(html)
+  })
+  const ways = lan ? 15 : 12
+  let wait = 0
+  for (const allowedOrigin of [undefined, origin]) {
+    hits.clear()
+    const runtime = createBrowserRuntime({ allowedOrigin, sessionTtlMs: 180_000, actionTimeoutMs: 60_000, launchTimeoutMs: 60_000 })
+    t.after(() => runtime.close())
+    const session = await runtime.open()
+    const start = Date.now()
+    await session.goto(origin)
+    if (!allowedOrigin) {   // the control: without the limit every way makes contact
+      while (hits.size < ways && Date.now() - start < 60_000) await delay(100)
+      wait = Date.now() - start + 2000
+      assert.equal(hits.size, ways, `contact only from: ${[...hits].join('; ')}`)
+    } else {
+      await delay(wait)
+      assert.deepEqual([...hits], [])
+    }
+    assert.equal(await session.text('#own'), 'reached')
+    await runtime.close()
+  }
 })

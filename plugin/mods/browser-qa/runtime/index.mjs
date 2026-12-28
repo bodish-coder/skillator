@@ -165,8 +165,8 @@ function createSession(options, callerSignal, release) {
 /**
  * Browser processes and their fresh contexts are disposable. Chromium's sandbox
  * stays on. The browser receives an allowlisted environment, never inherited
- * secrets. An approved origin is enforced in routing and by keeping name
- * resolution on 127.0.0.1. Download files are removed when the session closes.
+ * secrets. With an approved origin, routing fetches that origin from Node, and
+ * Chromium itself can open no connection. Download files are removed when the session closes.
  * A separate trust boundary still needs its own worker process.
  */
 export function createBrowserRuntime({

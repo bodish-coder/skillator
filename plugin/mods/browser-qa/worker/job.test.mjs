@@ -5,19 +5,12 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { stripInheritedSecrets } from '../runtime/sandbox.mjs'
 import { runJob, validateJob } from './job.mjs'
 
 const fixture = {
   pages: { '/': '<h1>Local fixture</h1>', '/frame': '<p>Frame</p>' },
   actions: [{ type: 'goto', path: '/' }, { type: 'text', selector: 'h1' }],
 }
-
-test('worker strips inherited secrets before a browser can see them', () => {
-  const env = { PATH: '/usr/bin', GITHUB_TOKEN: 'hidden', AWS_SECRET_ACCESS_KEY: 'hidden', LANG: 'C' }
-  stripInheritedSecrets(env)
-  assert.deepEqual(env, { PATH: '/usr/bin', LANG: 'C' })
-})
 
 test('worker refuses external navigation, unsupported actions, and oversized fixtures', () => {
   assert.throws(() => validateJob({ ...fixture, actions: [{ type: 'goto', path: 'https://example.com' }] }), /target a page/)
@@ -84,10 +77,14 @@ test('F255: the files that the Dockerfile copies are enough to start the worker'
   const playwright = join(image, 'runtime/node_modules/playwright')
   mkdirSync(playwright, { recursive: true })
   writeFileSync(join(playwright, 'package.json'), '{"name":"playwright","type":"module","exports":"./index.js"}')
-  writeFileSync(join(playwright, 'index.js'), 'export const chromium = {}\n')
-  const result = spawnSync(process.execPath, [join(image, 'worker/index.mjs')], { input: 'not a job', encoding: 'utf8', timeout: 30_000 })
+  writeFileSync(join(playwright, 'index.js'), 'export const chromium = {}\nconsole.error(`env: ${Object.keys(process.env)};`)\n')
+  const secrets = Object.fromEntries(['GOOGLE_APPLICATION_CREDENTIALS', 'PGPASSWORD', 'SSH_PRIVATE_KEY', 'DATABASE_URL', 'GITHUB_TOKEN'].map(name => [name, 'hidden']))
+  const result = spawnSync(process.execPath, [join(image, 'worker/index.mjs')], { input: 'not a job', encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...secrets } })
   assert.ifError(result.error)
   assert.doesNotMatch(result.stderr, /ERR_MODULE_NOT_FOUND/)
+  const names = /^env: (.*);$/m.exec(result.stderr)?.[1].split(',')   // what is left when Playwright loads
+  assert.ok(names?.some(name => name.toUpperCase() === 'PATH'), result.stderr)
+  for (const name of Object.keys(secrets)) assert.ok(!names.includes(name), name)
   // Outside its container the worker starts, then refuses; inside one it reads the job and refuses that.
   assert.match(result.stderr, /non-root Linux container|JSON/)
   assert.equal(result.status, 1)
