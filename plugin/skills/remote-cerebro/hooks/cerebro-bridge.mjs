@@ -17,6 +17,7 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   IS_WIN, VERSION, stateDir, credsPath, codexHome, Audit, redact, chunkText, checkSpawnArgv,
@@ -29,6 +30,7 @@ export const HOOKS = path.dirname(fileURLToPath(import.meta.url));
 const MAX_TTL = 12 * 3600e3;
 const ASK_TIMEOUT = 10 * 60e3;
 const RPC_TIMEOUT = 60e3; // a control rpc (initialize, session/new, thread/start, turn/*) the host never answers
+const EXIT_DRAIN = 2000; // how long a descendant may hold the pipes of a host that has exited
 const COMMANDS = ["/status", "/abort", "/new", "/kill", "/pair"];
 
 export class Refused extends Error { constructor(kind, msg) { super(msg); this.kind = kind; } }
@@ -385,15 +387,39 @@ export class ProcAdapter extends EventEmitter {
   constructor(o) { super(); Object.assign(this, { rpcTimeoutMs: RPC_TIMEOUT }, o); this.busy = false; this.seq = 0; this.rpc = new Map(); }
   spawnChild(args) {
     this.child = spawnBin(this.bin, args, { cwd: this.cwd, env: this.env });
+    const { child } = this; const { stdout, stderr } = child;
     // Redact the WHOLE line first, then cut it: a secret straddling the cut would
-    // otherwise lose the tail the patterns need and leak its head.
-    const split = lineSplitter((l) => { let m; try { m = JSON.parse(l); } catch { return this.emit("status", `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`); } this.onMsg(m); });
-    this.child.stdout.on("data", split);
+    // otherwise lose the tail the patterns need and leak its head. A line the host did not
+    // finish has no such tail at all, so none of its text is shown; after the exit that can
+    // also be a JSON line that a descendant's output completed.
+    let cut = false, gone = false;
+    const split = lineSplitter((l) => {
+      let m;
+      try { m = JSON.parse(l); } catch {
+        return this.emit("status", cut || (gone && /^\s*\{/.test(l)) ? "[non-json] (incomplete last line, text withheld)" : `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`);
+      }
+      this.onMsg(m);
+    });
+    stdout.on("data", split);
     // Not at "exit": the pipe can still hold data then, and a flush would cut the last line in two.
-    this.child.stdout.on("end", () => split.flush());
-    this.child.stderr.on("data", (d) => this.emit("stderr", d.toString()));
-    this.child.on("exit", (code) => { this.exited = true; this.failAll(`host exited (${code})`); this.emit("exit", code); });
-    this.child.on("error", (e) => { this.exited = true; this.failAll(`spawn error ${e.code || e.message}`); this.emit("exit", `spawn error ${e.code || e.message}`); });
+    const lastOut = () => { cut = true; split.flush(); };
+    stdout.on("end", lastOut);
+    // Whole lines only: the listener redacts each event alone, so a secret must not span two.
+    const decoder = new StringDecoder("utf8"); let err = "";
+    stderr.on("data", (d) => {
+      err += decoder.write(d);
+      const i = Math.max(err.lastIndexOf("\n"), err.lastIndexOf("\r")) + 1;
+      if (i) { const lines = err.slice(0, i); err = err.slice(i); this.emit("stderr", lines); }
+    });
+    const lastErr = () => { if (err) { err = ""; this.emit("stderr", "(incomplete last line, text withheld)"); } };
+    stderr.on("end", lastErr);
+    // The end is "close" (exited and both pipes read), so a late reply still counts. A
+    // descendant can hold the pipes open: after EXIT_DRAIN they are destroyed, which brings
+    // "close". setImmediate: after a blocked loop, data that is already there is read first.
+    const ended = (why, code) => { if (this.exited) return; this.exited = true; this.failAll(why); this.emit("exit", code); };
+    child.on("exit", () => { gone = true; setTimeout(() => setImmediate(() => { lastOut(); lastErr(); stdout.destroy(); stderr.destroy(); }), EXIT_DRAIN).unref(); });
+    child.on("close", (code) => ended(`host exited (${code})`, code));
+    child.on("error", (e) => { const why = `spawn error ${e.code || e.message}`; ended(why, why); });
     this.child.stdin.on("error", () => {});
   }
   /** Every pending rpc rejects: nothing waits on a host that is gone. */
