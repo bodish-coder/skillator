@@ -491,19 +491,21 @@ Deactivating is deleting `.skillator/grayskull.md`.
   is redacted, and turning approvals off is refused with no override. Not for
   Claude Code, which has its own Remote Control. Invoke with `/remote-cerebro`.
 
-- **scout-loki**, **write-loki**, **cut-loki** — the Loki video family. Find and read public
-  YouTube videos with the installed `yt-dlp` (`/tube-read`, `/tube-search`, `/tube-trends`);
-  write a script, title, description, replies and upload plan, never posted (`/tube-script`,
-  `/tube-title`, `/tube-describe`, `/tube-reply`, `/tube-plan`); list cuts, chapters, Shorts
-  and retention drops from a transcript, never changing media (`/tube-cuts`,
-  `/tube-chapters`, `/tube-shorts`, `/tube-retention`, `/tube-audit`).
+- **tube-scout-loki**, **tube-write-loki**, **tube-cut-loki** — the Loki video family.
+  Find and read public YouTube videos with the installed `yt-dlp` (`/tube-transcript`,
+  `/tube-search`, `/tube-trends`); write a script, title, description, replies and upload
+  plan, never posted (`/tube-script`, `/tube-title`, `/tube-description`, `/tube-reply`,
+  `/tube-plan`); list cuts, chapters, Shorts and retention drops from a transcript,
+  never changing media (`/tube-cuts`, `/tube-chapters`, `/tube-shorts`, `/tube-retention`,
+  `/tube-audit`).
 - **insta-scout-loki**, **insta-write-loki**, **insta-cut-loki**, **insta-draw-loki** — the
   Loki skills for Instagram, separate from the YouTube ones; none of them posts. Read your
   own business or creator account through Meta's official API (`/insta-setup`,
   `/insta-stats`); write captions, Reel scripts, carousel text, replies and a plan
-  (`/insta-caption`, `/insta-reel`, `/insta-carousel`, `/insta-reply`, `/insta-plan`); find
-  Reels in a long video (`/insta-clips`); make image posts and carousels as JPEG files with
-  an installed Chrome or Edge (`/insta-post`, `/insta-slides`).
+  (`/insta-caption`, `/insta-reel-script`, `/insta-carousel-text`, `/insta-reply`,
+  `/insta-plan`); find Reels in a long video (`/insta-clips`); make image posts and
+  carousels as JPEG files with an installed Chrome or Edge (`/insta-image`,
+  `/insta-carousel-images`).
 - **auto-optimus** — takes tickets from testing to done with test programs. It keeps a
   catalogue of every test program in the repo (`.skillator/test-catalogue.md`), turns each
   "Done when" into checks for a program or a person, and reuses, extends or repairs a program

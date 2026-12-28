@@ -177,7 +177,7 @@ test('the skill states its contract and its links resolve', () => {
   assert.match(body, /escape/i);
   assert.match(body.split('---')[1], /\(insta-write-loki\)/);
   for (const [, link] of body.matchAll(/\]\(((?!https:)[^)]+)\)/g)) assert.ok(existsSync(join(skill, link)), link);
-  for (const n of ['post', 'slides']) {
+  for (const n of ['image', 'carousel-images']) {
     const text = readFileSync(join(skill, '..', '..', 'commands', `insta-${n}.md`), 'utf8');
     assert.match(text, /skillator:insta-draw-loki/);
     assert.match(text, /never posts/);

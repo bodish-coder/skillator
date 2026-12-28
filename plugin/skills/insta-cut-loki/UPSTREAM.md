@@ -1,6 +1,6 @@
 # insta-cut-loki upstream
 
-The method comes from one MIT repo, through `cut-loki`. No upstream file is vendored.
+The method comes from one MIT repo, through `tube-cut-loki`. No upstream file is vendored.
 
 ## Upstreams
 

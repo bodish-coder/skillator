@@ -1,6 +1,6 @@
 # insta-write-loki upstream
 
-Its sister skill `write-loki` is the model for the shape and the shared rules. That
+Its sister skill `tube-write-loki` is the model for the shape and the shared rules. That
 skill took ideas from one MIT repo and rewrote them. No upstream file is vendored.
 
 ## Upstreams

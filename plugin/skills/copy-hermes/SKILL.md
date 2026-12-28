@@ -40,7 +40,7 @@ node plugin/practice/scripts/prose-lint.mjs <path>
 
 Create `docs/copy/<slug>/` once (product or bet name). Append; do not delete prior steps.
 Read `docs/copy/<slug>/voice.md` first if it exists: obey its words to use, words to avoid and
-claims not to make (template: `write-loki`, `references/voice-template.md`).
+claims not to make (template: `tube-write-loki`, `references/voice-template.md`).
 
 ### 1. Positioning (five steps)
 

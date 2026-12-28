@@ -4,7 +4,7 @@ description: >-
   Use when a long video, podcast, talk or interview must give Instagram Reels:
   "clip this for Instagram", "make Reels from this video", "which parts work as
   a Reel", "is this too long for a Reel", or /insta-clips. NOT for YouTube cuts,
-  chapters or Shorts (cut-loki), captions, hashtags or a Reel script
+  chapters or Shorts (tube-cut-loki), captions, hashtags or a Reel script
   (insta-write-loki), or changing or rendering media (reel-arwen).
 ---
 
@@ -68,6 +68,6 @@ Instagram app has the same limits is unverified.
 ## Related
 
 - `skillator:insta-write-loki` - the caption, hashtags and Reel script
-- `skillator:cut-loki` - cuts, chapters and Shorts for YouTube
+- `skillator:tube-cut-loki` - cuts, chapters and Shorts for YouTube
 - `skillator:reel-arwen` - motion made in code, with its own render gate
 - [UPSTREAM.md](UPSTREAM.md) - source and licence

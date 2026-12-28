@@ -7,8 +7,8 @@ it first, or strike it with the reason.
 
 ## Medium
 
-- [ ] F319 `write-loki/scripts/title-check.mjs:19`: a decimal such as `3.5M` splits into two words, so good title pairs fail.
-- [ ] F318 `cut-loki/scripts/tube-lists.mjs:55`: a restart has no time limit. A repeat 60 s later is marked `cut`, not `check`.
+- [ ] F319 `tube-write-loki/scripts/title-check.mjs:19`: a decimal such as `3.5M` splits into two words, so good title pairs fail.
+- [ ] F318 `tube-cut-loki/scripts/tube-lists.mjs:55`: a restart has no time limit. A repeat 60 s later is marked `cut`, not `check`.
 - [ ] F324 `insta-cut-loki` `insta-draw.mjs:201-316`: SKILL.md does not name these blind spots: list numbers in the margin, `foreignObject`, form fields, `::first-line`, shadow DOM, perspective, mask, filter, blend mode, `background-clip: text`, a font name without `@font-face`.
 - [ ] F324 its order test passes with a reversed carousel.
 
@@ -16,7 +16,7 @@ it first, or strike it with the reason.
 
 - [ ] F318 `tube-lists.mjs:120`: a numbered chapter list is read as 0 chapters. `:40`: a cue that ends before it starts gives a backward row.
 - [ ] F319, F322 the UTF-8 output line of `title-check.ps1` and `caption-check.ps1` has no test that can fail; nor has the `voice.md` rule. `--slides 1` passes.
-- [ ] F320 `scout-loki/scripts/tube.mjs:80`: one bad timestamp stops a whole search. No test for `approximate_date` (`:61`) or `--top` (`:146`).
+- [ ] F320 `tube-scout-loki/scripts/tube.mjs:80`: one bad timestamp stops a whole search. No test for `approximate_date` (`:61`) or `--top` (`:146`).
 - [ ] F321 `tube.mjs:156-172`: the command line of `--in` and `--channels` has no test. The README and `triggers.json` do not name the channel search.
 - [ ] F323 `insta-clips.mjs:48`: with overlapping captions the end can cut a caption without a warning. The cue sort has no test.
 - [ ] F317, F323 `research-palantir/scripts/transcript.mjs`: a UTF-16 file fails without naming the encoding.

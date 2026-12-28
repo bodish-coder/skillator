@@ -4,9 +4,9 @@ description: >-
   Use when Instagram needs words: a caption, hashtags, a Reel script or hook,
   carousel slide text, Story text, replies to pasted Instagram comments, or a
   week of posts. Also on "what do I write under this photo", "caption this",
-  "which hashtags", "Reel idea", /insta-caption, /insta-reel, /insta-carousel,
+  "which hashtags", "Reel idea", /insta-caption, /insta-reel-script, /insta-carousel-text,
   /insta-reply, /insta-plan. NOT for YouTube scripts, titles or replies
-  (write-loki), making the image or carousel pictures (insta-draw-loki), cutting
+  (tube-write-loki), making the image or carousel pictures (insta-draw-loki), cutting
   Reels clips from a video (insta-cut-loki), or landing and release copy
   (copy-hermes).
 ---
@@ -18,10 +18,10 @@ sent, no login. The user copies the result.
 
 ## Before every job
 
-1. **Voice.** Read `docs/copy/<slug>/voice.md` if it exists (`write-loki` and
+1. **Voice.** Read `docs/copy/<slug>/voice.md` if it exists (`tube-write-loki` and
    `copy-hermes` share it). Obey its words to use, words to avoid and claims not to
    make. Several slugs and none named: ask which. No file: say so in one line, offer
-   [the template](../write-loki/references/voice-template.md), and continue in plain
+   [the template](../tube-write-loki/references/voice-template.md), and continue in plain
    words. Never guess a person's voice and present it as theirs.
 2. **Figures.** Every figure in the output needs a source from the user: followers,
    money, percentages, dates, durations, results. No source: ask, or write the line
@@ -37,8 +37,8 @@ sent, no login. The user copies the result.
 | Command | Read | Result |
 |---|---|---|
 | `/insta-caption` | [references/caption.md](references/caption.md) | Checked caption with hashtags |
-| `/insta-reel` | [references/reel.md](references/reel.md) | Hooks, spoken script and on-screen text; also Story frames |
-| `/insta-carousel` | [references/carousel.md](references/carousel.md) | Text slide by slide, and one checked caption |
+| `/insta-reel-script` | [references/reel.md](references/reel.md) | Hooks, spoken script and on-screen text; also Story frames |
+| `/insta-carousel-text` | [references/carousel.md](references/carousel.md) | Text slide by slide, and one checked caption |
 | `/insta-reply` | [references/reply.md](references/reply.md) | Sorted comments and draft replies |
 | `/insta-plan` | [references/plan.md](references/plan.md) | A week that fits the hours |
 
@@ -74,7 +74,7 @@ Do not score a hook and do not predict likes, reach or followers.
 
 ## Related
 
-- `skillator:write-loki` - the same work for YouTube
+- `skillator:tube-write-loki` - the same work for YouTube
 - `skillator:insta-draw-loki` - image posts and carousel pictures
 - `skillator:insta-cut-loki` - Reels clips from a longer video
 - `skillator:copy-hermes` - product copy; shares `voice.md`

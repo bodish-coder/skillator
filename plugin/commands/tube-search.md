@@ -3,7 +3,7 @@ description: "Find public YouTube videos for some words, or search inside one ch
 argument-hint: "<words | @channel | channel or playlist link> [--in <channel> | --channels] [--limit 10]"
 ---
 
-Load the `scout-loki` skill (skillator:scout-loki) and run its `search` command for: $ARGUMENTS
+Load the `tube-scout-loki` skill (skillator:tube-scout-loki) and run its `search` command for: $ARGUMENTS
 
 A channel plus words means `search '<words>' --in '<channel>'`. A request for channels on a topic means `search '<words>' --channels`.
 

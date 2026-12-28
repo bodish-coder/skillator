@@ -217,9 +217,9 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/research-palantir/scripts/claim-support-check.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/research-palantir/scripts/claim-support-check.ps1 --selftest` | The same (PowerShell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/skills/research-palantir/tests/**` | `node --test "plugin/skills/research-palantir/tests/*.test.mjs"` | Each claim has a source that supports it, on its fixture; and the transcript reader | yes | pass 2026-12-27: 15 tests | - |
 | `plugin/skills/launch-hermes/scripts/check-ai-crawlers.test.mjs` | `node --test plugin/skills/launch-hermes/scripts/check-ai-crawlers.test.mjs` | The check of `llms.txt` and `robots.txt` | yes | pass 2026-12-27: 2 tests | - |
-| `plugin/skills/scout-loki/tests/**` | `node --test "plugin/skills/scout-loki/tests/*.test.mjs"` | YouTube search and trends, on saved pages | yes | pass 2026-12-27: 15 tests | - |
-| `plugin/skills/write-loki/tests/**` | `node --test "plugin/skills/write-loki/tests/*.test.mjs"` | The title check | yes | pass 2026-12-27: 12 tests | - |
-| `plugin/skills/cut-loki/tests/**` | `node --test "plugin/skills/cut-loki/tests/*.test.mjs"` | Cuts, chapters and Shorts from a transcript | yes | pass 2026-12-27: 27 tests | - |
+| `plugin/skills/tube-scout-loki/tests/**` | `node --test "plugin/skills/tube-scout-loki/tests/*.test.mjs"` | YouTube search and trends, on saved pages | yes | pass 2026-12-27: 15 tests | - |
+| `plugin/skills/tube-write-loki/tests/**` | `node --test "plugin/skills/tube-write-loki/tests/*.test.mjs"` | The title check | yes | pass 2026-12-27: 12 tests | - |
+| `plugin/skills/tube-cut-loki/tests/**` | `node --test "plugin/skills/tube-cut-loki/tests/*.test.mjs"` | Cuts, chapters and Shorts from a transcript | yes | pass 2026-12-27: 27 tests | - |
 | `plugin/skills/insta-scout-loki/tests/**` | `node --test "plugin/skills/insta-scout-loki/tests/*.test.mjs"` | Instagram numbers, on a stub API | yes | pass 2026-12-27: 12 tests | - |
 | `plugin/skills/insta-write-loki/tests/**` | `node --test "plugin/skills/insta-write-loki/tests/*.test.mjs"` | The caption check | yes | pass 2026-12-27: 13 tests | - |
 | `plugin/skills/insta-cut-loki/tests/**` | `node --test "plugin/skills/insta-cut-loki/tests/*.test.mjs"` | Reels from a transcript | yes | pass 2026-12-27: 15 tests | - |
@@ -233,5 +233,5 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `.skillator/*.workflow.js` | A saved relay workflow whose prompts name self-tests |
 | `plugin/practice/scripts/prose-lint.*` | A linter for one file that you name. `prose-lint.test.mjs` tests it |
 | `plugin/skills/clone-odo/scripts/parity.py` | A tool of the skill. `test_parity.py` tests it |
-| `plugin/skills/insta-write-loki/scripts/caption-check.*` `plugin/skills/write-loki/scripts/title-check.*` `plugin/skills/launch-hermes/scripts/check-ai-crawlers.*` | Tools that check the text or site of a user. The tests of each skill are in the catalogue |
+| `plugin/skills/insta-write-loki/scripts/caption-check.*` `plugin/skills/tube-write-loki/scripts/title-check.*` `plugin/skills/launch-hermes/scripts/check-ai-crawlers.*` | Tools that check the text or site of a user. The tests of each skill are in the catalogue |
 | `plugin/mods/ops-board/hooks/lib/team.ts` `plugin/skills/remote-cerebro/hooks/cerebro-core.mjs` `plugin/skills/remote-cerebro/hooks/pi-cerebro.ts` `plugin/skills/remote-cerebro/hooks/cerebro.sh` `plugin/skills/remote-cerebro/hooks/cerebro.ps1` `plugin/skills/watch-cortana/hooks/usage-watch.sh` | Product code. A comment names the self-test that covers it |

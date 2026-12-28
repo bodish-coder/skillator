@@ -119,12 +119,12 @@ test('the skill states its contract and its links resolve', () => {
   assert.match(body, /never posts/i);
   assert.match(body, /plain-prose\.md/);
   const description = body.split('---')[1];
-  for (const other of ['write-loki', 'insta-draw-loki', 'insta-cut-loki']) assert.match(description, new RegExp(`\\(${other}\\)`));
+  for (const other of ['tube-write-loki', 'insta-draw-loki', 'insta-cut-loki']) assert.match(description, new RegExp(`\\(${other}\\)`));
   for (const [, link] of body.matchAll(/\]\(((?!https:)[^)]+)\)/g)) readFileSync(join(skill, link));
 });
 
 test('each command loads the skill and never posts', () => {
-  for (const n of ['caption', 'reel', 'carousel', 'reply', 'plan']) {
+  for (const n of ['caption', 'reel-script', 'carousel-text', 'reply', 'plan']) {
     const text = readFileSync(join(skill, '..', '..', 'commands', `insta-${n}.md`), 'utf8');
     assert.match(text, /skillator:insta-write-loki/);
     assert.match(text, /never posts/);

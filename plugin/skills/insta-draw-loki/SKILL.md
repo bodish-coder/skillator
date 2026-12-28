@@ -4,7 +4,7 @@ description: >-
   Use when Instagram needs a picture: an image post, a quote or announcement
   picture, text over the user's photo, a Story picture, or carousel slides as
   image files. Also on "make this an Instagram post", "turn these points into
-  slides", "swipe post", /insta-post, /insta-slides. NOT for the words alone
+  slides", "swipe post", /insta-image, /insta-carousel-images. NOT for the words alone
   (insta-write-loki), Reels clips (insta-cut-loki), posters, link previews and
   art outside Instagram (canvas-arwen), or app screens (design-arwen).
 ---
@@ -30,8 +30,8 @@ JPEG, and you look at it. It **never posts**: no upload, no login. No paid image
 
 ## Jobs
 
-- `/insta-post`: one picture and its caption.
-- `/insta-slides`: 2 to 20 pictures in order and one caption. No slide text yet: write it
+- `/insta-image`: one picture and its caption.
+- `/insta-carousel-images`: 2 to 20 pictures in order and one caption. No slide text yet: write it
   first with the carousel job of `insta-write-loki`, and let the user agree to it.
 
 ## Make the pictures

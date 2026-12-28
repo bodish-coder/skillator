@@ -1,6 +1,6 @@
 # insta-scout-loki upstream
 
-Its sister skill `scout-loki` is the model for the shape and for the ranking of an
+Its sister skill `tube-scout-loki` is the model for the shape and for the ranking of an
 item against its own account. That idea comes from one MIT repo. The code and text
 here are new; no upstream file is vendored.
 

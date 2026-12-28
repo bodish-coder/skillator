@@ -5,7 +5,7 @@ description: >-
   my posts did best", "how are my Reels doing", "my Instagram stats", "views on
   my Stories", "connect my Instagram", an expired Instagram token, or
   /insta-stats, /insta-setup. Business or creator accounts only. NOT for another
-  person's account or a hashtag, YouTube channels (scout-loki), captions and
+  person's account or a hashtag, YouTube channels (tube-scout-loki), captions and
   post ideas (insta-write-loki), cutting Reels (insta-cut-loki), or publishing.
 ---
 
