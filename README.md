@@ -266,6 +266,10 @@ Deactivating is deleting `.skillator/grayskull.md`.
   using real app captures and store-specific export checks. No publishing.
 - **tutorial-merlin** — teach one product workflow with a short, interactive
   practice task, feedback, retry and an uncoached check.
+- **video-magic-loki** — run a video channel from "make this week's video":
+  researched topics, plan and storyboard, assets, avatar video, publish. The user
+  decides three times: topic, storyboard and spend, publish. Uses HeyGen,
+  Higgsfield and Gemini where connected.
 - **grayskull-power** — one entry point that switches the whole skillator workflow on:
   arms the standing skills (reads `TICKETS.md`, checks `watch-cortana` is wired),
   prints the state in a single line, then routes each request to the one skill
