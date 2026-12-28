@@ -104,7 +104,7 @@ export type PointerAction =
   | { kind: 'insight'; key: string }         // F215: a Dashboard insight row (an insight key)
   | { kind: 'recent'; id: string }           // F234: a Recently closed row (a ticket ID)
   | { kind: 'codex-target'; id: string | null }
-  | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team' | 'docs'; id: string }
+  | { kind: 'row'; area: 'tickets' | 'runs' | 'messages' | 'explorer' | 'run' | 'team' | 'docs'; id: string; top?: number }   // top: the first line the list showed (runs)
   | { kind: 'person'; index: number }
   | { kind: 'reconcile'; index: number }
   | { kind: 'person-field'; field: PersonField }
@@ -193,7 +193,7 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'git-seen') return markGitSeen(s)
   if (a.kind === 'git-refresh') return pollGitActivity(s)
   if (a.kind === 'git-action') return openGitAction(s, a.action)
-  if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : s.gitAutoAsk ? setAutoFetch(s, true) : { state: { ...s, gitAutoAsk: true }, effects: [] }
+  if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : s.gitAutoAsk ? setAutoFetch(s, true) : { state: { ...s, gitAutoAsk: true, runPickerOpen: false }, effects: [] }
   if (a.kind === 'force-resume') return forceResume(s)
   if (a.kind === 'person-field') return s.person ? { state: { ...s, personField: a.field }, effects: [] } : same
   if (a.kind === 'setup-field') {
@@ -232,13 +232,16 @@ export function point(s: State, a: PointerAction): Step {
     return { state: { ...step.state, runsOpen, openRunIds, runsSelected: a.id }, effects: step.effects }
   }
   if (a.kind !== 'row') return same
+  // F273: the row's Enter below would answer an open picker or question - a click outside only closes it
+  if (s.runPickerOpen || s.gitAutoAsk) return { state: { ...s, runPickerOpen: false, gitAutoAsk: false }, effects: [] }
+  if (s.explorer.action && a.area === 'explorer') return same
   if (a.area === 'docs' && s.tab === 'docs' && documentationRows(s.board).some(row => row.id === a.id))
     return docsKey({ ...s, docsSelected: a.id }, { name: 'return' })
   let next = s
   if (a.area === 'tickets' && s.tab === 'tickets' && !s.showTeam && buildModel(viewOf(s)).items.includes(a.id)) next = { ...s, selected: a.id }
   else if (a.area === 'team' && s.tab === 'tickets' && s.showTeam && s.team.some(m => m.handle === a.id)) return { state: reselect({ ...s, teamSelected: a.id, me: a.id }), effects: [] }
   else if (a.area === 'runs' && s.tab === 'runs' && runsItems(s).includes(a.id)) {
-    next = { ...s, runsSelected: a.id }
+    next = { ...s, runsSelected: a.id, runsTop: a.top }
     // F273: a click on a stage selects it; a click on the selected stage shows its details
     if (a.id.startsWith('stage:') && runsCursor(s) !== a.id) return { state: next, effects: [] }
   }
@@ -263,6 +266,7 @@ export type State = {
   relay: string | null                     // band: "RUN-0012 2/4", the first relay run not all done
   versions: string | null                  // F220: `skillator <v> · ops-board <v>`, read once at start (app.ts)
   runs: RunView[]; runsSelected: string | null   // runsSelected: a run id, stage:RUN:n, or 'head:<section>'
+  runsTop?: number                         // F273: the first line the runs list showed at the last click
   openRunIds: string[]                     // F273: expanded run headers; empty = all collapsed
   stageDetail: { id: string; n: number } | null   // F273: which stage shows detail lines
   runsOpen: RunsSection[]                  // F76: the Workflows tab's open sections (Runs, Workflows); both start open
@@ -1292,7 +1296,7 @@ export function runsItems(s: State): string[] {
     return rows
   }) : []
   return [...RUNS_SECTIONS.flatMap(sec => [headKey(sec), ...(sec === 'runs' ? runRows : [])]),
-    headKey('norun'), headKey('commits'), ...commitCursorItems(s)]
+    headKey('norun'), headKey('agents'), headKey('commits'), ...commitCursorItems(s)]
 }
 export function runsCursor(s: State): string {
   const items = runsItems(s)
@@ -2665,7 +2669,7 @@ function withGitPoll(from: State, step: Step): Step {
 }
 
 function toTab(s: State, tab: Tab): Step {
-  if (s.runPickerOpen) s = { ...s, runPickerOpen: false }
+  if (s.runPickerOpen || s.gitAutoAsk) s = { ...s, runPickerOpen: false, gitAutoAsk: false }
   if (s.explorer.action && tab !== s.tab) {
     const msg = isActionRunning(s.explorer.action)
       ? `git ${s.explorer.action.kind} is still running`
@@ -3762,6 +3766,7 @@ export function openHelp(s: State, skillId?: string): Step {
   return {
     state: {
       ...s,
+      runPickerOpen: false, gitAutoAsk: false,
       tab: 'help',
       help: {
         selected: sel,

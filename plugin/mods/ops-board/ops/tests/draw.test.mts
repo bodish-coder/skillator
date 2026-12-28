@@ -352,7 +352,7 @@ test('no board yet; team view; runs as the mock with stages on Enter', () => {
   const r = reduce(onRuns(s, list, { 'RUN-0012': chain12 }), { name: '8' }).state
   assert.equal(r.runs.length, 2)
   const f = sized(r)
-  assert.ok(f.some(l => /^› ▸ ● RUN-0012  board sweep.*2\/4 done$/.test(l)), f.join('\n'))
+  assert.ok(f.some(l => /^› ▸ ● RUN-0012  board sweep.*2\/4 · running$/.test(l)), f.join('\n'))
   assert.ok(f.some(l => /^  ▸ ● RUN-0011  older run.*3\/3 done$/.test(l)), f.join('\n'))
   assert.match(text(reduce(r, { name: 'return' }).state), /s1 F1|s3 F3/)
 })

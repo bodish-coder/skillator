@@ -170,7 +170,7 @@ export const agentLead = (a: AgentRow, runs: RunView[]) => leadOf(agentText(a), 
 
 type TreeLine = { key: string; segs: { text: string; color?: Color; dim?: boolean }[] }
 // F85: one tree - under a run (null: `no run`) its Workflow runs and agents, each led by the
-// stage it serves, or, tied to no run, by a short title of its task.
+// stage it serves, or, tied to no run, by a short title of its task, its model last.
 export function treeLines(run: RunView | null, runs: RunView[], agents: AgentRow[], workflows: WorkflowRow[], board: Board | null): TreeLine[] {
   const mine = (l: Lead | null) => (run ? l?.run === run.id : l === null)
   const lead = (l: Lead | null, own: string) => (l && run ? stageLead(run, l.n, board) : shortTitle(own))
@@ -179,13 +179,13 @@ export function treeLines(run: RunView | null, runs: RunView[], agents: AgentRow
     const l = leadOf(w.name ?? '', w.runId, runs)
     if (!mine(l)) continue
     out.push({ key: `tree:${run?.id ?? '-'}:wf:${w.key}`, segs: [{ text: '  ● ', color: statusColor(workflowStatus(agents, w)) },
-      { text: lead(l, w.name ?? w.runId ?? 'Workflow call') }, { text: '  workflow ' + (w.name ?? w.runId ?? ''), dim: true }] })
+      { text: lead(l, w.name ?? w.runId ?? 'Workflow call') }, { text: '  workflow ' + (w.name ?? w.runId ?? '') + (run ? '' : ' · —'), dim: true }] })
   }
   for (const a of agentOrder(agents)) {
     const l = agentLead(a, runs)
     if (!mine(l)) continue
     out.push({ key: `tree:${run?.id ?? '-'}:ag:${a.id}`, segs: [{ text: '  ● ', color: a.status ? statusColor(isEnded(a.status) ? (a.status === 'completed' ? 'completed' : 'failed') : 'running') : undefined, dim: !a.status },
-      { text: lead(l, a.description || a.name || a.id) }, { text: `  ${a.kind} ${a.name ?? a.type}  ${a.status ?? 'not listed'}`, dim: true }] })
+      { text: lead(l, a.description || a.name || a.id) }, { text: `  ${a.kind} ${a.name ?? a.type}  ${a.status ?? 'not listed'}${run ? '' : ` · ${a.model ?? '—'}`}`, dim: true }] })
   }
   return out
 }

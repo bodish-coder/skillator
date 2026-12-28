@@ -482,7 +482,7 @@ const rowHit = (s: State, id: string) => {
 }
 test('F273: each section opens and closes, no run starts closed, each run opens alone', () => {
   let s = runsState(120, 40)
-  for (const [sec, word, open] of [['runs', 'Runs', true], ['workflows', 'Workflows', true], ['norun', 'no run', false]] as const) {
+  for (const [sec, word, open] of [['runs', 'Runs', true], ['workflows', 'Workflows', true], ['norun', 'no run', false], ['agents', 'Agents', false]] as const) {
     const id = headKey(sec)
     assert.ok(rowHit(s, id).line.includes(`${open ? '▾' : '▸'} ${word}`), rowHit(s, id).line)
     const pressed = reduce({ ...s, runsSelected: id }, key('return')).state
@@ -518,4 +518,123 @@ test('F273: one click on a stage selects it; details need a second click', () =>
   assert.equal(once.runsSelected, 'stage:RUN-0012:2')
   assert.equal(once.stageDetail, null, 'the mock: click stage = select, dblclick stage = details only')
   assert.deepEqual(point(once, rowHit(once, 'stage:RUN-0012:2').action).state.stageDetail, { id: 'RUN-0012', n: 2 })
+})
+// F273 deep check: a list longer than the screen. Every row must be drawn while the marker is on it.
+const LONG_TITLE = 'a stage title that says more than forty characters can hold, down to its very LASTWORD'
+const longRun = (id: string, code: string, n: number) => {
+  const ns = Array.from({ length: n }, (_, i) => i + 1)
+  return ST(ns.map(k => `| ${k} | ${code}${k} F${k} | pending | - | - | |`)) + '## Chain\ndriver: -     hold: -     mode: agents\n'
+    + ns.map(k => `### ${code}${k} - stage ${k} - F${k} ${id} ${LONG_TITLE}\ntickets: F${k}\nfiles: src/${id}-${k}.ts\n`).join('')
+}
+const longState = (cols = 80, rows = 24): State => ({
+  ...onRuns(reduce(initial(cols, rows, NOW), key('8')).state, 'RUN-0001  long one  1/20 done\nRUN-0002  long two  0/20 done\n',
+    { 'RUN-0001': longRun('RUN-0001', 'L', 20), 'RUN-0002': longRun('RUN-0002', 'M', 20) }),
+  cols, rows, now: NOW, openRunIds: ['RUN-0001', 'RUN-0002'], runsSelected: headKey('runs'),
+})
+const markedRow = (s: State) => {
+  const sc = screen(s, P)
+  const y = sc.lines.findIndex(l => l.startsWith('›')) + 1
+  const hit = sc.hits.find(h => h.y === y)
+  return hit?.action.kind === 'row' ? hit.action.id : null
+}
+for (const [cols, rows] of [[80, 24], [120, 40]] as const) {
+  test(`F273: ${cols}x${rows}, 2 runs of 20 stages: the marked row is drawn at every step down and up, and Enter shows that stage's details`, () => {
+    let s = longState(cols, rows)
+    const items = runsItems(s)
+    assert.ok(items.length > 40 && items.includes(headKey('agents')))
+    for (const step of ['down', 'up']) {
+      for (const id of step === 'down' ? items : items.toReversed()) {
+        assert.equal(markedRow(s), id, screen(s, P).lines.join('\n'))
+        const m = /^stage:(RUN-\d+):(\d+)$/.exec(id)
+        if (m) {
+          const lines = screen(reduce(s, key('return')).state, P).lines
+          assert.ok(lines.some(l => l.includes(`files src/${m[1]}-${m[2]}.ts`)), `${id}\n${lines.join('\n')}`)
+          assert.ok(lines.some(l => l.includes('LASTWORD')), `full title of ${id}\n${lines.join('\n')}`)
+          assert.ok(lines.some(l => l.startsWith('›')), 'the stage stays in view with its details')
+        }
+        s = reduce(s, key(step)).state
+      }
+    }
+  })
+  test(`F273: ${cols}x${rows}, a click in a scrolled list keeps the list in place, so the second click shows that stage's details`, () => {
+    let from = longState(cols, rows)
+    for (let i = 0; i < 30; i++) from = reduce(from, key('down')).state
+    const first = screen(from, P)
+    const stages = first.hits.filter(h => h.action.kind === 'row' && h.action.id.startsWith('stage:') && h.x < 5)
+    assert.ok(stages.length > 5)
+    for (const h of stages) {
+      const id = h.action.kind === 'row' ? h.action.id : ''
+      const once = point(from, h.action).state
+      assert.equal(markedRow(once), id)
+      const same = screen(once, P).hits.find(x => x.y === h.y && x.x <= h.x && h.x < x.x + x.width)!
+      const [, run, n] = /^stage:(RUN-\d+):(\d+)$/.exec(id)!
+      if (once.runsSelected !== from.runsSelected) assert.equal(once.stageDetail, null)
+      const twice = once.stageDetail ? once : point(once, same.action).state
+      assert.deepEqual(twice.stageDetail, { id: run, n: Number(n) }, `the same place on the screen is still ${id}`)
+      assert.ok(screen(twice, P).lines.some(l => l.includes(`files src/${run}-${n}.ts`)), id)
+    }
+  })
+}
+test('F273: details taller than the list keep their stage in view', () => {
+  const s = { ...longState(40, 16), runsSelected: 'stage:RUN-0002:20', stageDetail: { id: 'RUN-0002', n: 20 } }
+  assert.equal(markedRow(s), 'stage:RUN-0002:20', screen(s, P).lines.join('\n'))
+})
+test('F273: a click on a row outside the open run picker closes it and picks nothing', () => {
+  const base: State = { ...runsState(120, 40), openRunIds: ['RUN-0012'], runsSelected: 'stage:RUN-0012:2' }
+  const open = reduce(base, key('g')).state
+  for (const id of ['stage:RUN-0012:2', 'stage:RUN-0012:3', 'RUN-0013', headKey('workflows'), headKey('commits')]) {
+    for (const runPickerIndex of [0, 2]) {
+      const r = point({ ...open, runPickerIndex }, rowHit(open, id).action)
+      assert.deepEqual({ ...r.state, runPickerIndex: base.runPickerIndex }, { ...base, runPickerOpen: false, runPickerIndex: base.runPickerIndex }, id)
+      assert.deepEqual(r.effects, [])
+    }
+  }
+})
+test('F273: with the auto-fetch question open only its own buttons say yes', () => {
+  const base: State = { ...runsState(120, 40), openRunIds: ['RUN-0012'], runsSelected: 'stage:RUN-0012:2', runsOpen: ['runs', 'workflows', 'commits'] }
+  const s: State = { ...base, gitActivity: { ...base.gitActivity, root: '/r' } }
+  const auto = { kind: 'git-auto' } as const
+  const ask = point(reduce(s, key('g')).state, auto).state
+  assert.equal(ask.gitAutoAsk, true)
+  assert.equal(ask.runPickerOpen, false, 'one question at a time')
+  const no = (r: ReturnType<typeof point>, what: string) => {
+    assert.equal(r.state.gitActivity.autoFetch, s.gitActivity.autoFetch, what)
+    assert.equal(r.state.gitAutoAsk, false, what)
+  }
+  const rows = screen(ask, P).hits.filter(h => h.action.kind === 'row')
+  assert.ok(rows.length > 8)
+  for (const h of rows) no(point(ask, h.action), JSON.stringify(h.action))
+  // the footer offers the answers, never "enter" for the row under the cursor
+  const keys = screen(ask, P).lines.join('\n')
+  assert.match(keys, /\[y enable auto-fetch\] · \[n cancel\]/)
+  assert.doesNotMatch(keys, /\[enter /)
+  no(point(ask, { kind: 'help' }), 'help')
+  assert.equal(reduce(reduce(s, key('g')).state, key('7')).state.runPickerOpen, false, 'nor does the picker, by way of Help')
+  // it does not follow the user to another tab, where a click on a row would answer it
+  no(point(ask, { kind: 'tab', tab: 'tickets' }), 'tab')
+  assert.equal(point(ask, auto).state.gitActivity.autoFetch, true)
+})
+test('F273: a click on an Explorer row never confirms an open git action', () => {
+  const s = runsState(120, 40)
+  const action = { kind: 'push', args: ['push'], warn: [], result: null, branch: 'main', head: '1234567' } as unknown as State['explorer']['action']
+  const x: State = { ...s, tab: 'explorer', explorer: { ...s.explorer, action } }
+  const r = point(x, { kind: 'row', area: 'explorer', id: 'xs:files' })
+  assert.deepEqual([r.state, r.effects], [x, []])
+})
+test('F273: the terminal board draws Agents as it draws Workflows: a header, and that it is not observable there', () => {
+  const s = runsState(120, 40)
+  const heads = screen(s, P).lines.filter(l => /^. [▾▸] (Runs|Workflows|no run|Agents|Commits)/.test(l)).map(l => l.slice(4).trim())
+  assert.deepEqual(heads, ['Runs (3)', 'Workflows', 'no run', 'Agents', 'Commits'])
+  const on = point(s, rowHit(s, headKey('agents')).action).state
+  assert.match(screen(on, P).lines.join('\n'), /▾ Agents\n {4}not observable here - only the host that runs an agent sees it\n/)
+})
+test('F273: a run header says running only while a stage is in flight', () => {
+  const heads = screen(runsState(120, 40), P).lines.filter(l => /● RUN-/.test(l)).map(l => l.trim().split('  ').at(-1))
+  assert.deepEqual(heads, ['1/3 done', 'planned · 2 stages', '2/2 done'])
+  const head = (state: string) => {
+    const s = onRuns(runsState(120, 40), RUNS, { ...CHAINS, 'RUN-0012': CHAINS['RUN-0012'].replace('| 2 | S2 F47 | pending', `| 2 | S2 F47 | ${state}`) })
+    return rowHit(s, 'RUN-0012').line
+  }
+  assert.match(head('~'), /1\/3 · running$/)
+  for (const stopped of ['!', '?']) assert.match(head(stopped), /1\/3 done$/, 'a stopped run is not called running')
 })

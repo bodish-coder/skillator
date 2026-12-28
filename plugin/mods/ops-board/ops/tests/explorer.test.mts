@@ -189,7 +189,7 @@ test('a long file name or subject with an ESC and a CR is cut to the width of an
     for (const e of gits(step.effects)) x = afterRun(e, ok(e.args === LS_ARGS ? files : log), x, 0).state
     return x
   }
-  const filesState = ['5', 'return'].reduce(key, initial(40, 24, 0))
+  const filesState = ['5', 'return'].reduce(key, initial(40, 30, 0))
   const fileRows = text(filesState).split('\n')
   const width = (rows: string[], re: RegExp) => rows.filter(l => re.test(l)).map(l => cells(l))
   const [a, b] = width(fileRows, /^ {4}[ab]{5}/)

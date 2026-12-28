@@ -717,7 +717,7 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
         </Button>,
       )
       if (detailOpen) {
-        out.push(...stageDetailLines(run, st).map(draw))
+        out.push(...stageDetailLines(run, st, v.cols - 4).map(draw))
         out.push(...treeLines(run, active, a.agents, a.workflows, v.board)
           .filter(l => l.segs.some(seg => seg.text.includes(`s${st.n} `)))
           .map(draw))

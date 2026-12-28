@@ -275,7 +275,7 @@ for (const surface of SURFACES) {
     expect(dotColor(await ui.find({ key: 'stage:RUN-0014:3' }))).toBe(HEX.orange)
     expect(await text('stage:RUN-0014:3')).not.toContain('[')
     // a dispatched run: no Start, its stage open
-    expect(await text('run:RUN-0012')).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 done')
+    expect(await text('run:RUN-0012')).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 · running')
     await openRun(ui, 'RUN-0012')
     expect(await text('stage:RUN-0012:3')).toContain(' open · ')
     await focusOn($, 'run:RUN-0012'); await ui.redraw()
@@ -334,7 +334,7 @@ test('the runs poll: every 30 s on Runs and Tickets, never on Help', async ($, o
   w.list = LIST.replace(row('0014', 'plan from /plan-runs', 0, 3), row('0014', 'plan from /plan-runs', 1, 3, '1'))
   await clock.advance(30_000)
   expect(statuses(w).length).toBeGreaterThan(n)
-  expect((await ui.find({ key: 'run:RUN-0014' }))?.text).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  1/3 done')   // F273: no mode word
+  expect((await ui.find({ key: 'run:RUN-0014' }))?.text).toBe('▸ ● RUN-0014  plan from /plan-runs  owner @vidul  1/3 · running')   // F273: no mode word
   await ui.press({ key: 'tab:tickets' })
   const m = statuses(w).length
   await clock.advance(30_000)
@@ -391,7 +391,7 @@ for (const surface of SURFACES) {
     await start($, clock)
     const ui = await runsTab($, surface)
     const dot = async (key: string) => dotColor(await ui.find({ key }))
-    expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 done')
+    expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  owner @asha  2/4 · running')
     await openRun(ui, 'RUN-0013'); await openRun(ui, 'RUN-0014')   // F273: stage rows show under an open run
     expect(await dot('run:RUN-0012')).toBe(HEX.yellow)          // dispatched, not all landed: in progress
     expect(await dot('run:RUN-0014')).toBe(HEX.yellow)           // F281: planned run dot is yellow (active); stage dots keep orange
@@ -1537,7 +1537,7 @@ test('B63: two runs with one id still draw the Workflows tab, the picker listing
             row('0012', 'the ops board', 2, 4, '3'), '          resume: continue RUN-0012', ''].join('\n')
   await start($, clock)
   const ui = await runsTab($, 'terminal')
-  expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  2/4 done')
+  expect((await ui.find({ key: 'run:RUN-0012' }))?.text).toBe('▸ ● RUN-0012  the ops board  2/4 · running')
   await ui.unmount()
 })
 
@@ -1615,7 +1615,9 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
   test(`${surface}: F273 the first press on a stage selects it, the second shows its details, the third hides them`, async ($, on) => {
-    const [, clock] = world(on)
+    const [w, clock] = world(on)
+    const full = 'watchdog band whose title is far too long for the stage row, and for one line of a narrow pane, down to its very last word'
+    w.resume['RUN-0014'] = CHAIN_14.replace('watchdog band', full)
     await start($, clock)
     const ui = await runsTab($, surface)
     await openRun(ui, 'RUN-0014')
@@ -1627,6 +1629,8 @@ for (const surface of SURFACES) {
     expect(await shown()).toBe(false)
     await ui.press({ key })
     expect(await shown()).toBe(true)
+    const title = (await ui.findAll({ type: 'Box' })).filter(x => x.key?.startsWith('det:title:')).map(x => x.text.trim()).join(' ')
+    expect(title).toBe('title ' + full)
     await ui.press({ key })
     expect(await shown()).toBe(false)
     await ui.unmount()

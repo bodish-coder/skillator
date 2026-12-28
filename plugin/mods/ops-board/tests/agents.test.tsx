@@ -222,7 +222,8 @@ test('F85 tree: leads by chain code, RUN-n sN and the In-flight run id; the rest
     '  ● s137 B10 Muse marketplace add installs nothing  workflow AAA9 fix:B10  running',
     '  ● s138 F81 Ops board reconcile button  subagent Explore  running',
   ])
-  expect(txt(treeLines(null, runs, agents, workflows, board))).toEqual(['  ● Explore the auth flow  subagent Explore  running'])
+  expect(txt(treeLines(null, runs, agents, workflows, board))).toEqual(['  ● Explore the auth flow  subagent Explore  running · —'])
+  expect(txt(treeLines(null, runs, [row({ id: 'a4', description: 'Loose', model: 'opus' })], [], board))).toEqual(['  ● Loose  subagent Explore  running · opus'])   // F273
   const lines = agentLines({ agents, workflows, cols: 120, runs, board })
   expect(lines.find(l => l.key === 'agents:cols')!.segs[0]!.text).toStartWith('stage'.padEnd(30) + 'name')
   expect(lines.find(l => l.key === 'agent:a1')!.segs[0]!.text).toStartWith('s137 B10 Muse marketplace a…  ')

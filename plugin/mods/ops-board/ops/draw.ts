@@ -154,15 +154,17 @@ function spread(left: Seg[], right: Seg[], cols: number): Seg[] {
 type Keyed = { key: string; segs: Seg[] }
 
 // The window of `h` lines that keeps item `id` (line 'row:'+id and its chips, or a header) in view;
-// when lines are left below it, the last line says so.
-function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets' | 'runs' | 'messages' | 'run' | 'docs'): Seg[][] {
-  if (area) lines = lines.map(l => ({ ...l, segs: /^(row:|head:|stage:)/.test(l.key) ? actionLine(l.segs, { kind: 'row', area, id: l.key.startsWith('row:') ? l.key.slice(4) : l.key }) : l.segs }))
-  if (lines.length <= h) return lines.map(l => l.segs)
-  if (h <= 1) return h ? [lines[0]!.segs] : []
+// when lines are left below it, the last line says so. `from`: the first line to show while
+// `id` is in view there; a row's action carries it, so a click does not move the list (F273).
+function windowOf(lines: Keyed[], id: string | null, h: number, area?: 'tickets' | 'runs' | 'messages' | 'run' | 'docs', from = 0): Seg[][] {
+  const last = Math.max(0, lines.length - h)
   const m = { lines: lines.map(l => ({ key: l.key, rows: 1 })) } as Pick<Model, 'lines'> as Model
-  const top = id ? offsetFor(m, id, 0, h - 1) ?? 0 : 0
-  const shown = lines.slice(top, top + h - 1).map(l => l.segs)
-  return top + h - 1 < lines.length ? [...shown, [dim('  …')]] : lines.slice(lines.length - h).map(l => l.segs)
+  const at = Math.min(from, last)
+  const top = last && h > 1 && id ? Math.min(offsetFor(m, id, at, h - 1) ?? at, last) : 0
+  if (area) lines = lines.map(l => ({ ...l, segs: /^(row:|head:)/.test(l.key) ? actionLine(l.segs, { kind: 'row', area, id: l.key.startsWith('row:') ? l.key.slice(4) : l.key, ...(area === 'runs' ? { top } : {}) }) : l.segs }))
+  if (!last) return lines.map(l => l.segs)
+  if (h <= 1) return h ? [lines[0]!.segs] : []
+  return top < last ? [...lines.slice(top, top + h - 1).map(l => l.segs), [dim('  …')]] : lines.slice(last).map(l => l.segs)
 }
 
 // --- the fixed lines ---
@@ -319,6 +321,7 @@ function keysOf(s: State, m: Model): Seg[][] {
       : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
   }
   if (s.tab === 'runs') {
+    if (s.gitAutoAsk) return [h('y enable auto-fetch', 'y'), h('n cancel', 'n')]
     if (s.runPickerOpen) return [move, h('enter select', 'return'), h('e engage', 'e'), h('esc close', 'escape')]
     const cur = runsCursor(s)
     const enter = isHead(cur) ? (s.runsOpen.some(x => headKey(x) === cur) ? 'enter close' : 'enter open')
@@ -772,8 +775,12 @@ function runsBody(s: State, h: number): Seg[][] {
   out.push({ key: hkNorun, segs: [{ text: hkNorun === sel ? '› ' : '  ' },
     { text: sectionHead('norun', s.runsOpen.includes('norun'), norunN), bold: true, inverse: hkNorun === sel }] })
   out.push(...norunRows(s))
+  const hkAgents = headKey('agents')
+  out.push({ key: hkAgents, segs: [{ text: hkAgents === sel ? '› ' : '  ' },
+    { text: sectionHead('agents', s.runsOpen.includes('agents'), null), bold: true, inverse: hkAgents === sel, color: 'permission' }] })
+  if (s.runsOpen.includes('agents')) out.push({ key: 'ag:none', segs: [dim('    not observable here - only the host that runs an agent sees it')] })
   out.push(...commitBlock(s, sel))
-  return [...pickerRows, ...windowOf(out, sel, bodyH, 'runs')]
+  return [...pickerRows, ...windowOf(out, sel, bodyH, 'runs', s.runsTop)]
 }
 
 function runRows(s: State, sel: string): Keyed[] {
@@ -797,9 +804,9 @@ function runRows(s: State, sel: string): Keyed[] {
       const lead = [{ text: stSel ? '›' : ' ', inverse: stSel }, ...left]
       const rightW = width(sum.right)
       const leftFit = fitSegs(lead, Math.max(0, s.cols - rightW - 2))
-      out.push({ key: sk, segs: spread(leftFit, sum.right, s.cols) })
+      out.push({ key: 'row:' + sk, segs: spread(leftFit, sum.right, s.cols) })
       if (s.stageDetail?.id === run.id && s.stageDetail.n === st.n) {
-        for (const l of stageDetailLines(run, st)) out.push({ ...l, segs: [{ text: '      ' }, ...l.segs] })
+        for (const l of stageDetailLines(run, st, s.cols - 6)) out.push({ key: 'chips:' + sk, segs: [{ text: '      ' }, ...l.segs] })
       }
     }
     if (run.metered) out.push(...runDetails(run))

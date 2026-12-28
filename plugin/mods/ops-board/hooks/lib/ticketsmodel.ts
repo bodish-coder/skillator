@@ -541,7 +541,7 @@ export function offsetFor(m: Model, item: string, top: number, bodyRows: number)
   }
   if (start < 0) return null
   if (start < top) return Math.max(0, start - 1)        // the heading above a group's first row too
-  if (end >= top + bodyRows) return end - bodyRows + 1
+  if (end >= top + bodyRows) return Math.min(start, end - bodyRows + 1)   // a block taller than the window: its row first
   return null
 }
 

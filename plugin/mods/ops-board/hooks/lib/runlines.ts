@@ -3,6 +3,7 @@ import type { Board, Box, RunLifecycle, RunView, SeatUsage, Stage, Ticket } from
 import type { Seg } from './bandlines'
 import type { Line } from './healthlines'
 import { HEX, isDocumentationId, paint } from './board'
+import { wrapDescription } from './ticketsmodel'
 
 // F50, design §8: the Runs tab's lines (mock m-plan) and the continue prompt.
 // Ticket state is a coloured dot from the board, never a bracket code. Pure;
@@ -103,7 +104,7 @@ export function runCollapseHead(run: RunView, open: boolean): Line {
   const fin = isFinished(run)
   const tail = run.planned
     ? `planned · ${run.stages.length} stage${run.stages.length === 1 ? '' : 's'}`
-    : `${run.done}/${run.total} done`
+    : `${run.done}/${run.total}${!fin && run.stages.some(s => s.state === '~' || s.state === 'open') ? ' · running' : ' done'}`
   const owner = run.owner ? `  owner ${run.owner}` : ''
   return {
     key: 'run:' + run.id,
@@ -150,9 +151,10 @@ export function stageSummaryLine(run: RunView, s: Stage, board: Board | null): L
   return { key: p.key, segs: [...lead, ...p.right, { text: '  ' }, ...(title ? [title] : [])] }
 }
 
-// F273: stage detail — files, state, usage, triage; tree agents for this stage sit under it in the pane.
-export function stageDetailLines(run: RunView, s: Stage): Line[] {
-  const lines: Line[] = []
+// F273: stage detail — the full title (the stage row cuts it), files, state, usage, triage; tree agents for this stage sit under it in the pane.
+export function stageDetailLines(run: RunView, s: Stage, cols: number): Line[] {
+  const lines: Line[] = wrapDescription(workOf(s), cols - 6).map((text, i) =>
+    ({ key: `det:title:${run.id}:${s.n}:${i}`, segs: [{ text: i ? '      ' : 'title ', dim: true }, { text }] }))
   const word = run.planned ? '' : STATE_WORD[s.state] ?? ''
   if (word) {
     lines.push({
