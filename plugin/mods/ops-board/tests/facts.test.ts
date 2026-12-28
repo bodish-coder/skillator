@@ -255,7 +255,7 @@ test('parseRuns: B68 a stage-table row with no chain block is listed, flagged', 
 test('stageDetailLines: B68 a no-chain-block stage is marked "no chain block"', () => {
   const r = parseRuns(LIST, { 'RUN-0012': B68_TEXT })[0]!
   const added = r.stages.find(s => s.n === 91)!
-  expect(stageDetailLines(r, added).some(l => l.segs.some(sg => sg.text === 'no chain block'))).toBe(true)
+  expect(stageDetailLines(r, added, 80).some(l => l.segs.some(sg => sg.text === 'no chain block'))).toBe(true)
 })
 test('parseRuns: B68 a stages table with no ## Chain section is left as before - no synthesised stages', () => {
   // A finished run that kept only its stage table (25 of this repo's runs): hasChain
