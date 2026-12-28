@@ -29,8 +29,17 @@ const OUT_ROWS = 14
 
 // The live child: leaving its loop (stream.return()) kills it. One at a time. `stopped`:
 // s came before the child was spawned - it is then never spawned.
-type Live = { id: string; stop: () => Promise<unknown>; stopped: boolean }
+// A295: `job` is the job itself, the state its copy: a /clear empties the state, not this.
+type Live = { id: string; stop: () => Promise<unknown>; stopped: boolean; job: Job | null }
 let live: Live | null = null
+// A295: the job changed and copied to the state - never over a later job's.
+async function setJob($: EngineInterface, l: Live, change: (j: Job) => Job = j => j) {
+  if (!l.job) return
+  const job = l.job = change(l.job)
+  await update($, runJobA, j => (j && live !== l && j.started !== job.started ? j : l.job))
+}
+// A295: the poll saw a /clear - a job still running is put back in the state.
+export async function restoreJob($: EngineInterface) { if (live) await setJob($, live) }
 // The programs on PATH, walked once per scan (r, entering the tab) - not on every draw of
 // the confirm form and again at Run, so the argv shown is the argv run.
 let bins: { key: string; bins: Bins } | null = null
@@ -133,12 +142,13 @@ async function start($: EngineInterface) {
   const setResult = (result: string) => update($, runFormA, x => (x ? { ...x, result } : x))
   if (live) { await setResult('a job is running - s stops it first'); return }
   // claimed before any await: a second Run (a double press) meets the guard above
-  const me: Live = { id: e.id, stop: async () => undefined, stopped: false }
+  const me: Live = { id: e.id, stop: async () => undefined, stopped: false, job: null }
   live = me
   const p = await plan($, e).catch(err => ({ error: String((err as Error)?.message ?? err) }))
   if ('error' in p) { live = null; await setResult(p.error); return }
   const now = await $.clock.now()
   const job: Job = { id: e.id, name: e.name, argv: p.argv, cwd: p.cwd, started: now, ended: null, code: null, stopped: false, error: null, out: '' }
+  me.job = job
   await update($, runJobA, () => job)
   await closeRunForm($)
   // s pressed in the awaits above: stopJob has ended the job - the child never starts
@@ -148,7 +158,7 @@ async function start($: EngineInterface) {
   let stream: ReturnType<EngineInterface['process']['spawn']>
   try { stream = $.process.spawn({ argv: p.argv, cwd: p.cwd }) } catch (err) {
     // a spawn that throws at once ends the job here, never "running" for good
-    await update($, runJobA, j => (j && j.started === now ? { ...j, ended: now, error: String((err as Error)?.message ?? err) } : j))
+    await setJob($, me, j => ({ ...j, ended: now, error: String((err as Error)?.message ?? err) }))
     if (live === me) live = null
     return
   }
@@ -160,12 +170,12 @@ async function start($: EngineInterface) {
       for (;;) {
         const r = await stream.next()
         if (r.done) { code = r.value?.code ?? null; break }
-        await update($, runJobA, j => (j ? { ...j, out: keepTail(j.out, r.value.text) } : j))
+        await setJob($, me, j => ({ ...j, out: keepTail(j.out, r.value.text) }))
       }
     } catch (err) { error = String((err as Error)?.message ?? err) }
     const ended = await $.clock.now()
     // the job ended in state before `live` lets go: ended === null with no live is a lost job
-    await update($, runJobA, j => (j && j.started === now ? { ...j, ended, code, error: j.stopped ? null : error } : j))
+    await setJob($, me, j => ({ ...j, ended, code, error: j.stopped ? null : error }))
     if (live === me) live = null
   })().catch(() => { if (live === me) live = null })
 }
@@ -175,10 +185,10 @@ export async function stopJob($: EngineInterface) {
   const l = live
   if (!l) return
   l.stopped = true                                  // before any await: start() checks it
-  await update($, runJobA, j => (j && j.ended === null ? { ...j, stopped: true } : j))
+  await setJob($, l, j => (j.ended === null ? { ...j, stopped: true } : j))
   try { await l.stop() } catch { /* already ended */ }
   const ended = await $.clock.now()
-  await update($, runJobA, j => (j && j.ended === null ? { ...j, ended } : j))
+  await setJob($, l, j => (j.ended === null ? { ...j, ended } : j))
   if (live === l) live = null
 }
 
@@ -188,7 +198,8 @@ export async function stopJob($: EngineInterface) {
 // The end is the first time this load saw it lost, so a redraw never moves it.
 let lostAt: { started: number; at: number } | null = null
 async function jobOf($: EngineInterface): Promise<Job | null> {
-  const j = await read($, runJobA)
+  const j = await read($, runJobA)  // read first: it is what draws the tab again
+  if (live?.job) return live.job    // A295: also between a /clear and the next poll
   if (!j || j.ended !== null || live) return j
   if (lostAt?.started !== j.started) lostAt = { started: j.started, at: await $.clock.now() }
   return { ...j, stopped: true, ended: lostAt.at }

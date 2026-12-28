@@ -28,6 +28,10 @@ type World = {
   child: { chunks: string[]; code: number; hang: boolean; killed: boolean }
   gate: Promise<void> | null             // a plain ui.open (a form closing) waits on it
   exists: number                         // fs.exists calls (the PATH walk)
+  sid: string; keys: Set<string>; gone: Set<string>   // A295: the $.state keys ever written, and those a /clear emptied
+  seed: Record<string, unknown>          // what $.state held before this load of the mod
+  feed: ((text: string | null) => void) | null        // A295: more output from a hanging child; null = it exits
+  killGate: Promise<void> | null         // A295: a stopped child takes this long to end
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -38,13 +42,20 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
     runs: [], spawns: [], opens: [], toasts: [], writes: [],
     scan: () => { w.files[RUN_JSON] = file(FOUND) },
     child: { chunks: [], code: 0, hang: false, killed: false },
-    gate: null, exists: 0,
+    gate: null, exists: 0, sid: 'sid-1', keys: new Set(), gone: new Set(), seed: {}, feed: null, killGate: null,
   }
   const at = (p: string) => w.files[p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')]
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { SKILLATOR_ROOT: '/s', PATH: '/usr/bin:/bin' })
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: w.sid }))
+  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') { w.keys.add(e.key); w.gone.delete(e.key) } return next(e) })
+  on('state.get', async ($, e, next) => {
+    const r = await next(e)
+    if (r.value && e.key in w.seed && !w.keys.has(e.key)) return { value: { ...r.value, value: w.seed[e.key] } }
+    return r.value && e.plugin === 'ops-board' && w.gone.has(e.key) ? { value: { ...r.value, value: undefined } } : r
+  })
   on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.stat', ($, e) => {
@@ -81,10 +92,15 @@ function world(on: On, files: Record<string, string>): [World, MockClock] {
     w.spawns.push({ argv: e.argv, cwd: e.cwd })
     try {
       for (const text of w.child.chunks) yield { stream: 'stdout' as const, text }
-      if (w.child.hang) await new Promise<void>(res => next.signal.addEventListener('abort', () => res()))
+      while (w.child.hang) {
+        const more = await new Promise<string | null>(res => { w.feed = res; next.signal.addEventListener('abort', () => res(null)) })
+        if (more === null) break
+        yield { stream: 'stdout' as const, text: more }
+      }
       return { value: { code: w.child.code, signal: null } }
     } finally {
       if (w.child.hang) w.child.killed = true
+      await w.killGate
     }
   })
   on('ui.open', async ($, e) => {
@@ -369,9 +385,7 @@ test('a job a reload orphaned reads stopped - no stop key that does nothing, a n
   const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n', [RUN_JSON]: file(FOUND) })
   const orphan = { id: 'sh:install.sh', name: 'install.sh', argv: ['/bin/sh', '/r/install.sh'], cwd: '/r', started: 990_000,
     ended: null, code: null, stopped: false, error: null, out: 'serving\n' }
-  let written = false
-  on('state.set', ($, e, next) => { if (e.key === 'runJob') written = true; return next(e) })
-  on('state.get', ($, e, next) => (e.key === 'runJob' && !written ? { value: { value: orphan, version: 0 } } : next(e)))
+  w.seed.runJob = orphan
   const pane = await openRun($, clock, 'terminal')
   await clock.settle()
   expect(await text(pane, 'job:status')).toMatch(/^■ install\.sh stopped after /)
@@ -404,4 +418,105 @@ test('the confirm form and Run share one PATH walk', WITH, async ($, on) => {
   await clock.settle()
   expect(w.spawns).toHaveLength(1)
   expect(w.exists).toBe(walked)
+})
+
+// A295: a /clear empties $.state and gives a new session id; the module and its child go on.
+function clear(w: World) { w.gone = new Set(w.keys); w.sid = 'sid-2' }
+const POLL = 4000
+async function running($: Engine, on: On): Promise<[World, MockClock, Pane]> {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n', [RUN_JSON]: file(FOUND) })
+  w.child.chunks = ['serving on :3000\n']
+  w.child.hang = true
+  const pane = await openRun($, clock, 'terminal')
+  await pane.press({ key: 'entry:sh:install.sh' })
+  await pane.press({ key: 'run:go' })
+  await clock.settle()
+  expect(await text(pane, 'job:status')).toMatch(/^● install\.sh running - /)
+  return [w, clock, pane]
+}
+const toBuild = async (pane: Pane, clock: MockClock) => { await pane.press({ key: 'tab:run' }); await clock.settle() }
+type J = { out: string; ended: number | null; code: number | null; stopped: boolean } | null
+
+test('A295: after /clear a running job is back by itself with its output and stop key; s stops it and a new Run runs', WITH, async ($, on) => {
+  const [w, clock, pane] = await running($, on)
+  clear(w)
+  expect(await peek($, 'runJob')).toBe(null)
+  await clock.advance(POLL)                        // no press: the poll sees the /clear
+  expect(await peek($, 'runJob')).toMatchObject({ id: 'sh:install.sh', out: 'serving on :3000\n', ended: null })
+  await toBuild(pane, clock)                       // the /clear put the board on its first tab
+  expect(await text(pane, 'job:status')).toMatch(/^● install\.sh running - /)
+  expect(await text(pane, 'job:line:0')).toBe('serving on :3000')
+  w.feed!('GET /\n')
+  await clock.settle()
+  expect(await text(pane, 'job:line:1')).toBe('GET /')
+  expect((await pane.find({ key: 'key:stop' }))?.props.hotkey).toBe('s')
+  await pane.press({ key: 'key:stop' })
+  await clock.settle()
+  expect(w.child.killed).toBe(true)
+  expect(await text(pane, 'job:status')).toMatch(/^■ install\.sh stopped after /)
+  await pane.press({ key: 'entry:npm:build' })
+  await pane.press({ key: 'run:go' })
+  await clock.settle()
+  expect(w.spawns).toHaveLength(2)
+})
+
+test('A295: the Build tab opened before the poll saw the /clear has the job and its stop key', WITH, async ($, on) => {
+  const [w, clock, pane] = await running($, on)
+  clear(w)
+  await toBuild(pane, clock)
+  expect(await text(pane, 'job:line:0')).toBe('serving on :3000')
+  await pane.press({ key: 'key:stop' })
+  await clock.settle()
+  expect(w.child.killed).toBe(true)
+  expect(await text(pane, 'job:status')).toMatch(/^■ install\.sh stopped after /)
+})
+
+test('A295: output between the /clear and the poll is not lost, and a job that ends there shows its exit', WITH, async ($, on) => {
+  const [w, clock, pane] = await running($, on)
+  clear(w)
+  w.feed!('GET /\n')
+  await clock.settle()
+  expect(((await peek($, 'runJob')) as J)?.out).toBe('serving on :3000\nGET /\n')
+  clear(w)
+  w.child.code = 3
+  w.feed!(null)
+  await clock.settle()
+  await clock.advance(POLL)
+  expect(await peek($, 'runJob')).toMatchObject({ out: 'serving on :3000\nGET /\n', code: 3, stopped: false, ended: expect.any(Number) })
+  await toBuild(pane, clock)
+  expect(await text(pane, 'job:status')).toMatch(/^✗ install\.sh exit 3 in /)
+  expect(await pane.find({ key: 'key:stop' })).toBeUndefined()
+})
+
+test('A295: a stop asked for before the /clear still reads stopped', WITH, async ($, on) => {
+  const [w, clock, pane] = await running($, on)
+  let ended = () => {}
+  w.killGate = new Promise<void>(res => { ended = res })
+  await pane.press({ key: 'key:stop' })
+  clear(w)
+  await clock.advance(POLL)
+  ended()
+  await clock.settle()
+  expect(await peek($, 'runJob')).toMatchObject({ stopped: true, ended: expect.any(Number), error: null })
+  await toBuild(pane, clock)
+  expect(await text(pane, 'job:status')).toMatch(/^■ install\.sh stopped after /)
+  expect(await pane.find({ key: 'key:stop' })).toBeUndefined()
+})
+
+test('A295: a job that ended before the /clear does not come back and blocks nothing; an open Run form just goes', WITH, async ($, on) => {
+  const [w, clock, pane] = await running($, on)
+  w.feed!(null)
+  await clock.settle()
+  await pane.press({ key: 'entry:npm:build' })
+  expect(await text(pane, 'form:title')).toBe('Run npm run build?  Esc cancels')
+  clear(w)
+  await clock.advance(POLL)
+  expect(await peek($, 'runJob')).toBe(null)
+  await toBuild(pane, clock)
+  expect(await pane.find({ key: 'form:title' })).toBeUndefined()
+  expect(await pane.find({ key: 'job:status' })).toBeUndefined()
+  await pane.press({ key: 'entry:npm:build' })
+  await pane.press({ key: 'run:go' })
+  await clock.settle()
+  expect(w.spawns).toHaveLength(2)
 })

@@ -24,7 +24,7 @@ import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './r
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
 import { agePeers, arrowMessages, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, forgetMessages, minutePull, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
-import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
+import { closeRunForm, dropRunForm, enterRun, isRunFormUp, restoreJob } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
 import { arrowHelp, enterHelp, focusHelp, isHelpItem } from './helptab'
 import { once, readLog, say } from './logtab'
@@ -196,6 +196,7 @@ async function pollOnce($: EngineInterface, force: boolean) {
     scriptsNoted = false
     decidedLine = holdOutcome = null
     await forgetMessages($)
+    await restoreJob($)                        // A295: and without the running Build job
     asciiDue = true
     await update($, sessionIdA, () => sid)
   }
