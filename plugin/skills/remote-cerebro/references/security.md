@@ -162,16 +162,44 @@ disabled sandbox.
   `name = value` / `name: value` whose name says secret, password, passphrase,
   token, api key, access key, private key or credential (this is what catches
   `aws_secret_access_key=...`), quoted values with spaces included; a YAML block
-  value under such a key (`password: |`); `--password x` style flags;
-  `Authorization: Basic ...`; XML elements named that way. Replaced by
+  value under such a key (`password: |`), also with a quoted key, a tag
+  (`!!str`), an anchor or a comment before the value; `--password x` style flags;
+  `Authorization: Basic ...`; XML elements named that way, with CDATA, comments
+  and child elements. Replaced by
   `[redacted:<kind>]`. The bot token and every env secret are also matched in
   their JSON-escaped, URL-encoded (`%3A`, lower-case hex, `+` for space) and
   base64 / base64url spellings (all three byte alignments inside a longer base64
   run). Token prefixes (`ghp_`, `glpat-`, `npm_`, `AIza`, `sk_live_` ...) match even
   glued to other text. A host's non-JSON stdout line is redacted whole **before**
   it is cut to 120 characters, so a secret straddling the cut cannot leak its head.
-  Not covered: a secret split across two separate lines or messages, and any
-  encoding not listed here (hex, gzip, a secret the agent re-types with changes).
+  In a host's text output, a filter with state also hides a listed form that is
+  split over lines or chunks, up to 64 K characters if it has no end.
+  Not covered:
+  - Any encoding not listed here (hex, gzip, a secret the agent re-types with
+    changes), and a secret split over two messages.
+  - A sign-in link that is itself the secret, on the line below `token:`,
+    `api_key:` or a sentence ("To reset your password:"). Hosts print their
+    sign-in page there, and the two look the same. Below a key named secret,
+    password, passphrase or private (`webhook_secret:`), or with `=` (`X_TOKEN=`),
+    the link is hidden.
+  - YAML that needs a full parser: words after the first in a value without quotes
+    on the line of its key, a quoted value over several lines, list items below a
+    key without a tag or comment, a `? key`, and a nested key with a harmless
+    name (`passwords:` then `db: x`). To hide all text below each such name would
+    also hide normal output.
+  - A YAML block whose lines have a prefix (a diff, or YAML in comments) or whose
+    key has a space or a slash; a base64 key with `\n` escapes in place of its line
+    ends; a quoted value with the other quote in it; a URL password after an `@`
+    that is not encoded. These gaps are known and are not closed yet.
+  - XML with the secret name in an attribute (`<entry key="password">`), the text
+    before an element of the same name inside an element, and an element whose
+    closing tag is not in the text.
+  - In output that comes line by line, XML that looks the same as the usage text
+    `<token> <file>`, which must show, if there is no closing tag on that line: a
+    child (`<value>`) that is alone on its line without a larger indent than
+    `<password>`, that is on a line below a tag that follows other text (code has
+    `Promise<Token>`), or that has a space or text before it. For the same reason, only 4 K characters are
+    hidden while a child has not shown a closing tag.
 - **Scrubbed child environment:** every `CEREBRO_*` variable is removed before the
   CLI starts; the four gate keys above are put back for pi only; the extension
   deletes them (and the attach nonce) from `process.env` before any tool runs.

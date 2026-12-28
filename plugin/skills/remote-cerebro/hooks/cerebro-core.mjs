@@ -490,11 +490,13 @@ export function checkWidening(host, { home, cwd, env = {} }) {
 // ------------------------------------------------------------------ redaction --
 
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi;
+// The next line of a base64 key, with its indent. Not the name in "name: value", if it is no long run and has no padding.
+const B64_LINE = String.raw`[ \t]*[A-Za-z0-9+/=]+(?![A-Za-z0-9+/=])(?:(?<===)|(?<=[A-Za-z0-9+/=]{24})(?=[_.-])|(?![_-]|\.\S|["']?[ \t]*:|[ \t]*=))`;
 const PATTERNS = [
   ["bot-token", /\b\d{6,12}(?::|%3[aA])[A-Za-z0-9_-]{30,}\b/g],
   // PEM and PGP: "-----BEGIN ... KEY-----" and "-----BEGIN PGP PRIVATE KEY BLOCK-----"
   ["private-key", /-----BEGIN [A-Z0-9 ]*KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*KEY(?: BLOCK)?-----|$)/g],
-  ["private-key-b64", /\bLS0tLS1CRUdJTi[A-Za-z0-9+/=\r\n]*/g], // base64 of "-----BEGIN"
+  ["private-key-b64", new RegExp(String.raw`\bLS0tLS1CRUdJTi[A-Za-z0-9+/=]*(?:[ \t]*[\r\n]+${B64_LINE})*`, "g")], // base64 of "-----BEGIN"
   // Distinctive prefixes match even glued to other word characters (xxxghp_...): a tool
   // line, a URL or a cut buffer has no word boundary to offer. sk- keeps its \b ("disk-").
   ["stripe-key", /[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g],
@@ -511,27 +513,132 @@ const PATTERNS = [
 ];
 // scheme://user:PASSWORD@host - the password goes (it may hold '/'), the rest stays
 // readable. host:PORT/path@x is not a password: a run of digits then '/' is skipped.
-const URL_CREDS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)(?!\d+\/)([^\s@]+)@/gi;
-const SECRET_NAME = String.raw`[A-Za-z0-9_.-]*(?:secret|passw(?:or)?d|passphrase|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*`;
+const URL_CREDS = /\b([a-z][a-z0-9+.-]{0,60}:\/\/[^\s:/@]+:)(?!\d+\/)([^\s@]+)@/gi;
+/** Word by word and only up to the last "@": the pattern is slow on a long word without one. */
+const redactUrls = (s) => (s.includes("@") ? s.replace(/\S+/g, (w) => {
+  const i = w.lastIndexOf("@") + 1; return i ? w.slice(0, i).replace(URL_CREDS, "$1[redacted:url-password]@") + w.slice(i) : w;
+}) : s);
+// A whole word that has one of these in it. The look back from its end keeps a long word fast.
+const SECRET_NAME = String.raw`[A-Za-z0-9_.-]+(?![A-Za-z0-9_.-])(?<=(?:secret|passw(?:or)?d|passphrase|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*)`;
+const NAME_START = "(?<![A-Za-z0-9_.-])"; // one start for each word: \b gives one at each "." of a long word
+const YAML_PROP = String.raw`(?:![^\s"',;]*|&[^\s"',;&]+)[ \t]+`; // password: !!str x. Hidden too: it can be a part of the value.
 // name = "a quoted value, spaces and all"
-const QUOTED_ASSIGNED = new RegExp(String.raw`\b(${SECRET_NAME}["']?\s*[:=]\s*)(["'])(?!\[redacted)([^"'\n]{6,}?)\2`, "gi");
+const QUOTED_ASSIGNED = new RegExp(String.raw`${NAME_START}(${SECRET_NAME}["']?\s*[:=]\s*)(?:${YAML_PROP})*(["'])(?!\[redacted)([^"'\n]{6,}?)\2`, "gi");
 // name = value / name: value where the name says secret (aws_secret_access_key=...,
 // password: ..., api_key=...). The value goes; the name stays.
-const ASSIGNED = new RegExp(String.raw`\b(${SECRET_NAME}["']?\s*[:=]\s*["']?)(?!\[redacted)([^\s"',;]{6,})`, "gi");
+const ASSIGNED = new RegExp(String.raw`${NAME_START}(${SECRET_NAME}["']?\s*[:=]\s*["']?)(?!\[redacted)((?:(?:${YAML_PROP})+(?!${SECRET_NAME}["']?\s*[:=]))?[^\s"',;]{6,})`, "gi");
 // CLI flags: --password hunter2, --token=x (the = form is ASSIGNED's).
 const FLAG = /(^|\s)(--(?:password|passwd|passphrase|token|secret|api-key|apikey|access-token|auth-token|client-secret)\s+)(?!\[redacted|-)(\S{4,})/gi;
 const BASIC_AUTH = /\b(Authorization:\s*Basic\s+)[A-Za-z0-9+/]{6,}=*/gi;
-const XML_SECRET_TAG = String.raw`<((?=[A-Za-z_])[\w:.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|passphrase|credential)[\w:.-]*)`;
-const XML_SECRET = new RegExp(String.raw`${XML_SECRET_TAG}(\s[^>]*)?>([^<]+)<\/\1>`, "gi");
-const YAML_BLOCK_KEY = new RegExp(String.raw`^([ \t]*)(?:- )?${SECRET_NAME}\s*:\s*[|>][-+0-9]*\s*$`, "i");
-/** `password: |` and the more-indented lines under it. */
+const HARD_NAME = /secret|passw|passphrase|private/i;
+const LINK = /^\s*["']?https?:\/\//i;
+/** Replaces the values of ASSIGNED or QUOTED_ASSIGNED, but not a sign-in link below its line (see valueEnd). */
+function redactAssigned(s, re) {
+  return s.replace(re, (all, head, a, b, c) => {
+    const quoted = re === QUOTED_ASSIGNED, value = quoted ? b : a, offset = quoted ? c : b, nl = head.indexOf("\n");
+    if (nl >= 0 && LINK.test(value)) {
+      const line = s.slice(s.lastIndexOf("\n", offset) + 1, offset + nl);
+      if (!hidesLink(line)) return head + redactAssigned(all.slice(head.length), re);
+    }
+    return quoted ? `${head}${a}[redacted:assigned-secret]${a}` : `${head}[redacted:assigned-secret]`;
+  });
+}
+
+// XML: <password>x</password>, with CDATA, comments and child elements. One walker reads the
+// whole text (redactXml) and a stream (BLOCKS), so that both find the same end.
+const XML_OPEN = /<((?=[A-Za-z_])[\w:.-]{0,200}(?:passw(?:or)?d|secret|token|(?:api|access|private)[_-]?key|passphrase|credential)[\w:.-]{0,200})(?:(?:\s[^<>]*|\s(?:[^<>"']|"[^"]{0,500}"|'[^']{0,500}')*)?(?:(?<!\/)|(?<==[^\s"'{}<>]{1,200}\/))>|(?:\s[^<>]*)?$)/gi;
+const XML_CLOSE = /<\/([\w:.-]{1,400})\s*(?:>|$)/g; // "$": the ">" can be on the next line
+// In XML_OPEN and below: <x/> and <x a={b}/> have no text, but <x a=http://y/> has.
+const XML_CHILD_TEXT = /^<[^<>]+>[^\s<\].,:;|)/]/; // <value>x, not "<file>  the path"
+const XML_CLOSE_AT = new RegExp(XML_CLOSE.source, "y");
+/** Reads s from i, inside the element st = { name, until, sure, weak, text, indent }. Returns where it
+ *  ends, -1 = not in s. st.close = the end of its closing tag; not set = this was no element.
+ *  until: the end of the tag, CDATA or comment that is open. sure: this is XML, only its closing
+ *  tag ends it. Without that, "<token>  <file>" is a usage line: a child must have a closing tag (at
+ *  lastClose) after it, come directly after the tag, have a larger indent, or have its text directly
+ *  after it. After other text it must touch that text, or the closing tag of st must follow on the line.
+ *  glued: a type such as Promise<Token>. weak: only a child shows that it is XML, so less is hidden if there is no end. */
+function xmlWalk(s, i, st, lastClose) {
+  let fresh = i || -1; // where the tag ended, if it is in s
+  for (;;) {
+    if (st.until) {
+      const k = s.indexOf(st.until, i); if (k < 0) return -1;
+      i = k + st.until.length;
+      if (st.until === ">") { if (/(?<!=[^\s"'{}<>]{0,200})\/$/.test(s.slice(Math.max(0, k - 200), k))) return i; fresh = i; }
+      st.until = "";
+    }
+    const j = s.indexOf("<", i);
+    if (!st.sure && !st.text && (j < 0 ? s.slice(i) : s.slice(i, j)).trim()) st.text = true;
+    if (j < 0) return -1;
+    XML_CLOSE_AT.lastIndex = j; const m = XML_CLOSE_AT.exec(s);
+    if (m && m[1].toLowerCase() === st.name) { st.close = j + m[0].length; return j; }
+    if (s.startsWith("<![CDATA[", j)) { st.sure = true; st.weak = false; st.until = "]]>"; i = j + 9; continue; }
+    if (s.startsWith("<!--", j)) { st.sure = true; st.weak = false; st.until = "-->"; i = j + 4; continue; }
+    // "<token> <file> ... <token>x</token>": the closing tag is that of the second one.
+    if ((!st.sure || st.weak) && s.slice(j + 1, j + 1 + st.name.length).toLowerCase() === st.name && /[\s>]/.test(s[j + 1 + st.name.length] || ">")) return j;
+    if (!st.sure) {
+      const whole = lastClose === Infinity; // its closing tag is known to follow
+      if (!(whole ? /[^/]/ : /[A-Za-z_]/).test(s[j + 1] || "")) return j;
+      if (st.glued && fresh < 0) return j;
+      const child = whole || (st.text
+        ? lastClose > j && (/\S/.test(s[j - 1] || " ") || s.slice(j, j + 1000).toLowerCase().includes(`</${st.name}`))
+        : lastClose > j || (fresh >= 0 ? j === fresh : j > st.indent || XML_CHILD_TEXT.test(s.slice(j, j + 500))));
+      if (!child) return j;
+      st.sure = st.weak = true;
+    } else if (s[j + 1] === "/" && !st.text) st.weak = false;
+    i = j + 1;
+  }
+}
+function redactXml(s) {
+  const closes = new Map(); // name -> its last closing tag
+  for (const m of s.matchAll(XML_CLOSE)) closes.set(m[1].toLowerCase(), m.index);
+  if (!closes.size) return s;
+  let out = "", pos = 0;
+  for (const m of s.matchAll(XML_OPEN)) {
+    const from = after(m), name = m[1].toLowerCase();
+    if (m.index < pos || !m[0].endsWith(">") || !(closes.get(name) > from)) continue;
+    const st = { name }, i = xmlWalk(s, from, st, Infinity);
+    if (i >= 0 && !st.close) continue;
+    out += s.slice(pos, from) + "[redacted:xml-secret]"; pos = i < 0 ? closes.get(name) : i;
+  }
+  return out + s.slice(pos);
+}
+
+// YAML: a key without its value on the line. mode "block" (password: |): the more-indented
+// lines are the value. "value" (password: !!str # comment): they are, but not if the first is a
+// link or a nested key. "bare" (password:): only a comment makes it a "value", ASSIGNED does the rest.
+const YAML_KEY = new RegExp(String.raw`^([ \t]*)(?:- +)*(["']?)(${SECRET_NAME})\2[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#.*|\s*)$`, "i");
+const YAML_NESTED = /^\s*(?:- +)*(?:"[^"]*"|'[^']*'|[\w./-]+)\s*:(?:\s|$)/;
+const YAML_COMMENT = /^\s*#/;
+const YAML_MARKER = /^\s+(?:[!&]\S+|[|>][-+0-9]*)(?:\s+(?:[!&]\S+|[|>][-+0-9]*|#.*))*\s*$/; // !!str, &a or | alone below its key
+const indentOf = (l) => /^[ \t]*/.exec(l)[0].length;
+function yamlKey(line) {
+  const m = YAML_KEY.exec(line.slice(0, 1000).replace(/\r$/, "")); if (!m) return null;
+  return { indent: m[1].length, mode: m[5] ? "block" : m[4] || m[6].trim() ? "value" : "bare", hard: HARD_NAME.test(m[3]), item: /^\s*-/.test(line) };
+}
+/** Below `password:` or `X_TOKEN=` a link is the value. Below `token:`, or below a sentence
+ *  ("To reset your password:"), it is a sign-in page. */
+function hidesLink(line) {
+  const m = /([\w.-]*)["']?\s*([:=])\s*$/.exec(line.slice(-200));
+  return !!m && (m[2] === "=" || HARD_NAME.test(m[1]) && !/[A-Za-z,]\s+$/.test(line.slice(-200).slice(0, m.index)));
+}
+/** Is this line (not blank) a part of the value of key st? null = a comment before the value. */
+function yamlValue(l, st) {
+  const indent = indentOf(l), item = !st.item && indent === st.indent && /^\s*- /.test(l); // a list can have the indent of its key
+  const deeper = indent > st.indent;
+  if (st.mode === "block") return deeper || (!!st.list && item);
+  if (YAML_COMMENT.test(l)) { st.mode = "value"; return null; }
+  if (st.mode === "bare" ? !(deeper && YAML_MARKER.test(l)) : !(deeper || item) || YAML_NESTED.test(l) || (!st.hard && LINK.test(l))) return false;
+  st.mode = "block"; st.list = item; return true;
+}
 function redactYamlBlocks(s) {
-  if (!/[|>]/.test(s)) return s;
-  const lines = s.split("\n"); let under = -1;
+  if (!/[|>#!&]/.test(s)) return s;
+  const lines = s.split("\n"); let st = null;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i]; const ind = /^[ \t]*/.exec(l)[0].length;
-    if (under >= 0) { if (!l.trim()) continue; if (ind > under) { lines[i] = l.slice(0, ind) + "[redacted:yaml-block]"; continue; } under = -1; }
-    const m = YAML_BLOCK_KEY.exec(l.replace(/\r$/, "")); if (m) under = m[1].length;
+    const l = lines[i]; if (!l.trim()) continue;
+    const hide = st ? yamlValue(l, st) : false;
+    if (hide) lines[i] = l.slice(0, indentOf(l)) + "[redacted:yaml-block]";
+    else if (hide === false) st = yamlKey(l);
   }
   return lines.join("\n");
 }
@@ -582,25 +689,25 @@ export function redact(text, ctx = {}) {
   const literals = literalSpellings(ctx);
   for (const [x, label] of literals) if (s.includes(x)) s = s.split(x).join(label);
   for (const [kind, re] of PATTERNS) s = s.replace(re, `[redacted:${kind}]`);
-  s = s.replace(URL_CREDS, "$1[redacted:url-password]@");
+  s = redactUrls(s);
   s = s.replace(BASIC_AUTH, "$1[redacted:basic-auth]");
-  s = s.replace(XML_SECRET, "<$1$2>[redacted:xml-secret]</$1>");
+  s = redactXml(s);
   s = redactYamlBlocks(s);
-  s = s.replace(QUOTED_ASSIGNED, "$1$2[redacted:assigned-secret]$2");
-  s = s.replace(ASSIGNED, "$1[redacted:assigned-secret]");
+  s = redactAssigned(s, QUOTED_ASSIGNED);
+  s = redactAssigned(s, ASSIGNED);
   s = s.replace(FLAG, "$1$2[redacted:flag-secret]");
   for (const [x, label] of literals.lines) if (s.includes(x)) s = s.split(x).join(label);
   return s;
 }
 
 // redact() sees one event. A secret over several lines can be split over events, so a stream
-// also needs state. Each kind: start(line) finds a block that is still open at the end of the
+// also needs state. Each kind: start(line, last, raw), last = the line before and raw = the line before a cut, finds a block that is still open at the end of the
 // line, { at, max } with max = characters withheld if it never ends (default BLOCK_MAX);
 // end(line, started) is where it ends in a later line, -1 = not there.
 const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*KEY(?: BLOCK)?-----/;
 const PEM_END = /-----END [A-Z0-9 ]*KEY(?: BLOCK)?-----/g;
-const XML_OPEN = new RegExp(String.raw`^${XML_SECRET_TAG}(?:\s[^>]*)?(?:>[^<]*)?$`, "i");
-const BLOCK_MAX = 65536;
+const B64_NEXT = new RegExp(`^${B64_LINE}`);
+const BLOCK_MAX = 65536, USAGE_MAX = 4096;
 const after = (m) => (m ? m.index + m[0].length : -1);
 const BLOCKS = {
   "private-key": {
@@ -608,40 +715,49 @@ const BLOCKS = {
     end: (l) => after([...l.matchAll(PEM_END)][0]),
   },
   "private-key-b64": {
-    start(l) { const i = l.search(/\bLS0tLS1CRUdJTi[A-Za-z0-9+/=]*$/); return i < 0 ? null : { at: i }; },
-    end: (l) => l.search(/[^A-Za-z0-9+/=]/),
+    start(l) { const i = l.search(/\bLS0tLS1CRUdJTi[A-Za-z0-9+/=]*[ \t]*$/); return i < 0 ? null : { at: i }; },
+    end(l) { const i = after(B64_NEXT.exec(l)); return i < 0 ? 0 : l.slice(i).trim() ? i : -1; },
   },
   "xml-secret": {
     start(l) {
-      const at = l.lastIndexOf("<"), tag = at < 0 ? "" : l.slice(at);
-      const m = /^<[\w:.-]{1,200}(?![\w:.-])/.test(tag) && XML_OPEN.exec(tag); // a longer name is no tag, and slow to match
-      // "usage: login <token>" is most probably no XML: hide less if there is no end.
-      return m ? { at, name: m[1], max: /(?:^|>)\s*$/.test(l.slice(Math.max(0, at - 200), at)) ? BLOCK_MAX : 4096 } : null;
+      const lastClose = l.lastIndexOf("</"); let pos = 0;
+      for (const m of l.matchAll(XML_OPEN)) {
+        if (m.index < pos) continue;
+        // "usage: login <token>" is most probably no XML: hide less if there is no end.
+        const prose = !/(?:^|>)\s*$/.test(l.slice(Math.max(0, m.index - 200), m.index));
+        const st = { name: m[1].toLowerCase(), until: m[0].endsWith(">") ? "" : ">", indent: prose ? Infinity : indentOf(l), glued: /\w/.test(l[m.index - 1] || "") };
+        const i = xmlWalk(l, after(m), st, lastClose);
+        if (i < 0) return { at: m.index, max: prose ? USAGE_MAX : BLOCK_MAX, st };
+        pos = st.close || after(m);
+      }
+      return null;
     },
-    end(l, { name }) {
-      const i = l.indexOf("<"), close = `</${name}>`;
-      return i >= 0 && l.slice(i, i + close.length).toLowerCase() === close.toLowerCase() ? i + close.length : i;
-    },
+    end(l, { st }) { const i = xmlWalk(l, 0, st, l.lastIndexOf("</")); return st.close || i; },
   },
   "yaml-block": {
-    start(l) { const m = l.length < 1000 && YAML_BLOCK_KEY.exec(l); return m ? { at: l.length, indent: m[1].length } : null; },
-    end: (l, { indent }) => (/^[ \t]*/.exec(l)[0].length > indent ? -1 : 0),
+    start(l, last, raw) {
+      const st = YAML_COMMENT.test(raw) || YAML_MARKER.test(raw) ? yamlKey(last) : yamlKey(l);
+      if (!st || (st.mode === "bare" && yamlValue(raw, st) === false)) return null;
+      return { at: l.length, st, wait: st.mode === "value" }; // wait: nothing is withheld yet
+    },
+    end: (l, { st }) => (yamlValue(l, st) === false ? 0 : -1),
   },
 };
 /** The first block of the line that is still open at its end. */
-function openBlock(l) {
+function openBlock(l, last = "", raw = l) {
   let first = null;
   for (const [kind, { start, end }] of Object.entries(BLOCKS)) {
-    const b = start(l); if (b && (!first || b.at < first.at)) first = { max: BLOCK_MAX, ...b, kind, end: (x) => end(x, b) };
+    const b = start(l, last, raw); if (b && (!first || b.at < first.at)) first = { max: BLOCK_MAX, ...b, kind, end: (x) => end(x, b) };
   }
   return first;
 }
+const notice = ({ kind }) => `[redacted:${kind} until its end]`;
 const OVER_NEWLINE = [QUOTED_ASSIGNED, ASSIGNED, FLAG, BASIC_AUTH, BEARER]; // the name on one line, the value on the next
 const VALUE_SCAN = 1024; // these patterns are slow on a long line
 /** Where the value ends in `l` if its name is at the end of the line before (0 = none). A
- *  plain link is no value: a host can print its sign-in page below "... a token:". */
+ *  plain link is no value: a host can print its sign-in page below "... a token:" (see hidesLink). */
 function valueEnd(last, l) {
-  if (/^\s*["']?https?:\/\//i.test(l)) return 0;
+  if (LINK.test(l) && !hidesLink(last)) return 0;
   const head = `${last}\n`, part = l.slice(0, VALUE_SCAN); let cut = 0;
   for (const re of OVER_NEWLINE) for (const m of (head + part).matchAll(re)) if (m.index < last.length) cut = Math.max(cut, after(m) - head.length);
   return cut === VALUE_SCAN ? cut + /^\S*/.exec(l.slice(cut))[0].length : cut;
@@ -649,31 +765,41 @@ function valueEnd(last, l) {
 /** One per stream. Give it each line with its line end; it returns the line without the parts of a
  *  secret that starts on one line and ends on another ("" = show nothing). redact() does the rest. */
 export function blockFilter() {
-  let open = null, inner = null, size = 0, last = ""; // inner: a block that starts in the withheld text
-  return (line) => {
-    const eol = /[\r\n]*$/.exec(line)[0]; let l = line.slice(0, line.length - eol.length), out = "", drop = false;
-    if (!l.trim()) return open ? "" : line;
+  let open = null, inner = null, size = 0, last = "", cr = false; // inner: a block that starts in the withheld text
+  const step = (line) => {
+    const eol = /[\r\n]*$/.exec(line)[0], raw = line.slice(0, line.length - eol.length); let l = raw, out = "", drop = false, before = "", scan = !open;
+    if (!l.trim()) return open && !open.wait ? "" : line;
     if (open) {
       const i = open.end(l), j = inner ? inner.end(l) : 0;
       if (j >= 0) inner = openBlock(l.slice(j, i < 0 ? l.length : Math.max(i, j)));
       size += line.length;
-      if (i < 0 && size <= open.max) return "";
+      if (i < 0 && open.wait) {
+        if (open.st.mode === "value" && !inner) { last = l.slice(-200); return line; } // one more comment
+        open.wait = false; return `${l.slice(0, indentOf(l))}${notice(inner || open)}${eol}`;
+      }
+      if (i < 0 && size <= (open.st?.weak ? USAGE_MAX : open.max)) return "";
       if (i < 0 || inner) { open = inner; inner = null; size = 0; return ""; }
       // Base64 has no end marker: the cut word can be the name of the next secret, so drop the line but read it whole.
       drop = open.kind === "private-key-b64" && i > 0;
-      open = null; l = last = drop ? l : l.slice(i);
-    } else {
+      scan = !!open.wait; // nothing was withheld: this is a usual line
+      open = null; l = drop ? l : l.slice(i); if (!scan) last = l;
+    }
+    if (scan) {
       const cut = valueEnd(last, l);
-      last = l; // whole: the cut part can be the name of a value on the next line
+      before = last; last = l; // whole: the cut part can be the name of a value on the next line
       if (cut) { out = "[redacted:split-secret]"; l = l.slice(cut); }
     }
-    open = openBlock(l);
+    open = openBlock(l, before, raw);
     if (open) {
       inner = openBlock(l.slice(open.at + 1)); size = 0;
-      l = `${l.slice(0, open.at)} [redacted:${open.kind} until its end]`;
+      if (!open.wait) l = `${l.slice(0, open.at)} ${notice(open)}`;
     }
     last = last.slice(-200); out += l;
     return out && !drop ? out + eol : "";
+  };
+  return (line) => {
+    const out = cr && line === "\n" ? line : step(line); // the rest of a CRLF that was shown
+    cr = out.endsWith("\r"); return out;
   };
 }
 

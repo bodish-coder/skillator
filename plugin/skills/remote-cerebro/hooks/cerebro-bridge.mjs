@@ -388,7 +388,7 @@ export class Session {
 /** Text output of a host in whole lines, without the parts of a secret that is split over
  *  chunks or lines: the listener redacts each event alone. show(lines) gets the text;
  *  withhold() is called for text that is not shown because it is cut, too long, or read when dead(). */
-function safeLines({ dead = () => false, show, withhold }) {
+export function safeLines({ dead = () => false, show, withhold }) {
   const decoder = new StringDecoder("utf8"), filter = blockFilter();
   const clean = (s) => s.split(/(?<=[\r\n])/).map(filter).join("");
   let buf = "", skip = false; // skip: drop the rest of a line that was too long
