@@ -22,7 +22,7 @@ import { applyStatus } from './status'
 import { applyReconcile, notePaneClosed } from './reconcile'
 import { closeEngage, dropEngage, isEngageUp, pollRuns, RUNS_POLL_MS } from './runstab'
 import { AGENTS_POLL_MS, noteActivity, noteSpawn, noteTurnEnd, noteTurnStart, noteWorkflowCall, pollAgents } from './agentstab'
-import { agePeers, arrowMessages, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, minutePull, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
+import { agePeers, arrowMessages, boardPull, closeSetup, enterSetup, enterMessages, isSetupUp, forgetMessages, minutePull, pollInbox, pollOrch, pollPeers, unreadOf } from './messagestab'
 import { pendingHandoffOf } from './lib/inbox'
 import { closeRunForm, dropRunForm, enterRun, isRunFormUp } from './runtab'
 import { arrowExplorer, backgroundFetch, cancelAction, dropAction, enterExplorer, focusExplorer, isActionBusy, isActionUp, isExplorerItem, pollGitActivity } from './explorertab'
@@ -83,6 +83,8 @@ let lastCols = 54
 let lastStatus: string | null = null
 let lockSig = ''
 let scriptsNoted = false
+let asciiDue = false                        // A291: after a /clear or a failed read, until the ASCII choice is in the state
+let asciiNow: boolean | null = null         // A291: the ASCII choice in use, kept over a /clear; null = not read yet
 let decidedLine: string | null = null      // the level line relay-morpheus last decided on
 let holdOutcome: string | null = null      // while red: '' held, else why the hold failed; null = not red
 let yodaSeen = ''                           // F219: grayskull.md's path|mtime:size last read
@@ -187,11 +189,17 @@ async function pollOnce($: EngineInterface, force: boolean) {
     sid = await $.session.id()
     tag = sessionTag(await $.env.get('SKILLATOR_SESSION'), sid)
   } catch { sid = null; tag = null }
-  if (sid !== await read($, sessionIdA)) {   // F310: full host id for HEALTH
+  if (sid !== null && sid !== await read($, sessionIdA)) {   // F310: full host id for HEALTH; A291: a failed read is no /clear
     light = null                               // B73: a /clear starts without the board: looked at again below
     archiveSeen = yodaSeen = teamSeen = ''     // A281: and without the archive, the yoda level and the team
+    lockSig = ''                               // A291: and without the notes, the hold decision, the messages and ASCII
+    scriptsNoted = false
+    decidedLine = holdOutcome = null
+    await forgetMessages($)
+    asciiDue = true
     await update($, sessionIdA, () => sid)
   }
+  if (asciiDue) asciiDue = !await loadAscii($)   // a failed read is tried again on the next poll
   const root = norm(repo.root)
   const path = root + '/TICKETS.md'
   let st: { mtimeMs: number; size: number } | null = null
@@ -589,6 +597,19 @@ async function loadEmail($: EngineInterface) {
   }
 }
 
+// ASCII glyphs: the choice in use, else SKILLATOR_ASCII or the stored /ops ascii choice. False = not read, nothing changed.
+async function loadAscii($: EngineInterface): Promise<boolean> {
+  try {
+    if (asciiNow === null) {
+      const env = ((await $.env.get('SKILLATOR_ASCII')) ?? '').toLowerCase()
+      const stored = await $.store.get('ascii')
+      asciiNow ??= ['1', 'true', 'yes'].includes(env) || stored === true   // an /ops ascii meanwhile wins
+    }
+    await update($, asciiA, () => asciiNow === true)
+    return true
+  } catch { return false }
+}
+
 // Arms the poll once per load: from session.start, or from the first draw or
 // command when the module was reloaded mid-session (session.start does not re-fire).
 async function arm($: EngineInterface) {
@@ -641,9 +662,8 @@ const USAGE = `usage: /ops ${OPS_ARGS} - runs and agents open Workflows too, run
 
 export const register: Register = on => {
   on('session.start', ($, e, next) => honoured(next.signal, async () => {
-    const env = ((await $.env.get('SKILLATOR_ASCII')) ?? '').toLowerCase()
-    const stored = await $.store.get('ascii')
-    await update($, asciiA, () => ['1', 'true', 'yes'].includes(env) || stored === true)
+    asciiNow = null
+    asciiDue = !await loadAscii($)
     await $.command.register({
       name: 'ops',
       description: 'Open the ops board pane: dashboard, TICKETS.md board, workflows (relay runs, Workflow runs and agents), health, Teams messages, explorer, build entries, popup log and skills help',
@@ -687,7 +707,7 @@ export const register: Register = on => {
     void arm($).catch(() => {})
     const word = e.args.trim().toLowerCase().split(/\s+/).join(' ')
     if (word === 'ascii') {
-      const value = !await read($, asciiA)
+      const value = asciiNow = !(asciiNow ?? await read($, asciiA))
       await update($, asciiA, () => value)
       await $.store.set('ascii', value)
       const text = value ? 'ops board: ASCII glyphs on - /ops ascii again for Unicode' : 'ops board: Unicode glyphs on'

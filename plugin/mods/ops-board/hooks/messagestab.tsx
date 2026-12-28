@@ -520,6 +520,15 @@ async function onConnectRow($: EngineInterface, key: string) {
 
 // F245: the board's automatic pull - on entering Messages (view, poll) and on the minute (poll).
 let autoWhy: string | null = null
+// A291: a /clear empties the state, not these: the inbox, the orchestrator file and the Teams settings are then read again.
+// A setup form whose state is gone is closed here too, or the next `graph show` would bring it back.
+export async function forgetMessages($: EngineInterface) {
+  inboxSig = orchSig = ''
+  graphAnswered = false
+  if (!draft || await read($, setupA)) return
+  login = freshLogin()                               // closeSetup would only cancel a sign-in confirm
+  await closeSetup($)
+}
 export async function autoPull($: EngineInterface, timer: boolean) {
   if (pullBusy || !autoPulls(await read($, graphCfgA), timer) || pullBusy) return   // read first, then re-check: the read awaits
   pullBusy = true                                    // r3: p meanwhile says still pulling

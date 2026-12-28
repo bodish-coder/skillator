@@ -24,18 +24,20 @@ type World = { files: Record<string, string>; runs: string[]; toasts: string[]; 
   stats: string[]; reads: string[]; sets: string[]; gets: string[]; board: { tickets: { id: string; workingState?: string }[] } | null
   statGate: Promise<void> | null; inFlight: number; most: number
   answer: (argv: string) => ProcessRunResult | Promise<ProcessRunResult> | undefined; submitGate: Promise<void> | null; drop: string | null
-  sid: string; keys: Set<string>; gone: Set<string> }   // A281: the $.state keys ever written, and those a /clear emptied
+  sid: string; keys: Set<string>; gone: Set<string>     // A281: the $.state keys ever written, and those a /clear emptied
+  storeFails: number; sidFails: number; store: Record<string, unknown>; last: Record<string, unknown> }                       // A291: each $.state value as last written
 
-function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
+function world(on: On, files: Record<string, string> = {}, env: Record<string, string> = {}): [World, MockClock] {
   const w: World = { files: { '/r/TICKETS.md': BIG, [ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']: '#!/bin/sh\n', '/usr/bin/node': 'ELF', ...files },
-    runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null, drop: null, sid: 'sid-1', keys: new Set(), gone: new Set() }
+    runs: [], toasts: [], submits: [], stats: [], reads: [], sets: [], gets: [], board: null, statGate: null, inFlight: 0, most: 0, answer: () => undefined, submitGate: null, drop: null, sid: 'sid-1', keys: new Set(), gone: new Set(), storeFails: 0, sidFails: 0, store: {}, last: {} }
   const at = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const clock = mock.clock(on, { now: NOW })
-  mock.env(on, { SKILLATOR_ROOT: ROOT, HOME: '/h', PATH: '/usr/bin' })
-  mock.store(on)
+  mock.env(on, { SKILLATOR_ROOT: ROOT, HOME: '/h', PATH: '/usr/bin', ...env })
+  on('store.get', ($, e) => (w.storeFails > 0 ? (w.storeFails--, { deny: 'EBUSY' }) : { value: w.store[e.key] }))
+  on('store.set', ($, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.repo', () => ({ value: { root: '/r', remote: null, internal: false, name: 'r' } }))
-  on('session.id', () => ({ value: w.sid }))
+  on('session.id', () => (w.sidFails > 0 ? (w.sidFails--, { deny: 'EBUSY' }) : { value: w.sid }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.stat', async ($, e) => {
@@ -60,7 +62,7 @@ function world(on: On, files: Record<string, string> = {}): [World, MockClock] {
     return names.length ? { value: names.map(name => ({ name, kind: 'file' as const, size: w.files[d + name]!.length, mtimeMs: 1000 + w.files[d + name]!.length, isLink: false })) } : { deny: 'ENOENT ' + e.path }
   })
   on('fs.write', ($, e) => ({ deny: 'read-only: ' + e.path }))
-  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') { w.sets.push(e.key); w.keys.add(e.key); w.gone.delete(e.key) } if (e.key === 'board') w.board = e.value as World['board']; return next(e) })
+  on('state.set', ($, e, next) => { if (e.plugin === 'ops-board') { w.sets.push(e.key); w.keys.add(e.key); w.gone.delete(e.key); w.last[e.key] = e.value } if (e.key === 'board') w.board = e.value as World['board']; return next(e) })
   on('state.get', async ($, e, next) => {
     if (e.plugin === 'ops-board') w.gets.push(e.key)
     const r = await next(e)
@@ -335,6 +337,116 @@ test('A281: after /clear the archive, the team and the yoda level are read again
   expect(w.gets.filter(k => k === 'board' || k === 'archive')).toEqual([])
   expect(w.sets.filter(k => held.includes(k))).toEqual([])
   expect(archiveReads()).toBe(2)
+  await ui.unmount()
+})
+
+// A291: every value that only a module variable kept from being written again. Each must come back by itself.
+const DISK_RED = 'DRIVE=C:\nDISK_FREE=500000000\nDISK_TOTAL=1000000000000\nMEM_FREE=9000000000\nLOCK=TICKETS.md.lock|12|pid 9120\nHOLD=-\n'
+const CLEARED = ['messages', 'msgRead', 'orch', 'graphCfg', 'decision', 'notes', 'ascii'] as const
+function clear(w: World) { w.gone = new Set(w.keys); w.last = {}; w.sid = 'sid-2' }
+const kept = (w: World) => ({ ...Object.fromEntries(CLEARED.map(k => [k, w.last[k]])), decision: (w.last.usage as { decision?: string } | undefined)?.decision })
+
+test('A291: after /clear the messages, the orchestrator, the hold decision, the notes and ASCII come back, and the pull goes on', WITH, async ($, on) => {
+  const INBOX = '/r/.git/skillator/team-inbox.jsonl', ORCH = '/r/.git/skillator/shift-cortana/orchestrate.json'
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n',
+    [ROOT + '/skills/tickets-zordon/scripts/pending.sh']: '#!/bin/sh\n', [ROOT + '/skills/relay-morpheus/hooks/relay-morpheus.sh']: '#!/bin/sh\n', [TEAM_JS]: '',
+    [INBOX]: '{"id":"m1","ts":"2026-12-26T10:00:00Z","from":"@asha","text":"hello"}\n{"id":"m2","ts":"2026-12-26T11:00:00Z","from":"@asha","text":"still there?"}\n',
+    '/r/.git/skillator/team-inbox.read': 'm1\n', [ORCH]: '{"lead":"cc-a"}' }, { SKILLATOR_ASCII: '1' })
+  w.answer = a => (a.includes('--machine') ? ran(DISK_RED) : a.includes('watchdog hold') ? ran('', 1, 'boom') : a.includes('chain decide') ? ran('HOLD 5h\n')
+    : a.endsWith('graph show') ? ran(GRAPH.replace('"view"', '"poll"')) : undefined)
+  await start($, clock)
+  await clock.advance(4000)
+  const before = kept(w)
+  expect(before.messages).toHaveLength(2)
+  expect(before.msgRead).toBe('m1')
+  expect(before.orch).toMatchObject({ lead: 'cc-a' })
+  expect(before.decision).toBe('HOLD 5h')
+  expect((before.notes as string[]).map(n => n.slice(0, 22)).sort()).toEqual(['■ watchdog hold not set'.slice(0, 22), '▲ 1 stale lock, not deleted:'.slice(0, 22)].sort())
+  expect(before.ascii).toBe(true)
+  await clock.advance(121_000)
+  const pulls = count(w.runs, 'pull --auto')
+  expect(pulls).toBeGreaterThan(1)
+  clear(w)
+  await clock.advance(121_000)                     // the machine, the usage and the pull have a minute timer
+  expect(kept(w)).toEqual(before)
+  expect(count(w.runs, 'pull --auto')).toBeGreaterThan(pulls)
+  w.reads.length = w.sets.length = 0
+  await clock.advance(4000)                        // unchanged ticks read and write none of them
+  expect(w.reads.filter(p => p === INBOX || p === ORCH)).toEqual([])
+  expect(w.sets.filter(k => (CLEARED as readonly string[]).includes(k))).toEqual([])
+})
+test('A291: after /clear the note that no scripts are found comes back', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n' })
+  delete w.files[ROOT + '/skills/tickets-zordon/scripts/ticket-meta.sh']
+  await start($, clock)
+  await clock.advance(4000)
+  const before = w.last.notes
+  expect(before).toEqual([expect.stringContaining('no disk, memory or lock facts')])
+  clear(w)
+  await clock.advance(61_000)
+  expect(w.last.notes).toEqual(before)
+})
+
+test('A291: a failed read of the ASCII choice is tried again, and after /clear it is not read', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n' })
+  w.store.ascii = true
+  w.storeFails = 2                                 // the session start and the first poll
+  await start($, clock)
+  await clock.advance(8000)
+  expect(w.storeFails).toBe(0)
+  expect(w.last.ascii).toBe(true)
+  clear(w)
+  w.storeFails = 1
+  await clock.advance(4000)
+  expect(w.storeFails).toBe(1)
+  expect(w.last.ascii).toBe(true)
+})
+
+test('A291: /ops ascii holds over a /clear, and a press just after it turns the choice in use', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n' }, { SKILLATOR_ASCII: '1' })
+  await start($, clock)
+  await clock.advance(4000)
+  const press = () => $.command.run({ command: 'ops', args: 'ascii', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  await press()                                    // off, though SKILLATOR_ASCII starts it on
+  expect(w.last.ascii).toBe(false)
+  clear(w)
+  await clock.advance(4000)
+  expect(w.last.ascii).toBe(false)
+  await press()
+  clear(w)
+  await press()                                    // before the poll saw the /clear: on -> off
+  await clock.advance(4000)
+  expect(w.last.ascii).toBe(false)
+  expect(w.store.ascii).toBe(false)
+})
+
+test('A291: one failed read of the session id is not a /clear', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', '/r/.git/skillator/team-inbox.jsonl': '{"id":"m1","ts":"2026-12-26T10:00:00Z","from":"@asha","text":"hello"}\n' })
+  await start($, clock)
+  await clock.advance(4000)
+  w.sets.length = w.reads.length = 0
+  w.sidFails = 1
+  await clock.advance(8000)
+  expect(w.sidFails).toBe(0)
+  expect(w.last.sessionId).toBe('sid-1')
+  expect(w.sets.filter(k => ['messages', 'ascii', 'archive', 'sessionId'].includes(k))).toEqual([])
+  expect(w.reads.filter(p => p.endsWith('team-inbox.jsonl'))).toEqual([])
+})
+
+test('A291: a Teams setup form open at a /clear does not come back by itself', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n', [TEAM_JS]: '' })
+  w.answer = a => (a.endsWith('graph show') ? ran(GRAPH) : undefined)
+  await start($, clock)
+  await clock.advance(4000)
+  const ui = await mount($)
+  await ui.press({ key: 'tab:priorities' })
+  await clock.settle()
+  await ui.press({ key: 'key:setup' })
+  await clock.settle()
+  expect(w.last.setup).toMatchObject({ rev: expect.any(Number) })
+  clear(w)
+  await clock.advance(121_000)
+  expect(w.last.setup ?? null).toBe(null)
   await ui.unmount()
 })
 
