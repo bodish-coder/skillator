@@ -28,11 +28,11 @@ expiry.unref()
 
 // Chromium may connect to the approved address and port only. The last switch
 // of a name wins, so the first rule here replaces the one in sandboxArgs.
-function limitArgs() {
+async function limitArgs() {
   if (!allowedOrigin) return []
   const { hostname, port } = new URL(allowedOrigin)
   const target = `${hostname}:${port || 80}`
-  return [...sandboxArgs(allowedOrigin), `--host-resolver-rules=MAP ${target} ${target}, MAP * ~NOTFOUND`]
+  return [...await sandboxArgs(allowedOrigin), `--host-resolver-rules=MAP ${target} ${target}, MAP * ~NOTFOUND`]
 }
 
 // Playwright sends the requests of context.request from this process, not from
@@ -56,7 +56,7 @@ try {
     host: '127.0.0.1',
     timeout: Math.min(15_000, sessionTtlMs),
     env: sandboxEnv(process.env),
-    args: limitArgs(),
+    args: await limitArgs(),
   })
   if (allowedOrigin) refuseOwnConnections()
   process.stdout.write(`${JSON.stringify({ wsEndpoint: server.wsEndpoint(), pid: process.pid })}\n`)

@@ -101,7 +101,7 @@ function createSession(options, callerSignal, release) {
         chromiumSandbox: true,
         timeout: Math.min(launchTimeoutMs, sessionTtlMs),
         env: sandboxEnv(browserEnv),
-        args: sandboxArgs(allowedOrigin),
+        args: await sandboxArgs(allowedOrigin),
         downloadsPath: artifactDir,
       })
     } catch (error) {

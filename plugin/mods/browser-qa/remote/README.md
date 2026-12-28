@@ -23,7 +23,8 @@ may use this computer's network, and open only pages that you trust.
 
 With `allowedOrigin`, one canonical `http://127.0.0.1[:port]` origin, the worker
 starts Chromium with switches that refuse every other host, port, and IP
-address, and WebRTC over UDP, for the pages of the session. The client cannot change these switches. The
+address, WebRTC over UDP, and the multicast DNS of WebRTC, for the pages of the
+session. The client cannot change these switches. The
 worker process also refuses all connections of its own, so Playwright's
 `context.request`, `page.request`, and `route.fetch()` do not work in such a
 session. The limit is a browser setting, not a firewall: it does not hold
@@ -56,4 +57,5 @@ Tests:
 ```sh
 cd plugin/mods/browser-qa/runtime && npm ci
 node --test ../remote/remote.test.mjs
+node --test multicast.test.mjs   # both limits; Linux only
 ```

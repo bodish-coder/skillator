@@ -52,16 +52,19 @@ The optional `allowedOrigin` accepts one canonical `http://127.0.0.1[:port]`
 origin. Without it, a page can reach every address that this computer can. With
 it, Node fetches the requests of the approved origin for the browser, and
 Chromium itself may open no connection: launch switches refuse every host and
-IP address, and WebRTC over UDP. Redirects, WebSockets, and service workers are
-blocked. The tests prove, with a control run for each, that frames, popups,
+IP address, WebRTC over UDP, and the multicast DNS of WebRTC. Redirects,
+WebSockets, and service workers are blocked. The tests prove, with a control run for each, that frames, popups,
 workers, WebRTC over UDP and TCP, and speculation rules contact no other port or
-LAN address.
+LAN address. On Linux, a test in a private network namespace also proves that no
+packet leaves the computer, multicast included; elsewhere that test is skipped.
 
 Features that need a connection of Chromium's own therefore fail, also to the
 approved origin: requests from inside a shared worker, prefetch and prerender
-through speculation rules, and WebRTC. The limit is a browser setting, not a
-firewall, so it does not hold against a page that takes over the browser
-process. Run each trust boundary in its own worker. Do not point
+through speculation rules, and WebRTC. Node reads a whole response before the
+page gets it, so a response that stays open, such as an `EventSource`, gives the
+page no answer. The limit is a browser setting, not a firewall, so it does not
+hold against a page that takes over the browser process. Run each trust boundary
+in its own worker. Do not point
 this runtime at untrusted pages or publish it for remote clients until that
 worker boundary is the one in front of the browser. For authenticated remote
 CDP access on loopback, use `../remote/` (F256).

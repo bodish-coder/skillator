@@ -132,14 +132,14 @@ test('an action deadline closes a session and TTL expires an idle session', asyn
   assert.equal(expiring.activeCount, 0)
 })
 
-test('sandbox env drops inherited secrets and an approved origin stays on loopback', () => {
+test('sandbox env drops inherited secrets and an approved origin stays on loopback', async () => {
   const env = sandboxEnv({
     PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright',
     AWS_SECRET_ACCESS_KEY: 'hidden', GITHUB_TOKEN: 'hidden', NPM_TOKEN: 'hidden', MY_PASSWORD: 'hidden',
   })
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright' })
-  assert.ok(sandboxArgs('http://127.0.0.1:9').length)
-  assert.deepEqual(sandboxArgs(undefined), [])
+  assert.ok((await sandboxArgs('http://127.0.0.1:9')).length)
+  assert.deepEqual(await sandboxArgs(undefined), [])
 })
 
 test('approved origin blocks a forbidden host, and closing removes the download directory', async t => {

@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -25,9 +26,18 @@ export function keepAllowedEnv(env = process.env) {
 // Chromium makes no connection of its own in an approved-origin session: Node
 // fetches the approved pages (restrictContext in index.mjs). The resolver rule
 // refuses every host, IP addresses too, for all TCP requests. WebRTC sends UDP
-// without the resolver, so it has its own switch.
-export function sandboxArgs(allowedOrigin) {
-  return allowedOrigin ? ['--host-resolver-rules=MAP * ~NOTFOUND', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []
+// without the resolver, so it has its own switch. Its multicast DNS for .local
+// names ignores both, so that feature is off. Chromium obeys only the last
+// --disable-features, so this one repeats the list that Playwright gives.
+export async function sandboxArgs(allowedOrigin) {
+  if (!allowedOrigin) return []
+  const { server } = createRequire(import.meta.url)('playwright-core/lib/coreBundle')
+  const defaults = await server.createPlaywright({ sdkLanguage: 'javascript' }).chromium.defaultArgs({ headless: true }, false, '')
+  return [
+    '--host-resolver-rules=MAP * ~NOTFOUND',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    `${defaults.find(arg => arg.startsWith('--disable-features='))},WebRtcHideLocalIpsWithMdns`,
+  ]
 }
 
 export async function createArtifactDir(root = tmpdir()) {
