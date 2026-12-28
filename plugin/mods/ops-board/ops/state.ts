@@ -42,7 +42,7 @@ import { codexKey, openCodexPanel, selectCodexTarget, sendCodexPrompt } from './
 import type { CodexAction, CodexControls } from './codex-session-ui'
 import { isActionRunning } from '../hooks/lib/explorer'
 import type { ActionKind, GitActivity } from '../hooks/lib/explorer'
-import { commitCursorItems, commitItemStep, commitsFocused, enterExplorer, EX0, explorerConfirmKey, explorerKey, markGitSeen, openCommitView, openGitAction, pickExplorerBranch, pollGitActivity, runsGitKey, setAutoFetch } from './explorer'
+import { commitCursorItems, commitItemStep, commitsFocused, enterExplorer, EX0, explorerConfirmKey, explorerKey, markGitSeen, openCommitView, openGitAction, pickExplorerBranch, pollGitActivity, runsGitKey, quitBoard, setAutoFetch } from './explorer'
 import type { ExState } from './explorer'
 
 // F79: run = the Run tab (runtab.ts); F75: explorer = the Explorer tab (explorer.ts); F160: help = the Help tab
@@ -3870,7 +3870,7 @@ export function helpKey(s: State, k: Key): Step {
     return toTab(s, TABS[(at + (k.shift ? TABS.length - 1 : 1)) % TABS.length]!)
   }
   if (k.name === 'q') {
-    return { state: { ...s, quit: true }, effects: [{ kind: 'quit' }] }
+    return quitBoard(s)
   }
   if (k.name === '/') {
     return { state: { ...s, help: { ...h, filtering: true, expanded: false, scroll: 0 } }, effects: [] }
@@ -3972,7 +3972,7 @@ export function reduce(s: State, k: Key): Step {
   if (s.priorityEdit) return priorityKey(s, k)
   if (s.ruleEdit) return ruleEditKey(s, k)
   if (s.rulesPreview) return rulesPreviewKey(s, k)
-  const quit: Step = { state: { ...s, quit: true }, effects: [{ kind: 'quit' }] }
+  const quit = quitBoard(s)
   // A146: a form holding typed text is not thrown away by one ctrl+c - it cancels the
   // form (as Esc), the board stays; the next ctrl+c quits. An empty form has nothing to lose.
   if (k.ctrl && k.name === 'c') {

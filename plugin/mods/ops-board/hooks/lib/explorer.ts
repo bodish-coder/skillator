@@ -22,7 +22,7 @@ export const INCOMING = 'xs:incoming'
 export const CHANGES = 'xs:changes'
 // A195: a Changes row is its path as git gave it, never the cleaned text drawn: two names can look the same.
 const rawPathOf = (f: WorkTreeFile) => f.rawPath ?? f.path
-export const xwItem = (f: WorkTreeFile) => 'xw:' + rawPathOf(f)
+export const xwItem = (f: WorkTreeFile) => 'xw:' + rawPathOf(f) + (f.twin ? '//' : '')   // no git path ends in //
 export const LOG_N = 40                 // the commits listed: the newest LOG_N
 export const MAX_TREE = 2000            // tree rows drawn at most (a folder of 50k files)
 export const MAX_CHANGES = 300          // a commit's files drawn at most
@@ -64,7 +64,8 @@ export function observeGitActivity(previous: GitActivity, observation: GitObserv
 // --- git's words: argv after the git binary. No shell; paths never quoted (-z, quotePath off). ---
 
 export const LS_ARGS = ['ls-files', '-z']
-export const STATUS_ARGS = ['-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z', '-uall']
+// --no-optional-locks: a read never holds the index lock that a stage beside it needs.
+export const STATUS_ARGS = ['--no-optional-locks', '-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z', '-uall']
 export const DIFF_CACHED_ARGS = ['diff', '--cached', '--no-color', '--no-ext-diff']
 export const OUTGOING_ARGS = ['log', '@{upstream}..HEAD', '--oneline']
 export const LOG_ARGS = ['-c', 'core.quotePath=false', 'log', `-n${LOG_N}`, '--date=short', '--format=%H%x1f%h%x1f%ad%x1f%aN%x1f%aE%x00%s']
@@ -84,7 +85,7 @@ export const UPSTREAM_ARGS = ['rev-parse', '--abbrev-ref', '@{upstream}']
 export const COUNT_ARGS = ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']   // "A\tB": ahead A, behind B
 export const INCOMING_ARGS = [...LOG_ARGS, 'HEAD..@{upstream}']
 export const BRANCH_ARGS = ['branch', '--show-current']   // unborn: branch name; detached: empty
-export const DIRTY_ARGS = ['status', '--porcelain', '--untracked-files=no']
+export const DIRTY_ARGS = ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no']
 export const BRANCHES_ARGS = ['branch', '--format=%(refname:short)']
 export const HEAD_ARGS = ['rev-parse', 'HEAD']
 export const GIT_DIR_ARGS = ['rev-parse', '--absolute-git-dir']
@@ -113,10 +114,32 @@ export function unstageArgs(pathOrFile: string | WorkTreeFile): string[] {
 // git refuses --literal-pathspecs beside these, when the person's environment sets them.
 export const STAGE_ENV: Record<string, string> = { GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0' }
 
-// What a press on the Changes row of this raw path runs: unstage when it is staged, else stage.
-export function stageRun(x: Explorer, path: string): { name: 'stage' | 'unstage'; args: string[] } {
-  const f = (x.worktree ?? []).find(w => rawPathOf(w) === path)
-  return f && f.staged !== null ? { name: 'unstage', args: unstageArgs(f) } : { name: 'stage', args: stageArgs(f ?? path) }
+// The presses on Changes rows, run one git at a time: the first is the one running, and goes
+// when the status after it is read. n: the press's number; root: the checkout it was made in (the pane).
+export type StagePress = { n: number; row: string; file: WorkTreeFile; name: 'stage' | 'unstage'; args: string[]; root?: string | null; refused?: boolean }
+
+// The queue after a press on a row: the other of what is drawn, or of the press on it that runs. One still
+// waiting is taken back, so a partly staged file keeps its stage. The same queue: no such row.
+export function stagePress(x: Explorer, row: string, queue: StagePress[], n: number, root?: string | null): StagePress[] {
+  const at = queue.findLastIndex(p => p.row === row && !p.refused)
+  if (at > 0) return queue.filter((_, i) => i !== at)
+  const file = queue[at]?.file ?? (x.worktree ?? []).find(f => xwItem(f) === 'xw:' + row)
+  if (!file) return queue
+  const isStaged = queue[at] ? queue[at].name === 'stage' : file.staged !== null
+  return [...queue, { n, row, file, root, ...(isStaged ? { name: 'unstage' as const, args: unstageArgs(file) } : { name: 'stage' as const, args: stageArgs(file) }) }]
+}
+
+// The first press ended; error null: git did it. A refusal stays until its file is pressed again
+// or a press made after it works. The next waiting press on a refused row wants what is there: not run.
+export function stageEnded(x: Explorer, queue: StagePress[], error: string | null, presses: number): { x: Explorer; queue: StagePress[] } {
+  const [p, ...rest] = queue
+  if (!p) return { x, queue }
+  const path = rawPathOf(p.file), shown = clean(path)
+  const others = (x.refused ?? []).filter(r => r.path !== path)
+  if (error === null) return { x: { ...x, refused: others.filter(r => r.before >= p.n) }, queue }
+  const undone = /timed out after/.test(error) ? -1 : rest.findIndex(q => q.row === p.row)   // killed: it may have worked
+  return { x: { ...x, refused: [...others, { path, before: presses, text: `■ ${shown.length > 20 ? '…' + shown.slice(-19) : shown}: ${error}` }] },
+    queue: [{ ...p, refused: true }, ...rest.filter((_, i) => i !== undone)] }
 }
 
 // in the git dir while a merge, revert, cherry-pick or rebase is stopped (a rebase at an edit step has a clean tree)
@@ -235,6 +258,8 @@ export function parseStatus(out: string): WorkTreeFile[] {
       const entry = makeWorkTreeFile(x, y, rawPath, rawFrom)
       if (entry) list.push(entry)
     }
+    const tracked = new Set(list.filter(f => !f.isUntracked).map(rawPathOf))
+    for (const f of list) if (f.isUntracked && tracked.has(rawPathOf(f))) f.twin = true
     return list
   }
 
@@ -1127,7 +1152,13 @@ export function withChanges(x: Explorer, sha: string, out: string): Explorer {
 }
 
 export const withError = (x: Explorer, error: string | null): Explorer => ({ ...x, error })
-export const withWorktree = (x: Explorer, worktree: WorkTreeFile[]): Explorer => ({ ...x, worktree })
+// A195: a refusal goes with its file; the second row of a path (twin) gives the selection to the one row left.
+export function withWorktree(x: Explorer, worktree: WorkTreeFile[]): Explorer {
+  const sel = x.selected
+  const isTwinGone = !!sel && sel.startsWith('xw:') && sel.endsWith('//') && !worktree.some(f => xwItem(f) === sel)
+  return { ...x, worktree, ...(isTwinGone ? { selected: sel.slice(0, -2) } : {}),
+    ...(x.refused?.length ? { refused: x.refused.filter(r => worktree.some(f => rawPathOf(f) === r.path)) } : {}) }
+}
 export const withActionNotice = (x: Explorer, actionNotice: string | null): Explorer => ({ ...x, actionNotice })
 
 // What toggling an item needs read next: the file list (the tree's rows), a commit's
@@ -1247,6 +1278,11 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
   if (x.error) out.push({ key: 'xerr', item: null, segs: [{ text: cut(x.error, cols - 1), color: 'error' }] })
   if (x.actionNotice && (!x.error || !stripLead(x.error).includes(stripLead(x.actionNotice)))) {
     out.push({ key: 'xnotice', item: null, segs: [{ text: cut(x.actionNotice, cols - 1), color: x.actionNotice.startsWith('✓') ? 'success' : x.actionNotice.startsWith('■') ? 'error' : 'warning' }] })
+  }
+  if (mode !== 'commits') {
+    const refused = x.refused ?? []
+    refused.slice(-3).forEach((r, i) => out.push({ key: 'xref:' + i, item: null, segs: [{ text: cut(r.text, cols - 1), color: 'error' }] }))
+    if (refused.length > 3) out.push({ key: 'xref:more', item: null, segs: [{ text: `  … ${refused.length - 3} more refused`, color: 'error' }] })
   }
   if (mode !== 'commits' && hasChanges(x)) {
     const stagedCount = x.worktree!.filter(f => f.staged !== null).length

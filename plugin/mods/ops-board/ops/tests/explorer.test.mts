@@ -19,6 +19,7 @@ import {
 } from '../../hooks/lib/explorer'
 import {
   abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, explorerBody, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
+  confirmExplorerAction,
 } from '../explorer'
 
 // F75: the standalone app's Explorer tab (5) - the same model as the pane's
@@ -371,7 +372,7 @@ test('A195: STATUS_ARGS uses -z and parseStatus preserves spaces, arrows, quotes
   const step = reduce(s, { name: 'space' })
   assert.deepEqual(gits(step.effects).map(e => e.args), [unstageArgs('staged.ts')])
   const afterFail = afterRun(gits(step.effects)[0]!, { code: 128, out: '', err: 'fatal: Unable to create .git/index.lock', argv: ['git'] }, step.state, 0)
-  assert.match(afterFail.state.explorer.x.actionNotice ?? '', /git unstage failed: fatal: Unable to create \.git\/index\.lock/)
+  assert.match(afterFail.state.explorer.x.refused?.[0]?.text ?? '', /^■ staged\.ts: git unstage failed: fatal: Unable to create \.git\/index\.lock/)
   assert.deepEqual(gits(afterFail.effects).map(e => e.args), [STATUS_ARGS])
 })
 
@@ -807,6 +808,7 @@ test('A195 real git: a staged rename with spaces and Unicode is unstaged and sta
 test('A195 real git: a stage that git refuses is said on the screen, and stays after the status is read again', async () => {
   const repo = await tempRepo()
   try {
+    assert.ok(STATUS_ARGS.includes('--no-optional-locks'))   // our own reads never hold the lock
     await repo.write('with space.txt', 'one\n')
     const e = await openChanges(repo)
     await repo.write('.git/index.lock', '')
@@ -876,10 +878,231 @@ for (const name of ['GIT_ICASE_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PAT
       repo.env[name] = '1'
       const e = await openChanges(repo)
       await pressOn(e, '[1].txt', 'space')
-      assert.equal(e.state.explorer.x.actionNotice ?? null, null)
+      assert.deepEqual(e.state.explorer.x.refused ?? [], [])
       assert.deepEqual(await staged(repo), ['A', '[1].txt'])
       await pressOn(e, '[1].txt', 'space')
       assert.deepEqual(await staged(repo), [])
     } finally { await repo.cleanup() }
   })
 }
+
+// A195: presses made faster than git runs. `quick` presses without waiting, as the terminal's keys come.
+const quick = async (e: ReturnType<typeof engineFor>, ...names: string[]) => { await Promise.all(names.map(name => e.key({ name }))) }
+const screenOf = (e: ReturnType<typeof engineFor>) => frame(e.state, { color: false, ascii: false }).join('\n')
+const isAdd = (args: string[], path: string) => args.includes('add') && args.includes(path)
+// Changes open on a.txt, b.txt, c.txt, the selection on a.txt
+const three = async (repo: Awaited<ReturnType<typeof tempRepo>>, hook?: Parameters<typeof engineFor>[1]) => {
+  for (const p of ['a.txt', 'b.txt', 'c.txt']) await repo.write(p, 'one\n')
+  const e = engineFor(repo, hook)
+  await e.point({ kind: 'tab', tab: 'explorer' })
+  await e.point({ kind: 'git-refresh' })
+  await moveTo(e, 'xs:changes')
+  await quick(e, 'return')
+  await moveTo(e, 'xw:a.txt')
+  return e
+}
+
+test('A195 real git: quick presses on three files are all staged, one git at a time', async () => {
+  const repo = await tempRepo()
+  try {
+    let now = 0, most = 0
+    const e = await three(repo, async (args, run) => {
+      if (!args.includes('add')) return run()
+      most = Math.max(most, ++now)
+      try { return await run() } finally { now-- }
+    })
+    await quick(e, 'space', 'down', 'space', 'down', 'space')
+    assert.deepEqual(await staged(repo), ['A', 'a.txt', 'A', 'b.txt', 'A', 'c.txt'])
+    assert.equal(most, 1)
+    assert.doesNotMatch(screenOf(e), /stage failed/)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: two quick presses on one file leave it as it was, three stage it; a rename too', async () => {
+  const repo = await tempRepo()
+  try {
+    const e = await three(repo)
+    await quick(e, 'space', 'space')
+    assert.deepEqual(await staged(repo), [])
+    await quick(e, 'space', 'return', 'space')
+    assert.deepEqual(await staged(repo), ['A', 'a.txt'])
+    await repo.write('old.txt', 'a line that git can follow\n'.repeat(8))
+    await repo.ok('add', '-A')
+    await repo.ok('commit', '-q', '-m', 'before')
+    await repo.ok('mv', 'old.txt', 'new.txt')
+    await e.point({ kind: 'git-refresh' })
+    await moveTo(e, 'xw:new.txt')
+    await quick(e, 'space', 'space')
+    assert.deepEqual(await staged(repo), ['R100', 'old.txt', 'new.txt'])
+    assert.doesNotMatch(screenOf(e), /stage failed/)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a refusal stays while the presses made before it work, over a refresh and a tab change, until a later press works', async () => {
+  const repo = await tempRepo()
+  try {
+    const lock = join(repo.dir, '.git/index.lock')
+    let refuse = ['a.txt']
+    const e = await three(repo, async (args, run) => {       // another program holds the lock while these run
+      if (!refuse.some(p => isAdd(args, p))) return run()
+      await repo.write('.git/index.lock', '')
+      try { return await run() } finally { await rm(lock) }
+    })
+    await quick(e, 'space', 'down', 'space')
+    assert.deepEqual(await staged(repo), ['A', 'b.txt'])
+    const said = /a\.txt: git stage failed: fatal: Unable to create/
+    assert.match(screenOf(e), said)
+    await e.key({ name: 'r' })
+    await e.point({ kind: 'tab', tab: 'help' })
+    await e.point({ kind: 'tab', tab: 'explorer' })
+    assert.match(screenOf(e), said)
+    await moveTo(e, 'xw:c.txt')
+    await e.key({ name: 'space' })                            // pressed after it, and it works
+    assert.doesNotMatch(screenOf(e), /stage failed/)
+    refuse = ['a.txt', 'b.txt']
+    await repo.ok('reset', '-q')
+    await e.point({ kind: 'git-refresh' })
+    await moveTo(e, 'xw:a.txt')
+    await quick(e, 'space', 'down', 'space')                  // two refusals: both are said
+    assert.match(screenOf(e), said)
+    assert.match(screenOf(e), /b\.txt: git stage failed/)
+    refuse = []
+    await moveTo(e, 'xw:a.txt')
+    await e.key({ name: 'space' })
+    assert.deepEqual(await staged(repo), ['A', 'a.txt'])
+    assert.doesNotMatch(screenOf(e), /stage failed/)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a stage that is refused and pressed again before that is not run the other way; one that times out does not stop the next', async () => {
+  const repo = await tempRepo()
+  try {
+    const ran: string[] = []
+    const e = await three(repo, async (args, run) => {
+      if (args.includes('add') || args.includes('reset')) ran.push(args.slice(1).join(' '))
+      return isAdd(args, 'a.txt') ? { code: -1, out: '', err: 'fatal: held', argv: args }
+        : isAdd(args, 'b.txt') ? new Promise(done => setTimeout(() => done({ code: -1, out: '', err: 'timed out after 15 s', argv: args }), 100)) : run()
+    })
+    await quick(e, 'space', 'space', 'down', 'space', 'down', 'space')
+    assert.deepEqual(ran, ['add -- a.txt', 'add -- b.txt', 'add -- c.txt'])
+    assert.deepEqual(await staged(repo), ['A', 'c.txt'])
+    assert.match(screenOf(e), /b\.txt: git stage failed: timed out after 15 s/)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a status read from before a stage, that ends after it, does not put the row back', async () => {
+  const repo = await tempRepo()
+  try {
+    let slow = false, free = () => {}
+    const e = await three(repo, async (args, run) => {
+      const isSlow = slow && args.includes('status')
+      const r = await run()
+      if (isSlow) { slow = false; await new Promise<void>(done => { free = done }) }
+      return r
+    })
+    slow = true
+    const reading = e.point({ kind: 'tab', tab: 'explorer' }).then(() => e.key({ name: 'r' }))
+    while (slow) await new Promise(done => setTimeout(done, 20))
+    await e.key({ name: 'space' })
+    free()
+    await reading
+    assert.equal(e.state.explorer.x.worktree!.find(f => f.path === 'a.txt')!.staged, 'A')
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a file deleted in the index and still on disk is two rows; the keys pass both and each press is its own', async () => {
+  const repo = await tempRepo()
+  try {
+    for (const p of ['a.txt', 'm.txt']) await repo.write(p, 'one\n')
+    await repo.ok('add', '-A')
+    await repo.ok('commit', '-q', '-m', 'before')
+    await repo.ok('rm', '-q', '--cached', 'a.txt')
+    await repo.write('m.txt', 'two\n')
+    await repo.write('a.txt', 'two\n')
+    await repo.write('z.txt', 'one\n')
+    const e = await openChanges(repo)
+    const seen: string[] = []
+    for (let i = 0; i < 4; i++) { await e.key({ name: 'down' }); seen.push(selectedOf(e.state.explorer.x, 'files')) }
+    assert.equal(new Set(seen).size, 4)
+    assert.equal(seen[3], 'xw:z.txt')
+    await e.key({ name: 'up' })                               // the ?? row: its press stages the file on disk
+    await e.key({ name: 'space' })
+    assert.deepEqual(await staged(repo), ['M', 'a.txt'])
+    await e.key({ name: 'space' })                            // one row now, and the selection is on it
+    assert.deepEqual(await staged(repo), [])
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a press taken back before its turn leaves a partly staged file as it was; no commit is planned meanwhile', async () => {
+  const repo = await tempRepo()
+  try {
+    await repo.write('z.txt', 'one\n')
+    await repo.ok('add', '-A')
+    await repo.ok('commit', '-q', '-m', 'before')
+    await repo.write('z.txt', 'two\n')
+    await repo.ok('add', '-A')
+    await repo.write('z.txt', 'three\n')
+    const e = await three(repo)
+    const running = e.key({ name: 'space' })                  // a.txt runs
+    await moveTo(e, 'xw:z.txt')
+    await quick(e, 'space', 'space')
+    await e.point({ kind: 'git-action', action: 'commit' })
+    assert.equal(e.state.explorer.action ?? null, null)
+    assert.match(e.state.toast ?? '', /still running/)
+    const plan = { kind: 'commit', args: ['commit'] }           // a plan opened before the press: y waits too
+    const y = confirmExplorerAction({ ...e.state, explorer: { ...e.state.explorer, action: plan as never } })
+    assert.deepEqual([y.effects, y.state.explorer.action], [[], plan])
+    await running
+    assert.deepEqual(await staged(repo), ['A', 'a.txt', 'M', 'z.txt'])
+    assert.equal(await repo.ok('show', ':z.txt'), 'two\n')
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: a refusal goes when its file is no longer in Changes', async () => {
+  const repo = await tempRepo()
+  try {
+    const e = await three(repo)
+    await repo.write('.git/index.lock', '')
+    await e.key({ name: 'space' })
+    assert.match(screenOf(e), /a\.txt: git stage failed/)
+    await rm(join(repo.dir, '.git/index.lock'))
+    await repo.ok('add', '--', 'a.txt')
+    await repo.ok('commit', '-q', '-m', 'outside')
+    await e.point({ kind: 'git-refresh' })
+    assert.doesNotMatch(screenOf(e), /stage failed/)
+  } finally { await repo.cleanup() }
+})
+
+test('A195 real git: q while presses wait does not drop them: it says so, and a second q closes', async () => {
+  const repo = await tempRepo()
+  try {
+    const e = await three(repo)
+    const running = quick(e, 'space', 'down', 'space')
+    const second = reduce(reduce(e.state, { name: 'q' }).state, { name: 'q' })
+    assert.equal(second.state.quit, true)
+    const dismissed = { ...reduce(e.state, { name: 'q' }).state, toast: null }
+    assert.equal(reduce(dismissed, { name: 'q' }).state.quit, false)   // the warning is gone: it is said again
+    await e.key({ name: 'q' })
+    assert.equal(e.state.quit, false)
+    assert.match(e.state.toast ?? '', /not closed: 2 stage\/unstage still to finish/)
+    await running
+    assert.deepEqual(await staged(repo), ['A', 'a.txt', 'A', 'b.txt'])
+    assert.equal(e.state.quit, false)                         // it never closes by itself
+    assert.equal(e.state.toast, null)
+    await e.key({ name: 'q' })
+    assert.equal(e.state.quit, true)
+  } finally { await repo.cleanup() }
+})
+
+test('A195: a refusal is drawn above a list longer than the screen, wherever the selection is', () => {
+  const list = Array.from({ length: 90 }, (_, i) => `?? f${String(i).padStart(2, '0')}.txt`).join('\0') + '\0'
+  const refused = [{ path: 'f01.txt', text: '■ f01.txt: git stage failed: fatal: held', before: 1 }]
+  const s0 = initial(80, 24, 0)
+  for (const at of ['xs:changes', 'xw:f50.txt', 'xs:files']) {
+    const s: State = { ...s0, tab: 'explorer', explorer: { ...s0.explorer, x: { ...withWorktree({ ...s0.explorer.x, open: ['xs:changes'], selected: at }, parseStatus(list)), refused } } }
+    const rows = explorerBody(s, 12)
+    assert.equal(rows.length, 12)
+    assert.match(rows[0]!.map(g => g.text).join(''), /f01\.txt: git stage failed/)
+    assert.ok(rows.some(r => r.some(g => g.inverse)), at + ' is in view')
+  }
+})

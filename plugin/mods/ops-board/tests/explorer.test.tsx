@@ -28,7 +28,8 @@ type World = { runs: { argv: readonly string[]; cwd?: string; env?: Record<strin
   exes: string[]; actions: string[][]; actionResult: ProcessRunResult | string; dirty: string; branch: string; head: string; pushTo: string
   root: string; toasts: string[]; repoFails: boolean; existsFails: boolean; branchError?: ProcessRunResult
   pieces: { stream: 'stdout' | 'stderr'; text: string }[]; hold: Promise<void> | null
-  pauseRun: Promise<void> | null; paused: boolean }
+  pauseRun: Promise<void> | null; paused: boolean
+  before?: (args: readonly string[]) => Promise<void> | void }   // A195: a git run waits for this
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
@@ -97,6 +98,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
       w.paused = true
       await gate
     }
+    await w.before?.(e.argv.slice(1))
     const v = /(^|\/)git(\.exe)?$/.test(e.argv[0] ?? '') ? local(e.argv.slice(1)) : ran('', 1, 'not in this test')
     return typeof v === 'string' ? { deny: v } : { value: v }
   })
@@ -1003,7 +1005,7 @@ test('A195 the pane: a press sends the exact path to git, and a stage that git r
   await start($, clock)
   const ui = await mountExplorer($, clock, 'terminal')
   await ui.press({ key: 'xs:changes' }); await clock.settle()
-  const refused = async () => (await ui.findAll({ type: 'Text' })).some(t => (t.text ?? '').includes('git stage failed: fatal: Unable to create'))   // cut to the width; the toast has it all
+  const refused = async () => (await ui.findAll({ type: 'Text' })).some(t => (t.text ?? '').includes('git stage failed: fatal'))   // cut to the width; the toast has it all
   expect(await refused()).toBe(false)
   await ui.press({ key: 'xw: sp\u00e9cial \u0928\u093e\u092e.ts' }); await clock.settle()
   expect(await refused()).toBe(true)
@@ -1035,6 +1037,96 @@ for (const surface of SURFACES) test(`A195 the pane, ${surface}: each of two row
   await ui.press({ key: 'xw:' + odd }); await clock.settle()
   expect(await says('failed')).toBe(false)
   await ui.unmount()
+})
+
+// A195: presses made while git runs: `held` keeps every stage until it is let go
+async function quickPane($: Engine, on: On) {
+  const [w, clock] = world(on)
+  const held: (() => void)[] = []
+  const refuse = new Set<string>()
+  w.dirty = '?? a.txt\0?? b.txt\0?? c.txt\0'
+  const isStage = (args: readonly string[]) => args[1] === 'add' || args[1] === 'reset'
+  w.before = args => (isStage(args) ? new Promise<void>(done => { held.push(done) }) : undefined)
+  w.git = args => (!isStage(args) ? answer(args) : refuse.has(args.at(-1)!) ? ran('', 128, 'fatal: held') : ran(''))
+  await start($, clock)
+  const ui = await mountExplorer($, clock, 'terminal', 90)
+  await ui.press({ key: 'xs:changes' }); await clock.settle()
+  const press = async (...names: string[]) => { for (const name of names) await ui.press({ key: 'xw:' + name }); await clock.settle() }
+  const go = async () => { held.shift()?.(); await clock.settle() }
+  const sent = () => gitRuns(w).filter(r => isStage(r.argv.slice(1))).map(r => `${r.argv[2]} ${r.argv.at(-1)}`)
+  const says = async (t: string) => (await ui.findAll({ type: 'Text' })).some(x => (x.text ?? '').includes(t))
+  return { w, clock, ui, held, refuse, press, go, sent, says }
+}
+
+test('A195 the pane: quick presses run one git at a time; a second press on a file is the other way', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  await p.press('a.txt', 'b.txt', 'a.txt')
+  expect(p.sent()).toEqual(['add a.txt'])
+  await p.go()
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt'])
+  await p.go(); await p.go()
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt', 'reset a.txt'])
+  expect(p.held).toHaveLength(0)
+  await p.ui.unmount()
+})
+
+test('A195 the pane: a refusal stays while presses made before it work, and goes when a later one does', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  p.refuse.add('a.txt')
+  await p.press('a.txt', 'a.txt', 'b.txt')
+  await p.go(); await p.go()
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt'])          // the second press on a.txt wanted it as it still is
+  expect(await p.says('a.txt: git stage failed: fatal: held')).toBe(true)
+  expect(p.w.toasts.some(t => t.includes('git stage failed: fatal: held'))).toBe(true)
+  await p.ui.press({ key: 'key:reload' }); await p.clock.settle()
+  expect(await p.says('a.txt: git stage failed')).toBe(true)
+  await p.press('c.txt'); await p.go()
+  expect(await p.says('failed')).toBe(false)
+  await p.ui.unmount()
+})
+
+test('A195 the pane: a press waiting while the checkout changes runs nothing in the new one', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  await p.press('a.txt', 'b.txt')
+  p.w.root = '/other'
+  await p.go()
+  expect(p.sent()).toEqual(['add a.txt'])
+  expect(p.w.toasts.some(t => t.includes('checkout changed - 1 stage/unstage not run'))).toBe(true)
+  expect(await p.says('failed')).toBe(false)
+  expect(await p.ui.find({ key: 'xw:a.txt' })).toBeDefined()   // the new checkout's own rows, read again
+  p.w.root = '/third'                                           // moved while nothing ran: the press says so once,
+  await p.press('a.txt')
+  expect(p.sent()).toEqual(['add a.txt'])
+  await p.press('a.txt')                                        // and the next is in the checkout now shown
+  expect(p.sent()).toEqual(['add a.txt', 'add a.txt'])
+  await p.go()
+  await p.ui.unmount()
+})
+
+test('A195 the pane: no git action is planned while a stage runs', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  await p.press('a.txt')
+  await p.ui.press({ key: 'tab:runs' }); await p.clock.settle()
+  await p.ui.press({ key: 'key:fetch' }); await p.clock.settle()
+  expect(await p.ui.find({ key: 'xa:go' })).toBeUndefined()
+  expect(p.w.toasts.some(t => t.includes('stage/unstage is still running'))).toBe(true)
+  await p.go()
+  await p.ui.press({ key: 'key:fetch' }); await p.clock.settle()
+  expect(await p.ui.find({ key: 'xa:go' })).toBeDefined()
+  await p.ui.unmount()
+})
+
+test('A195 the pane: a host call that throws while presses wait is said for each, none is lost in silence', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  await p.press('a.txt', 'b.txt', 'c.txt')
+  p.w.repoFails = true
+  await p.go()
+  expect(await p.says('b.txt: git stage failed')).toBe(true)
+  expect(await p.says('c.txt: git stage failed')).toBe(true)
+  p.w.repoFails = false
+  await p.press('b.txt'); await p.go()
+  expect(await p.says('failed')).toBe(false)
+  await p.ui.unmount()
 })
 
 // --- F151 / F152: the session's own model ($.model.complete) is the review delegate ---

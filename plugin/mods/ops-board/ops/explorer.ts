@@ -3,19 +3,20 @@
 // through the host's absolute git, A150), folded back by their `then`. Pure, as state.ts.
 import type { Seg } from './draw'
 import { clean } from '../hooks/lib/bandlines'
-import type { Action, ActionKind, Explorer, ExplorerAiDelegate, GitActivity, Here, WorkTreeFile } from '../hooks/lib/explorer'
+import type { Action, ActionKind, Explorer, ExplorerAiDelegate, GitActivity, Here, StagePress, WorkTreeFile } from '../hooks/lib/explorer'
 import type { Effect, Key, RunResult, State, Step, Then } from './state'
 import {
   abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, outputTail, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
   changeArgs, commitLines, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
   INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
-  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, STAGE_ENV, stagedSignature, stageRun,
+  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress,
   staleAction, STATUS_ARGS, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
   withError, withFiles, withIncoming, withLog, withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
 
 // The model, the file list it was drawn from, and the active standalone git action (F154).
-export type ExState = { x: Explorer; files: string[] | null; action?: Action | null }
+// A195: the presses on Changes rows waiting for git, and how many were made.
+export type ExState = { x: Explorer; files: string[] | null; action?: Action | null; staging?: StagePress[]; presses?: number }
 export const EX0: ExState = { x: EMPTY, files: null, action: null }
 
 const git = (args: string[], then: Then, o?: { env?: Record<string, string>; timeoutMs?: number }): Effect =>
@@ -75,9 +76,14 @@ function failRead(s: State, err: string): State {
   }
 }
 
+// A195: a status read that a stage ran beside may be from before it: only the queue's own read then counts.
+type StatusRead = RunResult & { mark?: number }
+const stageMark = (s: State) => (s.explorer.staging?.length ? -1 : s.explorer.presses ?? 0)
+const isBeforeStage = (s: State, mark: number | undefined) => mark !== (s.explorer.presses ?? 0)
+
 function publishRead(
   s: State, gen: number, root: string, branch: string, head: string, descends: boolean | null,
-  lg: RunResult, st: RunResult, up: RunResult, ct: RunResult | null, inc: RunResult | null,
+  lg: RunResult, st: StatusRead, up: RunResult, ct: RunResult | null, inc: RunResult | null,
 ): State | Step {
   if (!liveGen(gen, s)) return s
   const seen = s.gitSeen
@@ -93,7 +99,7 @@ function publishRead(
   ].filter(Boolean)
   let x = s.explorer.x
   x = lg.code === 0 || emptyLog ? withLog(x, lg.code === 0 ? lg.out : '') : { ...x, commits: null, changes: {} }
-  x = st.code === 0 ? withWorktree(x, parseStatus(st.out)) : { ...x, worktree: null }
+  if (!isBeforeStage(s, st.mark)) x = st.code === 0 ? withWorktree(x, parseStatus(st.out)) : { ...x, worktree: null }
   if (up.code === 128) x = withUpstream(x, null, null)
   else if (up.code !== 0) x = { ...x, upstream: null, incoming: null }
   else {
@@ -118,7 +124,7 @@ function publishRead(
 
 function finishRead(
   gen: number, retry: boolean, root: string, branch: string, head: string,
-  lg: RunResult, st: RunResult, up: RunResult, ct: RunResult | null, inc: RunResult | null,
+  lg: RunResult, st: StatusRead, up: RunResult, ct: RunResult | null, inc: RunResult | null,
 ): (s: State) => State | Step {
   return s => {
     if (!liveGen(gen, s)) return s
@@ -166,9 +172,11 @@ function readLoop(gen: number, retry: boolean): Effect {
         return {
           state: s2, effects: [git(LOG_ARGS, lg => s3 => {
             if (!liveGen(gen, s3)) return s3
+            const mark = stageMark(s3)
             return {
-              state: s3, effects: [git(STATUS_ARGS, st => s4 => {
+              state: s3, effects: [git(STATUS_ARGS, r => s4 => {
                 if (!liveGen(gen, s4)) return s4
+                const st: StatusRead = { ...r, mark }
                 return {
                   state: s4, effects: [git(UPSTREAM_ARGS, up => s5 => {
                     if (!liveGen(gen, s5)) return s5
@@ -348,15 +356,39 @@ export function commitItemStep(s: State, id: string): Step {
   return { state, effects }
 }
 
-const statusThen: Then = r => s => setX(s, x => (r.code !== 0 ? addError(x, why('status', r)) : withWorktree(x, parseStatus(r.out))))
+const withStatus = (x: Explorer, r: RunResult): Explorer => (r.code !== 0 ? addError(x, why('status', r)) : withWorktree(x, parseStatus(r.out)))
+const statusThen = (mark: number): Then => r => s => (isBeforeStage(s, mark) ? s : setX(s, x => withStatus(x, r)))
 
-// A195: a stage or unstage that git refuses is the notice until the next one works, then the status is read again.
-const stageEffect = (x: Explorer, path: string): Effect => {
-  const { name, args } = stageRun(x, path)
-  return git(args, r => s => ({
-    state: setX(s, y => withActionNotice(y, r.code !== 0 ? '■ ' + why(name, r) : null)),
-    effects: [git(STATUS_ARGS, statusThen)],
-  }), { env: STAGE_ENV })
+// A195: one stage or unstage at a time (git locks the index): run it, read the status, then the next press.
+const runStage = (p: StagePress): Effect => git(p.args, r => s => {
+  const { x, queue } = stageEnded(s.explorer.x, s.explorer.staging ?? [], r.code === 0 ? null : why(p.name, r), s.explorer.presses ?? 0)
+  return {
+    state: { ...s, explorer: { ...s.explorer, x: r.code === 0 ? withActionNotice(x, null) : x, staging: queue } },
+    effects: [git(STATUS_ARGS, st => s2 => {
+      const staging = (s2.explorer.staging ?? []).slice(1)
+      const read = setX(s2, y => withStatus(y, st))
+      const next: State = { ...read, explorer: { ...read.explorer, staging } }
+      if (staging[0]) return { state: next, effects: [runStage(staging[0])] }
+      return next.toast?.startsWith(NOT_CLOSED) ? { ...next, toast: null } : next
+    })],
+  }
+}, { env: STAGE_ENV })
+
+const NOT_CLOSED = '■ not closed:'
+// Quit; while presses on Changes rows wait it only says so, as closing would drop them. A quit with that line on the screen closes.
+export function quitBoard(s: State): Step {
+  const n = s.explorer.staging?.length ?? 0
+  if (!n || s.toast?.startsWith(NOT_CLOSED)) return { state: { ...s, quit: true }, effects: [{ kind: 'quit' }] }
+  return { state: { ...s, toast: `${NOT_CLOSED} ${n} stage/unstage still to finish - again closes it now` }, effects: [] }
+}
+
+const STAGES_RUN = '■ stage/unstage is still running - one moment'
+function pressRow(s: State, row: string): Step {
+  if (isActionRunning(s.explorer.action)) return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
+  const queue = s.explorer.staging ?? [], presses = (s.explorer.presses ?? 0) + 1
+  const staging = stagePress(s.explorer.x, row, queue, presses)
+  if (staging === queue) return { state: s, effects: [] }
+  return { state: { ...s, explorer: { ...s.explorer, presses, staging } }, effects: !queue.length && staging[0] ? [runStage(staging[0])] : [] }
 }
 
 const filesThen: Then = r => s => {
@@ -379,7 +411,7 @@ const upstreamThen: Then = r => s => {
 // Entering the tab and r: the file list and the log read again; open commits' files too.
 export function enterExplorer(s: State): Step {
   const shas = Object.keys(s.explorer.x.changes).filter(isSha)
-  return { state: s, effects: [git(STATUS_ARGS, statusThen), git(LS_ARGS, filesThen), git(LOG_ARGS, logThen), git(UPSTREAM_ARGS, upstreamThen),
+  return { state: s, effects: [git(STATUS_ARGS, statusThen(stageMark(s))), git(LS_ARGS, filesThen), git(LOG_ARGS, logThen), git(UPSTREAM_ARGS, upstreamThen),
     ...shas.map(sha => git(changeArgs(sha), changesThen(sha)))] }
 }
 
@@ -579,6 +611,7 @@ export function abortExplorerConflict(s: State): Step {
 export function confirmExplorerAction(s: State): Step {
   const plan = s.explorer.action
   if (!plan || isActionRunning(plan)) return { state: s, effects: [] }
+  if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
   if (!plan.args.length) return { state: { ...s, toast: '■ pick a branch first' }, effects: [] }
   // F156: a confirm whose action already ran (failed or uncertain) is never run again as it stands:
   // the repository is read again by opening the action anew
@@ -628,6 +661,7 @@ function openActionByKey(s: State, kind: ActionKind): Step {
   if (isActionRunning(s.explorer.action)) {
     return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
   }
+  if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
   const plan = (here: Here) => (s4: State): State | Step => {
     if (kind === 'merge' || kind === 'switch') {
       return { state: s4, effects: [git(BRANCHES_ARGS, bl => s5 =>
@@ -728,13 +762,13 @@ export function explorerKey(s: State, k: Key): Step {
     case 'down': case 'j': return move(1)
     case 'space': {
       const sel = selectedOf(x, 'files')
-      return { state: s, effects: sel.startsWith('xw:') ? [stageEffect(x, sel.slice(3))] : [] }
+      return sel.startsWith('xw:') ? pressRow(s, sel.slice(3)) : { state: s, effects: [] }
     }
     case 'return': case 'enter': {
       const t = toggle(x, selectedOf(x, 'files'))
       let state = setX(s, () => t.x)
+      if (t.need.stagePath) return pressRow(state, t.need.stagePath)
       const effects: Effect[] = []
-      if (t.need.stagePath) effects.push(stageEffect(x, t.need.stagePath))
       const files = s.explorer.files
       if (t.need.files) {
         if (files) state = setX(state, y => withFiles(y, files))
@@ -884,7 +918,10 @@ export function explorerBody(s: State, h: number): Seg[][] {
   const lines = explorerLines(x, s.cols, s.team, 'files').map(l => ({ ...l, segs: l.segs.map(g => ({ ...g, text: clean(g.text), ...(l.item ? { action: { kind: 'row' as const, area: 'explorer' as const, id: l.item } } : {}) })) }))
   if (lines.length <= h) return lines.map(l => l.segs)
   if (h <= 1) return h ? [lines[0]!.segs] : []
-  const top = explorerOffset(lines, selectedOf(x, 'files'), 0, h - 1) ?? 0
-  const shown = lines.slice(top, top + h - 1).map(l => l.segs)
-  return top + h - 1 < lines.length ? [...shown, [{ text: '  …', dim: true }]] : lines.slice(lines.length - h).map(l => l.segs)
+  // A195: what went wrong is drawn above the window, so a long list never scrolls it away
+  const fixed = lines.slice(0, Math.min(lines.findIndex(l => l.item), h - 2)), list = lines.slice(fixed.length), room = h - fixed.length
+  const top = explorerOffset(list, selectedOf(x, 'files'), 0, room - 1) ?? 0
+  const shown = list.slice(top, top + room - 1)
+  const segs = [...fixed, ...(top + room - 1 < list.length ? shown : list.slice(-room))].map(l => l.segs)
+  return top + room - 1 < list.length ? [...segs, [{ text: '  …', dim: true }]] : segs
 }

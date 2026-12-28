@@ -7,12 +7,12 @@ import {
   COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
   IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
   OUTGOING_LOG_ARGS, outputTail, parseCount, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
-  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, STAGE_ENV, stagedSignature, stageRun, staleAction,
-  STATUS_ARGS, syncDiffArgs, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
+  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress, staleAction,
+  STATUS_ARGS, syncDiffArgs, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withError,
   withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
   observeGitActivity,
 } from './lib/explorer'
-import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need } from './lib/explorer'
+import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need, StagePress } from './lib/explorer'
 import type { Member } from '../types'
 import { once, say } from './logtab'
 import { tint } from './paint'
@@ -37,6 +37,8 @@ const PANE = 'ops-board'          // pane.tsx's PANE_ID (it imports this file)
 const PANE_NAME = 'ops board'     // pane.tsx's PANE_TITLE
 
 let files: string[] | null = null          // the last git ls-files, this load
+let staging: StagePress[] = []             // A195: the presses on Changes rows: the first runs, the others wait
+let presses = 0
 let conflictPlan: Action | null = null     // F153: last conflicted action for /skillator:merge-smith handoff or abort
 let reading: Promise<void> | null = null
 let requested = false
@@ -85,7 +87,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
     await update($, autoFetchA, () => stored?.autoFetch === true)
     await update($, activityA, a => ({ ...a, root, branch: null, head: null, headNotice: null,
       lastFetchAt: stored?.lastFetchAt ?? null, autoFetch: stored?.autoFetch === true, fetchError: null }))
-    await update($, explorerA, x => ({ ...x, selected: null, commits: null, incoming: null, upstream: null, worktree: null, changes: {},
+    await update($, explorerA, x => ({ ...x, selected: null, commits: null, incoming: null, upstream: null, worktree: null, refused: [], changes: {},
       open: x.open.filter(k => !k.startsWith('xc:') && !k.startsWith('xi:')) }))
   }
   const branch = await git($, 'branch', BRANCH_ARGS)
@@ -100,6 +102,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
     return
   }
   const log = await git($, 'log', LOG_ARGS)
+  const mark = staging.length ? -1 : presses   // A195: a status read that a stage ran beside may be from before it
   const st = await git($, 'status', STATUS_ARGS)
   const up = await git($, 'rev-parse', UPSTREAM_ARGS)
   const count = up.ok ? await git($, 'rev-list', COUNT_ARGS) : null
@@ -142,7 +145,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
     inc && (!inc.ok ? inc.err : inc.cut && 'incoming log truncated')].filter(Boolean).join('; ') || null }))
   await update($, explorerA, x => {
     let y = log.ok && !log.cut || emptyLog ? withLog(x, log.ok ? log.out : '') : { ...x, commits: null, changes: {} }
-    y = st.ok && !st.cut ? withWorktree(y, parseStatus(st.out)) : { ...y, worktree: null }
+    if (mark === presses) y = st.ok && !st.cut ? withWorktree(y, parseStatus(st.out)) : { ...y, worktree: null }
     y = up.ok ? withUpstream(y, up.out.trim(), count?.ok && !count.cut ? count.out : null)
       : up.code === 128 ? withUpstream(y, null, null) : { ...y, upstream: null, incoming: null }
     y = inc?.ok && !inc.cut ? withIncoming(y, inc.out) : { ...y, incoming: null }
@@ -322,21 +325,52 @@ async function readChanges($: EngineInterface, sha: string) {
 export async function toggleExplorer($: EngineInterface, item: string): Promise<void> {
   let need: Need = { files: false, sha: null }
   await update($, explorerA, x => { const t = toggle(x, item); need = t.need; return t.x })
-  if (need.stagePath) {
-    const { name, args } = stageRun(await read($, explorerA), need.stagePath)
-    const began = Date.now()
-    const res = await git($, name, args, 15000, STAGE_ENV)
-    $.ui.log(`git.action ${name} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
-    if (!res.ok) say($, '■ ' + res.err)
-    await update($, explorerA, cur => withActionNotice(cur, res.ok ? null : '■ ' + res.err))   // until the next one works
-    const st = await git($, 'status', STATUS_ARGS)
-    if (st.ok) await update($, explorerA, cur => withWorktree(cur, parseStatus(st.out)))
-  }
+  if (need.stagePath) await pressRow($, need.stagePath)
   if (need.files) {
     const list = files ?? (await readFiles($)).list
     if (list) await update($, explorerA, x => withFiles(x, list))
   }
   if (need.sha) await readChanges($, need.sha)
+}
+
+// A195: one stage or unstage at a time (git locks the index): run it, read the status, then the next press.
+async function pressRow($: EngineInterface, row: string): Promise<void> {
+  if (running) { say($, `■ git ${running} is still running`); return }
+  const { root } = await read($, activityA)
+  const x = await read($, explorerA)
+  const n = Math.max(presses, ...(x.refused ?? []).map(r => r.before)) + 1   // the state outlives this module's count
+  const isBusy = staging.length > 0, queue = stagePress(x, row, staging, n, root)
+  if (queue === staging) return
+  presses = n
+  staging = queue
+  if (isBusy) return
+  // the session moved to another checkout: the presses were for the old one, and this tab shows the new one
+  const hasMoved = async (at: string | null | undefined) => {
+    const repo = await $.session.repo().catch(() => undefined)
+    return !!at && repo !== undefined && repo?.root !== at
+  }
+  let left = -1                                  // the presses not run because it moved; -1: it did not
+  try {
+    for (let q = staging[0]; q; q = staging[0]) {
+      if (await hasMoved(q.root)) { left = staging.length; break }
+      const began = Date.now()
+      const res = await git($, q.name, q.args, 15000, STAGE_ENV)
+        .catch((e): Git => ({ ok: false, err: `git ${q!.name} failed: ${errText(e)}`, code: null }))   // the next press still runs
+      $.ui.log(`git.action ${q.name} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
+      if (!res.ok) say($, '■ ' + res.err)
+      if (await hasMoved(q.root)) { left = staging.length - 1; break }
+      const queue = staging, made = presses, error = res.ok ? null : res.err
+      staging = stageEnded(EMPTY, queue, error, made).queue
+      await update($, explorerA, x => stageEnded(x, queue, error, made).x)
+      const st = await git($, 'status', STATUS_ARGS).catch((e): Git => ({ ok: false, err: `git status failed: ${errText(e)}`, code: null }))
+      if (await hasMoved(q.root)) { left = staging.length - 1; break }
+      if (st.ok && !st.cut) await update($, explorerA, x => withWorktree(x, parseStatus(st.out)))
+      else say($, '■ ' + (st.ok ? 'git status output truncated' : st.err) + ' - Changes may be old')
+      staging = staging.slice(1)
+    }
+  } finally { staging = [] }
+  if (left > 0) say($, `■ checkout changed - ${left} stage/unstage not run`)
+  if (left >= 0) await pollGitActivity($)        // after the reset: a press made meanwhile starts its own queue
 }
 
 export const isExplorerItem = (el: string) => /^x[sdfciw]:/.test(el)
@@ -380,6 +414,7 @@ async function readHere($: EngineInterface): Promise<{ branch: string; head: str
 export async function openAction($: EngineInterface, kind: ActionKind): Promise<void> {
   const curAction = await read($, actionA)
   if (running || isActionRunning(curAction)) { say($, `■ git ${running ?? curAction?.kind ?? 'action'} is still running`); return }
+  if (staging.length) { say($, STAGES_RUN); return }
   const here = await readHere($)
   if ('err' in here) { say($, '■ ' + here.err); return }
   const branches = kind === 'merge' || kind === 'switch' ? await git($, 'branch', BRANCHES_ARGS) : null
@@ -485,6 +520,7 @@ async function askReview($: EngineInterface, asked: Action, r: Review): Promise<
   await update($, actionA, a => (a && a.kind === asked.kind && a.head === asked.head && a.stagedSig === asked.stagedSig ? withReview(a, result) : a))
 }
 
+const STAGES_RUN = '■ stage/unstage is still running - one moment'
 let running: string | null = null          // the action's argv while git runs: one at a time
 
 async function pickAction($: EngineInterface, name: string): Promise<void> {
@@ -523,6 +559,7 @@ export async function abortConflict($: EngineInterface): Promise<void> {
 // Run: the argv shown is the argv run (bin aside); git's own words said, a conflict left as git left it.
 export async function actionGo($: EngineInterface): Promise<void> {
   if (running) return                       // a second Run press, or one while git runs
+  if (staging.length) { say($, STAGES_RUN); return }
   running = '…'
   try {
     const a = await read($, actionA)

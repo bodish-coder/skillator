@@ -179,7 +179,7 @@ export type Commit = { sha: string; short: string; date: string; author: string;
 export type Change = { status: string; path: string; from: string | null; add: number | null; del: number | null }
 export type TreeRow = { path: string; name: string; depth: number; dir: boolean; count: number }
 export type StatusBadge = 'M' | 'A' | 'D' | 'R' | 'C' | '?' | 'U'
-export type WorkTreeFile = { path: string; rawPath?: string; from?: string | null; rawFrom?: string | null; staged: StatusBadge | null; unstaged: StatusBadge | null; isUntracked: boolean; warning?: string }
+export type WorkTreeFile = { path: string; rawPath?: string; from?: string | null; rawFrom?: string | null; staged: StatusBadge | null; unstaged: StatusBadge | null; isUntracked: boolean; warning?: string; twin?: boolean }   // twin: a tracked record has this path too (deleted in the index, still on disk)
 export type AiReviewResult = {
   status: 'ready' | 'unavailable' | 'fallback' | 'error'
   source: string
@@ -209,7 +209,8 @@ export type Explorer = {
   upstream: { name: string; ahead: number; behind: number } | 'none' | null
   incoming: Commit[] | null
   worktree: WorkTreeFile[] | null       // F133: working tree staged and unstaged files
-  actionNotice?: string | null          // A195/F154/F156: visible notice or error from stage/unstage or standalone git action
+  actionNotice?: string | null          // F154/F156: visible notice or error from a standalone git action
+  refused?: { path: string; text: string; before: number }[]   // A195: stages git refused; before: the last press made by then
 }
 export type GitActivity = {
   root: string | null; branch: string | null; head: string | null
