@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { once } from "node:events";
 import { AcpAdapter, PiRpcAdapter } from "../hooks/cerebro-bridge.mjs";
+import { IS_WIN, sleepSync } from "../hooks/cerebro-core.mjs";
 
 const SECRET = "SECRETVALUE-abcdefghij0123456789"; // no known key format: only the env value matches it
 const HEAD = SECRET.slice(0, 11);
@@ -42,8 +43,33 @@ test("A294: a cut line that a descendant completes after the exit also shows no 
   assert.ok(!JSON.stringify(a.seen).includes(HEAD), JSON.stringify(a.seen));
 });
 
+for (const [name, fd, event] of [["stdout", 1, "status"], ["stderr", 2, "stderr"]]) {
+  const joined = (ms) => say(`key ${SECRET.slice(0, 26)}`, fd) + descendant(`setTimeout(()=>require("fs").writeSync(${fd},"other output\\nmore\\n"),${ms})`) + "process.exit(1)";
+  const noText = (a) => { assert.equal(a.of(event).length, 1); assert.ok(!JSON.stringify(a.seen).includes(HEAD), JSON.stringify(a.seen)); };
+
+  test(`A294: ${name}: a cut plain line that a descendant completes after the exit shows no text`, async () => {
+    const a = host(PiRpcAdapter, joined(500));
+    a.spawnChild([]); await once(a.child, "close");
+    noText(a);
+  });
+
+  test(`A294: ${name}: the same line, when it is there before the exit event`, { skip: !IS_WIN && "a zombie still has a live pid" }, async () => {
+    const a = host(PiRpcAdapter, joined(0));
+    a.spawnChild([]); sleepSync(4000); await once(a.child, "close"); // the host and the descendant end while this loop is blocked
+    noText(a);
+  });
+}
+
+test("A294: a stderr line without an end is dropped whole at the size limit, and the next line is shown", async () => {
+  const a = host(PiRpcAdapter, 'require("fs").writeSync(2,"x".repeat(100000));' + `setTimeout(()=>{${say(`${SECRET}\nnext line\n`, 2)}setTimeout(()=>process.exit(0),1000)},1000)`);
+  a.spawnChild([]); await once(a.child, "close");
+  assert.equal(a.of("stderr").length, 2);
+  assert.ok(!/xxx|SECRET/.test(a.of("stderr")[0]), a.of("stderr")[0].slice(0, 80));
+  assert.equal(a.of("stderr")[1], "next line\n");
+});
+
 test("A294: a complete line that is not JSON is still shown, redacted", async () => {
-  const a = host(PiRpcAdapter, say(`[ERROR] log in ${SECRET}\n`) + "process.exit(1)");
+  const a = host(PiRpcAdapter, say(`[ERROR] log in ${SECRET}\n`) + "setTimeout(()=>process.exit(1),1000)");
   a.spawnChild([]); await once(a.child, "close");
   assert.deepEqual(a.of("status"), ["[non-json] [ERROR] log in [redacted:env:MY_SERVICE_TOKEN]"]);
 });
@@ -72,7 +98,7 @@ test("A294: an ACP reply that comes after the exit of the host arrives, before t
 });
 
 test("A294: a secret split over two stderr chunks reaches the listener in one piece, and a cut one not at all", async () => {
-  const a = host(PiRpcAdapter, say(`key ${SECRET.slice(0, 26)}`, 2) + `setTimeout(()=>{${say(`${SECRET.slice(26)}\n`, 2)}${say(`key ${SECRET.slice(0, 26)}`, 2)}process.exit(1)},500)`);
+  const a = host(PiRpcAdapter, say(`key ${SECRET.slice(0, 26)}`, 2) + `setTimeout(()=>{${say(`${SECRET.slice(26)}\n`, 2)}setTimeout(()=>{${say(`key ${SECRET.slice(0, 26)}`, 2)}process.exit(1)},1000)},500)`);
   a.spawnChild([]); await once(a.child, "close");
   const [whole, ...rest] = a.of("stderr");
   assert.equal(whole, `key ${SECRET}\n`);

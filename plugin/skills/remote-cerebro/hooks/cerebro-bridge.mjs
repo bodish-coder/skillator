@@ -31,6 +31,8 @@ const MAX_TTL = 12 * 3600e3;
 const ASK_TIMEOUT = 10 * 60e3;
 const RPC_TIMEOUT = 60e3; // a control rpc (initialize, session/new, thread/start, turn/*) the host never answers
 const EXIT_DRAIN = 2000; // how long a descendant may hold the pipes of a host that has exited
+const STDERR_LINE_MAX = 65536; // characters of one stderr line that are kept while its end is awaited
+const WITHHELD = "(text withheld: a line was cut, too long, or read after the host ended; said once)";
 const COMMANDS = ["/status", "/abort", "/new", "/kill", "/pair"];
 
 export class Refused extends Error { constructor(kind, msg) { super(msg); this.kind = kind; } }
@@ -389,14 +391,20 @@ export class ProcAdapter extends EventEmitter {
     this.child = spawnBin(this.bin, args, { cwd: this.cwd, env: this.env });
     const { child } = this; const { stdout, stderr } = child;
     // Redact the WHOLE line first, then cut it: a secret straddling the cut would
-    // otherwise lose the tail the patterns need and leak its head. A line the host did not
-    // finish has no such tail at all, so none of its text is shown; after the exit that can
-    // also be a JSON line that a descendant's output completed.
+    // otherwise lose the tail the patterns need and leak its head. A line that the host cut
+    // when it died has no such tail, and a descendant on the same pipe can complete it. Its
+    // bytes look like any other line, so no text read after the death is shown. A dead host
+    // is seen before "exit" by its pid, but not behind a cmd.exe shim or as a POSIX zombie:
+    // there a line joined in the moment before "exit" can still pass.
     let cut = false, gone = false;
+    const over = () => gone || !pidAlive(child.pid);
+    const told = new Set();
+    const withhold = (event) => { if (!told.has(event)) { told.add(event); this.emit(event, WITHHELD); } };
     const split = lineSplitter((l) => {
       let m;
       try { m = JSON.parse(l); } catch {
-        return this.emit("status", cut || (gone && /^\s*\{/.test(l)) ? "[non-json] (incomplete last line, text withheld)" : `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`);
+        if (cut || over()) return withhold("status");
+        return this.emit("status", `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`);
       }
       this.onMsg(m);
     });
@@ -405,13 +413,16 @@ export class ProcAdapter extends EventEmitter {
     const lastOut = () => { cut = true; split.flush(); };
     stdout.on("end", lastOut);
     // Whole lines only: the listener redacts each event alone, so a secret must not span two.
-    const decoder = new StringDecoder("utf8"); let err = "";
+    const decoder = new StringDecoder("utf8"); let err = "", skip = false; // skip: drop the rest of a line that was too long
     stderr.on("data", (d) => {
       err += decoder.write(d);
       const i = Math.max(err.lastIndexOf("\n"), err.lastIndexOf("\r")) + 1;
-      if (i) { const lines = err.slice(0, i); err = err.slice(i); this.emit("stderr", lines); }
+      let lines = err.slice(0, i); err = err.slice(i);
+      if (i && skip) { skip = false; lines = lines.slice(lines.search(/[\r\n]/) + 1); }
+      if (lines.trim()) over() ? withhold("stderr") : this.emit("stderr", lines);
+      if (err.length > STDERR_LINE_MAX) { err = ""; skip = true; withhold("stderr"); }
     });
-    const lastErr = () => { if (err) { err = ""; this.emit("stderr", "(incomplete last line, text withheld)"); } };
+    const lastErr = () => { if (err) { err = ""; withhold("stderr"); } };
     stderr.on("end", lastErr);
     // The end is "close" (exited and both pipes read), so a late reply still counts. A
     // descendant can hold the pipes open: after EXIT_DRAIN they are destroyed, which brings
