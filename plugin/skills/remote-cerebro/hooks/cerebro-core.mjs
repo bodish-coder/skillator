@@ -489,6 +489,7 @@ export function checkWidening(host, { home, cwd, env = {} }) {
 
 // ------------------------------------------------------------------ redaction --
 
+const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi;
 const PATTERNS = [
   ["bot-token", /\b\d{6,12}(?::|%3[aA])[A-Za-z0-9_-]{30,}\b/g],
   // PEM and PGP: "-----BEGIN ... KEY-----" and "-----BEGIN PGP PRIVATE KEY BLOCK-----"
@@ -506,7 +507,7 @@ const PATTERNS = [
   ["aws-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
   ["slack-token", /\bxox[abposr]-[A-Za-z0-9-]{10,}/g],
   ["jwt", /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g],
-  ["bearer", /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi],
+  ["bearer", BEARER],
 ];
 // scheme://user:PASSWORD@host - the password goes (it may hold '/'), the rest stays
 // readable. host:PORT/path@x is not a password: a run of digits then '/' is skipped.
@@ -520,7 +521,8 @@ const ASSIGNED = new RegExp(String.raw`\b(${SECRET_NAME}["']?\s*[:=]\s*["']?)(?!
 // CLI flags: --password hunter2, --token=x (the = form is ASSIGNED's).
 const FLAG = /(^|\s)(--(?:password|passwd|passphrase|token|secret|api-key|apikey|access-token|auth-token|client-secret)\s+)(?!\[redacted|-)(\S{4,})/gi;
 const BASIC_AUTH = /\b(Authorization:\s*Basic\s+)[A-Za-z0-9+/]{6,}=*/gi;
-const XML_SECRET = /<((?=[A-Za-z_])[\w:.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|passphrase|credential)[\w:.-]*)(\s[^>]*)?>([^<]+)<\/\1>/gi;
+const XML_SECRET_TAG = String.raw`<((?=[A-Za-z_])[\w:.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|passphrase|credential)[\w:.-]*)`;
+const XML_SECRET = new RegExp(String.raw`${XML_SECRET_TAG}(\s[^>]*)?>([^<]+)<\/\1>`, "gi");
 const YAML_BLOCK_KEY = new RegExp(String.raw`^([ \t]*)(?:- )?${SECRET_NAME}\s*:\s*[|>][-+0-9]*\s*$`, "i");
 /** `password: |` and the more-indented lines under it. */
 function redactYamlBlocks(s) {
@@ -553,24 +555,32 @@ export function secretSpellings(v) {
   for (const x of b64Cores(Buffer.from(s))) out.add(x);
   return [...out].filter((x) => x.length >= 6).sort((a, b) => b.length - a.length);
 }
+/** A value over several lines can be printed one line at a time: each line is a secret too.
+ *  redact() uses these last: a line such as a PEM header would hide the start of another secret. */
+const linesOf = (v) => (/\n/.test(v) ? String(v).split("\n").map((l) => l.trim()).filter((l) => l.length >= 6) : []);
 const ENV_SECRET_NAME = /KEY|TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|PRIVATE|COOKIE|DSN|_PAT$/i;
 /** [spelling, label] for the bot token and every secret-named env value, built once
  *  per redaction context object (one per arming) instead of on every message. */
 const SPELLINGS = new WeakMap();
 function literalSpellings(ctx) {
   const hit = ctx && typeof ctx === "object" ? SPELLINGS.get(ctx) : null; if (hit) return hit;
-  const { env = {}, token = null } = ctx || {}; const out = [];
+  const { env = {}, token = null } = ctx || {}; const out = Object.assign([], { lines: [] });
   if (token) for (const v of secretSpellings(token)) out.push([v, "[redacted:bot-token]"]);
   for (const [k, v] of Object.entries(env)) {
     if (!v || String(v).length < 6 || /^(OLD)?PWD$/i.test(k)) continue;
-    if (ENV_SECRET_NAME.test(k)) for (const x of secretSpellings(v)) out.push([x, `[redacted:env:${k}]`]);
+    if (ENV_SECRET_NAME.test(k)) {
+      for (const x of secretSpellings(v)) out.push([x, `[redacted:env:${k}]`]);
+      for (const x of linesOf(v)) out.lines.push([x, `[redacted:env:${k}]`]);
+    }
   }
+  out.lines.sort((a, b) => b[0].length - a[0].length);
   if (ctx && typeof ctx === "object") SPELLINGS.set(ctx, out);
   return out;
 }
 export function redact(text, ctx = {}) {
   let s = String(text ?? "");
-  for (const [x, label] of literalSpellings(ctx)) if (s.includes(x)) s = s.split(x).join(label);
+  const literals = literalSpellings(ctx);
+  for (const [x, label] of literals) if (s.includes(x)) s = s.split(x).join(label);
   for (const [kind, re] of PATTERNS) s = s.replace(re, `[redacted:${kind}]`);
   s = s.replace(URL_CREDS, "$1[redacted:url-password]@");
   s = s.replace(BASIC_AUTH, "$1[redacted:basic-auth]");
@@ -579,7 +589,92 @@ export function redact(text, ctx = {}) {
   s = s.replace(QUOTED_ASSIGNED, "$1$2[redacted:assigned-secret]$2");
   s = s.replace(ASSIGNED, "$1[redacted:assigned-secret]");
   s = s.replace(FLAG, "$1$2[redacted:flag-secret]");
+  for (const [x, label] of literals.lines) if (s.includes(x)) s = s.split(x).join(label);
   return s;
+}
+
+// redact() sees one event. A secret over several lines can be split over events, so a stream
+// also needs state. Each kind: start(line) finds a block that is still open at the end of the
+// line, { at, max } with max = characters withheld if it never ends (default BLOCK_MAX);
+// end(line, started) is where it ends in a later line, -1 = not there.
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*KEY(?: BLOCK)?-----/;
+const PEM_END = /-----END [A-Z0-9 ]*KEY(?: BLOCK)?-----/g;
+const XML_OPEN = new RegExp(String.raw`^${XML_SECRET_TAG}(?:\s[^>]*)?(?:>[^<]*)?$`, "i");
+const BLOCK_MAX = 65536;
+const after = (m) => (m ? m.index + m[0].length : -1);
+const BLOCKS = {
+  "private-key": {
+    start(l) { const from = Math.max(0, after([...l.matchAll(PEM_END)].pop())); const i = l.slice(from).search(PEM_BEGIN); return i < 0 ? null : { at: from + i }; },
+    end: (l) => after([...l.matchAll(PEM_END)][0]),
+  },
+  "private-key-b64": {
+    start(l) { const i = l.search(/\bLS0tLS1CRUdJTi[A-Za-z0-9+/=]*$/); return i < 0 ? null : { at: i }; },
+    end: (l) => l.search(/[^A-Za-z0-9+/=]/),
+  },
+  "xml-secret": {
+    start(l) {
+      const at = l.lastIndexOf("<"), tag = at < 0 ? "" : l.slice(at);
+      const m = /^<[\w:.-]{1,200}(?![\w:.-])/.test(tag) && XML_OPEN.exec(tag); // a longer name is no tag, and slow to match
+      // "usage: login <token>" is most probably no XML: hide less if there is no end.
+      return m ? { at, name: m[1], max: /(?:^|>)\s*$/.test(l.slice(Math.max(0, at - 200), at)) ? BLOCK_MAX : 4096 } : null;
+    },
+    end(l, { name }) {
+      const i = l.indexOf("<"), close = `</${name}>`;
+      return i >= 0 && l.slice(i, i + close.length).toLowerCase() === close.toLowerCase() ? i + close.length : i;
+    },
+  },
+  "yaml-block": {
+    start(l) { const m = l.length < 1000 && YAML_BLOCK_KEY.exec(l); return m ? { at: l.length, indent: m[1].length } : null; },
+    end: (l, { indent }) => (/^[ \t]*/.exec(l)[0].length > indent ? -1 : 0),
+  },
+};
+/** The first block of the line that is still open at its end. */
+function openBlock(l) {
+  let first = null;
+  for (const [kind, { start, end }] of Object.entries(BLOCKS)) {
+    const b = start(l); if (b && (!first || b.at < first.at)) first = { max: BLOCK_MAX, ...b, kind, end: (x) => end(x, b) };
+  }
+  return first;
+}
+const OVER_NEWLINE = [QUOTED_ASSIGNED, ASSIGNED, FLAG, BASIC_AUTH, BEARER]; // the name on one line, the value on the next
+const VALUE_SCAN = 1024; // these patterns are slow on a long line
+/** Where the value ends in `l` if its name is at the end of the line before (0 = none). A
+ *  plain link is no value: a host can print its sign-in page below "... a token:". */
+function valueEnd(last, l) {
+  if (/^\s*["']?https?:\/\//i.test(l)) return 0;
+  const head = `${last}\n`, part = l.slice(0, VALUE_SCAN); let cut = 0;
+  for (const re of OVER_NEWLINE) for (const m of (head + part).matchAll(re)) if (m.index < last.length) cut = Math.max(cut, after(m) - head.length);
+  return cut === VALUE_SCAN ? cut + /^\S*/.exec(l.slice(cut))[0].length : cut;
+}
+/** One per stream. Give it each line with its line end; it returns the line without the parts of a
+ *  secret that starts on one line and ends on another ("" = show nothing). redact() does the rest. */
+export function blockFilter() {
+  let open = null, inner = null, size = 0, last = ""; // inner: a block that starts in the withheld text
+  return (line) => {
+    const eol = /[\r\n]*$/.exec(line)[0]; let l = line.slice(0, line.length - eol.length), out = "", drop = false;
+    if (!l.trim()) return open ? "" : line;
+    if (open) {
+      const i = open.end(l), j = inner ? inner.end(l) : 0;
+      if (j >= 0) inner = openBlock(l.slice(j, i < 0 ? l.length : Math.max(i, j)));
+      size += line.length;
+      if (i < 0 && size <= open.max) return "";
+      if (i < 0 || inner) { open = inner; inner = null; size = 0; return ""; }
+      // Base64 has no end marker: the cut word can be the name of the next secret, so drop the line but read it whole.
+      drop = open.kind === "private-key-b64" && i > 0;
+      open = null; l = last = drop ? l : l.slice(i);
+    } else {
+      const cut = valueEnd(last, l);
+      last = l; // whole: the cut part can be the name of a value on the next line
+      if (cut) { out = "[redacted:split-secret]"; l = l.slice(cut); }
+    }
+    open = openBlock(l);
+    if (open) {
+      inner = openBlock(l.slice(open.at + 1)); size = 0;
+      l = `${l.slice(0, open.at)} [redacted:${open.kind} until its end]`;
+    }
+    last = last.slice(-200); out += l;
+    return out && !drop ? out + eol : "";
+  };
 }
 
 /** Telegram caps a message at 4096 characters; a turn is capped at 20 chunks. */

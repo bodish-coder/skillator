@@ -20,7 +20,7 @@ import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  IS_WIN, VERSION, stateDir, credsPath, codexHome, Audit, redact, chunkText, checkSpawnArgv,
+  IS_WIN, VERSION, stateDir, credsPath, codexHome, Audit, redact, blockFilter, chunkText, checkSpawnArgv,
   checkWidening, isElevated, requestPolicy, secretRoots, lineSplitter, writeArmToken, deleteArmToken,
   scrubEnv, parseEnvFile, checkCredsFile, pidAlive, killTree, which, PROFILE_TOOLS, parseTomlLite,
   procIdentity, procIdentityAsync, icaclsVerdict, sleepSync, allRoots, realResolve, isUnder,
@@ -31,7 +31,7 @@ const MAX_TTL = 12 * 3600e3;
 const ASK_TIMEOUT = 10 * 60e3;
 const RPC_TIMEOUT = 60e3; // a control rpc (initialize, session/new, thread/start, turn/*) the host never answers
 const EXIT_DRAIN = 2000; // how long a descendant may hold the pipes of a host that has exited
-const STDERR_LINE_MAX = 65536; // characters of one stderr line that are kept while its end is awaited
+const LINE_MAX = 65536; // characters of one text line that are kept while its end is awaited
 const WITHHELD = "(text withheld: a line was cut, too long, or read after the host ended; said once)";
 const COMMANDS = ["/status", "/abort", "/new", "/kill", "/pair"];
 
@@ -385,6 +385,29 @@ export class Session {
 }
 
 // ------------------------------------------------------------------ adapters --
+/** Text output of a host in whole lines, without the parts of a secret that is split over
+ *  chunks or lines: the listener redacts each event alone. show(lines) gets the text;
+ *  withhold() is called for text that is not shown because it is cut, too long, or read when dead(). */
+function safeLines({ dead = () => false, show, withhold }) {
+  const decoder = new StringDecoder("utf8"), filter = blockFilter();
+  const clean = (s) => s.split(/(?<=[\r\n])/).map(filter).join("");
+  let buf = "", skip = false; // skip: drop the rest of a line that was too long
+  return {
+    feed(d) {
+      buf += decoder.write(d);
+      const i = Math.max(buf.lastIndexOf("\n"), buf.lastIndexOf("\r")) + 1;
+      let lines = buf.slice(0, i); buf = buf.slice(i);
+      if (i && skip) { skip = false; const j = lines.search(/[\r\n]/) + 1; clean(lines.slice(0, j)); lines = lines.slice(j); }
+      lines = clean(lines);
+      if (lines.trim()) dead() ? withhold() : show(lines);
+      // The filter also reads what is dropped: it can open or close a block. The indent and
+      // the last characters stay, for a marker on the cut.
+      if (buf.length > LINE_MAX) { clean(buf); buf = /^[ \t]{0,256}/.exec(buf)[0] + buf.slice(-256); skip = true; withhold(); }
+    },
+    end() { if (buf) { buf = ""; withhold(); } },
+  };
+}
+
 export class ProcAdapter extends EventEmitter {
   constructor(o) { super(); Object.assign(this, { rpcTimeoutMs: RPC_TIMEOUT }, o); this.busy = false; this.seq = 0; this.rpc = new Map(); }
   spawnChild(args) {
@@ -400,10 +423,12 @@ export class ProcAdapter extends EventEmitter {
     const over = () => gone || !pidAlive(child.pid);
     const told = new Set();
     const withhold = (event) => { if (!told.has(event)) { told.add(event); this.emit(event, WITHHELD); } };
+    const filter = blockFilter();
     const split = lineSplitter((l) => {
       let m;
       try { m = JSON.parse(l); } catch {
         if (cut || over()) return withhold("status");
+        l = filter(l); if (!l.trim()) return;
         return this.emit("status", `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`);
       }
       this.onMsg(m);
@@ -412,17 +437,9 @@ export class ProcAdapter extends EventEmitter {
     // Not at "exit": the pipe can still hold data then, and a flush would cut the last line in two.
     const lastOut = () => { cut = true; split.flush(); };
     stdout.on("end", lastOut);
-    // Whole lines only: the listener redacts each event alone, so a secret must not span two.
-    const decoder = new StringDecoder("utf8"); let err = "", skip = false; // skip: drop the rest of a line that was too long
-    stderr.on("data", (d) => {
-      err += decoder.write(d);
-      const i = Math.max(err.lastIndexOf("\n"), err.lastIndexOf("\r")) + 1;
-      let lines = err.slice(0, i); err = err.slice(i);
-      if (i && skip) { skip = false; lines = lines.slice(lines.search(/[\r\n]/) + 1); }
-      if (lines.trim()) over() ? withhold("stderr") : this.emit("stderr", lines);
-      if (err.length > STDERR_LINE_MAX) { err = ""; skip = true; withhold("stderr"); }
-    });
-    const lastErr = () => { if (err) { err = ""; withhold("stderr"); } };
+    const errLines = safeLines({ dead: over, show: (t) => this.emit("stderr", t), withhold: () => withhold("stderr") });
+    stderr.on("data", errLines.feed);
+    const lastErr = errLines.end;
     stderr.on("end", lastErr);
     // The end is "close" (exited and both pipes read), so a late reply still counts. A
     // descendant can hold the pipes open: after EXIT_DRAIN they are destroyed, which brings
@@ -715,8 +732,15 @@ export class AttachIpcAdapter extends EventEmitter {
     if (dir) { try { fs.chmodSync(addr, 0o600); } catch { /* the 0700 folder is the guard */ } }
     const env = { ...this.env, ...gateEnv({ ...this, mode: "attach" }), CEREBRO_ARM_NONCE: this.armToken, CEREBRO_IPC: this.ipc };
     this.child = spawnBin(this.bin, hostSpawn("pi", { mode: "attach", profile: this.profile }), { cwd: this.cwd, env, stdio: this.stdio || "inherit" });
-    this.child.on("exit", (code) => { this.exited = true; this.emit("exit", code); });
-    this.child.on("error", (e) => { this.exited = true; this.emit("exit", `spawn error ${e.code}`); });
+    const ended = (code) => { if (this.ended) return; this.ended = true; this.emit("exit", code); };
+    // As in ProcAdapter: the socket can still hold the last reply at "exit". The server closes
+    // when each connection is read to its end; a peer that stays open is cut after EXIT_DRAIN.
+    this.child.on("exit", (code) => {
+      this.exited = true;
+      const t = setTimeout(() => setImmediate(() => { this.sock?.destroy(); ended(code); }), EXIT_DRAIN);
+      this.server.close(() => { clearTimeout(t); ended(code); });
+    });
+    this.child.on("error", (e) => { this.exited = true; ended(`spawn error ${e.code}`); });
   }
   #accept(sock) {
     sock.on("error", () => {});
@@ -1207,8 +1231,15 @@ export class NativeSupervisor {
     } catch (e) { requirementsRestore(home); releaseLock(home); throw e; }
     if (this.child) {
       this.child.on("exit", (c) => { this.childExit = c ?? "signal"; });
-      this.child.stdout?.on("data", (d) => this.log(`[${host}] ${redact(d.toString()).trim()}`));
-      this.child.stderr?.on("data", (d) => this.log(`[${host}] ${redact(d.toString()).trim()}`));
+      const { child } = this, ctx = { env: this.env };
+      for (const stream of [child.stdout, child.stderr]) {
+        let told = false; // no dead(): start() blocks, so a host that fails at once is gone before its error is read
+        const lines = safeLines({
+          show: (t) => this.log(`[${host}] ${redact(t, ctx).trim()}`),
+          withhold: () => { if (!told) { told = true; this.log(`[${host}] ${WITHHELD}`); } },
+        });
+        stream?.on("data", lines.feed); stream?.on("end", lines.end);
+      }
     }
     // The child's start time is recorded NOW (synchronously): a native route's child
     // does not die with its supervisor, so the watchdog and `cerebro stop` must be
