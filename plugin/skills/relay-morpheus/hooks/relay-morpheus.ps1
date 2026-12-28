@@ -3750,6 +3750,7 @@ function MarathonSelftest($d) {
 
 function DoSelftest {
   $env:RELAY_WORKTREE = 'off'; $env:RELAY_DIR = $null; $env:RELAY_RUN = $null
+  $savedKa = $env:SKILLATOR_PEERS_KEEPALIVE; $env:SKILLATOR_PEERS_KEEPALIVE = 'off'   # A292: a claim of a check never starts a keepalive for the real session
   # F109: no stamps unless a check sets a session (the selftest runs in its own process)
   $env:CLAUDE_CODE_SESSION_ID = $null; $env:SKILLATOR_SESSION = $null; $env:SKILLATOR_MODE = $null
   $d = Join-Path ([IO.Path]::GetTempPath()) ("relay-" + [guid]::NewGuid())
@@ -4261,7 +4262,7 @@ function DoSelftest {
     F80Selftest $d
     AssignSelftest $d
     "ok"
-  } finally { $env:RELAY_TICKET_META = $null; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+  } finally { $env:RELAY_TICKET_META = $null; $env:SKILLATOR_PEERS_KEEPALIVE = $savedKa; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
 }
 
 # F279: stage assignment - assign once, IDLE assigned, only the assignee

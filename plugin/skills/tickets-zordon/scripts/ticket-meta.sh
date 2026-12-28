@@ -1787,7 +1787,8 @@ selftest() {
   # F80: who "me" is comes from git's user.email - never this machine's global one
   : > "$T/gitconfig"; GIT_CONFIG_GLOBAL="$T/gitconfig"; export GIT_CONFIG_GLOBAL; unset SKILLATOR_ME SKILLATOR_SESSION CLAUDE_CODE_SESSION_ID SKILLATOR_MODE
   # F276: no peer posts unless a check turns them on - never onto this machine's real bus
-  SKILLATOR_PEERS=off; export SKILLATOR_PEERS
+  # A292: a claim of a check never starts a keepalive for the real session
+  SKILLATOR_PEERS=off; SKILLATOR_PEERS_KEEPALIVE=off; export SKILLATOR_PEERS SKILLATOR_PEERS_KEEPALIVE
   # F82: board writes commit; EMAIL is git's last fallback, so user.email (whoami) stays unset
   printf '[user]\n\tname = t\n[safe]\n\tdirectory = *\n' > "$T/gitconfig"; EMAIL=board@selftest.invalid; export EMAIL
   fail=0

@@ -639,7 +639,7 @@ export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, aliv
   if (!a && !walk) return 'none'
   if (!a) { try { a = anchor() } catch { a = null } }
   // Under the lock: reserve the nonce (.ka, kpid 0) and un-keep any other code on this same host
-  // pid. The spawn runs after the lock is released (the PowerShell launcher takes up to 15 s;
+  // pid. The spawn runs after the lock is released (the PowerShell launcher takes up to 30 s;
   // waiters give up at 5 s). A lost race is self-healing: a keepalive whose nonce is no longer
   // in .ka exits on its first tick.
   const nonce = randomBytes(8).toString('hex')
@@ -693,7 +693,7 @@ export function keepaliveRunner({ platform = process.platform, env = process.env
   return exists('/bin/sh') && sl ? { kind: 'sh', cmd: '/bin/sh', sleep: sl, probe: '-' } : null
 }
 
-export function spawnKeepalive(run, { dir, code, nonce, hostPid, image, start, top }, { interval = KA_INTERVAL_S, node = process.execPath, mjs = fileURLToPath(import.meta.url) } = {}) {
+export function spawnKeepalive(run, { dir, code, nonce, hostPid, image, start, top }, { interval = KA_INTERVAL_S, node = process.execPath, mjs = fileURLToPath(import.meta.url), hook = false, ps = () => bin('powershell') } = {}) {
   const f = p => p.replace(/\\/g, '/')
   const args = run.kind === 'sh'
     ? [f(join(SCRIPT_DIR, 'keepalive.sh')), f(kaPath(dir, code)), f(beatPath(dir, code)), nonce, String(hostPid), image, String(interval), f(run.sleep), run.probe === '-' ? '-' : f(run.probe), f(node), f(mjs), code, f(top)]
@@ -703,20 +703,27 @@ export function spawnKeepalive(run, { dir, code, nonce, hostPid, image, start, t
   const cwd = tmpdir()
   const env = { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*', SKILLATOR_PEERS_KA: '1' }
   try {
-    if (run.kind === 'sh') {
+    if (process.platform !== 'win32' || (hook && run.kind === 'sh')) {
       const c = spawn(run.cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd, env })
       c.on('error', () => {}); c.unref()
       return c.pid ?? 0
     }
-    // Windows PowerShell 5.1 under DETACHED_PROCESS (no console) exits without running the
-    // script, and a non-detached child dies with its starter's console (both measured). So a
-    // short-lived powershell runs Start-Process: the loop gets its own hidden console. The
+    // A292: on Windows a child of spawn() gets each inheritable handle of this process, also with
+    // stdio 'ignore' - so the loop would hold the output pipe of whoever called us, and that caller
+    // would read for ever. Start-Process without redirection goes through the shell (ShellExecute),
+    // which passes no handle on. It also gives the loop its own hidden console: Windows PowerShell
+    // 5.1 without one exits without running the script, and a non-detached child dies with its
+    // starter's console (both measured). So a short-lived powershell runs Start-Process. The
     // command is a fixed string; the arguments (validated paths and tokens) come through env,
     // each quoted whole - never spliced into the source.
+    // It costs seconds (6 to 19 s measured on a busy computer), so a Claude Code hook, which has
+    // 10 to 20 s in all and gives no pipe of a caller on, starts the sh loop directly (above).
+    const starter = ps()
+    if (!starter) return 0   // no keepalive (the stale rule applies) is better than a caller that hangs
     const q = a => '"' + a.replace(/\\+$/, m => m + m) + '"'
     const launch = "$p = Start-Process -FilePath $env:SKILLATOR_KA_PS -ArgumentList ($env:SKILLATOR_KA_ARGS -split [char]10) -WindowStyle Hidden -PassThru; [Console]::Out.Write([string]$p.Id)"
-    const r = spawnSync(run.cmd, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launch],
-      { encoding: 'utf8', timeout: 15_000, windowsHide: true, cwd, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, SKILLATOR_KA_PS: run.cmd, SKILLATOR_KA_ARGS: args.map(q).join('\n') } })
+    const r = spawnSync(starter, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', launch],
+      { encoding: 'utf8', timeout: hook ? 15_000 : 30_000, windowsHide: true, cwd, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, SKILLATOR_KA_PS: run.cmd, SKILLATOR_KA_ARGS: args.map(q).join('\n') } })
     const pid = r.status === 0 && /^\d{1,10}$/.test(String(r.stdout).trim()) ? Number(String(r.stdout).trim()) : 0
     return pid
   } catch { return 0 }
@@ -961,19 +968,19 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
         const ps = pos.slice(1).map(f => repoRel(ctx, cwd, f))
         if (!ps.length || ps.length > FILES_MAX || ps.some(p => !p)) throw new UsageError('lease <file>... (paths inside this worktree)')
         const at = new Date(ctx.now).toISOString()
+        ensureKeepalive(ctx, deps)   // before mine(): it can take seconds, and a hook can add a file meanwhile
         const files = mine().filter(f => !ps.some(p => samePath(p, f.path))).concat(ps.map(path => ({ path, at, how: 'lease' })))
-        ensureKeepalive(ctx, deps)
         beat(ctx, { files })
         post({ to: '*', kind: 'lease', files: ps, text: `leased ${ps.join(', ')}` })
         stdout(`leased ${ps.length}: ${ps.join(',')}\n`); return 0
       }
       case 'unlease': {
         need()
-        const have = mine()
         const ps = pos.slice(1).map(f => repoRel(ctx, cwd, f))
         if (ps.some(p => !p)) throw new UsageError('unlease [<file>...] (paths inside this worktree)')
+        ensureKeepalive(ctx, deps)   // before mine(), as in lease
+        const have = mine()
         const gone = ps.length ? have.filter(f => ps.some(p => samePath(p, f.path))) : have
-        ensureKeepalive(ctx, deps)
         beat(ctx, { files: have.filter(f => !gone.includes(f)) })
         if (gone.length) post({ to: '*', kind: 'unlease', files: gone.map(f => f.path).slice(0, FILES_MAX), text: `unleased ${gone.map(f => f.path).join(', ')}` })
         stdout(`unleased ${gone.length}\n`); return 0
@@ -1021,9 +1028,10 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
           rec = { to: '@' + f, kind: 'handoff', ticket: id, text: `${id} taken over by @${ctx.code} from @${f}` }; patch = { ticket: id }
         } else if (what === 'coded') { rec = { to: '*', kind: 'release', ticket: id, text: `${id} coded - released` }; patch = { ticket: null, files: [] } }
         else throw new UsageError('post <start|takeover|coded> <ID>')
+        const sent = post(rec)       // first: a caller with a time limit can stop us during the keepalive start
         ensureKeepalive(ctx, deps)
         beat(ctx, patch)
-        stdout(`sent ${post(rec)}\n`); return 0
+        stdout(`sent ${sent}\n`); return 0
       }
     }
     return 0
@@ -1099,6 +1107,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let stdin = ''
   if (argv[0] === 'hook') { try { stdin = readFileSync(0, 'utf8') } catch { stdin = '' } }
   // F278: only the real CLI spawns keepalives (main/hook from tests never do); the runner is found lazily
-  const deps = process.env.SKILLATOR_PEERS_KEEPALIVE === 'off' ? {} : { spawnKa: o => { const ka = keepaliveRunner(); return ka ? spawnKeepalive(ka, o) : 0 } }
+  const deps = process.env.SKILLATOR_PEERS_KEEPALIVE === 'off' ? {} : { spawnKa: o => { const ka = keepaliveRunner(); return ka ? spawnKeepalive(ka, o, { hook: argv[0] === 'hook' }) : 0 } }
   main(argv, { env: process.env, stdin, cwd: process.cwd() }, deps).then(c => { process.exitCode = c }, () => { process.exitCode = argv[0] === 'hook' ? 0 : 1 })
 }

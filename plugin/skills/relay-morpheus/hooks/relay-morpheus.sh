@@ -2730,6 +2730,7 @@ chain_decide_cmd() {
 cmd_selftest() {
   RELAY_WORKTREE=off; export RELAY_WORKTREE; unset RELAY_DIR RELAY_RUN
   unset CLAUDE_CODE_SESSION_ID SKILLATOR_SESSION SKILLATOR_MODE   # F109: no stamps unless a check sets a session
+  SKILLATOR_PEERS_KEEPALIVE=off; export SKILLATOR_PEERS_KEEPALIVE   # A292: a claim of a check never starts a keepalive for the real session
   d=$(mktemp -d); d5=; trap 'rm -rf "$d" ${d5:+"$d5"}' EXIT
   # F80: no ticket-meta (no claims, no owner skips) unless a check turns it on
   RELAY_TICKET_META="$d/nope.sh"; export RELAY_TICKET_META

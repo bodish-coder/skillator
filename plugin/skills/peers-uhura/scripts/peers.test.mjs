@@ -3,7 +3,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, utimesSync, statSync, readdirSync, symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import * as P from './peers.mjs'
@@ -944,6 +944,81 @@ for (const kind of ['sh', 'ps1']) {
     assert.equal(P.pidAlive(ka.kpid), false, 'keepalive never outlives its parent')
   })
 }
+// A292: the real path. A node process is the session host. It runs ticket-meta with piped output, as
+// relay-morpheus.ps1 and the node callers do. The pipe must close when ticket-meta ends, while the
+// keepalive that the claim started lives on. The host is known from an old .ka file: the process walk
+// has a time limit, so on a busy computer it can find nothing.
+test('A292: a claim that starts the keepalive returns to its ps1 and node callers, and a hook returns too', { skip: process.platform !== 'win32' || P.keepaliveRunner()?.kind !== 'sh', timeout: 500_000 }, async t => {
+  const { r } = repo(t)
+  writeFileSync(join(r, 'TICKETS.md'), '# Tickets\n\n- [ ] F1 — one [priority: P2]\n- [ ] F2 — two [priority: P2]\n')
+  git(r, 'add', '.'); git(r, 'commit', '-qm', 'board')
+  // Stopped before repo()'s own cleanup: a host keeps its folder, and Windows then refuses to remove it.
+  const pids = []
+  try {
+  const TM = resolve(PEERS, '../../../tickets-zordon/scripts/ticket-meta.ps1')
+  const psq = x => "'" + x.replaceAll("'", "''") + "'"
+  const direct = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', TM, 'start', 'F1']
+  // The same start and the same read to the end as TMetaAt in relay-morpheus.ps1.
+  const nested = ['-NoProfile', '-Command', `$i = New-Object Diagnostics.ProcessStartInfo ${psq(P.findPowershell())}; $i.Arguments = ${psq(`-NoProfile -ExecutionPolicy Bypass -File "${TM}" start F2`)}; `
+    + '$i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true; $p = [Diagnostics.Process]::Start($i); '
+    + '$e = $p.StandardError.ReadToEndAsync(); $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); [Console]::Out.Write($o + $e.Result); exit $p.ExitCode']
+  // A hook starts the loop directly, without the slow PowerShell: its pipe must close all the same.
+  const HOOK = resolve(PEERS, '../../../../hooks/peers-hook.sh').replaceAll('\\', '/')
+  const pw = P.findPowershell(), sh = P.keepaliveRunner().cmd
+  for (const [name, exe, args, code, says] of [['node', pw, direct, 'cc-aaaa', /F1/], ['ps1', pw, nested, 'cc-bbbb', /F2/], ['hook', sh, [HOOK, 'session-start'], 'cc-cccc', /^(\{.*)?$/s]]) {
+    // The host reports each end by itself: exit = ticket-meta ended, close = its pipes closed.
+    const script = `process.once('message', () => { const c = require('node:child_process').spawn(${JSON.stringify(exe)}, ${JSON.stringify(args)}, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      let out = ''; c.stdout.on('data', x => { out += x }); c.stderr.on('data', x => { out += x })
+      c.on('exit', code => process.send({ exit: code })); c.on('close', () => process.send({ close: out })) })`
+    const env = { ...process.env, SKILLATOR_SESSION: '@' + code, TEAMS_STATUS_POSTS: 'off' }
+    delete env.SKILLATOR_PEERS_KEEPALIVE; delete env.SKILLATOR_PEERS
+    const parent = spawn(process.execPath, ['-e', script], { cwd: r, env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true })
+    pids.push(parent.pid)
+    const seen = {}
+    parent.on('message', m => Object.assign(seen, m))
+    const dir = P.peersDir(r).dir
+    mkdirSync(join(dir, 'live'), { recursive: true })
+    writeFileSync(join(dir, 'live', code + '.ka'), `0123456789abcdef\n0 ${parent.pid} ${hostname()} ${new Date().toISOString()} node.exe\n`)
+    parent.send('go')
+    // By event, not by a short clock: a claim takes a minute on a busy computer.
+    for (let i = 0; i < 480 && seen.exit === undefined; i++) await sleepMs(250)
+    assert.equal(seen.exit, 0, `${name}: it ended. ${JSON.stringify(seen)}`)
+    const ka = P.readKa(dir, code)
+    assert.ok(ka?.kpid > 0, `${name}: the claim started a keepalive. ${JSON.stringify({ ka, seen })}`); pids.push(ka.kpid)
+    assert.equal(ka.hostPid, parent.pid, `${name}: it follows this test's host`)
+    for (let i = 0; i < 80 && seen.close === undefined; i++) await sleepMs(250)
+    assert.match(seen.close ?? 'the output pipe is still open', says, name)
+    assert.equal(P.pidAlive(ka.kpid), true, `${name}: the keepalive lives after the claim`)
+  }
+  } finally {
+    for (const pid of pids) spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])   // each with its children
+    for (let i = 0; i < 40 && pids.some(P.pidAlive); i++) await sleepMs(250)
+  }
+})
+test('A292: on Windows with no PowerShell, only a hook starts the loop', { skip: process.platform !== 'win32' }, t => {
+  const { r } = repo(t)
+  const o = { dir: P.peersDir(r).dir, code: 'cc-aaaa', nonce: '0123456789abcdef', hostPid: process.pid, image: 'node.exe', start: '-', top: r }
+  const run = { kind: 'sh', cmd: process.execPath, sleep: 'x', probe: '-' }   // node ends at once: there is no such script
+  assert.equal(P.spawnKeepalive(run, o, { ps: () => null }), 0)
+  assert.ok(P.spawnKeepalive(run, o, { ps: () => null, hook: true }) > 0)
+})
+test('A292: a file that a hook adds while the keepalive starts keeps its lease; a claim is sent before that start', async t => {
+  const { r } = repo(t)
+  const dir = P.peersDir(r).dir
+  const during = fn => ({ spawnKa: () => { fn(); return 99 }, anchor: () => ({ prefix: 'cc', pid: 5, start: '-', name: 'claude.exe' }), alive: () => false })
+  const add = path => () => {
+    const f = join(dir, 'live', 'cc-aaaa.json'), rec = JSON.parse(readFileSync(f, 'utf8'))
+    writeFileSync(f, JSON.stringify({ ...rec, files: [...rec.files, { path, at: new Date().toISOString(), how: 'edit' }] }) + '\n')
+  }
+  const main = (d, ...argv) => P.main(argv, { env: { ...A, CLAUDE_CODE_SESSION_ID: '' }, cwd: r, stdin: '', stdout: () => {}, stderr: () => {} }, d)
+  const files = () => P.readLive(dir, 'cc-aaaa').files.map(f => f.path)
+  await run(r, A, 'beat')
+  assert.equal(await main(during(add('b.ts')), 'lease', 'a.ts'), 0); assert.deepEqual(files(), ['b.ts', 'a.ts'])
+  assert.equal(await main(during(add('c.ts')), 'unlease', 'a.ts'), 0); assert.deepEqual(files(), ['b.ts', 'c.ts'])
+  let bus = ''
+  assert.equal(await main(during(() => { bus = readFileSync(join(dir, 'bus.jsonl'), 'utf8') }), 'post', 'start', 'F1'), 0)
+  assert.match(bus, /claimed F1/)
+})
 test('F278 keepalive.sh: a replaced nonce makes the old keepalive exit silently', { skip: P.keepaliveRunner()?.kind !== 'sh' }, async t => {
   const { r } = repo(t)
   await run(r, A, 'beat')

@@ -2132,6 +2132,8 @@ function Invoke-Selftest {
   Remove-Item Env:\CLAUDE_CODE_SESSION_ID -ErrorAction SilentlyContinue
   # F276: no peer posts unless a check turns them on - never onto this machine's real bus
   $savedPeers = $env:SKILLATOR_PEERS; $env:SKILLATOR_PEERS = 'off'
+  # A292: a claim of a check never starts a keepalive for the real session
+  $savedKa = $env:SKILLATOR_PEERS_KEEPALIVE; $env:SKILLATOR_PEERS_KEEPALIVE = 'off'
   function Eq([string]$name, $got, [string]$want) {
     $g = [string]::Join(' ', @($got))
     if ($g -cne $want) { Write-Output "FAIL: ${name}: expected [$want] got [$g]"; $script:fail = 1 }
@@ -3501,7 +3503,7 @@ function Invoke-Selftest {
     Set-Location -LiteralPath $here
     $env:GIT_CONFIG_GLOBAL = $savedMe[0]; $env:SKILLATOR_ME = $savedMe[1]; $env:EMAIL = $savedMe[2]
     $env:SKILLATOR_SESSION = $savedMe[3]; $env:CLAUDE_CODE_SESSION_ID = $savedMe[4]; $env:SKILLATOR_MODE = $savedMe[5]
-    $env:SKILLATOR_PEERS = $savedPeers
+    $env:SKILLATOR_PEERS = $savedPeers; $env:SKILLATOR_PEERS_KEEPALIVE = $savedKa
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue
   }
   if ($script:fail -ne 0) { exit 1 }
