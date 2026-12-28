@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { initial, reduce, afterRun } from '../state'
 import type { Effect, State, Step } from '../state'
 import { frame, cells } from '../draw'
@@ -16,7 +18,7 @@ import {
   selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLog, withUpstream, withWorktree,
 } from '../../hooks/lib/explorer'
 import {
-  abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
+  abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, explorerBody, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
 } from '../explorer'
 
 // F75: the standalone app's Explorer tab (5) - the same model as the pane's
@@ -369,7 +371,7 @@ test('A195: STATUS_ARGS uses -z and parseStatus preserves spaces, arrows, quotes
   const step = reduce(s, { name: 'space' })
   assert.deepEqual(gits(step.effects).map(e => e.args), [unstageArgs('staged.ts')])
   const afterFail = afterRun(gits(step.effects)[0]!, { code: 128, out: '', err: 'fatal: Unable to create .git/index.lock', argv: ['git'] }, step.state, 0)
-  assert.match(afterFail.state.explorer.x.error ?? '', /git stage failed: fatal: Unable to create \.git\/index\.lock/)
+  assert.match(afterFail.state.explorer.x.actionNotice ?? '', /git unstage failed: fatal: Unable to create \.git\/index\.lock/)
   assert.deepEqual(gits(afterFail.effects).map(e => e.args), [STATUS_ARGS])
 })
 
@@ -725,6 +727,8 @@ const PATHS = {
   // git reads a path after -- as a pattern: [1].txt also means 1.txt
   'pattern characters, beside a name that the pattern matches': ['[1].txt', '1.txt', 'app/[id]/page.tsx', 'app/i/page.tsx',
     ...(WIN ? [] : ['*.md', 'x.md', 'back\\slash.txt', ':(top)x.txt', 'x.txt'])],
+  // drawn without their control characters, these are the same words on the screen
+  'names that look the same': ['ab.txt', 'a\u0085b.txt', 'a\u0086b.txt', ...(WIN ? [] : ['t x.txt', 't\tx.txt'])],
 }
 const staged = async (repo: Awaited<ReturnType<typeof tempRepo>>) =>
   (await repo.ok('diff', '--cached', '--name-status', '-M', '-z')).split('\0').filter(Boolean)
@@ -741,9 +745,11 @@ const openChanges = async (repo: Awaited<ReturnType<typeof tempRepo>>) => {
   return e
 }
 const pressOn = async (e: ReturnType<typeof engineFor>, path: string, key: string) => {
-  const shown = e.state.explorer.x.worktree!.find(f => (f.rawPath ?? f.path) === path)
-  assert.ok(shown, `${JSON.stringify(path)} is not in Changes: ${JSON.stringify(e.state.explorer.x.worktree)}`)
-  await moveTo(e, 'xw:' + shown.path)
+  // by its place in the list, as a person walks to it
+  const at = e.state.explorer.x.worktree!.findIndex(f => (f.rawPath ?? f.path) === path)
+  assert.ok(at >= 0, `${JSON.stringify(path)} is not in Changes: ${JSON.stringify(e.state.explorer.x.worktree)}`)
+  await moveTo(e, 'xs:changes')
+  for (let i = 0; i <= at; i++) await e.key({ name: 'down' })
   await e.key({ name: key })
 }
 for (const [what, SPECIAL] of Object.entries(PATHS)) for (const kind of ['new', 'changed'] as const) {
@@ -806,6 +812,74 @@ test('A195 real git: a stage that git refuses is said on the screen, and stays a
     await repo.write('.git/index.lock', '')
     await pressOn(e, 'with space.txt', 'space')
     assert.deepEqual(await staged(repo), [])
-    assert.match(frame(e.state, { color: false, ascii: false }).join('\n'), /git stage failed: fatal: Unable to create/)   // cut to the width
+    const screen = () => frame(e.state, { color: false, ascii: false }).join('\n')
+    assert.match(screen(), /git stage failed: fatal: Unable to create/)   // cut to the width
+    await rm(join(repo.dir, '.git/index.lock'))
+    await pressOn(e, 'with space.txt', 'space')
+    assert.deepEqual(await staged(repo), ['A', 'with space.txt'])
+    assert.doesNotMatch(screen(), /failed/)                               // the next good one takes it away
+    await repo.write('.git/index.lock', '')
+    await pressOn(e, 'with space.txt', 'return')
+    assert.match(screen(), /git unstage failed: fatal: Unable to create/)
   } finally { await repo.cleanup() }
 })
+
+test('A195 real git: a click on one of two rows that look the same is that row, drawn clean and kept over a refresh', async () => {
+  const repo = await tempRepo()
+  try {
+    const odd = 'a\u0085b.txt'
+    for (const p of ['ab.txt', odd]) await repo.write(p, 'one\n')
+    const e = await openChanges(repo)
+    const rows = () => explorerBody(e.state, 40).filter(segs => segs.some(g => g.text === 'ab.txt'))
+    assert.equal(rows().length, 2)
+    const click = rows()[e.state.explorer.x.worktree!.findIndex(f => f.rawPath === odd)]!.find(g => g.action)!.action!
+    await e.point(click)                                 // a click is the press
+    assert.deepEqual(await staged(repo), ['A', odd])
+    await e.point({ kind: 'git-refresh' })
+    await e.key({ name: 'space' })                       // still on it after the status is read again
+    assert.deepEqual(await staged(repo), [])
+  } finally { await repo.cleanup() }
+})
+
+for (const setting of ['status.renames', 'diff.renames']) {
+  test(`A195 real git: ${setting}=copies: a copy is unstaged and staged without its source`, async () => {
+    const repo = await tempRepo()
+    try {
+      const body = 'a line that git can follow\n'.repeat(8)
+      await repo.write('src.txt', body)
+      await repo.ok('add', '-A')
+      await repo.ok('commit', '-q', '-m', 'before')
+      await repo.ok('config', setting, 'copies')
+      await repo.write('src.txt', body + 'changed\n')
+      await repo.write('copy.txt', body)
+      await repo.ok('add', '-A')
+      const e = await openChanges(repo)
+      assert.equal(e.state.explorer.x.worktree![0]!.staged, 'C')
+      await pressOn(e, 'copy.txt', 'space')
+      assert.deepEqual(await staged(repo), ['M', 'src.txt'])
+      await repo.ok('reset', '-q')
+      await repo.ok('add', '-N', 'copy.txt')             // an unstaged copy record
+      await e.point({ kind: 'git-refresh' })
+      assert.equal(e.state.explorer.x.worktree![0]!.unstaged, 'C')
+      await pressOn(e, 'copy.txt', 'space')
+      assert.deepEqual((await repo.ok('diff', '--cached', '--name-only', '--no-renames')).trim(), 'copy.txt')
+    } finally { await repo.cleanup() }
+  })
+}
+
+for (const name of ['GIT_ICASE_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS']) {
+  test(`A195 real git: ${name} in the environment does not stop a stage or an unstage`, async () => {
+    const repo = await tempRepo()
+    try {
+      await repo.write('[1].txt', 'one\n')
+      await repo.write('1.txt', 'one\n')
+      repo.env[name] = '1'
+      const e = await openChanges(repo)
+      await pressOn(e, '[1].txt', 'space')
+      assert.equal(e.state.explorer.x.actionNotice ?? null, null)
+      assert.deepEqual(await staged(repo), ['A', '[1].txt'])
+      await pressOn(e, '[1].txt', 'space')
+      assert.deepEqual(await staged(repo), [])
+    } finally { await repo.cleanup() }
+  })
+}

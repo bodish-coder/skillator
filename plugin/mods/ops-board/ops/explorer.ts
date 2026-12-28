@@ -9,8 +9,8 @@ import {
   abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, outputTail, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
   changeArgs, commitLines, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
   INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
-  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, stagedSignature,
-  staleAction, STATUS_ARGS, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
+  pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, STAGE_ENV, stagedSignature, stageRun,
+  staleAction, STATUS_ARGS, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
   withError, withFiles, withIncoming, withLog, withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
 
@@ -350,15 +350,13 @@ export function commitItemStep(s: State, id: string): Step {
 
 const statusThen: Then = r => s => setX(s, x => (r.code !== 0 ? addError(x, why('status', r)) : withWorktree(x, parseStatus(r.out))))
 
-// A195: surface non-zero stage/unstage exit codes instead of dropping them, then refresh status.
-const stageThen: Then = r => s => {
-  const next = r.code !== 0
-    ? setX(s, x => {
-        const msg = why('stage', r)
-        return withActionNotice(addError(x, msg), msg)
-      })
-    : setX(s, x => withActionNotice(x, null))
-  return { state: next, effects: [git(STATUS_ARGS, statusThen)] }
+// A195: a stage or unstage that git refuses is the notice until the next one works, then the status is read again.
+const stageEffect = (x: Explorer, path: string): Effect => {
+  const { name, args } = stageRun(x, path)
+  return git(args, r => s => ({
+    state: setX(s, y => withActionNotice(y, r.code !== 0 ? '■ ' + why(name, r) : null)),
+    effects: [git(STATUS_ARGS, statusThen)],
+  }), { env: STAGE_ENV })
 }
 
 const filesThen: Then = r => s => {
@@ -730,26 +728,13 @@ export function explorerKey(s: State, k: Key): Step {
     case 'down': case 'j': return move(1)
     case 'space': {
       const sel = selectedOf(x, 'files')
-      if (sel.startsWith('xw:')) {
-        const path = sel.slice(3)
-        const f = (x.worktree ?? []).find(w => w.path === path)
-        const isStaged = f && f.staged !== null
-        const args = isStaged ? unstageArgs(f ?? path) : stageArgs(f ?? path)
-        return { state: s, effects: [git(args, stageThen)] }
-      }
-      return { state: s, effects: [] }
+      return { state: s, effects: sel.startsWith('xw:') ? [stageEffect(x, sel.slice(3))] : [] }
     }
     case 'return': case 'enter': {
       const t = toggle(x, selectedOf(x, 'files'))
       let state = setX(s, () => t.x)
       const effects: Effect[] = []
-      if (t.need.stagePath) {
-        const path = t.need.stagePath
-        const f = (x.worktree ?? []).find(w => w.path === path)
-        const isStaged = f && f.staged !== null
-        const args = isStaged ? unstageArgs(f ?? path) : stageArgs(f ?? path)
-        effects.push(git(args, stageThen))
-      }
+      if (t.need.stagePath) effects.push(stageEffect(x, t.need.stagePath))
       const files = s.explorer.files
       if (t.need.files) {
         if (files) state = setX(state, y => withFiles(y, files))

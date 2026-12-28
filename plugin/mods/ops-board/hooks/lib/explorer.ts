@@ -20,7 +20,9 @@ export const FILES = 'xs:files'
 export const COMMITS = 'xs:commits'
 export const INCOMING = 'xs:incoming'
 export const CHANGES = 'xs:changes'
-export const xwItem = (path: string) => 'xw:' + path
+// A195: a Changes row is its path as git gave it, never the cleaned text drawn: two names can look the same.
+const rawPathOf = (f: WorkTreeFile) => f.rawPath ?? f.path
+export const xwItem = (f: WorkTreeFile) => 'xw:' + rawPathOf(f)
 export const LOG_N = 40                 // the commits listed: the newest LOG_N
 export const MAX_TREE = 2000            // tree rows drawn at most (a folder of 50k files)
 export const MAX_CHANGES = 300          // a commit's files drawn at most
@@ -92,20 +94,29 @@ export const pushToArgs = (branch: string) => ['for-each-ref', '--format=%(upstr
 // A195: accept either a path string or a WorkTreeFile so raw paths and rename source paths are preserved.
 // --literal-pathspecs: git reads a path after -- as a pattern, so [1].txt would also take 1.txt.
 const ADD = ['--literal-pathspecs', 'add', '--'], RESET = ['--literal-pathspecs', 'reset', 'HEAD', '--']
+// A rename is both its names; a copy (C) is the new file alone - its source is another row.
+// shortcut: git's output is read as UTF-8, so a Linux name that is not UTF-8 cannot be staged here (git's refusal is shown); bytes end to end if a repo needs it
+const pathsOf = (f: WorkTreeFile): string[] => {
+  const target = rawPathOf(f), from = f.rawFrom ?? f.from
+  return from && from !== target && (f.staged === 'R' || f.unstaged === 'R') ? [from, target] : [target]
+}
 export function stageArgs(pathOrFile: string | WorkTreeFile): string[] {
   if (typeof pathOrFile === 'string') return [...ADD, pathOrFile]
-  const target = pathOrFile.rawPath ?? pathOrFile.path
-  const from = pathOrFile.rawFrom ?? pathOrFile.from
-  if (from && from !== target) return [...ADD, from, target]
-  return [...ADD, target]
+  return [...ADD, ...pathsOf(pathOrFile)]
 }
 
 export function unstageArgs(pathOrFile: string | WorkTreeFile): string[] {
   if (typeof pathOrFile === 'string') return [...RESET, pathOrFile]
-  const target = pathOrFile.rawPath ?? pathOrFile.path
-  const from = pathOrFile.rawFrom ?? pathOrFile.from
-  if (from && from !== target) return [...RESET, from, target]
-  return [...RESET, target]
+  return [...RESET, ...pathsOf(pathOrFile)]
+}
+
+// git refuses --literal-pathspecs beside these, when the person's environment sets them.
+export const STAGE_ENV: Record<string, string> = { GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0' }
+
+// What a press on the Changes row of this raw path runs: unstage when it is staged, else stage.
+export function stageRun(x: Explorer, path: string): { name: 'stage' | 'unstage'; args: string[] } {
+  const f = (x.worktree ?? []).find(w => rawPathOf(w) === path)
+  return f && f.staged !== null ? { name: 'unstage', args: unstageArgs(f) } : { name: 'stage', args: stageArgs(f ?? path) }
 }
 
 // in the git dir while a merge, revert, cherry-pick or rebase is stopped (a rebase at an edit step has a clean tree)
@@ -1170,7 +1181,7 @@ function itemsOf(x: Explorer, mode: ExplorerMode): string[] {
   if (mode !== 'commits' && hasChanges(x)) {
     out.push(CHANGES)
     if (x.open.includes(CHANGES)) {
-      out.push(...x.worktree!.map(w => xwItem(w.path)))
+      out.push(...x.worktree!.map(xwItem))
     }
   }
   if (mode !== 'commits') {
@@ -1244,7 +1255,7 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
     head(CHANGES, 'Changes', x.worktree!.length, tail, 'warning')
     if (x.open.includes(CHANGES)) {
       for (const f of x.worktree!) {
-        const itemKey = xwItem(f.path)
+        const itemKey = xwItem(f)
         const isStaged = f.staged !== null
         const isPartiallyStaged = f.staged !== null && f.unstaged !== null
         const dot = isPartiallyStaged ? '◑' : (isStaged ? '●' : '○')

@@ -1003,7 +1003,7 @@ test('A195 the pane: a press sends the exact path to git, and a stage that git r
   await start($, clock)
   const ui = await mountExplorer($, clock, 'terminal')
   await ui.press({ key: 'xs:changes' }); await clock.settle()
-  const refused = async () => (await ui.findAll({ type: 'Text' })).some(t => (t.text ?? '').includes('Unable to create index.lock'))
+  const refused = async () => (await ui.findAll({ type: 'Text' })).some(t => (t.text ?? '').includes('git stage failed: fatal: Unable to create'))   // cut to the width; the toast has it all
   expect(await refused()).toBe(false)
   await ui.press({ key: 'xw: sp\u00e9cial \u0928\u093e\u092e.ts' }); await clock.settle()
   expect(await refused()).toBe(true)
@@ -1011,6 +1011,29 @@ test('A195 the pane: a press sends the exact path to git, and a stage that git r
   await ui.press({ key: 'xw:new name.ts' }); await clock.settle()
   expect(gitRuns(w).map(r => r.argv.slice(1)).filter(a => a[1] === 'add' || a[1] === 'reset')).toEqual([
     ['--literal-pathspecs', 'add', '--', ' sp\u00e9cial \u0928\u093e\u092e.ts'], ['--literal-pathspecs', 'reset', 'HEAD', '--', 'old name.ts', 'new name.ts']])
+  await ui.unmount()
+})
+
+for (const surface of SURFACES) test(`A195 the pane, ${surface}: each of two rows that look the same, and a copy, is sent alone; a refusal goes at the next good press`, WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  const odd = 'a\u0085b.txt'
+  let refuse = false
+  w.dirty = `C  copy.txt\0src.txt\0A  ${odd}\0?? ab.txt\0`
+  w.git = args => /^(add|reset)$/.test(args[1] ?? '') ? (refuse ? ran('', 128, 'fatal: Unable to create index.lock') : ran('')) : answer(args)
+  await start($, clock)
+  const ui = await mountExplorer($, clock, surface)
+  await ui.press({ key: 'xs:changes' }); await clock.settle()
+  const says = async (t: string) => (await ui.findAll({ type: 'Text' })).some(x => (x.text ?? '').includes(t))
+  for (const key of ['xw:' + odd, 'xw:ab.txt', 'xw:copy.txt']) { await ui.press({ key }); await clock.settle() }
+  const sent = gitRuns(w).filter(r => r.argv[2] === 'add' || r.argv[2] === 'reset')
+  expect(sent.map(r => r.argv.slice(2))).toEqual([['reset', 'HEAD', '--', odd], ['add', '--', 'ab.txt'], ['reset', 'HEAD', '--', 'copy.txt']])
+  for (const r of sent) expect(r.env).toEqual({ GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0' })
+  refuse = true
+  await ui.press({ key: 'xw:' + odd }); await clock.settle()
+  expect(await says('git unstage failed: fatal')).toBe(true)
+  refuse = false
+  await ui.press({ key: 'xw:' + odd }); await clock.settle()
+  expect(await says('failed')).toBe(false)
   await ui.unmount()
 })
 

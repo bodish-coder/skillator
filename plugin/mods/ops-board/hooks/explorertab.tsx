@@ -7,8 +7,8 @@ import {
   COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
   IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
   OUTGOING_LOG_ARGS, outputTail, parseCount, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
-  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, stageArgs, stagedSignature, staleAction,
-  STATUS_ARGS, syncDiffArgs, toggle, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
+  reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, STAGE_ENV, stagedSignature, stageRun, staleAction,
+  STATUS_ARGS, syncDiffArgs, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges, withError,
   withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
   observeGitActivity,
 } from './lib/explorer'
@@ -323,25 +323,14 @@ export async function toggleExplorer($: EngineInterface, item: string): Promise<
   let need: Need = { files: false, sha: null }
   await update($, explorerA, x => { const t = toggle(x, item); need = t.need; return t.x })
   if (need.stagePath) {
-    const x = await read($, explorerA)
-    const f = (x.worktree ?? []).find(w => w.path === need.stagePath)
-    const isStaged = f && f.staged !== null
-    const target = f ?? need.stagePath
-    const args = isStaged ? unstageArgs(target) : stageArgs(target)
+    const { name, args } = stageRun(await read($, explorerA), need.stagePath)
     const began = Date.now()
-    const res = await git($, isStaged ? 'reset' : 'add', args)
-    $.ui.log(`git.action ${isStaged ? 'unstage' : 'stage'} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
-    if (!res.ok) {
-      say($, '■ ' + res.err)
-      await update($, explorerA, cur => withActionNotice(withError(cur, res.err), res.err))
-    }
+    const res = await git($, name, args, 15000, STAGE_ENV)
+    $.ui.log(`git.action ${name} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
+    if (!res.ok) say($, '■ ' + res.err)
+    await update($, explorerA, cur => withActionNotice(cur, res.ok ? null : '■ ' + res.err))   // until the next one works
     const st = await git($, 'status', STATUS_ARGS)
-    if (st.ok) {
-      await update($, explorerA, cur => {
-        const next = withWorktree(cur, parseStatus(st.out))
-        return res.ok ? next : withError(next, res.err)
-      })
-    }
+    if (st.ok) await update($, explorerA, cur => withWorktree(cur, parseStatus(st.out)))
   }
   if (need.files) {
     const list = files ?? (await readFiles($)).list
