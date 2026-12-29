@@ -2,7 +2,8 @@
 name: video-magic-loki
 description: >-
   Run a video channel from one command: suggest researched topics, plan and
-  storyboard, make every asset, assemble with the user's avatar and publish.
+  storyboard, make every asset, assemble with the user's avatar or a voice-over
+  and publish.
   Use for "make this week's video", "suggest video topics", "storyboard this
   video", or an explainer, lecture or short clip made with HeyGen, Higgsfield or
   Gemini. NOT for a code-only Remotion piece (reel-arwen) or an interactive
@@ -41,24 +42,26 @@ episodes/2026-W53-slug/
   assets/  audio/  shots/  final/
 ```
 
-At the start of any run, read `channel.md`, `topics.md` and the newest `status.md`. If an episode is unfinished, continue it from its recorded stage. Record each paid job's ID as soon as it starts, so a resumed session never pays twice for the same shot. Update `status.md` after every stage. Only one agent works on an episode at a time.
+Commit after every stage if the folder is a Git repository. Create the episode folder and its `status.md` right after Decision 1, or at once when the user brings the topic, paper or recording. Before that, the state is the shortlist in `topics.md`: a dated heading with the week, the table, and a result line (waiting, or the topic chosen).
+
+At the start of any run, read `channel.md`, `topics.md` and the newest `status.md`. If an episode is unfinished, continue it from its recorded stage. If the newest shortlist still waits for an answer and its dates are still good, show it again and ask for Decision 1. Record each paid job's ID as soon as it starts, so a resumed session never pays twice for the same shot. From then on, update `status.md` after every stage. Only one agent works on an episode at a time.
 
 If the session cannot see an earlier folder, ask for it once. If there is none, run the setup.
 
 ## First run: setup
 
-Ask for these in one round, then write `channel.md`. Do not ask again unless something changes.
+Ask for these in one round, then write `channel.md`. For each unanswered point, or if you cannot ask, choose a sensible default and mark it "proposed". Show the proposed points with the next decision. Do not ask again unless something changes.
 
 - Channel subject, audience and language
 - Where to publish
 - Usual format and length (table in Stage 3)
-- HeyGen avatar and voice. List the options from the account and let the user choose
+- Presenter: the user's HeyGen avatar and voice, or a voice-over with no face. List the avatars or voices from the account, with sample links, and let the user choose
 - Look: colours, font, logo, intro and outro
 - Credit limit for each video and each service
 - Subjects to avoid, and any material that must never leave the folder
 - Default publishing day and time
 
-Then check the connections. Report in one short list which are ready, which are missing, and how the workflow manages without each.
+Then check the connections. Report in one short list which are ready, which are missing, and how the workflow manages without each. Keep that list, with its date, in `channel.md`.
 
 Never store passwords, keys or tokens in this folder.
 
@@ -68,16 +71,18 @@ Search widely before suggesting anything:
 
 - News and releases in the channel's subject from the last 7-14 days
 - Questions people keep asking in search, forums and comments
-- What similar channels published lately, and which videos did far better than usual for them. Use a video research connector such as vidIQ if there is one
+- What similar channels published lately, and which videos did far better than usual for them. Use a video research connector such as vidIQ if there is one. Without one, YouTube's public channel feeds give real dates and view counts; "far better" then means at least twice the median of that channel's latest 15
 - The channel's own past results, if available
-- `topics.md`, to avoid repeats
+- `topics.md`, to avoid repeats. A topic that was only suggested may return
+
+Keep only topics that fit the usual format and length and whose main claim has a primary source. Open every page you cite, because search summaries give wrong dates and counts.
 
 Offer five topics, best first:
 
-| # | Working title | Why now | Angle others missed | Sources available | Effort |
-|---|---|---|---|---|---|
+| # | Working title | Hook (first two seconds) | Why now | Angle others missed | Sources available | Effort |
+|---|---|---|---|---|---|---|
 
-Every "why now" needs a real link and date. Never invent search volumes or view counts. If a number is not available, leave it out. Name your pick with one sentence of reasoning.
+Every "why now" needs a real link, and a date from the last 14 days. Older evidence goes under sources, which names each one and marks the primary ones. Effort is low (graphics only), medium (some paid shots or a recording) or high (many paid shots), with the main graphic. Never invent search volumes or view counts. If a number is not available, leave it out. Name your pick with one sentence of reasoning.
 
 **Decision 1: the user picks a topic.** In a scheduled run, send the shortlist and stop here.
 
@@ -113,15 +118,15 @@ Choose the tool by what the shot has to do:
 
 | The shot needs | Use |
 |---|---|
-| The user presenting | HeyGen, with the user's saved avatar and voice |
+| The user presenting, if the channel has an avatar | HeyGen, with the user's saved avatar and voice |
 | Exact text, numbers, charts, diagrams, equations, code | Slides or animated HTML made here. AI video garbles text and invents detail |
 | Illustration, background or thumbnail | Gemini images if the session has them, an image tool, or Higgsfield stills |
 | Cinematic b-roll, or a recurring character or place | Higgsfield |
 | One short extra clip | Gemini |
 | Software or a real procedure | Screen recording by the user, or a filmed demo page |
-| Narration without the avatar | The same HeyGen voice throughout |
+| Narration without the avatar | The voice set in `channel.md`, the same throughout. With none set, a Higgsfield speech voice |
 
-Use the avatar where a person adds trust: the opening, key turns and the close. Put graphics on screen while the voice continues in between. An unbroken talking head loses viewers and costs more.
+With an avatar, use it where a person adds trust: the opening, key turns and the close. Put graphics on screen while the voice continues in between. An unbroken talking head loses viewers and costs more.
 
 End with the bill: paid generations per service, total seconds, estimated credits, and current balance. Look the prices up now. Never quote them from memory. In the same place, list anything the user must supply, such as a screen recording.
 
@@ -131,8 +136,8 @@ End with the bill: paid generations per service, total seconds, estimated credit
 
 This runs without stopping. Order matters, because the narration sets the timing of everything else.
 
-1. **Voice.** Make the narration, measure it with ffprobe, and update the shot times.
-2. **One test.** Make one short avatar shot and one b-roll shot. Check face, voice, pronunciation and look before paying for the rest.
+1. **Voice.** Make the narration, measure it with ffprobe, and update the shot times. If it is too long, shorten the pauses, not the speech. If a speech-to-text tool is installed, use it to compare the words with the script and to get the caption times. Check names and pronunciation before the next step; if you cannot hear the file, say so and ask the user to listen when they watch the video.
+2. **One test.** Make one short shot of each paid kind in the storyboard, such as avatar or b-roll. Check face, voice and look before paying for the rest. With no paid shots, skip this step.
 3. **Graphics.** Build slides, charts, diagrams and HTML animations from one shared style. At most about ten words on screen at once. Keep text away from the outer 10%, and on vertical video from the bottom fifth. If the project already has Remotion, `skillator:reel-arwen` makes the animated shots; Decision 2 is the explicit render approval it asks for.
 4. **Avatar shots,** then **b-roll.** For b-roll, make a still first, check it, then animate it.
 5. **Extras.** Thumbnail options, captions, music the user has rights to.
@@ -178,9 +183,9 @@ Before showing it, look at stills from every shot and check:
 
 - Every name and figure matches `research.md`, and facts marked as changeable are still true
 - No [CHECK] marks remain
-- The avatar's lips, face and hands look right
+- The avatar's lips, face and hands look right, if there is one
 - No garbled text, black frames or cut-off words
-- Captions match the speech
+- Captions match the speech in words and time
 - Nothing on screen reveals private data or restricted material
 
 Fix what fails before the user sees it.
@@ -197,7 +202,7 @@ Upload with the first of these that works in the session:
 
 Upload as private or unlisted, then send the link with the title, thumbnail and publishing time.
 
-**Decision 3: the user watches it and says publish.** Then make it public or schedule it, and confirm the live link. Approval of the storyboard is not approval to publish, because the user has not yet seen their avatar say the words. Approval covers that one video and platform.
+**Decision 3: the user watches it and says publish.** Then make it public or schedule it, and confirm the live link. Approval of the storyboard is not approval to publish, because the user has not yet seen and heard the video. Approval covers that one video and platform.
 
 If the user asks for changes instead, take them by shot number and regenerate only the shots affected.
 
