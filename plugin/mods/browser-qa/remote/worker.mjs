@@ -58,6 +58,7 @@ try {
     env: sandboxEnv(process.env),
     args: await limitArgs(),
   })
+  server.once('close', close)   // the browser has gone: it crashed, or a client closed it
   if (allowedOrigin) refuseOwnConnections()
   process.stdout.write(`${JSON.stringify({ wsEndpoint: server.wsEndpoint(), pid: process.pid })}\n`)
 } catch (error) {

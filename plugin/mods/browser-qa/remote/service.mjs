@@ -2,11 +2,12 @@ import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { execFile, spawn } from 'node:child_process'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { lstat, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { createArtifactDir, sandboxEnv } from '../runtime/sandbox.mjs'
 
 const defaultWorker = join(dirname(fileURLToPath(import.meta.url)), 'worker.mjs')
@@ -82,50 +83,121 @@ async function awaitWorkerReady(child, timeoutMs) {
   throw new Error('Remote browser worker timed out')
 }
 
-// A killed worker cannot close its browser. The command line of that browser
-// names the folder of the session, so no other browser can match.
+// A killed worker cannot close its browser. That browser is the program with a
+// Chromium name whose own argument puts its profile in the folder of the session.
 async function killBrowser(dir) {
+  const argument = `--user-data-dir=${join(dir, 'playwright_chromiumdev_profile-')}`
   if (process.platform === 'win32') {
     // Full paths and a small environment: Windows looks for a bare name in the current folder first.
     const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
     await promisify(execFile)(join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:SESSION_DIR) } | ForEach-Object { & $env:TASKKILL /PID $_.ProcessId /T /F }; exit 0'],
-    { env: { ...sandboxEnv(process.env), SESSION_DIR: dir, TASKKILL: join(system32, 'taskkill.exe') }, windowsHide: true, timeout: 30_000 })
+      `$ErrorActionPreference = 'Stop'
+$own = '(^|[\\s"])' + [regex]::Escape($env:ARGUMENT)
+Get-CimInstance Win32_Process -Filter "Name='chrome-headless-shell.exe' OR Name='headless_shell.exe' OR Name='chrome.exe'" |
+  Where-Object { $_.CommandLine -cmatch $own } | ForEach-Object { & $env:TASKKILL /PID $_.ProcessId /T /F }
+exit 0`],
+    { env: { ...sandboxEnv(process.env), ARGUMENT: argument, TASKKILL: join(system32, 'taskkill.exe') }, windowsHide: true, timeout: 60_000 })
     return
   }
   // shortcut: needs /proc, use ps if macOS must be sure too
-  for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
-    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
-    if (command.includes(dir)) {
-      try { process.kill(Number(pid), 'SIGKILL') } catch { /* it has ended */ }
+  for (const pid of (await readdir('/proc').catch(() => [])).filter(name => /^\d+$/.test(name)).map(Number)) {
+    const [program, ...args] = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0')
+    if (pid === 1 || !/^(chrome-headless-shell|headless_shell|chrome)$/.test(basename(program)) || !args.some(arg => arg.startsWith(argument))) continue
+    for (const target of [-pid, pid]) {   // Playwright makes the browser the leader of its own group
+      try { process.kill(target, 'SIGKILL') } catch { /* it has ended, or it leads no group */ }
     }
   }
 }
 
-async function cleanUp(dir, closedItself) {
-  if (!closedItself) await killBrowser(dir).catch(() => {})
-  // Under load, Windows can hold the files of an ended browser for a minute or more: try for two.
-  // The maxRetries of rm is no limit, because it counts again at each folder level.
-  const deadline = Date.now() + 120_000
-  for (;;) {
+// Proof that a folder belongs to a session of a service. `space` tells containers apart, where one pid means two processes.
+const ownerFile = 'session-owner.json'
+async function owner() {
+  return { app: 'skillator-remote-browser', host: hostname(), space: await readlink('/proc/self/ns/pid').catch(() => ''), pid: process.pid }
+}
+
+async function isEndedSession(dir) {
+  try {
+    const folder = await lstat(dir)
+    if (!folder.isDirectory() || (process.getuid && folder.uid !== process.getuid())) return false
+    const { pid, ...found } = JSON.parse(await readFile(join(dir, ownerFile), 'utf8'))
+    const { pid: _own, ...expected } = await owner()
+    if (!isDeepStrictEqual(found, expected) || !Number.isSafeInteger(pid) || pid < 1) return false
+    try { process.kill(pid, 0) } catch (error) { return error.code === 'ESRCH' }
+    return false
+  } catch {
+    return false
+  }
+}
+
+// The proof goes last, so that a folder that is only partly removed keeps it.
+async function removeFolder(dir) {
+  const names = await readdir(dir).catch(error => { if (error.code === 'ENOENT') return []; throw error })
+  for (const name of names) {
+    if (name !== ownerFile) await rm(join(dir, name), { recursive: true, force: true })
+  }
+  await rm(dir, { recursive: true, force: true })
+}
+
+async function cleanUp(dir, closedItself, waitMs, retryMs = waitMs) {
+  let queryAt = closedItself ? Infinity : 0   // when to look for the browser (again)
+  let failedQueries = 0
+  async function attempt() {
+    if (Date.now() >= queryAt) {
+      queryAt = Infinity
+      try {
+        await killBrowser(dir)
+      } catch (error) {
+        queryAt = Date.now() + 5_000
+        if (++failedQueries === 1) process.emitWarning(`Remote browser process query failed (${error.killed ? 'time-out' : error.code ?? 'error'}), trying again: ${dir}`)
+      }
+    }
     try {
-      return await rm(dir, { recursive: true, force: true })
+      await removeFolder(dir)
     } catch (error) {
-      if (Date.now() >= deadline) return process.emitWarning(`Remote browser session folder not removed: ${error.message}`)
+      queryAt = Math.min(queryAt, Date.now() + 30_000)   // the browser can still live
+      throw error
+    }
+    // The folder has gone. Only a few more tries for the query, and nobody waits for them.
+    if (queryAt !== Infinity && failedQueries < 5) later()
+  }
+  const later = () => { setTimeout(() => attempt().catch(later), retryMs).unref() }
+
+  // Under load, Windows can hold the files of an ended browser for minutes.
+  for (const deadline = Date.now() + waitMs; ;) {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (Date.now() >= deadline) {
+        process.emitWarning(`Remote browser session folder not removed yet, trying again later: ${error.message}`)
+        return later()
+      }
       await delay(250)
     }
   }
 }
 
-export async function defaultSpawnWorker({ sessionTtlMs, allowedOrigin, workerModule = defaultWorker }) {
+// A service that was killed, or that ended before its last try, leaves folders for the next one.
+async function removeEndedSessions() {
+  const root = tmpdir()
+  for (const name of await readdir(root).catch(() => [])) {
+    const dir = join(root, name)
+    if (name.startsWith('skillator-bqa-') && await isEndedSession(dir)) await cleanUp(dir, false, 0, cleanUpWaitMs)
+  }
+}
+
+const cleanUpWaitMs = 120_000
+
+/** `cleanUpMs`: how long close() waits for the folder to go, and the time between later tries. */
+export async function defaultSpawnWorker({ sessionTtlMs, allowedOrigin, workerModule = defaultWorker, cleanUpMs = cleanUpWaitMs }) {
   // The browser profile and all other temporary files of the session go in this folder.
   const dir = await createArtifactDir()
+  await writeFile(join(dir, ownerFile), JSON.stringify(await owner()))
   const child = spawn(process.execPath, [workerModule], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     env: { ...sandboxEnv(process.env), TEMP: dir, TMP: dir, TMPDIR: dir },
     windowsHide: true,
   })
-  const ended = once(child, 'exit').catch(() => []).then(([code]) => cleanUp(dir, code === 0))
+  const ended = once(child, 'exit').catch(() => []).then(([code]) => cleanUp(dir, code === 0, cleanUpMs))
 
   // The worker closes its browser when the channel closes. A signal cannot ask
   // for that: on Windows, SIGTERM ends a process at once.
@@ -173,24 +245,27 @@ export function createRemoteBrowserService({
 
   /** @type {Map<string, { sessionToken: string, expiresAt: number, worker: Awaited<ReturnType<typeof defaultSpawnWorker>>, timer: NodeJS.Timeout }>} */
   const sessions = new Map()
-  const ending = new Set()
+  const creating = new Set()
+  /** @type {Map<string, Promise<void>>} */
+  const ending = new Map()
+  let stopping = false
   let http
   let baseUrl = ''
 
   async function endSession(id) {
     const session = sessions.get(id)
-    if (!session) return
+    if (!session) return ending.get(id)
     clearTimeout(session.timer)
     sessions.delete(id)
     const closing = session.worker.close().catch(() => {})
-    ending.add(closing)
+    ending.set(id, closing)
     await closing
-    ending.delete(closing)
+    ending.delete(id)
   }
 
   async function endAll() {
     for (const id of sessions.keys()) void endSession(id)
-    await Promise.all(ending)
+    await Promise.all(ending.values())
   }
 
   function scheduleExpiry(id) {
@@ -199,7 +274,14 @@ export function createRemoteBrowserService({
     }, sessionTtlMs)
   }
 
-  async function createSession(allowedOrigin) {
+  function createSession(allowedOrigin) {
+    if (stopping) throw Object.assign(new Error('Service is closing'), { status: 503 })
+    const creation = launchSession(allowedOrigin).finally(() => creating.delete(creation))
+    creating.add(creation)
+    return creation
+  }
+
+  async function launchSession(allowedOrigin) {
     const id = token()
     const sessionToken = token()
     const expiresAt = Date.now() + sessionTtlMs
@@ -231,14 +313,22 @@ export function createRemoteBrowserService({
 
       if (request.method === 'POST' && path === '/v1/sessions') {
         requireServiceAuth(request)
-        const { allowedOrigin } = await readJsonBody(request) ?? {}
+        const body = await readJsonBody(request)
+        // A limit under a wrong name must not give a session without a limit.
+        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'allowedOrigin')) {
+          throw Object.assign(new Error('The body must be an object with no other key than allowedOrigin'), { status: 400 })
+        }
+        const { allowedOrigin } = body
         if (allowedOrigin !== undefined && !isLoopbackOrigin(allowedOrigin)) {
           throw Object.assign(new Error('allowedOrigin must be a canonical http://127.0.0.1 origin'), { status: 400 })
         }
         const { id, sessionToken, expiresAt } = await createSession(allowedOrigin)
+        if (response.destroyed || request.socket.destroyed) return void await endSession(id)   // nobody can get the answer
+        response.once('close', () => { if (!response.writableFinished) void endSession(id) })
         return json(response, 201, {
           id,
           expiresAt,
+          allowedOrigin: allowedOrigin ?? null,
           cdp: { url: `${baseUrl}/v1/sessions/${id}/cdp`, token: sessionToken },
         })
       }
@@ -246,8 +336,16 @@ export function createRemoteBrowserService({
       const match = /^\/v1\/sessions\/([^/]+)(?:\/(cdp))?$/.exec(path)
       if (match) {
         const id = match[1]
+        if (!match[2] && request.method === 'DELETE') {
+          requireServiceAuth(request)
+          if (!sessions.has(id) && !ending.has(id)) return json(response, 410, { error: 'Session expired or unknown' })
+          await endSession(id)
+          response.writeHead(204, { 'cache-control': 'no-store' })
+          return response.end()
+        }
+
         const session = sessions.get(id)
-        if (!session || Date.now() >= session.expiresAt) {
+        if (!session || session.worker.exited || Date.now() >= session.expiresAt) {
           if (session) void endSession(id)
           return json(response, 410, { error: 'Session expired or unknown' })
         }
@@ -260,19 +358,12 @@ export function createRemoteBrowserService({
             clientHints: remoteCdpClientHints(session.worker.wsEndpoint),
           })
         }
-
-        if (!match[2] && request.method === 'DELETE') {
-          requireServiceAuth(request)
-          await endSession(id)
-          response.writeHead(204, { 'cache-control': 'no-store' })
-          return response.end()
-        }
       }
 
       json(response, 404, { error: 'Not found' })
     } catch (error) {
       const status = error.status ?? 500
-      if (status >= 500) {
+      if (status === 500) {
         json(response, status, { error: 'Remote browser service failed' })
       } else {
         json(response, status, { error: error.message })
@@ -283,6 +374,8 @@ export function createRemoteBrowserService({
   return Object.freeze({
     get activeSessions() { return sessions.size },
     async listen(port = 0) {
+      stopping = false
+      void removeEndedSessions()
       http = createServer(handle)
       await once(http.listen(port, listenHost), 'listening')
       const address = http.address()
@@ -290,9 +383,14 @@ export function createRemoteBrowserService({
       return baseUrl
     },
     async close() {
+      stopping = true
+      const stopped = new Promise(resolve => http ? http.close(resolve) : resolve())
+      // A connection that still has an answer to give becomes idle only later.
+      const idle = setInterval(() => http?.closeIdleConnections(), 50)
+      await Promise.allSettled(creating)   // also those whose client has gone
       await endAll()
-      await new Promise(resolve => http?.close(resolve))
-      await endAll()   // a session whose creation was in progress
+      await stopped
+      clearInterval(idle)
     },
     url: () => baseUrl,
   })

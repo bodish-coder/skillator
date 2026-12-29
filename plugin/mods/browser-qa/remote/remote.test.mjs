@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createSocket } from 'node:dgram'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -167,6 +167,8 @@ test('A299: a session leaves the environment of the host process unchanged', asy
   assert.equal(process.env.MY_TOKEN, 'fixture')
 })
 
+// On the code before A299, all four parts fail on Windows, but only "killed worker" fails
+// on Linux: there SIGTERM did let the worker close its browser. The others guard that.
 test('A299: no browser and no folder of a session stays after close, delete, expiry or a killed worker', async t => {
   const ends = {
     close: service => service.close(),
@@ -205,14 +207,16 @@ test('A299: no browser and no folder of a session stays after close, delete, exp
 
 test('A299: a worker that is killed while it starts leaves nothing, and the service reports the failure', async t => {
   const scripts = await mkdtemp(join(tmpdir(), 'skillator-remote-worker-'))
-  t.after(() => rm(scripts, { recursive: true, force: true }))
+  t.after(() => rm(scripts, { recursive: true, force: true, maxRetries: 10 }))
   const workerModule = join(scripts, 'worker.mjs')
+  const browser = join(scripts, process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell')
+  await copyFile(process.execPath, browser)
   await writeFile(workerModule, `import { spawn } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-const profile = mkdtempSync(join(tmpdir(), 'profile-'))   // a stand-in for the browser and its profile
-spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', profile], { detached: true, stdio: 'ignore', windowsHide: true })
+const profile = mkdtempSync(join(tmpdir(), 'playwright_chromiumdev_profile-'))   // a stand-in for the browser and its profile
+spawn(${JSON.stringify(browser)}, ['-e', 'setInterval(() => {}, 1000)', '--', '--user-data-dir=' + profile], { detached: true, stdio: 'ignore', windowsHide: true })
   .once('spawn', () => process.kill(process.pid, 'SIGKILL'))
 `)
   const root = await ownTemp(t)
