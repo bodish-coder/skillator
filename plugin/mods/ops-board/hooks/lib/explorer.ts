@@ -1135,7 +1135,10 @@ const held = (x: Explorer): Explorer => {
   return { ...x, changes: Object.fromEntries(Object.entries(x.changes).filter(([k]) => keep.has(k))) }
 }
 
-export const withLog = (x: Explorer, out: string): Explorer => held({ ...x, commits: parseLog(out) })
+export const withLog = (x: Explorer, out: string): Explorer => held({ ...x, commits: parseLog(out), logNote: null })
+// A304: what Commits says while it has no list: a failure stays until a read works.
+export const logFailed = (x: Explorer, why: string): Explorer => ({ ...x, commits: null, logNote: `git log not read: ${clean(why.replace(/\s*\n\s*/g, ' '))}` })
+export const logSlow = (x: Explorer): Explorer => (x.commits || x.logNote ? x : { ...x, logNote: 'git is slow - still reading git log…' })
 
 export const parseCount = (out: string): { ahead: number; behind: number } | null => {
   const m = /^(\d+)\t(\d+)\s*$/.exec(out)
@@ -1341,7 +1344,7 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
     head(COMMITS, 'Commits', x.commits ? x.commits.length : null,
       up === 'none' ? '  no upstream' : up ? `  ↑${up.ahead} ↓${up.behind} vs ${up.name}` : '', 'permission')
     if (x.open.includes(COMMITS)) {
-      if (!x.commits) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  reading git log…', dim: true }] })
+      if (!x.commits) out.push({ key: 'xlog:none', item: null, segs: [{ text: cut('  ' + (x.logNote ?? 'reading git log…'), cols - 1), dim: true }] })
       else if (!x.commits.length) out.push({ key: 'xlog:none', item: null, segs: [{ text: '  no commits yet', dim: true }] })
       commitRows('xc:', x.commits ?? [])
     }

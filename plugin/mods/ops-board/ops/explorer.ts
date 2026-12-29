@@ -8,7 +8,7 @@ import type { Effect, Key, RunResult, State, Step, Then } from './state'
 import {
   abortConflictArgs, ACTION_ARGS, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, outputTail, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch,
   changeArgs, commitLines, COUNT_ARGS, DIFF_CACHED_ARGS, DIRTY_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, HEAD_ARGS,
-  INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
+  INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, logFailed, logSlow, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
   pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress,
   staleAction, STATUS_ARGS, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
   withError, withFiles, withIncoming, withLockTodo, withLog, withUpstream, withWorktree,
@@ -16,7 +16,8 @@ import {
 
 // The model, the file list it was drawn from, and the active standalone git action (F154).
 // A195: the presses on Changes rows waiting for git, and how many were made.
-export type ExState = { x: Explorer; files: string[] | null; action?: Action | null; staging?: StagePress[]; presses?: number }
+export type ExState = { x: Explorer; files: string[] | null; action?: Action | null; staging?: StagePress[]; presses?: number
+  readingSince?: number | null }   // A304: the git read (gitGen) under way began then: the timer starts no other
 export const EX0: ExState = { x: EMPTY, files: null, action: null }
 
 const git = (args: string[], then: Then, o?: { env?: Record<string, string>; timeoutMs?: number }): Effect =>
@@ -72,9 +73,11 @@ function failRead(s: State, err: string): State {
   return {
     ...s,
     gitActivity: { ...s.gitActivity, readError: ascii(err) },
-    explorer: { ...s.explorer, x: { ...s.explorer.x, upstream: null, incoming: null, commits: null, worktree: null } },
+    explorer: { ...s.explorer, readingSince: null, x: logFailed({ ...s.explorer.x, upstream: null, incoming: null, worktree: null }, err) },
   }
 }
+// The timer came while a read was under way: it goes on, and Commits says why there is no list yet.
+export const gitStillReading = (s: State, now: number): State => (now - (s.explorer.readingSince ?? now) < 5000 ? s : setX(s, logSlow))
 
 // A195: a status read that a stage ran beside may be from before it: only the queue's own read then counts.
 type StatusRead = RunResult & { mark?: number }
@@ -98,7 +101,7 @@ function publishRead(
     inc && inc.code !== 0 ? shortErr(inc) : '',
   ].filter(Boolean)
   let x = s.explorer.x
-  x = lg.code === 0 || emptyLog ? withLog(x, lg.code === 0 ? lg.out : '') : { ...x, commits: null, changes: {} }
+  x = lg.code === 0 || emptyLog ? withLog(x, lg.code === 0 ? lg.out : '') : logFailed({ ...x, changes: {} }, shortErr(lg))
   if (!isBeforeStage(s, st.mark)) x = st.code === 0 ? withWorktree(x, parseStatus(st.out)) : { ...x, worktree: null }
   if (up.code === 128) x = withUpstream(x, null, null)
   else if (up.code !== 0) x = { ...x, upstream: null, incoming: null }
@@ -107,7 +110,7 @@ function publishRead(
     x = inc && inc.code === 0 ? withIncoming(x, inc.out) : { ...x, incoming: null }
   }
   const activity: GitActivity = { ...observed, readError: bits.join('; ') || null }
-  let next: State = { ...s, gitActivity: activity, explorer: { ...s.explorer, x } }
+  let next: State = { ...s, gitActivity: activity, explorer: { ...s.explorer, readingSince: null, x } }
   if (!seen && branch && head) {
     next = { ...next, gitSeen: { branch, head } }
     return {
@@ -207,7 +210,7 @@ function onCache(gen: number): Then {
   return r => s => {
     if (!liveGen(gen, s)) return s
     const root = (r.argv[0] || '').trim()
-    if (!root) return { ...s, gitActivity: { ...s.gitActivity, readError: 'Not checked: not a git repo' } }
+    if (!root) return failRead(s, 'Not checked: not a git repo')
     let next = s
     if (s.gitActivity.root !== root) {
       const stored = r.code === 0 ? parseCache(r.out) : null
@@ -223,19 +226,20 @@ function onCache(gen: number): Then {
           ...s.explorer,
           x: {
             ...s.explorer.x,
-            selected: null, commits: null, incoming: null, upstream: null, worktree: null, changes: {},
+            selected: null, commits: null, logNote: null, incoming: null, upstream: null, worktree: null, changes: {},
             open: s.explorer.x.open.filter(k => !k.startsWith('xc:') && !k.startsWith('xi:')),
           },
         },
       }
     }
-    return { state: next, effects: [readLoop(gen, false)] }
+    return { state: { ...next, explorer: { ...next.explorer, readingSince: s.now } }, effects: [readLoop(gen, false)] }
   }
 }
 
 export function pollGitActivity(s: State): Step {
   const gen = s.gitGen + 1
-  return { state: { ...s, gitGen: gen }, effects: [cacheRead(onCache(gen))] }
+  // not begun yet: its effect can wait behind others (the runs poll), and the timer may then read first
+  return { state: { ...s, gitGen: gen, explorer: { ...s.explorer, readingSince: null } }, effects: [cacheRead(onCache(gen))] }
 }
 
 export function markGitSeen(s: State): Step {

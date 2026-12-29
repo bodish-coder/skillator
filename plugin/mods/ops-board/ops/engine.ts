@@ -22,7 +22,7 @@ import { parseRunFile, RUN_FILE } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import { enterRunEffect, onJobEnd, onJobOut, onRunFile, rescan } from './runtab'
 import { NO_GIT } from '../hooks/lib/explorer'
-import { backgroundFetchStep, enterExplorer, isNetworkGit, pollGitActivity } from './explorer'
+import { backgroundFetchStep, enterExplorer, gitStillReading, isNetworkGit, pollGitActivity } from './explorer'
 import type { CodexSessions } from './codex-sessions'
 import { onCodexSessions } from './codex-session-ui'
 
@@ -62,8 +62,6 @@ export function makeEngine(o: EngineOpts): Engine {
   let codex: CodexSessions | undefined
   let codexStop: Promise<void> | undefined
   const timers: ReturnType<typeof setInterval>[] = []
-  let gitBusy = false
-  let gitAgain = false
   let autoRunning = false
   let autoAttemptAt = -Infinity
   const draw = () => { if (!stopped) o.onChange() }
@@ -505,22 +503,13 @@ export function makeEngine(o: EngineOpts): Engine {
     draw()
   }
 
-  // F261: one local read at a time. A newer request bumps the generation so a stale
-  // branch cannot publish, then this loop reads once more. Fetch is not part of the read.
+  // F261: the timer's local read; fetch is not part of it. A304: a read under way, the timer's own or a
+  // key's, goes on to its end - only a newer read that a person asks for replaces it (gitGen) - or a slow
+  // git would be cancelled at each tick and never show its commits.
   const refreshGit = async (allowFetch: boolean) => {
-    if (stopped || (state.tab !== 'dashboard' && state.tab !== 'runs')) return
-    if (gitBusy || autoRunning) {
-      gitAgain = true
-      state = { ...state, gitGen: state.gitGen + 1 }
-      return
-    }
-    gitBusy = true
-    try {
-      do {
-        gitAgain = false
-        await apply(pollGitActivity(state))
-      } while (gitAgain && !stopped)
-    } finally { gitBusy = false }
+    if (stopped || autoRunning || (state.tab !== 'dashboard' && state.tab !== 'runs')) return
+    if (state.explorer.readingSince != null) { state = gitStillReading(state, Date.now()); draw(); return }
+    await apply(pollGitActivity(state))
     if (stopped || once || !allowFetch || autoRunning) return
     if (state.tab !== 'dashboard' && state.tab !== 'runs' || state.explorer.action) return
     const fx = backgroundFetchStep(state, Date.now(), autoAttemptAt)

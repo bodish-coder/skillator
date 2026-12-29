@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { access, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1112,6 +1113,77 @@ test('F273: v takes the commit under the marker at the press, not where the mark
   }
   assert.deepEqual(s.explorer.action?.args, ['revert', '--no-edit', SHA2])
   assert.match(text(s), /commit {2}89abcde F74: rename/)
+})
+
+// The board on Workflows with a git that takes `ms` for each call; time is the test's own.
+const slowBoard = async (t: TestContext, ms: number, log = () => ok(LOG), more: Partial<Host> = {}, tab: State['tab'] = 'runs') => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'] })
+  const ran: string[] = []
+  const host = {
+    win: false, skillsDir: null, repoRoot: '/r', async run() { return { code: 127, out: '', err: 'not here', argv: [] } },
+    async stat() { return null }, async read(p: string) { throw new Error('no ' + p) }, gitEmail: async () => null,
+    git: (args: string[]) => new Promise<RunResult>(done => { setTimeout(() => {
+      const a = args.join(' ')
+      ran.push(a)
+      done(a === LOG_ARGS.join(' ') ? log() : a === 'rev-parse HEAD' ? ok(SHA1 + '\n') : /show-current/.test(a) ? ok('main\n') : gitOut(args))
+    }, ms) }),
+    ...more,
+  } as unknown as Host
+  const e = makeEngine({ host, email: null, once: false, onChange: () => {}, onQuit: () => {},
+    state: { ...initial(100, 40, 0), tab, runsOpen: ['commits'], runsSelected: 'xs:commits', explorer: { ...initial(100, 40, 0).explorer, x: { ...EMPTY, open: ['xs:commits'] } } } })
+  const pass = async (time: number) => { for (let at = 0; at < time; at += 100) { t.mock.timers.tick(100); await new Promise(r => setImmediate(r)) } }
+  await e.start()
+  return { e, pass, ran, screen: () => text(e.state) }
+}
+test('A304: the 5-second timer does not cancel a slow read: Commits says git is slow, then shows them', async t => {
+  const b = await slowBoard(t, 1600)                          // about ten calls a read: 16 s
+  try {
+    await b.pass(2000)
+    assert.match(b.screen(), /reading git log…/)
+    await b.pass(6000)
+    assert.match(b.screen(), /git is slow - still reading git log…/)
+    await b.pass(14000)
+    assert.equal(b.e.state.explorer.x.commits?.length, 2)
+    assert.doesNotMatch(b.screen(), /reading git log/)
+    assert.match(b.screen(), /F75: explorer/)
+    await b.pass(20000)                                       // and the timer still reads again
+    assert.ok(b.ran.filter(a => a === LOG_ARGS.join(' ')).length >= 2)
+  } finally { await b.e.stop() }
+})
+test('A304: a read that a key started is not cancelled by the timer; a newer read by a key replaces it', async t => {
+  const b = await slowBoard(t, 1600)
+  try {
+    await b.pass(3000)
+    void b.e.point({ kind: 'git-refresh' })
+    const gen = b.e.state.gitGen
+    await b.pass(14000)                                       // two ticks
+    assert.equal(b.e.state.gitGen, gen)
+    await b.pass(5000)
+    assert.equal(b.e.state.explorer.x.commits?.length, 2)
+  } finally { await b.e.stop() }
+})
+test('A304: a read that still waits behind the runs poll does not hold the timer back, and git is not called slow', async t => {
+  const b = await slowBoard(t, 100, undefined, {
+    skillsDir: '/s', run: () => new Promise<RunResult>(done => { setTimeout(() => done({ code: 1, out: '', err: 'late', argv: [] }), 40000) }) }, 'tickets')
+  try {
+    void b.e.point({ kind: 'tab', tab: 'runs' })               // the runs poll, then the git read
+    await b.pass(4900)
+    assert.doesNotMatch(b.screen(), /git is slow/)
+    await b.pass(3000)
+    assert.equal(b.e.state.explorer.x.commits?.length, 2)
+  } finally { await b.e.stop() }
+})
+test('A304: a log that fails or takes too long is said in Commits, until a read works', async t => {
+  let log: RunResult = { code: -1, out: '', err: 'timed out after 15 s', argv: [] }
+  const b = await slowBoard(t, 10, () => log)
+  try {
+    await b.pass(1000)
+    assert.match(b.screen(), /git log not read: timed out after 15 s/)
+    log = ok(LOG)
+    await b.pass(6000)
+    assert.doesNotMatch(b.screen(), /git log not read/)
+    assert.match(b.screen(), /F75: explorer/)
+  } finally { await b.e.stop() }
 })
 
 test('A303: an abort does not run beside a stage, and no stage starts beside an abort', () => {

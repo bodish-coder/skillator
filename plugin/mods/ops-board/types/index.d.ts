@@ -204,6 +204,7 @@ export type Explorer = {
   files: number | null                  // tracked files; null: not read yet
   tree: TreeRow[]; treeMore: number     // the rows drawn (open folders only); rows past MAX_TREE
   commits: Commit[] | null
+  logNote?: string | null               // A304: why commits is null: the read failed, or git is slow; none: being read
   changes: Record<string, { list: Change[]; more: number }>   // open commits only
   error: string | null
   // F103: the branch's upstream (null: not read yet) and the commits it has that HEAD has not

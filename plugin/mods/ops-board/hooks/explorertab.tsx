@@ -5,7 +5,7 @@ import { gitBin } from './lib/host'
 import {
   abortConflictArgs, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
   COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, GIT_LOCK_ARGS, HEAD_ARGS,
-  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOCK_TODO, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
+  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOCK_TODO, LOG_ARGS, logFailed, logSlow, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
   OUTGOING_LOG_ARGS, outputTail, parseCount, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress, staleAction,
   STATUS_ARGS, syncDiffArgs, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withError,
@@ -77,7 +77,12 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
   const gen = ++generation
   const repo = await $.session.repo()
   const root = repo?.root ?? ''
-  if (!root) { await update($, activityA, a => ({ ...a, readError: 'Not checked: not a git repo' })); return }
+  // no read: nothing of an older one stays on the screen as if it were now
+  const failRead = async (why: string) => {
+    await update($, activityA, a => ({ ...a, readError: why }))
+    await update($, explorerA, x => logFailed({ ...x, upstream: null, incoming: null, worktree: null }, why))
+  }
+  if (!root) return failRead('Not checked: not a git repo')
   const previous = await read($, activityA)
   let seen = await read($, seenA)
   if (previous.root !== root) {
@@ -87,7 +92,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
     await update($, autoFetchA, () => stored?.autoFetch === true)
     await update($, activityA, a => ({ ...a, root, branch: null, head: null, headNotice: null,
       lastFetchAt: stored?.lastFetchAt ?? null, autoFetch: stored?.autoFetch === true, fetchError: null }))
-    await update($, explorerA, x => ({ ...x, selected: null, commits: null, incoming: null, upstream: null, worktree: null, refused: [], changes: {},
+    await update($, explorerA, x => ({ ...x, selected: null, commits: null, logNote: null, incoming: null, upstream: null, worktree: null, refused: [], changes: {},
       open: x.open.filter(k => !k.startsWith('xc:') && !k.startsWith('xi:')) }))
   }
   const branch = await git($, 'branch', BRANCH_ARGS)
@@ -95,10 +100,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
   const b = branch.ok ? branch.out.trim() || 'HEAD' : null
   const h = head.ok ? head.out.trim() : head.code === 128 ? '' : null
   if (!branch.ok || h === null) {
-    if (gen === generation) {
-      await update($, activityA, a => ({ ...a, readError: !branch.ok ? branch.err : (head as { err: string }).err }))
-      await update($, explorerA, x => ({ ...x, upstream: null, incoming: null, commits: null, worktree: null }))
-    }
+    if (gen === generation) await failRead(!branch.ok ? branch.err : (head as { err: string }).err)
     return
   }
   const log = await git($, 'log', LOG_ARGS)
@@ -114,9 +116,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
   const againHead = headAgain.ok ? headAgain.out.trim() : headAgain.code === 128 ? '' : null
   if (!branchAgain.ok || againHead === null || (branchAgain.out.trim() || 'HEAD') !== b || againHead !== h) {
     if (!retry) return snapshot($, true)
-    await update($, activityA, a => ({ ...a, readError: 'Not checked (checkout moved during read)' }))
-    await update($, explorerA, x => ({ ...x, upstream: null, incoming: null, commits: null, worktree: null }))
-    return
+    return failRead('Not checked (checkout moved during read)')
   }
   // Mark seen can land during the reads above. The seen value from the start of
   // this snapshot would put the notice back; use whatever is stored now.
@@ -144,7 +144,7 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
     count && (!count.ok ? count.err : count.cut || !parseCount(count.out) ? 'git counts not checked' : null),
     inc && (!inc.ok ? inc.err : inc.cut && 'incoming log truncated')].filter(Boolean).join('; ') || null }))
   await update($, explorerA, x => {
-    let y = log.ok && !log.cut || emptyLog ? withLog(x, log.ok ? log.out : '') : { ...x, commits: null, changes: {} }
+    let y = log.ok && !log.cut || emptyLog ? withLog(x, log.ok ? log.out : '') : logFailed({ ...x, changes: {} }, log.ok ? 'its output was truncated' : log.err)
     if (mark === presses) y = st.ok && !st.cut ? withWorktree(y, parseStatus(st.out)) : { ...y, worktree: null }
     y = up.ok ? withUpstream(y, up.out.trim(), count?.ok && !count.cut ? count.out : null)
       : up.code === 128 ? withUpstream(y, null, null) : { ...y, upstream: null, incoming: null }
@@ -160,10 +160,19 @@ async function snapshot($: EngineInterface, retry = false): Promise<void> {
   }
 }
 
-export async function pollGitActivity($: EngineInterface): Promise<void> {
-  if (reading) { requested = true; return reading }
+const SLOW_MS = 5000
+// A304: the timer (isTimer) asks for no second read behind one under way: with a slow git those who wait
+// for the read (Commits opening) would wait for that one too. A slow or failed read says so in Commits.
+export async function pollGitActivity($: EngineInterface, isTimer = false): Promise<void> {
+  if (reading) { if (!isTimer) requested = true; return reading }
+  const ended = new AbortController()
+  void $.clock.sleep(SLOW_MS, { signal: ended.signal }).then(() => update($, explorerA, logSlow)).catch(() => {})
   reading = (async () => { do { requested = false; await snapshot($) } while (requested) })()
-  try { await reading } finally { reading = null }
+  try { await reading }
+  catch (e) {
+    await update($, explorerA, x => (x.commits ? x : logFailed(x, errText(e)))).catch(() => {})
+    throw e
+  } finally { ended.abort(); reading = null }
 }
 
 export async function markGitSeen($: EngineInterface): Promise<void> {

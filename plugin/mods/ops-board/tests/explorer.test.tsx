@@ -3,7 +3,7 @@ import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import {
   abortConflictArgs, ACTION_ARGS, buildConflictResolutionPlan, canRunSwitch, COMMITS, commitLines, EMPTY, explorerLines,
-  findUntrackedSwitchBlockers, formatGitFailure, INCOMING, isRunRef, parseCount, parseStatus, pickBranch,
+  findUntrackedSwitchBlockers, formatGitFailure, INCOMING, isRunRef, LOG_ARGS, parseCount, parseStatus, pickBranch,
   moveSel, observeGitActivity, planAction, reviewStagedCommit, reviewSyncChanges, selectedOf, stageArgs, toggle, unstageArgs, withChanges, withIncoming, withLog,
   withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
@@ -1245,6 +1245,51 @@ test('A303 the pane: the toast of a refusal names the file, in clean text; a loc
   await p.press(odd); await p.go()
   expect(p.w.toasts.at(-1)).toBe(`■ ab.txt: git stage failed: fatal: Unable to create '/r/.git/index.lock': File exists - if no git runs, delete that file`)
   await p.ui.unmount()
+})
+
+test('A304 the pane: the timer adds no second read behind a slow one, and Commits says git is slow, then shows them', WITH, async ($, on) => {
+  const [w, clock] = world(on)
+  let open = () => {}
+  const gate = new Promise<void>(r => { open = r })
+  let slow = false
+  w.before = args => (slow && args.join(' ').includes('HEAD..@{upstream}') ? gate : undefined)
+  await start($, clock)
+  slow = true
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 80, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  void ui.press({ key: 'tab:runs' }); await clock.settle()
+  void ui.press({ key: 'xs:commits' }); await clock.settle()
+  const logs = () => gitRuns(w).filter(r => r.argv.slice(1).join(' ') === LOG_ARGS.join(' ')).length
+  const text = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join('\n')
+  expect(logs()).toBe(1)
+  expect(await text()).toContain('reading git log…')
+  await clock.advance(6000); await clock.settle()
+  expect(await text()).toContain('git is slow - still reading git log…')
+  await clock.advance(9000); await clock.settle()
+  open(); await clock.settle()
+  expect(logs()).toBe(1)
+  expect(await text()).not.toContain('reading git log')
+  expect(await ui.find({ key: 'xc:' + SHA1 })).toBeDefined()
+  await ui.unmount()
+})
+
+test('A304 the pane: a log that fails or takes too long is said in Commits, until a read works', WITH, async ($, on) => {
+  const [w, clock] = world(on); await start($, clock)
+  let log: ProcessRunResult | string = 'process timed out after 15000 ms'
+  w.git = args => (args.join(' ') === LOG_ARGS.join(' ') && log ? log as never : answer(args))
+  const ui = await mountWorkflows($, clock, 'terminal', 90)
+  await ui.press({ key: 'xs:commits' }); await clock.settle()
+  const text = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join('\n')
+  await ui.press({ key: 'git:refresh' }); await clock.settle()
+  expect(await text()).toContain('git log not read: git log timed out after 15s')
+  log = ran('', 128, 'fatal: bad object HEAD')
+  await ui.press({ key: 'git:refresh' }); await clock.settle()
+  expect(await text()).toContain('git log not read: git log failed: fatal: bad object HEAD')
+  log = ''
+  await ui.press({ key: 'git:refresh' }); await clock.settle()
+  expect(await text()).not.toContain('git log not read')
+  expect(await ui.find({ key: 'xc:' + SHA1 })).toBeDefined()
+  await ui.unmount()
 })
 
 // --- F151 / F152: the session's own model ($.model.complete) is the review delegate ---

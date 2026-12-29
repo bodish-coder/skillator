@@ -642,7 +642,7 @@ async function arm($: EngineInterface) {
   every($, 5000, async () => {
     const tab = await read($, tabA)
     if (tab === 'dashboard' || tab === 'runs') {
-      await pollGitActivity($)
+      await pollGitActivity($, true)
       await backgroundFetch($)
     }
   })
