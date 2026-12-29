@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkSkillSizes, findSkillMdFiles } from './check-skill-size.mjs';
 import { findBrokenLinks, findLayoutViolations, FORBIDDEN_ROOT_NAMES } from './check-skill-layout.mjs';
 import { scanText, checkHiddenContent, listSkillMarkdown } from './check-hidden-content.mjs';
@@ -47,6 +49,19 @@ test('A284: a link in a reference is read from the folder of that reference', ()
   assert.deepEqual(findBrokenLinks({ root }), [
     ...['references/b.md', 'gone.md', '100%.md'].map(link => ({ path: 'plugin/skills/demo/references/a.md', reason: `link to a missing file: ${link}` })),
   ]);
+});
+
+test('A290: the command itself fails on a broken link', () => {
+  const skills = mkdtempSync(join(tmpdir(), 'skill-links-'));
+  mkdirSync(join(skills, 'demo'));
+  const run = text => {
+    writeFileSync(join(skills, 'demo/SKILL.md'), text, 'utf8');
+    return spawnSync(process.execPath, [fileURLToPath(new URL('./check-skill-layout.mjs', import.meta.url)), '--skills-dir', skills], { encoding: 'utf8' });
+  };
+  assert.equal(run('[a](SKILL.md)\n').status, 0);
+  const broken = run('[a](gone.md)\n');
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /link to a missing file: gone\.md/);
 });
 
 test('A293: a link out of the skills folder is refused, also when the file is there', () => {
