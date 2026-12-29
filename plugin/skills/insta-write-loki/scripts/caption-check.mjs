@@ -27,6 +27,7 @@ export function checkCaption(raw, slides) {
   for (const [what, n] of Object.entries(counts)) {
     if (n > MAX[what]) fails.push(`${n} ${what}; the limit is ${MAX[what]}`);
   }
+  if (slides === 1) fails.push('1 slide; a carousel needs at least 2');
   if (text !== caption) warns.push('some accents are stored as separate characters; they are counted here in the composed form');
   const figures = caption.match(/\p{N}+(?:[.,]\p{N}+)*%?/gu);
   if (figures) warns.push(`figures need a source from the user: ${figures.join(', ')}`);

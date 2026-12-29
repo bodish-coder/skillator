@@ -53,7 +53,7 @@ Run it on every caption that you show, in any job.
 3. Fix each `fail` and run again. Report what is left of the `warn` lines. Delete the
    file.
 
-It fails over 2200 characters, 30 hashtags, 20 @ tags or 20 carousel slides. Source:
+It fails over 2200 characters, 30 hashtags, 20 @ tags or 20 carousel slides, and with 1 slide. Source:
 [Meta's API page](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media),
 checked 2026-12-27. Meta does not say how it counts an emoji. The check counts the
 stricter way (UTF-16 units, so 🚀 is 2 and a joined emoji is more); say so when a

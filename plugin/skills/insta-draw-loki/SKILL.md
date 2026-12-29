@@ -58,7 +58,10 @@ JPEG, and you look at it. It **never posts**: no upload, no login. No paid image
 4. **Look.** Open every JPEG with your image viewer tool and judge it: the
    [render-and-look loop](../canvas-arwen/references/render-and-look.md), at full size and
    about 400 px wide. The script cannot see a covered face, text on a busy photo, pale SVG text, text
-   under another element, a bad crop or a dull layout. For slides, also compare them: same
+   under another element, a bad crop or a dull layout. It also does not see, or measures wrongly:
+   list numbers in the margin, `foreignObject`, form fields, `::first-line`, shadow DOM,
+   perspective, mask, filter, blend mode, `background-clip: text`, and a font name that has no
+   `@font-face`. Avoid these, or look at them closely. For slides, also compare them: same
    margins, same type, one clear order. Fix, render and look again.
 5. **Never show a picture that you did not open.** If you cannot open images, say so.
 

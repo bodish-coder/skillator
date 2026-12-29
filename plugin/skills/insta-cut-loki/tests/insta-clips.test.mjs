@@ -88,6 +88,19 @@ test('a caption label is not half a sentence', () => {
   assert.deepEqual(one(cues, '6-14').warnings, []);
 });
 
+test('A290: an edge that falls inside an overlapping caption is a warning', () => {
+  const cues = [cue(0, 5), cue(4, 9, 'Over the end.'), cue(9, 12)];
+  assert.match(one(cues, '0-3.5').warnings.join(), /cuts through a caption.*"Over the end\."/);
+  assert.deepEqual(one(cues, '0-8').warnings, []);
+  assert.match(one([cue(0, 5, 'Before.'), cue(4, 9)], '6-9').warnings.join(), /"Before\."/);
+});
+
+test('cues in any order give the same span', () => {
+  const cues = [cue(8, 12, 'Three.'), cue(0, 4, 'One.'), cue(4, 8, 'Two.')];
+  const r = one(cues, '1-11');
+  assert.deepEqual([r.start, r.end, r.first, r.last, r.warnings], [0, 12, 'One.', 'Three.', []]);
+});
+
 test('times: seconds, m:ss, h:mm:ss, SRT commas; nothing else', () => {
   assert.deepEqual(parseSpan('75:30-1:16:00,5'), { start: 4530, end: 4560.5 });
   for (const bad of ['', '5', '1:75-2:00', '1:60:00-2:00:00', '1-2-3', 'a-b', '1e3-2e3']) assert.throws(() => parseSpan(bad), /not a span/, bad);
@@ -102,6 +115,6 @@ test('the skill folder can be reached through a link', () => {
 });
 
 test('PowerShell keeps accents when its output is piped', { skip: process.platform !== 'win32' }, () => {
-  const r = spawnSync('powershell', ['-NoProfile', '-Command', `$t = & '${script('ps1')}' '${talk}' 4.2-16.2 | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
+  const r = spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); $t = & '${script('ps1')}' '${talk}' 4.2-16.2 | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
   assert.match(r.stdout, /Zoë opened the café[^]*crêpes/);
 });

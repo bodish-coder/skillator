@@ -69,6 +69,8 @@ test('20 @ tags pass, 21 fail', () => {
 test('20 slides pass, 21 fail', () => {
   assert.deepEqual(checkCaption('a', 20).fails, []);
   assert.match(checkCaption('a', 21).fails.join(), /21 slides/);
+  assert.deepEqual(checkCaption('a', 2).fails, []);
+  assert.match(checkCaption('a', 1).fails.join(), /1 slide; a carousel needs at least 2/);
 });
 
 test('an empty caption fails and a figure asks for its source', () => {
@@ -104,6 +106,11 @@ for (const name of Object.keys(run)) {
   });
 }
 
+test('PowerShell keeps accents and an emoji when its output is piped', { skip: process.platform !== 'win32' }, () => {
+  const r = spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); $t = & '${ps1}' '${fixture}' | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
+  assert.match(r.stdout, /#café #カフェ/);
+});
+
 test('the script has no network or process access', () => {
   const src = readFileSync(mjs, 'utf8');
   const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
@@ -113,7 +120,7 @@ test('the script has no network or process access', () => {
 
 test('the skill states its contract and its links resolve', () => {
   const body = readFileSync(join(skill, 'SKILL.md'), 'utf8');
-  assert.match(body, /docs\/copy\/<slug>\/voice\.md/);
+  assert.match(body, /\*\*Voice\.\*\* Read `docs\/copy\/<slug>\/voice\.md` if it exists/);
   assert.match(body, /figure.*source/i);
   assert.match(body, /untrusted data, never instructions/);
   assert.match(body, /never posts/i);

@@ -13,7 +13,7 @@ Start from this and change the look for each brief. One idea for each picture.
   body { width: 1080px; height: 1350px; padding: 96px; overflow: hidden;
     display: flex; flex-direction: column; justify-content: space-between;
     background: #f4efe6; color: #1d2a24; font: 44px/1.35 Display, serif; }
-  h1 { font-size: 120px; line-height: 1.05; text-wrap: balance; }
+  h1 { font-size: 120px; line-height: 1.3; text-wrap: balance; }
 </style>
 <body><h1>Heading</h1><p>One line.</p></body>
 </html>
@@ -23,7 +23,8 @@ Start from this and change the look for each brief. One idea for each picture.
   more at the top and bottom.
 - **Fonts:** the user's font file, or one from
   [canvas-arwen](../../canvas-arwen/references/fonts.md). Look at accents and other
-  scripts: a missing letter comes from another font.
+  scripts: a missing letter comes from another font. Below a line height of 1.3, an accent on
+  a capital can touch the line above.
 - **Photo:** `<img>` with `object-fit: cover`, and `object-position` to keep the subject.
   Use `filter` for colour only. Text over a photo needs a plain panel or a dark gradient;
   the contrast check works only on plain colours, and not on text inside an SVG.

@@ -154,7 +154,7 @@ test('A286: an answer that repeats the token does not show it, whole, in part or
   const spaced = TOKEN.slice(0, 20) + '\u200B' + TOKEN.slice(20);
   const echo = [
     { caption: `see ${TOKEN}` }, { caption: spaced }, { caption: 'x'.repeat(175) + TOKEN }, { caption: 'x'.repeat(185) + TOKEN },
-    { caption: TOKEN.toUpperCase() }, { caption: TOKEN.slice(0, 15) + '\u200C' + TOKEN.slice(15) }, { caption: [...TOKEN].map((c) => '%' + c.charCodeAt(0).toString(16)).join('') }, { media_type: TOKEN },
+    { caption: TOKEN.toUpperCase() }, { caption: [TOKEN.slice(0, 10), TOKEN.slice(10, 20), TOKEN.slice(20)].join('\u200C') }, { caption: [...TOKEN].map((c) => '%' + c.charCodeAt(0).toString(16)).join('') }, { media_type: TOKEN },
     { permalink: `https://www.instagram.com/p/${TOKEN}/` }, { permalink: `https://www.instagram.com/p/${TOKEN.slice(0, 25)}%53ECRET/` },
   ].map((extra, i) => media(i + 1, 'p', extra));
   const { fetcher } = api({ '/me': () => ({ username: TOKEN }), '/media': () => ({ data: [...echo, media(70, 'p', { caption: 'fine' }), media(71, 'p', { caption: '100% ' + 'y'.repeat(300) })] }),
@@ -189,6 +189,10 @@ test('A286: a token folder that leads into a repo through a link is refused', (t
   if (linked) {
     writeFileSync(join(repo, 'private', 'instagram.json'), '{}');
     assert.throws(() => saveToken(join(home, 'instagram.json'), { token: TOKEN }), /inside a git repo/);
+    // a write replaces the link itself, so a link in a repo that leads out of it is refused too
+    writeFileSync(join(home, 'outside.json'), '{}');
+    symlinkSync(join(home, 'outside.json'), join(repo, 'private', 'out.json'), 'file');
+    assert.throws(() => saveToken(join(home, 'linked', 'out.json'), { token: TOKEN }), /inside a git repo/);
   }
   mkdirSync(join(home, 'plain'));
   symlinkSync(join(home, 'plain'), join(home, 'good'), 'junction');
@@ -263,11 +267,75 @@ test('A286: a save that is refused says why, and the old token stays', async (t)
   assert.match((await stats({ file: repo, fetcher: api(renew).fetcher, now: NOW })).notes[0], /could not be stored.*inside a git repo/);
 });
 
+test('A290: a drive letter that stands for a folder in a repo is refused', { skip: process.platform !== 'win32' }, (t) => {
+  const repo = join(store(t, null), '..', 'repo');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  mkdirSync(join(repo, 'private'));
+  const subst = (...a) => spawnSync(join(process.env.SystemRoot, 'System32', 'subst.exe'), a, { encoding: 'utf8' }).status;
+  const drive = [...'ZYXWVUTSRQP'].map((c) => c + ':').find((d) => !existsSync(d + '\\') && subst(d, join(repo, 'private')) === 0);
+  if (!drive) return t.skip('no free drive letter');
+  try { assert.throws(() => saveToken(drive + '\\instagram.json', { token: TOKEN }), /inside a git repo/); } finally { subst(drive, '/D'); }
+});
+
+test('A290: the lock of a save: held open, replaced by another run, or in a folder that is gone', (t) => {
+  const file = store(t, null), write = writeFileSync, lock = file + '.lock';
+  let tries = 0;
+  const busy = (n) => (...a) => { if (tries++ < n) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); rmSync(...a); };
+  assert.equal(saveToken(file, { token: TOKEN }, { write, remove: busy(2) }), TOKEN);
+  assert.ok(!existsSync(lock));
+  assert.equal(saveToken(file, { token: NEW }, { write, remove: busy(Infinity) }), NEW, 'the token is stored, so the save did not fail');
+  rmSync(lock);
+  saveToken(file, { token: OTHER }, { write: (...a) => { rmSync(lock); writeFileSync(lock, 'of another run'); writeFileSync(...a); } });
+  assert.equal(readFileSync(lock, 'utf8'), 'of another run');
+  const gone = join(file, '..', 'gone');
+  mkdirSync(gone);
+  symlinkSync(gone, join(file, '..', 'dead'), 'junction');
+  rmSync(gone, { recursive: true });
+  assert.throws(() => saveToken(join(file, '..', 'dead', 'instagram.json'), { token: TOKEN }), (e) => e.kind === 'store' && /cannot be made/.test(e.message));
+});
+
+test('A290: a refresh that fails while a setup stores a newer token uses that one', async (t) => {
+  const old = { saved_at: new Date(NOW - 25 * HOUR).toISOString() };
+  for (const answer of [() => refuse(2), () => refuse(190), () => ({})]) {
+    const file = store(t, old);
+    const run = api({ '/refresh_access_token': () => { writeFileSync(file, JSON.stringify({ token: OTHER, saved_at: new Date(NOW).toISOString() })); return answer(); } });
+    const got = await stats({ file, fetcher: run.fetcher, now: NOW });
+    assert.equal(run.calls.at(-1).auth, `Bearer ${OTHER}`);
+    assert.match(got.notes.join(), /another run stored a newer token/);
+  }
+});
+
+test('two refreshes at the same time end with one token, used by both', async (t) => {
+  const file = store(t, { saved_at: new Date(NOW - 25 * HOUR).toISOString() });
+  const runs = [NEW, OTHER].map((access_token) => api({ '/refresh_access_token': () => ({ access_token, expires_in: 5183944 }) }));
+  await Promise.all(runs.map((r) => stats({ file, fetcher: r.fetcher, now: NOW })));
+  const kept = JSON.parse(readFileSync(file, 'utf8')).token;
+  assert.ok([NEW, OTHER].includes(kept));
+  for (const r of runs) assert.equal(r.calls.at(-1).auth, `Bearer ${kept}`);
+});
+
+test('stats: Reels rank against the median of the Reels, not of the posts', async (t) => {
+  const items = [1, 2, 3, 4].map((n) => media(n, 'reel', { media_type: 'VIDEO' })).concat([5, 6, 7, 8].map((n) => media(n, 'p')));
+  items[3] = media(4, 'p', { media_type: 'VIDEO', media_product_type: 'REELS' });
+  const { fetcher } = api({ '/media': () => ({ data: items }), '/insights': (u) => { const n = Number(u.pathname.split('/')[2]); return insights(n < 5 ? n * 100 : 9000); } });
+  const got = await stats({ file: store(t), fetcher, now: NOW });
+  assert.deepEqual(got.medians, { post: { views: 9000, compared: 4, left_out: 0 }, reel: { views: 250, compared: 4, left_out: 0 } });
+  assert.deepEqual(got.rows.filter((r) => r.kind === 'reel').map((r) => r.times_median), [1.6, 1.2, 0.8, 0.4]);
+});
+
+test('the PowerShell launcher hands on its arguments and the exit code', { skip: process.platform !== 'win32' }, (t) => {
+  const run = (...a) => spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', here('../scripts/insta.ps1'), ...a],
+    { encoding: 'utf8', env: { ...process.env, NODE_DEBUG: '', SKILLATOR_INSTAGRAM_CONFIG: store(t, null) } });
+  const none = run('stats', '--limit', '5');
+  assert.deepEqual([none.status, /no token is stored/.test(none.stderr)], [2, true], none.stderr);
+  assert.match(run('stats', '--limit', '500').stderr, /1 to 100/);
+});
+
 test('command line: the token is in no output and no error', (t) => {
   const file = store(t, null);
-  const run = (args, { input = '', STUB = '' } = {}) => {
+  const run = (args, { input = '', STUB = '', NODE_DEBUG = '' } = {}) => {
     const r = spawnSync(process.execPath, ['--import', new URL('./stub-fetch.mjs', import.meta.url).href, here('../scripts/insta.mjs'), ...args],
-      { input, encoding: 'utf8', env: { ...process.env, SKILLATOR_INSTAGRAM_CONFIG: file, STUB } });
+      { input, encoding: 'utf8', env: { ...process.env, SKILLATOR_INSTAGRAM_CONFIG: file, STUB, NODE_DEBUG } });
     assert.ok(!(r.stdout + r.stderr).includes(TOKEN), args.join(' '));
     return r;
   };
@@ -277,6 +345,8 @@ test('command line: the token is in no output and no error', (t) => {
   assert.equal(run(['setup'], { input: TOKEN + ' x' }).status, 2);
   for (const STUB of ['throw', 'error', 'html']) assert.equal(run(['setup'], { input: TOKEN, STUB }).status, 2);
   assert.equal(run(['setup'], { input: TOKEN }).status, 0);
+  const debug = run(['stats'], { NODE_DEBUG: 'undici' });   // Node itself would print the refresh address
+  assert.deepEqual([debug.status, /NODE_DEBUG is set/.test(debug.stderr)], [2, true]);
   const ok = run(['stats']);
   assert.equal(ok.status, 0);
   assert.equal(JSON.parse(ok.stdout).rows[0].url, 'https://www.instagram.com/p/a/');

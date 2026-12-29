@@ -2,11 +2,11 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { draw, findBrowser, refusal } from '../scripts/insta-draw.mjs';
+import { draw, findBrowser, META, refusal } from '../scripts/insta-draw.mjs';
 
 const skill = fileURLToPath(new URL('..', import.meta.url));
 const mjs = join(skill, 'scripts', 'insta-draw.mjs');
@@ -97,6 +97,9 @@ test('slides keep the given order, are JPEG of the chosen size, and replace the 
   // The second page of the first run is now alone and first: same page at the same size, same bytes.
   await draw({ out: o, pages: [pages[1]] });
   assert.ok(readFileSync(join(o, '01.jpg')).equals(green));
+  // the middle page cannot show that the order is turned round; the first one can
+  await draw({ out: o, pages: [pages[0]] });
+  assert.ok(readFileSync(join(o, '01.jpg')).equals(red));
   const [story] = await draw({ out: o, pages: [page('story.html', html('<p class="at" style="top:100px">haut</p>'))], size: '1080x1920' });
   assert.equal(jpegSize(story.file), '1080x1920');
   assert.match(story.problems.join(), /250 px at the top/);
@@ -158,6 +161,25 @@ for (const [name, cmd, pre] of [['node', process.execPath, [mjs]], ['powershell'
     assert.equal(run().status, 2);
   });
 }
+
+test('a link inside the folder that leads out of it is refused', () => {
+  const home = mkdtempSync(join(dir, 'home-')), away = mkdtempSync(join(dir, 'away-'));
+  writeFileSync(join(away, 'a.png'), '');
+  symlinkSync(away, join(home, 'linked'), 'junction');
+  const roots = [{ given: home, real: realpathSync.native(home) }];
+  assert.match(refusal(pathToFileURL(join(home, 'linked', 'a.png')).href, roots), /outside the given folders/);
+});
+
+test('a picture over the size limit fails, and a page that loads itself again is named', needsBrowser, async (t) => {
+  const p = page('big.html', html('<p class="at">Mot</p>'));
+  const limit = META.bytes;
+  t.after(() => { META.bytes = limit; });
+  META.bytes = 1000;
+  assert.match((await draw({ out: out(), pages: [p] }))[0].problems.join(), /the file is .* MB; the limit is 8 MB/);
+  META.bytes = limit;
+  const again = page('again.html', html('<meta http-equiv="refresh" content="0"><p class="at">Mot</p>'));
+  await assert.rejects(draw({ out: out(), pages: [again] }), /again\.html/);
+});
 
 test('bad input stops before a browser starts', async () => {
   const p = page('one.html', html('Mot'));

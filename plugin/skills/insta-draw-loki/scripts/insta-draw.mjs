@@ -364,6 +364,8 @@ async function drawSlide(browser, page, size, roots) {
     if (jpeg.length > META.bytes) problems.add(`the file is ${(jpeg.length / 1e6).toFixed(1)} MB; the limit is 8 MB`);
     for (const p of await evaluate(inspect, size, OURS)) problems.add(p);
     return { jpeg, problems: [...problems] };
+  } catch (e) {   // such as a page that loads itself again during the check
+    throw e.message.includes(page) ? e : new Error(`${page}: ${e.message}`);
   } finally {
     clearTimeout(timer);
     browser.listeners.delete(listener);

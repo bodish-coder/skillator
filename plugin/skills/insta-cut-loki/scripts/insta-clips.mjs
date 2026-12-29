@@ -53,6 +53,8 @@ export function clips(input, spans) {
     if (ms > MAX_SECONDS * 1000) return refuse(`${long}; a Reel has at most ${MAX_SECONDS / 60} minutes`);
 
     const warnings = [];
+    const split = cues.find((c) => !kept.includes(c) && c.start < end - 0.05 && c.end > start + 0.05);
+    if (split) warnings.push(`cuts through a caption that overlaps the edge: "${split.text}"`);
     const said = kept.filter((c) => !isLabel(c.text));
     if (said.length && !unpunctuated) {
       const before = speech[speech.indexOf(said[0]) - 1], last = said.at(-1), after = speech[speech.indexOf(last) + 1];
