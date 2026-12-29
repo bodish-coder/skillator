@@ -319,7 +319,11 @@ export class Session {
     if (this.disarmed || !this.paired) return "unavailable";
     const nonce = crypto.randomBytes(16).toString("hex");
     const text = this.redact(`${title}\n${detail || ""}`.trim());
-    if (text === NOT_CHECKED) return "unavailable"; // nobody can approve what the phone cannot show
+    if (text === NOT_CHECKED) { // nobody can approve what the phone cannot show
+      this.mirror("[approval] a request is too long to check for secrets: the phone cannot approve it");
+      this.send("A request is too long to check for secrets, so you cannot approve it here. See the desk.", "notice").catch(() => {});
+      return "unavailable";
+    }
     this.audit.write("ask", { dir: "out", body: text });
     this.mirror(`[REMOTE] -> ask: ${this.#body(text, "approval")}`);
     return new Promise(async (resolve) => {

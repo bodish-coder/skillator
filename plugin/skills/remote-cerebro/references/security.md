@@ -162,10 +162,11 @@ disabled sandbox.
   `name = value` / `name: value` whose name says secret, password, passphrase,
   token, api key, access key, private key or credential (this is what catches
   `aws_secret_access_key=...`), quoted values with spaces included, also in JSON that
-  is itself in a string, and each item of a list (`"tokens": ["..."]`); a YAML block
+  is itself in a string or in a diff, the new value after `"old" -> "new"`, and each
+  item of a list (`"tokens": ["..."]`); a YAML block
   value under such a key (`password: |`), also with a quoted key, a tag
   (`!!str`), an anchor or a comment before the value, or with text before the key (a
-  diff, a `#` comment, a time, `db password`); `--password x` style flags;
+  diff, a `#` comment, a time, a line number, `db password`, `private key`); `--password x` style flags;
   `Authorization: Basic ...`; XML elements named that way, with CDATA, comments
   and child elements; the `<string>` or `<data>` after such a plist `<key>`. Replaced by
   `[redacted:<kind>]`. The bot token and every env secret are also matched in
@@ -194,8 +195,10 @@ disabled sandbox.
     value on one line (`jq -C`). Too many forms, and normal text looks the same.
   - The words after the first in a value without quotes, and in a quoted value that
     has no end on its line (`"""` over lines too), or has text directly after its last
-    quote behind a flag (`--password "a b"c`). A value in single quotes from the first `''` or `'\''` in
-    it, and all of it if the part before that has less than 6 characters.
+    quote behind a flag (`--password "a b"c`). A value in backticks, and the part after a
+    `;` or `,` in a connection string (`Password=a;b;`), count as values without quotes. A value in single
+    quotes from the first `'\''` in it. A value with a doubled quote (`''`, `""`) if the
+    part before that has less than 6 characters.
   - YAML that needs a full parser: list items below a key without a tag or comment,
     a `? key`, and a nested key with a harmless name (`passwords:` then `db: x`, also
     in JSON). To hide all text below each such name would also hide normal output.
@@ -213,6 +216,9 @@ disabled sandbox.
     is never closed or is closed with another name (`<token>`, the key, `</password>x`);
     in whole text, an element that opens on the line where a private key without its
     own END line stops. Such text is broken, and random tests still find cases.
+    Also the text on the line after such a key if it has a name and a colon (`usage: x`).
+  - `private key: x` or `api key: x` on one line, with a space in the name: only a YAML
+    block below such a key is hidden.
   - Lists: a list in a list, objects in a list, a comment in it, a string that is cut,
     items of more words without quotes (`[see the docs]` is text), and a list in JSON
     that is itself in a string. Line by line, a list over lines after `=` (this is code)
@@ -222,13 +228,15 @@ disabled sandbox.
   - A URL password with a space, with `/` after an `@` that is not encoded
     (`p@a/b@host` looks the same as a host and a path), or with digits and then `/` at
     its start (it looks the same as a port).
+  - Text after an empty element with a secret name (`<password />x`, `<x--password />x`): the
+    element has no content, so the text is not in it.
   - XML with the secret name in an attribute (`<entry key="password">`) or with
     `&lt;` for its tags, the text before an element of the same name inside an element,
     and an element whose closing tag is not in the text. A plist value in `<array>`,
     in CDATA or after a comment, and a plist key over lines or with a space in the name
     (`API Key`).
   - In output that comes line by line, XML that looks the same as usage text or
-    code, which must show, if there is no closing tag on that line: a child with a
+    code, which must show, if the closing tag of the element itself is not on that line: a child with a
     space or other text before it (`<password> <value>`, as in `<token> <file>`),
     a child on a line below a tag in a line that starts with "usage" or in a
     type (`Promise<Token>`), and a `<!DOCTYPE` in the element.

@@ -207,6 +207,30 @@ const RARE = {
   "JSON array": '{"tokens": ["hidden1", "hidden 2"], "b": 1}',
   "JSON array over lines": '{"tokens": [\n  "hidden]1",\n  "hidden 2"\n]}',
   "YAML flow list": "passwords: [hidden1, 'hidden 2']",
+  ...Object.fromEntries(["private token", "private password", "public token", "static password", "export password", "private key", "api key", "Access key", '"private key"', "my api key"].map((k) => [`YAML block, key ${k}`, `${k}: |\n  hidden one\n  hidden two`])),
+  "URL password with @ and #": "postgres://app:p@ss#hidden@db.local/x mysql://app:p@hidden?hidden@db.local/x https://a:p#hidden@h https://a:p@@hidden@h",
+  "JSON list in a diff": '+"tokens": [\n+  "hidden1",\n+  "hidden 2"\n+]',
+  "JSON list in a diff, changed": '   "tokens": [\n-    "hidden1",\n+    "hidden 2",\n     "hidden3"\n   ]',
+  "JSON value on the next line in a diff": '+  "password":\n+    "hidden one"',
+  "JSON value on the next line in a diff, changed": '   "password":\n-    "hidden one",\n+    "hidden two",',
+  "long JSON value on the next line in a diff": `+  "password":\n+    "a ${WORDS}"`,
+  "plist in a diff": "+<key>password</key>\n+<string>hidden1</string>",
+  "plist data in a diff": "-  <key>private_key</key>\n-  <data>\n-  hidden\n-  </data>",
+  "XML child in a diff": "+<password>\n+  <value>hidden</value>\n+</password>",
+  "XML child in a diff, changed": "   <password>\n-    <value>hidden</value>\n+    <value>\n+hidden\n+</value>\n   </password>",
+  "list with the comma first": '"tokens": [\n    "hidden1"\n  , "hidden 2"\n  , "hidden 3"\n]',
+  "list with the comma first, first item on the line of the name": '"tokens": [ "hidden1"\n  , "hidden 2"\n]',
+  "list with an anchor or a tag": 'passwords: &pw ["hidden1", "hidden 2"]\ntokens: !!seq [hidden1, hidden2]\ntokens: !!seq [\n  hidden3,\n  hidden4 ]',
+  "JSON in a string, value with an escaped quote": "x {\\\"password\\\":\\\"a\\\\\\\"hidden\\\\\\\\\\\",\\\"token\\\":\\\"b\\\\nhidden\\\"}",
+  "value with a doubled quote": '$password = "hunter""hidden""hidden"\npassword: \'secret\'\'s hidden\'',
+  "YAML block in the output of grep -n -A": "a.yml:3:password: |\na.yml-4-  hidden one\na.yml-5-  hidden two",
+  "YAML block in the output of grep -n -A, one file": "3:  password: |\n4-    hidden one",
+  "YAML block in the output of cat -n": "     9\tpassword: |\n    10\t  hidden one\n    11\t  hidden two",
+  "YAML block, a number before the key and digits in the value": "123 password: |\n  98hidden\n1234 password: |\n  98hidden\n  77hidden",
+  "YAML block, an indented number before the key and digits in the value": "  123 password: |\n   98hidden\n   98 hidden",
+  "XML child after a - and other text": "<password>abc\n-<b>hidden</b>\n</password>",
+  "XML child after a - and other text, in a diff": "+<password>abc\n+<b>hidden</b>\n+</password>",
+  "terraform change": '  ~ password = "old" -> "hidden two"\n  ~ api_token = "hidden one" -> "hidden two" # forces replacement',
   "list in code": "API_KEYS = ['hidden1', 'hidden2']",
 };
 for (const [name, s] of [...Object.entries(SECRETS).map(([k, v]) => [`A297: hidden: ${k}`, v]), ...Object.entries(RARE).map(([k, v]) => [`A301: hidden: ${k}`, v])]) {
@@ -236,7 +260,7 @@ test("A297: normal output is not changed", () => {
 });
 test("A301: normal output is not changed", () => {
   for (const s of ["tokens: [see the docs](https://example.com/x)", "tokens: [1, 2, 3]", "https://host:8080/a@b https://bob@host/x", "-  host: a\n+  host: b\n   port: 1", "[info] done\n  two files",
-    "<key>name</key>\n<string>bob</string>", '<TokenInput label="a > b" />\n<b>x</b>', "<T><?xml version='1.0'?>\n<a>b</a>", "# token: the login token\n#   see below", `say \\"token\\" and "it's"`]) {
+    "<key>name</key>\n<string>bob</string>", '<TokenInput label="a > b" />\n<b>x</b>', "<T><?xml version='1.0'?>\n<a>b</a>", "# token: the login token\n#   see below", '+"names": [\n+  "bob smith"\n+]\n+"token_count": 5', "+<key>name</key>\n+<string>bob</string>", 'a = "old" -> "new value"', "- user: a -> b\n+ api keys are listed below:\n  one", `say \\"token\\" and "it's"`]) {
     for (const [p, out] of Object.entries(paths(s))) assert.equal(out, `${s}\n`, p);
   }
 });
@@ -259,7 +283,7 @@ test("A301: a text that is too much for a pattern is hidden and stops nothing", 
   assert.doesNotMatch(redact(s), /hidden/); assert.doesNotMatch(redact(blockFilter()(s)), /hidden/);
 });
 test("A301: a false or unclear start does not hide the output after it", () => {
-  for (const s of ['<password a="x\n</password>\nvisible 1\nvisible 2 <b>\nvisible 3\n', "password: |\n  my token: [abc\nvisible 1\nvisible 2\nvisible 3\n", "- name: a\n  password: |\n    hidden\n-   name: visible 1\n    port: visible 2\n-   name: visible 3\n",
+  for (const s of ['<password>\n<!--\nold\n-->\nhidden1\n</password>\nvisible 1\nvisible 2\nvisible 3\n', '+<password>\n+<!--\n+old\n+-->\n+hidden1\n+</password>\nvisible 1\nvisible 2\nvisible 3\n', '<password a="x\n</password>\nvisible 1\nvisible 2 <b>\nvisible 3\n', "password: |\n  my token: [abc\nvisible 1\nvisible 2\nvisible 3\n", "- name: a\n  password: |\n    hidden\n-   name: visible 1\n    port: visible 2\n-   name: visible 3\n",
     '$t = "<token>";\n<?php echo 1; ?>\nvisible 1\nvisible 2\nvisible 3\n', 'usage: login <token>\n<?xml version="1.0"?>\n<a>visible 1</a>\nvisible 2\nvisible 3\n']) {
     const out = stream(s.split(/(?<=\n)/)); assert.ok(/visible 1[^]*visible 2[^]*visible 3/.test(out) && !out.includes("hidden"), out);
   }
@@ -270,8 +294,16 @@ test("A301: a value that starts with a line of a known secret stays whole", () =
   assert.doesNotMatch(redact('password="[default]hiddenSek6"', { env: { AWS_CREDENTIALS: "[default]\nfoo = barbarbar" } }), /hidden/);
 });
 test("A301: no approval for a command that the phone cannot show", async () => {
-  const s = { disarmed: false, paired: true, redact };
+  const said = [], s = { disarmed: false, paired: true, redact, mirror: (t) => said.push(["desk", t]), send: async (t) => said.push(["phone", t]) };
   assert.equal(await Session.prototype.ask.call(s, "Run?", `password: ${"a".repeat(24 << 20)}`), "unavailable");
+  assert.deepEqual(said.map(([to]) => to).sort(), ["desk", "phone"]);
+  for (const [, t] of said) assert.ok(/too long/.test(t) && !/Run|password|aaa/.test(t) && t.length < 200, t.slice(0, 300));
+});
+test("A301: many base64 keys with \\n in one line do not block the bridge", () => {
+  for (const size of [65536, 1 << 20]) for (const u of ["LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\\n ", "LS0tLS1CRUdJTiBh\\r\\n"]) {
+    const s = u.repeat(size / u.length), l = `${s}\u2028x\n`, t0 = performance.now(); redact(l); blockFilter()(l); blockFilter()(`<password>${l}`);
+    assert.ok(performance.now() - t0 < size / 200, `${JSON.stringify(u)} ${size}: ${performance.now() - t0} ms`);
+  }
 });
 test("A301: line by line, an element that opens after the end of a block that has another in it", () => {
   assert.doesNotMatch(stream(`<token>\n  -----BEGIN RSA ${PRIVATE}-----</token><password>\n-----END RSA ${PRIVATE}-----\nhidden1\n</password>`.split(/(?<=\n)/)), /hidden/);
