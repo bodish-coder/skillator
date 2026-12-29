@@ -7,10 +7,11 @@ import { HEX } from '../../hooks/lib/board'
 import type { RunView } from '../../types'
 import { initial, onRuns, point, reduce, runsItems } from '../state'
 import type { State } from '../state'
+import { planExplorerAction } from '../explorer'
 import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
 import { cells, screen } from '../draw'
-import { headKey } from '../../hooks/lib/ticketsmodel'
+import { headKey, wrapDescription } from '../../hooks/lib/ticketsmodel'
 
 const key = (name: string) => ({ name })
 
@@ -637,4 +638,169 @@ test('F273: a run header says running only while a stage is in flight', () => {
   }
   assert.match(head('~'), /1\/3 · running$/)
   for (const stopped of ['!', '?']) assert.match(head(stopped), /1\/3 done$/, 'a stopped run is not called running')
+})
+
+// --- F273 round 2: an opened finished run, read by the engine itself ---
+const tableOnly = ST(['| 1 | U1 F1 one | x | build | - | a1 |', '| 2 | U2 F2 two | x | build | - | a2 |'])
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)) }
+async function board(list: string, files: Record<string, string>) {
+  const w = { list, files, reads: [] as string[], other: [] as string[], hold: null as Promise<void> | null }
+  const host: Host = {
+    repoRoot: '/repo', stat: async () => null, read: async p => { throw new Error('ENOENT: ' + p) },
+    run: async (call, args) => {
+      if (call === 'relay-list') return { code: 0, out: w.list, err: '', argv: [] }
+      if (call !== 'relay-resume') { w.other.push(call); return { code: 1, out: '', err: '', argv: [] } }
+      w.reads.push(args[0]!)
+      const out = w.files[args[0]!]
+      if (w.hold) await w.hold
+      return out === undefined ? { code: 1, out: '', err: 'no such run', argv: [] } : { code: 0, out, err: '', argv: [] }
+    },
+  }
+  const eng = makeEngine({ host, state: { ...initial(100, 40, NOW), tab: 'runs' }, email: null, once: true, onChange: () => {}, onQuit: () => {} })
+  await eng.readAll()
+  const press = async (name: string) => { eng.key(key(name)); await settle() }
+  const click = async (id: string) => { eng.point(rowHit(eng.state, id).action); await settle() }
+  const poll = async () => { await press('2'); await press('8') }   // entering the tab polls the runs, as its timer does
+  return { w, eng, press, click, poll, text: () => screen(eng.state, P).lines.join('\n') }
+}
+const DONE2 = 'RUN-0011  done before  2/2 done\nRUN-0010  older  2/2 done\n'
+
+test('F273: a finished run is read when it is opened, once, and shows its stages', async () => {
+  for (const [what, file] of [['with a chain', CHAINS['RUN-0011']], ['with only a stage table', tableOnly]] as const) {
+    const b = await board(DONE2, { 'RUN-0011': file, 'RUN-0010': file })
+    assert.deepEqual(b.w.reads, [], 'no poll reads the finished runs')
+    let go = () => {}
+    b.w.hold = new Promise(r => { go = r })
+    await b.click('RUN-0011')
+    assert.match(b.text(), /reading its stages/, what)
+    go(); await settle()
+    assert.match(b.text(), / s1 F1 .*landed/, what)
+    assert.match(b.text(), / s2 F2 .*landed/, what)
+    assert.doesNotMatch(b.text(), /reading its stages/)
+    await b.poll(); await b.click('RUN-0011'); await b.click('RUN-0011')
+    assert.match(b.text(), / s2 F2 /, 'kept over a poll and a close')
+    assert.deepEqual(b.w.reads, ['RUN-0011'], what)
+  }
+})
+test('F273: a run opened and closed again before its read ends is read once and stays closed', async () => {
+  const b = await board(DONE2, CHAINS)
+  let go = () => {}
+  b.w.hold = new Promise(r => { go = r })
+  await b.click('RUN-0011'); await b.click('RUN-0011'); await b.click('RUN-0011'); await b.click('RUN-0011')
+  go(); await settle()
+  assert.deepEqual(b.w.reads, ['RUN-0011'])
+  assert.doesNotMatch(b.text(), / s1 F1 /)
+  await b.click('RUN-0011')
+  assert.match(b.text(), / s1 F1 /)
+  assert.deepEqual(b.w.reads, ['RUN-0011'])
+})
+test('F273: a run that finishes while it is open keeps its stages, read once more', async () => {
+  const b = await board('RUN-0011  done before  1/2 done\n', { 'RUN-0011': CHAINS['RUN-0011'].replace('| 2 | U2 F2 | x |', '| 2 | U2 F2 | ~ |') })
+  await b.click('RUN-0011')
+  assert.match(b.text(), / s2 F2 .*in flight/)
+  Object.assign(b.w, { list: DONE2, files: CHAINS, reads: [] })
+  await b.poll()
+  assert.match(b.text(), / s2 F2 .*landed/)
+  await b.poll()
+  assert.deepEqual(b.w.reads, ['RUN-0011'])
+})
+test('F273: a run file with no stages says so', async () => {
+  const b = await board(DONE2, { 'RUN-0011': '# Resuming x.md\n' })
+  await b.click('RUN-0011')
+  assert.match(b.text(), /no stages in its run file/)
+})
+test('F273: a failed read says so, r reads again and never queues the run for a rerun', async () => {
+  const b = await board(DONE2, {})
+  await b.click('RUN-0011')
+  assert.match(b.text(), /stages not read .* r tries again/)
+  assert.match(b.text(), /\[r read again\]/)
+  assert.doesNotMatch(b.text(), /\[r rerun\]/)
+  b.w.files = CHAINS
+  let go = () => {}
+  b.w.hold = new Promise(r => { go = r })
+  await b.press('r'); await b.press('r')
+  assert.match(b.text(), /reading its stages/)
+  go(); await settle()
+  assert.match(b.text(), / s1 F1 /)
+  assert.deepEqual(b.w.reads, ['RUN-0011', 'RUN-0011'])
+  assert.ok(!b.w.other.includes('relay-queue-add'))
+})
+test('F273: a finished run opened from the picker is read too', async () => {
+  const b = await board(DONE2, CHAINS)
+  const run = b.eng.state.runs[0]!.id
+  b.w.files = { [run]: tableOnly }
+  await b.press('g')
+  b.eng.point({ kind: 'run-picker-pick', id: run }); await settle()
+  assert.match(b.text(), / s1 F1 /)
+})
+test('F273: Enter does not answer the auto-fetch question, and a git button closes it', () => {
+  const base = runsState(120, 40)
+  const s: State = { ...base, runsOpen: ['runs', 'workflows', 'commits'], gitAutoAsk: true, gitActivity: { ...base.gitActivity, root: '/r' } }
+  for (const k of ['return', 'enter']) {
+    const r = reduce(s, key(k))
+    assert.deepEqual([r.state.gitAutoAsk, r.state.gitActivity.autoFetch, r.effects], [true, false, []], k)
+  }
+  assert.equal(reduce(s, key('y')).state.gitActivity.autoFetch, true)
+  const others = screen(s, P).hits.map(h => h.action).filter(a => a.kind.startsWith('git-') && a.kind !== 'git-auto')
+  assert.ok(['git-open', 'git-refresh', 'git-action'].every(k => others.some(a => a.kind === k)), JSON.stringify(others))
+  for (const a of others) {
+    const r = point(s, a).state
+    assert.equal(r.gitAutoAsk, false, JSON.stringify(a))
+    assert.equal(reduce({ ...r, explorer: { ...r.explorer, action: null } }, key('y')).state.gitActivity.autoFetch, false, JSON.stringify(a))
+  }
+})
+test('F273: a title of wide characters wraps to the terminal cells and keeps its end', () => {
+  const title = '漢'.repeat(58) + '終わり'
+  const s: State = { ...onRuns(runsState(80, 40), 'RUN-0011  done before  1/1 done\n', { 'RUN-0011': `## Chain\n### U1 - stage 1 - F1 ${title}\ntickets: F1\n` }), openRunIds: ['RUN-0011'], stageDetail: { id: 'RUN-0011', n: 1 } }
+  const lines = screen(s, P).lines
+  assert.match(lines.join('\n'), /終わり/)
+  for (const l of lines) assert.ok(cells(l) <= 80, l)
+  assert.deepEqual(wrapDescription('漢'.repeat(12), 10), ['漢'.repeat(5), '漢'.repeat(5), '漢漢'])
+})
+test('F273: the marker is on the selected row inside an open Commits section', () => {
+  const base = runsState(80, 40)
+  const c = (n: number) => ({ sha: `${n}`.repeat(40), short: `${n}`.repeat(7), date: '2026-10-18', author: 'A', email: 'a@b.c', subject: 'a subject far too long for one row of a terminal that is only eighty columns wide ' + n })
+  const x = { ...base.explorer.x, commits: [c(1), c(2)], incoming: [c(3)], upstream: { name: 'origin/main', ahead: 2, behind: 1 }, open: ['xs:commits', 'xs:incoming'], selected: 'xf:other' } as State['explorer']['x']
+  for (const commitView of ['local', 'incoming'] as const) {
+    const s: State = { ...base, runsOpen: ['commits'], commitView, explorer: { ...base.explorer, x } }
+    const items = runsItems(s).filter(i => /^x[sci]:/.test(i))
+    assert.ok(items.length >= 3, items.join())
+    for (const id of items) {
+      const sc = screen({ ...s, runsSelected: id }, P)
+      const marked = sc.lines.filter(l => l.startsWith('›'))
+      assert.equal(marked.length, 1, id + '\n' + sc.lines.join('\n'))
+      assert.equal(markedRow({ ...s, runsSelected: id }), id)
+      for (const l of sc.lines) assert.ok(cells(l) <= 80, l)
+    }
+  }
+})
+test('F273: v reverts the commit under the marker, not the one opened before', () => {
+  const base = runsState(80, 40)
+  const c = (n: number) => ({ sha: `${n}`.repeat(40), short: `${n}`.repeat(7), date: '2026-10-18', author: 'A', email: 'a@b.c', subject: 's' + n })
+  const x = { ...base.explorer.x, commits: [c(1), c(2)], worktree: [], open: ['xs:commits'], selected: 'xc:' + c(1).sha } as State['explorer']['x']
+  const s: State = { ...base, runsOpen: ['commits'], runsSelected: 'xc:' + c(2).sha, explorer: { ...base.explorer, x } }
+  const here = { branch: 'main', head: c(1).sha, dirty: 0 }
+  assert.deepEqual(planExplorerAction(s, 'revert', here).explorer.action?.args, ['revert', '--no-edit', c(2).sha])
+  const off = planExplorerAction({ ...s, runsSelected: 'xs:commits' }, 'revert', here)
+  assert.deepEqual([off.explorer.action, off.toast], [null, '■ select a commit first'])
+})
+test('F273: two finished runs with one id: both show the file, read once', async () => {
+  const b = await board('RUN-0025  first of two  8/8 done\nRUN-0025  second of two  7/7 done\n', { 'RUN-0025': tableOnly })
+  await b.click('RUN-0025'); await b.poll()
+  assert.equal(b.text().match(/ s1 F1 /g)?.length, 2, b.text())
+  assert.match(b.text(), /first of two[^]*second of two/)
+  assert.deepEqual(b.w.reads, ['RUN-0025'])
+})
+test('F273: a run that finishes during a poll and is opened before the poll ends is read at its end', async () => {
+  const b = await board('RUN-0011  done before  1/2 done\nRUN-0012  board  1/3 done\n', CHAINS)
+  Object.assign(b.w, { list: 'RUN-0011  done before  2/2 done\nRUN-0012  board  1/3 done\n', reads: [] })
+  await b.press('2')
+  let go = () => {}
+  b.w.hold = new Promise(r => { go = r })
+  await b.press('8')                                  // the poll now waits for RUN-0012
+  assert.deepEqual(b.w.reads, ['RUN-0012'])
+  await b.click('RUN-0011')
+  go(); await settle()
+  assert.match(b.text(), /RUN-0011 .*2\/2 done\n.* s1 F1 /)
+  assert.deepEqual(b.w.reads, ['RUN-0012', 'RUN-0011'])
 })

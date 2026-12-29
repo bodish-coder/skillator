@@ -19,7 +19,7 @@ import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
 import { hostingProfileName, sessionRow } from './lib/healthlines'
-import { DiagnoseView, EngageConfirm, openRuns, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
+import { DiagnoseView, EngageConfirm, hasUnreadOpen, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
@@ -363,6 +363,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     await update($, runsOpenA, xs => xs.includes('runs') ? xs : ['runs' as const, ...xs])
     await update($, openRunIdsA, xs => xs.includes(runId) ? xs : [...xs, runId])
     await update($, tabA, () => 'runs')
+    void readOpenedRun($, runId).catch(() => {})
     void pollRuns($).catch(() => {})
   }
 
@@ -536,6 +537,7 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number, asci
   const open = await read($, runsOpenA)
   const runs = await readRuns($, cols)
   const agents = await readAgents($, cols)
+  const rReads = open.includes('runs') && await hasUnreadOpen($, runs.runs)   // F273: r reads a failed run again
   const active = openRuns(runs.runs)   // agents tree matches active runs only
   const out: RenderElement[] = [...(await RunsTopBar($, els, runs, cols, ascii))]
   for (const sec of [...RUNS_SECTIONS, 'norun', 'agents', 'commits'] as RunsSection[]) {
@@ -548,7 +550,7 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number, asci
       : sectionStatus(sec === 'runs' ? runs.runs.map(runStatus) : agents.workflows.map(r => workflowStatus(agents.agents, r)))
     if (sec !== RUNS_SECTIONS[0]) out.push(<Text> </Text>)
     out.push(
-      <Button key={'sect:' + sec} hotkey={sec === 'runs' ? 'r' : sec === 'workflows' ? 'w' : sec === 'agents' ? 'g' : undefined} plain onPress={() => { void update($, runsOpenA, x => toggleGroup(x, sec)) }}>
+      <Button key={'sect:' + sec} hotkey={sec === 'runs' ? (rReads ? undefined : 'r') : sec === 'workflows' ? 'w' : sec === 'agents' ? 'g' : undefined} plain onPress={() => { void update($, runsOpenA, x => toggleGroup(x, sec)) }}>
         <Text bold color={st ? statusColor(st) : undefined}>{cut(sectionHead(sec, on, n), cols - 4)}</Text>
       </Button>,
     )

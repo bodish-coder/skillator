@@ -25,7 +25,7 @@ import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, mutedWords, muteText, parseMachine, unmuteDue, usageFromLevel } from '../hooks/lib/facts'
 import { parseRuns } from '../hooks/lib/runs'
-import { continuePrompt, engageOf, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
+import { continuePrompt, engageOf, isFinished, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
 import { moveSel, parseInbox, pullToast, selectedOf, shownMsgs, unreadCount } from '../hooks/lib/inbox'
@@ -134,8 +134,10 @@ export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || 
 
 // Targets come only from the rendered frame, never from labels or terminal payloads.
 export function point(s: State, a: PointerAction): Step {
-  const same = { state: s, effects: [] }
   if (a.kind === 'key') return reduce(s, a.key)
+  // F273: any other button closes the auto-fetch question, so a later y does not answer it
+  if (s.gitAutoAsk && a.kind !== 'git-auto' && a.kind !== 'row') s = { ...s, gitAutoAsk: false }
+  const same = { state: s, effects: [] }
   if (a.kind === 'run-picker-toggle') return toggleRunPicker(s)
   if (a.kind === 'run-picker-pick') return pickRunFromPicker(s, a.id)
   if (a.kind === 'codex-target') return selectCodexTarget(s, a.id)
@@ -229,7 +231,7 @@ export function point(s: State, a: PointerAction): Step {
     const step = toTab(s, 'runs')
     const runsOpen = step.state.runsOpen.includes('runs') ? step.state.runsOpen : ['runs' as const, ...step.state.runsOpen]
     const openRunIds = step.state.openRunIds.includes(a.id) ? step.state.openRunIds : [...step.state.openRunIds, a.id]
-    return { state: { ...step.state, runsOpen, openRunIds, runsSelected: a.id }, effects: step.effects }
+    return { state: { ...step.state, runsOpen, openRunIds, runsSelected: a.id }, effects: [...readOpened(s, a.id), ...step.effects] }
   }
   if (a.kind !== 'row') return same
   // F273: the row's Enter below would answer an open picker or question - a click outside only closes it
@@ -346,6 +348,7 @@ export type Then = (r: RunResult) => (s: State) => State | Step
 // stdin (F66): written to the run's standard input - the setup form's values, never argv.
 export type Effect = { kind: 'run'; call: Call; args: string[]; then: Then; stdin?: string }
   | { kind: 'poll'; what: 'board' | 'slow' | 'runs' } | { kind: 'quit' }
+  | { kind: 'run-read'; id: string }                 // F273: one run's file, when it is opened
   | { kind: 'runfile'; scanIfMissing: boolean } | { kind: 'job'; argv: string[]; cwd: string } | { kind: 'stop' }   // F79
   | { kind: 'git'; args: string[]; then: Then; env?: Record<string, string>; timeoutMs?: number; quiet?: boolean   // F75: git by the host's absolute path; F154: an action's env and time limit; F261: a read poll does not raise a board note
       stream?: (stream: 'stdout' | 'stderr', text: string) => (s: State) => State }             // F156: each piece of output folded in as it comes
@@ -1348,6 +1351,8 @@ function rerunRun(s: State): Step {
   const cur = runIdAtCursor(s)
   const r0 = cur ? s.runs.find(r => r.id === cur) : undefined
   if (!r0) return { state: toast(s, 'r reruns the run under the cursor'), effects: [{ kind: 'poll', what: 'runs' }] }
+  // F273: open with its stages not read, r reads them; it never queues a run nobody has seen
+  if (s.openRunIds.includes(r0.id) && r0.read !== 'ok') return { state: s, effects: readOpened(s, r0.id) }
   const then: Then = r => x => {
     if (r.code !== 0) return toast(x, `■ ${r0.id} rerun failed: ${r.err.trim() || r.out.trim() || `exit ${r.code}`}`)
     return { state: toast(x, `✓ ${r0.id} queued for rerun. Continue prompt:\n${continuePrompt(r0.id)}`), effects: [{ kind: 'poll', what: 'runs' }] }
@@ -1508,8 +1513,12 @@ function pickRunFromPicker(s: State, id: string): Step {
   if (!run) return { state: { ...s, runPickerOpen: false }, effects: [] }
   const runsOpen = s.runsOpen.includes('runs') ? s.runsOpen : (['runs', ...s.runsOpen] as RunsSection[])
   const openRunIds = s.openRunIds.includes(run.id) ? s.openRunIds : [...s.openRunIds, run.id]
-  return { state: { ...s, runPickerOpen: false, runsOpen, openRunIds, runsSelected: run.id }, effects: [] }
+  return { state: { ...s, runPickerOpen: false, runsOpen, openRunIds, runsSelected: run.id }, effects: readOpened(s, run.id) }
 }
+
+// F273: the polls leave finished runs unread; opening one reads it. An open run's file is the poll's.
+const readOpened = (s: State, id: string): Effect[] =>
+  s.runs.some(r => r.id === id && r.read !== 'ok' && (isFinished(r) || r.read === 'failed')) ? [{ kind: 'run-read', id }] : []
 
 function runsKey(s: State, k: Key): Step {
   const confirmed = explorerConfirmKey(s, k)
@@ -1529,7 +1538,8 @@ function runsKey(s: State, k: Key): Step {
     if (k.name === 'e' && idx > 0) {
       const run = s.runs[idx - 1]
       if (!run) return { state: { ...s, runPickerOpen: false }, effects: [] }
-      return openEngage(pickRunFromPicker(s, run.id).state)
+      const picked = pickRunFromPicker(s, run.id), step = openEngage(picked.state)
+      return { ...step, effects: [...picked.effects, ...step.effects] }
     }
     return { state: s, effects: [] }
   }
@@ -1567,7 +1577,7 @@ function runsKey(s: State, k: Key): Step {
           openRunIds: open ? s.openRunIds.filter(x => x !== cur) : [...s.openRunIds, cur],
           stageDetail: open && s.stageDetail?.id === cur ? null : s.stageDetail,
         },
-        effects: [],
+        effects: open ? [] : readOpened(s, cur),
       }
     }
     case 'i': {
@@ -4000,7 +4010,7 @@ export function reduce(s: State, k: Key): Step {
   if (s.engage) return engageKey(s, k)          // F85
   if (s.startRun) return startRunKey(s, k)      // F113
   if (s.gitAutoAsk && !s.explorer.action) {
-    if (k.name === 'y' || k.name === 'return' || k.name === 'enter') return setAutoFetch(s, true)
+    if (k.name === 'y') return setAutoFetch(s, true)
     if (k.name === 'n' || k.name === 'escape') return { state: { ...s, gitAutoAsk: false }, effects: [] }
     return { state: s, effects: [] }
   }

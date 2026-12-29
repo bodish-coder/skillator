@@ -5,7 +5,8 @@ import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
-import { parseRuns, resolveRunLifecycles, scriptPathOf } from './lib/runs'
+import { needsRead, noStagesText, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from './lib/runs'
+import type { RunText } from './lib/runs'
 import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryParts, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
 import { treeLines } from './lib/agents'
@@ -50,34 +51,63 @@ let polling = false
 let aimed: string | null = null
 const RUN_KEYS = ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending']
 
-// One read of relay: the list, then open and metered runs' files and scripts. A failed list keeps what was shown.
+// F273: the run files read, the reads under way, those that failed, and the list they belong to.
+// Module state, as `polling`: lost with the module, and then a poll reads the opened runs again.
+const texts = new Map<string, RunText>()
+const reading = new Set<string>(), unread = new Set<string>()
+let runList = ''
+const viewRuns = (list: string) => parseRuns(list, ...textsOf(texts, list)).map(r => !r.read && unread.has(r.id) ? { ...r, read: 'failed' as const } : r)
+
+async function readRun($: EngineInterface, run: RunView, root: string): Promise<void> {
+  if (reading.has(run.id)) return
+  reading.add(run.id)
+  try {
+    const c = await runCall($, 'relay-resume', [run.id])
+    if (c.code !== 0) { texts.delete(run.id); unread.add(run.id); return }
+    let js: string | undefined
+    const path = scriptPathOf(c.out, root)
+    if (path) { try { js = await $.fs.read(path) } catch { /* no script: an agents run */ } }
+    texts.set(run.id, { at: runAt(run), text: c.out, js })
+    unread.delete(run.id)
+  } finally { reading.delete(run.id) }
+}
+
+// F273: the polls leave finished runs unread; opening one reads it, without waiting for a poll. An open run's file is the poll's.
+export async function readOpenedRun($: EngineInterface, id: string): Promise<void> {
+  const run = (await read($, runsA))?.find(r => r.id === id)
+  if (!run || run.read === 'ok' || !(isFinished(run) || run.read === 'failed') || reading.has(id)) return
+  if (!runList) return pollRuns($)   // the module came back after the runs were listed
+  const show = () => update($, runsA, rs => viewRuns(runList).map(r => {
+    const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
+    return lifecycle ? { ...r, lifecycle } : r
+  }))
+  unread.delete(id)
+  await show()
+  await readRun($, run, (await $.session.repo())?.root ?? '')
+  await show()
+}
+
+// One read of relay: the list, then the files and scripts of open, metered and opened runs. A failed list keeps what was shown.
 export async function pollRuns($: EngineInterface): Promise<void> {
   if (polling) return
   polling = true
   try {
     const r = await runCall($, 'relay-list', [])
     if (r.code !== 0) return
-    const chains: Record<string, string> = {}
-    const scripts: Record<string, string> = {}
     const root = (await $.session.repo())?.root ?? ''
-    const open = parseRuns(r.out, {}).filter(x => x.done < x.total || x.metered)
+    const openIds = await read($, openRunIdsA)
+    const open = needsRead(parseRuns(r.out, {}), texts, openIds)
     // The open runs' resume calls overlap, at most CHAIN_STATUS_AT_ONCE at a time.
     let next = 0
     const worker = async () => {
-      while (next < open.length) {
-        const run = open[next++]!
-        const c = await runCall($, 'relay-resume', [run.id])
-        if (c.code !== 0) continue
-        chains[run.id] = c.out
-        const js = scriptPathOf(c.out, root)
-        if (js) { try { scripts[run.id] = await $.fs.read(js) } catch { /* no script: an agents run */ } }
-      }
+      while (next < open.length) await readRun($, open[next++]!, root)
     }
     await Promise.all(Array.from({ length: Math.min(CHAIN_STATUS_AT_ONCE, open.length) }, worker))
-    const runs = parseRuns(r.out, chains, scripts)
+    let runs = viewRuns(r.out)
     if (runs.some(isFinished)) {
       const g = await gitAsker($)
-      const lifecycles = await resolveRunLifecycles(runs, {
+      // F273: the run files as they are now, not the texts kept since they were opened
+      const lifecycles = await resolveRunLifecycles(parseRuns(r.out, {}), {
         repoRoot: norm(root),
         git: async args => {
           const res = await g.ask(args)
@@ -86,15 +116,20 @@ export async function pollRuns($: EngineInterface): Promise<void> {
         listDir: async dir => (await $.fs.list(dir)).map(e => e.name),
         readFile: path => $.fs.read(path),
       })
+      runs = viewRuns(r.out)   // F273: with a run read while git was asked
       for (const run of runs) {
         const lc = lifecycles[run.id]
         if (lc) run.lifecycle = lc
       }
     }
+    runList = r.out
     await update($, runsA, () => runs)
     const first = runs.find(x => x.done < x.total)
     const text = first ? `${first.id} ${first.done}/${first.total}` : null
     if (text !== await read($, relayA)) await update($, relayA, () => text)
+    // F273: a finished run opened after this poll chose its reads
+    const nowOpen = await read($, openRunIdsA)
+    for (const x of runs) if (isFinished(x) && !x.read && nowOpen.includes(x.id)) await readOpenedRun($, x.id)
   } finally {
     polling = false
   }
@@ -362,9 +397,14 @@ export type RunsView = { runs: RunView[]; loaded?: boolean; board: Board | null;
 // Active runs (for agents tree attachment); finished runs draw in Runs with active ones (F273).
 export const openRuns = (runs: RunView[]) => runs.filter(r => !isFinished(r))
 
+// F273: the opened runs whose file could not be read: while there is one, r reads them again
+const unreadOpen = (runs: RunView[], openIds: string[]) => runs.filter(r => r.read === 'failed' && openIds.includes(r.id))
+export async function hasUnreadOpen($: EngineInterface, runs: RunView[]): Promise<boolean> { return unreadOpen(runs, await read($, openRunIdsA)).length > 0 }
+
 async function toggleRunOpen($: EngineInterface, id: string) {
   aimed = id
   await update($, openRunIdsA, xs => xs.includes(id) ? xs.filter(x => x !== id) : [...xs, id])
+  if ((await read($, openRunIdsA)).includes(id)) await readOpenedRun($, id)
 }
 
 async function toggleStageDetail($: EngineInterface, id: string, n: number) {
@@ -524,6 +564,7 @@ async function onPickRun($: EngineInterface, val: string): Promise<void> {
   const open = await read($, runsOpenA)
   if (!open.includes('runs')) await update($, runsOpenA, xs => ['runs' as const, ...xs])
   await update($, openRunIdsA, xs => xs.includes(val) ? xs : [...xs, val])
+  await readOpenedRun($, val)
 }
 
 export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols: number, ascii = false): Promise<RenderElement[]> {
@@ -688,6 +729,7 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
   const [focus, openRunIds, stageDetail] = await Promise.all([read($, actionFocusA), read($, openRunIdsA), read($, stageDetailA)])
   const runs = orderRuns(v.runs)
   const active = openRuns(runs)
+  const again = unreadOpen(runs, openRunIds)
   const now = await $.clock.now()
   if (!runs.length) out.push(<Box key="none"><Text dimColor>{v.loaded ? 'No runs · /skillator:plan-runs <tickets> plans one' : 'reading runs…'}</Text></Box>)
   for (const run of runs) {
@@ -699,6 +741,12 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
       </Button>,
     )
     if (!open) continue
+    if (run.read === 'failed') out.push(
+      <Button key={'read:' + run.id} plain hotkey={run === again[0] ? 'r' : undefined} onPress={async () => { await Promise.all(again.map(r => readOpenedRun($, r.id))) }}>
+        <Text color="warning" wrap="truncate-end">{'    stages not read - try again'}</Text>
+      </Button>,
+    )
+    else if (!run.stages.length) out.push(<Box key={'none:' + run.id}><Text dimColor wrap="truncate-end">{'    ' + noStagesText(run)}</Text></Box>)
     for (const st of run.stages) {
       const sk = `stage:${run.id}:${st.n}`
       const sum = stageSummaryParts(run, st, v.board)

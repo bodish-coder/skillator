@@ -50,6 +50,7 @@ export type Stage = { n: number; code: string; ticket: string; title: string; af
 export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed'
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched
+                        read?: 'ok' | 'failed'                // F273: its run file; none: not read (yet) - a finished run is read when opened
                         decisions: string[]                   // F50: parked `## Decisions` still unanswered, "Q1 F49 <question> - <what> waits on it"
                         // F85: from `relay-morpheus resume <id>` (the run file) and the .workflow.js beside it
                         mode: string | null                   // the Chain header's mode (agents / workflow); null: no chain

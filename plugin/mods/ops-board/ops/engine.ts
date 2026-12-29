@@ -2,7 +2,7 @@
 // state.ts decides, this runs what it asks through the Host; whoever draws is told on
 // every change (onChange) and reads `state`. The standalone app (app.ts) and the Pi
 // extension (../pi) both run this one loop - neither re-implements a poll.
-import type { Board, Member, RunLifecycle } from '../types'
+import type { Board, Member, RunLifecycle, RunView } from '../types'
 import type { Host, RunResult } from './nodehost'
 import { errorText, readSkillDoc } from './nodehost'
 import { MUTE_FILE, muteKv } from '../hooks/lib/facts'
@@ -13,7 +13,9 @@ import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive,
 import type { PeerLive, PeerMsg } from '../types'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
-import { parseRuns, resolveRunLifecycles, scriptPathOf } from '../hooks/lib/runs'
+import { needsRead, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from '../hooks/lib/runs'
+import type { RunText } from '../hooks/lib/runs'
+import { isFinished } from '../hooks/lib/runlines'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
 import { readShift } from '../hooks/lib/shift'
 import { parseRunFile, RUN_FILE } from '../hooks/lib/runentries'
@@ -102,6 +104,7 @@ export function makeEngine(o: EngineOpts): Engine {
     if (stopped) return
     if (e.kind === 'quit') { o.onQuit(); return }
     if (e.kind === 'poll') return e.what === 'board' ? guarded('board', () => pollBoard(true)) : guarded(e.what, e.what === 'slow' ? pollSlow : pollRuns)
+    if (e.kind === 'run-read') return readOpenedRun(e.id)
     if (e.kind === 'runfile') return readRunFile(e.scanIfMissing && !once)
     if (e.kind === 'job') return startJob(e.argv, e.cwd)
     if (e.kind === 'stop') { job?.stop(); return }
@@ -390,12 +393,44 @@ export function makeEngine(o: EngineOpts): Engine {
     state = onPeers(state, peersView(cfg.trust, live, busMsgs, now, null, hold))
   }
 
-  let chains: Record<string, string> = {}
-  let scripts: Record<string, string> = {}     // F85: each run's .workflow.js, read as text
-  let lifecycles: Record<string, RunLifecycle> = {}   // F281: git-derived lifecycle for finished runs
+  const texts = new Map<string, RunText>()     // each run's file and (F85) .workflow.js, read as text
+  const reading = new Set<string>(), unread = new Set<string>()   // F273: reads under way, and those that failed
+  let runList = ''
   const relayFailed = (r: { code: number; err: string; out: string }) => {
     if (r.err === NO_SCRIPTS) return
     setNote(isRelayNote, `▲ relay-morpheus list failed: ${errorText(r.err.trim() || r.out.trim() || `exit ${r.code}`)}`)
+  }
+
+  const showRuns = (list: string, lc?: Record<string, RunLifecycle>) => {
+    runList = list
+    state = onRuns(state, list, ...textsOf(texts, list), lc)
+    state = { ...state, runs: state.runs.map(r => !r.read && unread.has(r.id) ? { ...r, read: 'failed' as const } : r) }
+  }
+  const readRun = async (run: RunView) => {
+    if (stopped || reading.has(run.id)) return
+    reading.add(run.id)
+    try {
+      const c = await command(`relay-resume ${run.id}`, () => host.run('relay-resume', [run.id]))
+      if (stopped) return
+      if (c.code !== 0) { texts.delete(run.id); unread.add(run.id); return }
+      let js: string | undefined
+      const path = scriptPathOf(c.out, host.repoRoot)
+      if (path) { try { js = await host.read(path) } catch { /* no script: an agents run */ } }
+      texts.set(run.id, { at: runAt(run), text: c.out, js })
+      unread.delete(run.id)
+    } finally { reading.delete(run.id) }
+  }
+  // F273: the run the owner just opened, without waiting for a poll
+  const readOpenedRun = async (id: string) => {
+    const run = state.runs.find(r => r.id === id)
+    if (!run || reading.has(id)) return
+    unread.delete(id)
+    showRuns(runList)
+    draw()
+    await readRun(run)
+    if (stopped) return
+    showRuns(runList)
+    draw()
   }
 
   const pollRuns = async () => {
@@ -404,23 +439,16 @@ export function makeEngine(o: EngineOpts): Engine {
     if (stopped) return
     if (r.code !== 0) { relayFailed(r); draw(); return }
     setNote(isRelayNote, null)
-    const open = parseRuns(r.out, {}).filter(x => x.done < x.total || x.metered)
-    const next: Record<string, string> = {}
-    const js: Record<string, string> = {}
+    const open = needsRead(parseRuns(r.out, {}), texts, state.openRunIds)
     for (let i = 0; i < open.length; i += 2) {
       if (stopped) return
-      await Promise.all(open.slice(i, i + 2).map(async run => {
-        const c = await command(`relay-resume ${run.id}`, () => host.run('relay-resume', [run.id]))
-        if (stopped || c.code !== 0) return
-        next[run.id] = c.out
-        const path = scriptPathOf(c.out, host.repoRoot)
-        if (path) { try { js[run.id] = await host.read(path) } catch { /* no script: an agents run */ } }
-      }))
+      await Promise.all(open.slice(i, i + 2).map(readRun))
     }
     if (stopped) return
     let nextLifecycles: Record<string, RunLifecycle> = {}
     if (host.git) {
-      const preview = parseRuns(r.out, next, js)
+      // F273: the run files as they are now, not the texts kept since they were opened
+      const preview = parseRuns(r.out, ...(host.list ? [{}] as const : textsOf(texts, r.out)))
       nextLifecycles = await resolveRunLifecycles(preview, {
         repoRoot: host.repoRoot,
         git: async args => {
@@ -435,11 +463,10 @@ export function makeEngine(o: EngineOpts): Engine {
       })
     }
     if (stopped) return
-    chains = next
-    scripts = js
-    lifecycles = nextLifecycles
-    state = onRuns(state, r.out, chains, scripts, lifecycles)
+    showRuns(r.out, nextLifecycles)
     draw()
+    // F273: a finished run opened after this poll chose its reads
+    for (const x of state.runs) if (isFinished(x) && !x.read && state.openRunIds.includes(x.id)) await readOpenedRun(x.id)
   }
 
   // Machine facts (and the red → hold rule), relay's first open run for the band, usage
@@ -454,7 +481,7 @@ export function makeEngine(o: EngineOpts): Engine {
     if (state.tab !== 'runs') {
       const r = await run('relay-list', [])
       if (stopped) return
-      if (r.code === 0) { setNote(isRelayNote, null); state = onRuns(state, r.out, chains, scripts) } else relayFailed(r)
+      if (r.code === 0) { setNote(isRelayNote, null); showRuns(r.out) } else relayFailed(r)
       draw()
     }
     if (stopped) return

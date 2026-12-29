@@ -10,6 +10,7 @@ import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
 import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
 import { shiftText } from '../hooks/lib/shift'
 import { cells, cut, prefix } from '../hooks/lib/cells'
+import { noStagesText } from '../hooks/lib/runs'
 import { sessionLines, sessionRow } from '../hooks/lib/healthlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
@@ -332,7 +333,8 @@ function keysOf(s: State, m: Model): Seg[][] {
     const run = runAtCursor(s, cur)
     const live = !!run && !isFinished(run)
     const engage = live && !('refused' in engageOf(run, s.now)) ? [h('e engage', 'e')] : []
-    const rerun = run ? [h('r rerun', 'r')] : []
+    const unread = !!run && s.openRunIds.includes(run.id) && run.read !== 'ok'   // F273: r reads it again, it does not rerun it
+    const rerun = !run || unread && !run.read ? [] : [h(unread ? 'r read again' : 'r rerun', 'r')]
     const push = live && run.stages.some(st => st.state === 'pending' || st.state === ' ') ? [h('p push pending', 'p')] : []
     const pickerLabel = s.cols <= 40 ? (run ? `[g ${run.id} ▾]` : '[g run ▾]') : (run ? `[g run: ${run.id} ▾]` : '[g select run ▾]')
     const picker: Seg[] = [{ text: pickerLabel, color: 'suggestion' as Color, action: { kind: 'run-picker-toggle' } }]
@@ -793,7 +795,7 @@ function runRows(s: State, sel: string): Keyed[] {
     const runSel = run.id === sel || sel.startsWith(`stage:${run.id}:`)
     out.push({ key: 'row:' + run.id, segs: [{ text: runSel && run.id === sel ? '› ' : '  ' }, ...head.segs] })
     if (!open.includes(run.id)) continue
-    if (!run.stages.length) out.push({ key: 'none:' + run.id, segs: [dim('      no stages read yet')] })
+    if (!run.stages.length) out.push({ key: 'none:' + run.id, segs: [dim('      ' + noStagesText(run))] })
     for (const st of run.stages) {
       const sk = `stage:${run.id}:${st.n}`
       const sum = stageSummaryParts(run, st, s.board)

@@ -1,4 +1,5 @@
 import type { Board, Box as State, CloseChoice, Filter, FilterPicker, Member, Proposal, RunView, Ticket } from '../../types'
+import { cells, prefix } from './cells'
 import type { Call } from './calls'
 import type { Color } from 'claude-code'
 import { canCompleteDocumentation, GROUPS, isDocumentationId, isMissing, isOpen, lineTags, MISSING_FIELDS, PRIORITIES, STATE_NAME, testerOf, visible } from './board'
@@ -147,28 +148,13 @@ export function wrapDescription(text: string, width: number): string[] {
     if (!s) continue
     let cur = ''
     for (const word of s.split(/\s+/)) {
-      if (!cur) {
-        if (word.length <= w) cur = word
-        else {
-          for (let i = 0; i < word.length; i += w) {
-            const chunk = word.slice(i, i + w)
-            if (i + w < word.length) out.push(chunk)
-            else cur = chunk
-          }
-        }
-      } else if (cur.length + 1 + word.length <= w) {
-        cur += ' ' + word
-      } else {
-        out.push(cur)
-        if (word.length <= w) cur = word
-        else {
-          cur = ''
-          for (let i = 0; i < word.length; i += w) {
-            const chunk = word.slice(i, i + w)
-            if (i + w < word.length) out.push(chunk)
-            else cur = chunk
-          }
-        }
+      if (cur && cells(cur) + 1 + cells(word) <= w) { cur += ' ' + word; continue }
+      if (cur) out.push(cur)
+      cur = word
+      while (cells(cur) > w) {   // F273: terminal cells, not characters - a wide one takes two
+        const head = prefix(cur, w)
+        out.push(head)
+        cur = cur.slice(head.length)
       }
     }
     if (cur) out.push(cur)

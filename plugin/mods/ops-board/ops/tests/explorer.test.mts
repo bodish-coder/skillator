@@ -146,15 +146,15 @@ test('the tree: sections start collapsed; enter opens Files, then a folder; coun
 
 test('the commits: one opens to its files with A/M/D and +/- counts, read only when opened; closing drops them', () => {
   let s = settle(openCommitView(press({ ...initial(80, 24, 0), team }, '5'), 'local'))
-  assert.match(text(s), /^ {2}▸ 1234567 {2}2026-10-24 {2}@Ops {2}F75: explorer$/m)
-  assert.match(text(s), /^ {2}▸ 89abcde {2}2026-10-23 {2}Asha {2}F74: rename$/m)
+  assert.match(text(s), /^ {4}▸ 1234567 {2}2026-10-24 {2}@Ops {2}F75: explorer$/m)
+  assert.match(text(s), /^ {4}▸ 89abcde {2}2026-10-23 {2}Asha {2}F74: rename$/m)
   assert.doesNotMatch(text(s), /example\.test/)
   const st = reduce(press(s, 'down'), { name: 'return' })
   assert.deepEqual(gits(st.effects).map(e => e.args), [changeArgs(SHA1)])
   s = settle(st)
-  assert.match(text(s), /^ {6}M {2}mods\/a\/x\.ts {2}\+3 -1$/m)
-  assert.match(text(s), /^ {6}A {2}mods\/b\.ts {2}\+10 -0$/m)
-  assert.match(text(s), /^ {6}D {2}old\.md {2}\+0 -4$/m)
+  assert.match(text(s), /^ {8}M {2}mods\/a\/x\.ts {2}\+3 -1$/m)
+  assert.match(text(s), /^ {8}A {2}mods\/b\.ts {2}\+10 -0$/m)
+  assert.match(text(s), /^ {8}D {2}old\.md {2}\+0 -4$/m)
   s = press(s, 'return')
   assert.doesNotMatch(text(s), /mods\/a\/x\.ts/)
   assert.deepEqual(Object.keys(s.explorer.x.changes), [])
@@ -228,7 +228,7 @@ test('F103 ahead/behind vs the upstream and the incoming commits, read-only; no 
   assert.doesNotMatch(text(s), /Incoming/)
   s = openCommitView(s, 'incoming').state
   assert.match(text(s), /↑1 ↓1 vs origin\/main/)
-  assert.match(text(s), /^ {2}▸ fedcba9 {2}2026-10-26 {2}@ash {2}F100: incoming$/m)
+  assert.match(text(s), /^ {4}▸ fedcba9 {2}2026-10-26 {2}@ash {2}F100: incoming$/m)
   const st = reduce(initial(80, 24, 0), { name: '5' })
   let n = st.state
   for (const e of gits(st.effects)) {

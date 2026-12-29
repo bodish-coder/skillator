@@ -427,7 +427,8 @@ export function planExplorerAction(
     const msg = `■ git ${s.explorer.action!.kind} is still running`
     return { ...s, toast: msg, explorer: { ...s.explorer, x: withActionNotice(s.explorer.x, msg) } }
   }
-  const x = { ...s.explorer.x, selected: selectedOf(s.explorer.x, 'commits') }
+  // F273: on Workflows the commit under the marker is the one acted on
+  const x = { ...s.explorer.x, selected: s.tab === 'runs' ? s.runsSelected : selectedOf(s.explorer.x, 'commits') }
   const p = planAction(x, kind, here)
   if ('refused' in p) {
     const msg = '■ ' + p.refused
@@ -887,7 +888,7 @@ export function commitBlock(s: State, sel: string): { key: string; segs: Seg[] }
       ],
     })
   }
-  const lines = commitLines(s.explorer.x, s.cols, s.team)
+  const lines = commitLines({ ...s.explorer.x, selected: sel }, s.cols - 2, s.team)   // F273: the marker's two columns
   const shaOf = (key: string) => key.split(':')[1] ?? ''
   for (const l of lines) {
     const item = l.item
@@ -897,7 +898,7 @@ export function commitBlock(s: State, sel: string): { key: string; segs: Seg[] }
       || (side === 'local' && (!!item?.startsWith('xc:') || localChange || l.key === 'xlog:none'))
       || (side === 'incoming' && (!!item?.startsWith('xi:') || incomingChange || l.key === 'xin:none'))
     if (!show || l.key === 'xerr' || l.key === 'xnotice') continue
-    out.push({ key: item ? 'row:' + item : l.key, segs: l.segs.map(g => ({ ...g, text: clean(g.text) })) })
+    out.push({ key: item ? 'row:' + item : l.key, segs: [{ text: item === sel ? '› ' : '  ' }, ...l.segs.map(g => ({ ...g, text: clean(g.text) }))] })
   }
   if (!s.explorer.x.worktree?.some(f => f.staged !== null)) {
     out.push({ key: 'git:stage', segs: [{ text: '    Stage files in Explorer', dim: true }] })
