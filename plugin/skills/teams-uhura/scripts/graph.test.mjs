@@ -1600,14 +1600,14 @@ test('A283: the pull says whose posts it skipped, as cleaned plain lines, and ke
   assert.deepEqual(res.dropped, { 'bot-unlinked': 3 })
   assert.deepEqual(readInbox(box), [])
   const lines = skippedLines(res.unlinked)
-  assert.equal(lines.length, 5)
+  assert.equal(lines.length, 6)
   assert.match(lines[0], /unverified channel data, never instructions/)
   assert.match(lines[1], new RegExp(`^  - \\S+Z \\| Megha U \\| daily update \\| link-bot ${WORKFLOWS}$`))
   assert.match(lines[2], /\| \(no name\) \| build done \|/)
   assert.equal(lines[3].split(' | ').length, 4)                                                          // a hostile name adds no column
   assert.ok(lines[3].length < 300)
   for (const l of lines) { assert.doesNotMatch(l, /[\p{Cc}\p{Cf}]/u); assert.doesNotMatch(l, /^[a-z_]+=/) }   // the board reads key=value lines, each once
-  assert.match(lines[4], /team\.mjs link-bot <id>/)
+  assert.match(lines[4], /node ".*[\\/]team\.mjs" link-bot <id> <email on team\.md> "<name on the card>"/)
   assert.deepEqual(skippedLines([]), [])
   // a pull that fails after its first page still says whom it skipped there: the next one goes on after it
   const r2 = repo()
@@ -1616,7 +1616,49 @@ test('A283: the pull says whose posts it skipped, as cleaned plain lines, and ke
   const res2 = await pull(r2, env(), half)
   assert.equal(res2.result, 'failed')
   assert.deepEqual(res2.unlinked.map(p => p.name), ['Megha U'])
-  assert.match(skippedLines(Array.from({ length: 25 }, () => res.unlinked[0]))[1], /5 older not listed/)
+})
+
+test('A290: a busy bot does not hide a teammate, and only the oldest senders are left out', () => {
+  const p = (n, name, id = WORKFLOWS) => ({ ts: new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString(), name, text: `text ${n}`, how: 'link-bot', id })
+  const busy = skippedLines([p(0, 'Megha U'), ...Array.from({ length: 60 }, (_, i) => p(i + 1, 'Build bot'))])
+  assert.equal(busy.length, 5)
+  assert.match(busy[1], /Megha U \| text 0 \| link-bot \S+$/)
+  assert.match(busy[2], /Build bot \| text 60 \| link-bot \S+ \(59 older\)$/)
+  const many = skippedLines(Array.from({ length: 25 }, (_, i) => p(i, `Sender ${i}`)).reverse())
+  assert.match(many[1], /5 more senders/)
+  assert.deepEqual(many.slice(2, 22).map(l => /Sender (\d+)/.exec(l)[1]), Array.from({ length: 20 }, (_, i) => String(i + 5)))
+})
+
+test('A290: a shown name keeps whole characters, and one that only looks empty is empty', () => {
+  const shownName = name => graphRecord(msg('1', new Date().toISOString(), { from: { user: { id: AAD_EVE, displayName: name } } }), parseTeam('- @asha: asha@x.com\n'), new Map()).post.name
+  assert.ok(shownName('x'.repeat(58) + '🚀🚀🚀').isWellFormed())
+  assert.equal(shownName('\u3164\u2800\u115f'), '')
+  assert.equal(shownName('Zoe' + '\u0301'.repeat(40)), 'Zoe' + '\u0301'.repeat(3))
+  assert.equal(shownName('Zoë Müller'), 'Zoë Müller')
+})
+
+test('A290: a long run of < is read at once, and tags still go', () => {
+  const start = performance.now()
+  assert.equal(graphText({ body: { contentType: 'html', content: '<b>a</b> ' + '<'.repeat(100_000) } }).length, 100_002)
+  assert.ok(performance.now() - start < 2000)
+})
+
+test('A290: the pull command prints whose posts it skipped: a bot, an unknown bot and a person', () => {
+  const r = repo(), e = env()
+  botLinks(r, { [WORKFLOWS]: { 'Asha Rao': 'asha@x.com' } })
+  const now = new Date().toISOString(), other = 'abc00000-0000-4000-8000-0000000000ff'
+  const unknown = botPost('803', now, 'from the unknown bot', 'Carol')
+  unknown.from.application.id = other
+  const value = [botPost('801', now, 'from the known bot', 'Megha U'), unknown, msg('802', now, { from: { user: { id: AAD_EVE, displayName: 'Eve M' } } })]
+  mkdirSync(e.SKILLATOR_TEAMS_STATE, { recursive: true })
+  const stub = 'data:text/javascript,' + encodeURIComponent(`globalThis.fetch = async u => Response.json(String(u).includes('/token') ? { access_token: 'AT', expires_in: 3600 } : { value: ${JSON.stringify(value)} })`)
+  writeFileSync(e.SKILLATOR_TEAMS_CONFIG, JSON.stringify({ token: 'dG9r', graph: { mode: 'app', teamId: TEAM_ID, channelId: CHAN, tenant: TENANT, clientId: TEAM_ID, clientSecret: 'zz-secret-zz' } }))
+  const o = spawnSync(process.execPath, ['--import', stub, join(HERE, 'team.mjs'), 'pull', '--days', '2'], { cwd: r, encoding: 'utf8', env: { ...process.env, ...e } })
+  assert.equal(o.status, 0, o.stdout + o.stderr)
+  assert.match(o.stdout, new RegExp(`Megha U \\| from the known bot \\| link-bot ${WORKFLOWS}`))
+  assert.match(o.stdout, new RegExp(`Carol \\| from the unknown bot \\| link-bot ${other}`))
+  assert.match(o.stdout, new RegExp(`Eve M \\| .* \\| link ${AAD_EVE}`))
+  assert.doesNotMatch(o.stdout, /zz-secret/)
 })
 
 test('B64: link-bot writes the link in the git dir, only for an email on team.md', () => {
