@@ -414,6 +414,8 @@ function Lock([string]$path = '') {
   $i = 0
   while (-not (LockCreate $script:Lock)) {
     $i++
+    # A290: a holder that died can keep the board for $LockBoardS; say why nothing happens
+    if ($i -eq 40) { [Console]::Error.WriteLine("relay-morpheus.ps1: waiting for the lock $($script:Lock), held by '$(LockRead $script:Lock)'") }
     if ($i % 10 -eq 1) {
       $cur = LockRead $script:Lock
       if ($null -ne $cur -and (LockDead $script:Lock $cur)) { LockBreak $cur }
@@ -436,9 +438,13 @@ function Unlock {
   $script:Lock = $null
 }
 
-# Renew the lock, then $true while it is still ours (A305).
+# Renew the lock while it is ours (A305), never another holder's (A290); $true when it still is.
 function LockHeld {
+  if (-not (LockOurs)) { return $false }
   try { [IO.File]::SetLastWriteTimeUtc($script:Lock, [DateTime]::UtcNow) } catch {}
+  return (LockOurs)
+}
+function LockOurs {
   foreach ($k in 1..5) {
     $cur = LockRead $script:Lock
     if ($null -ne $cur) { return $cur -ceq $LockMe }
@@ -4172,7 +4178,7 @@ function DoSelftest {
           $b82 = "$d82/c/TICKETS.md"; $u82 = New-Object Text.UTF8Encoding($false); $row82 = "- [ ] F9 $([char]0x2014) one`n"
           $tm82 = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tickets-zordon\scripts\ticket-meta.ps1')).Path
           New-Item -ItemType Directory -Force "$d82/c" | Out-Null; $ErrorActionPreference = 'Continue'; $null = & git init -q "$d82/c" 2>&1; $ErrorActionPreference = $prev82
-          [IO.File]::WriteAllText("$d82/meta.ps1", "if (`$args[0] -eq 'flow') { if (`$env:A305_DO -eq 'board') { [IO.File]::AppendAllText('$b82', `"- [ ] F2 - other``n`") } else { [IO.File]::WriteAllText('$b82.lock', '4242 sh MINGW') } }`n& '$tm82' @args`nexit `$LASTEXITCODE`n")
+          [IO.File]::WriteAllText("$d82/meta.ps1", "if (`$args[0] -eq 'flow') { if (`$env:A305_DO -eq 'board') { [IO.File]::AppendAllText('$b82', `"- [ ] F2 - other``n`") } else { [IO.File]::WriteAllText('$b82.lock', '4242 sh MINGW'); [IO.File]::SetLastWriteTimeUtc('$b82.lock', [DateTime]'2020-01-01') } }`n& '$tm82' @args`nexit `$LASTEXITCODE`n")
           $d6 = "$d82/c"; $env:RELAY_TICKET_META = "$d82/meta.ps1"
           try {
             foreach ($w82 in @('board', 'lock')) {
@@ -4181,6 +4187,7 @@ function DoSelftest {
               if ($o.rc -ne 1 -or ($o.out -replace '\s+', ' ') -notmatch 'nothing was written, run it again' -or -not $now82.StartsWith($row82)) { Die "A305 ($w82): flipped after another program had the board (rc $($o.rc)): $($o.out) $now82" }
               if ($w82 -ceq 'board') { if (-not $now82.Contains('F2 - other')) { Die "A305: the other write is gone: $now82" } }
               elseif (-not (Test-Path "$b82.lock")) { Die "A305: the breaker's lock is gone" }
+              elseif ([IO.File]::GetLastWriteTimeUtc("$b82.lock").Year -ne 2020) { Die "A290: a loser renewed the breaker's lock" }
               Remove-Item -Force "$b82.lock" -ErrorAction SilentlyContinue
             }
           } finally { $env:RELAY_TICKET_META = $null; $env:A305_DO = $null }

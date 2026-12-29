@@ -389,13 +389,26 @@ board_unlock() {
   LOCKF=''
   trap - HUP INT TERM
 }
+# lock_ours: renew the lock file, only while it names us (A290: never make the next holder's look younger).
+# A read that fails is tried again; a renewal that fails is no lost lock.
+lock_ours() {
+  for _lk in 1 2 3 4 5; do
+    if _lc=$(cat "$LOCKF" 2>/dev/null); then
+      [ "$_lc" = "$LOCK_ME" ] || return 1
+      touch -c "$LOCKF" 2>/dev/null || :
+      return 0
+    fi
+    sleep 0.05 2>/dev/null || sleep 1
+  done
+  return 1
+}
 # board_was <file>: renew our lock and keep the sum of the file about to be read ('' when none).
-board_was() { touch -c "$LOCKF" 2>/dev/null; BOARD_WAS=$(cksum 2>/dev/null < "$1") || BOARD_WAS=''; }
+board_was() { lock_ours; BOARD_WAS=$(cksum 2>/dev/null < "$1") || BOARD_WAS=''; }
 # board_held <file>: renew our lock; 0 while it is ours and the file is what board_was saw.
 board_held() {
-  touch -c "$LOCKF" 2>/dev/null
+  lock_ours || return 1
   _bh=$(cksum 2>/dev/null < "$1") || _bh=''
-  [ "$_bh" = "$BOARD_WAS" ] && [ "$(cat "$LOCKF" 2>/dev/null)" = "$LOCK_ME" ]
+  [ "$_bh" = "$BOARD_WAS" ] && lock_ours
 }
 # board_put <temp> <file>: the one way a file is replaced under the board lock.
 board_put() {
@@ -1479,12 +1492,13 @@ cmd_reconcile() {
       case $rn in ''|*[!0-9]*) continue ;; esac
       set -- "$@" "$rf"
     done
-    [ $# -eq 0 ] || awk -F'|' '
-      FNR == 1 { rn = FILENAME; sub(/^.*\//, "", rn); sub(/^run-/, "", rn); sub(/[-.].*$/, "", rn) }
+    [ $# -eq 0 ] || { awk -F'|' '
+      FNR == 1 { sub(/^\357\273\277/, ""); rn = FILENAME; sub(/^.*\//, "", rn); sub(/^run-/, "", rn); sub(/[-.].*$/, "", rn) }
       { gsub(/\r/, "") }
       /^\| *[0-9]+ *\|/ {
         for (i = 2; i <= 7; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
-        print (rn + 0) "\t" $2 "\t" $4 "\t" $3 "\t" $6 "\t" $7 }' "$@" | sort -t "$(printf '\t')" -k1,1n -k2,2n
+        print (rn + 0) "\t" ($2 + 0) "\t" $4 "\t" $3 "\t" $6 "\t" $7 }
+      ' "$@" || echo unread; } | sort -t "$(printf '\t')" -k1,1n -k2,2n
     echo "${SOH}B"
     tr -d '\r' < "$bf"
   } | IDS=$ids NOW=$(date -u +%Y-%m-%dT%H:%MZ) awk -F'\t' '
@@ -1529,6 +1543,7 @@ cmd_reconcile() {
       n = lead(s, W); split("", seen)
       for (j = 1; j <= n; j++) if (!(W[j] in seen)) { seen[W[j]] = 1; if (!(W[j] in cn)) cs[W[j]] = $1; cn[W[j]]++ }
       next }
+    sec == "S" && $0 == "unread" { print "ticket-meta: a run file could not be read, so no stage is sure - nothing proposed" > "/dev/stderr"; bad = 1; exit 1 }
     sec == "S" {
       n = lead($4, W)
       for (j = 1; j <= n; j++) { w = W[j]; st[w] = $3; srun[w] = sprintf("RUN-%04d", $1); snum[w] = $2; shb[w] = $5; sland[w] = $6 }
@@ -1538,6 +1553,7 @@ cmd_reconcile() {
       if (id in mk) next
       mk[id] = substr($0, index($0, "- [") + 3, 1); ord[++nb] = id; text[id] = $0 }
     END {
+      if (bad) exit 1
       for (i = 1; i <= nb; i++) {
         id = ord[i]; k = mk[id]; line = text[id]
         if (id ~ /^D[0-9]/) continue
@@ -2919,11 +2935,16 @@ selftest() {
   mkdir -p "$T/a280"
   for t in awk tr sed; do printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$T/a280n" "$(command -v $t)" > "$T/a280/$t"; chmod +x "$T/a280/$t"; done
   : > "$T/a280n"; PATH="$T/a280:$PATH" sh "$self" reconcile F4 > /dev/null 2>&1; n1=$(grep -c x "$T/a280n")
-  for t in 2 3 4 5 6 7 8 9; do printf -- '| 1 | F4 thing | %s | b | - | sha%s |\r\n' "$([ $t = 9 ] && echo x || echo '!')" $t > ".skillator/run-000$t-x.md"; done
+  for t in 2 3 4 5 6 7 8; do printf -- '| 1 | F4 thing | ! | b | - | sha%s |\r\n' $t > ".skillator/run-000$t-x.md"; done
+  printf -- '\357\273\277| 01 | F4 thing | x | b | - | sha9\r\n' > .skillator/run-0009-x.md   # A290: a BOM, a 0 before the number, no last |
   : > "$T/a280n"; got=$(PATH="$T/a280:$PATH" sh "$self" reconcile F4 2>&1); n2=$(grep -c x "$T/a280n")
   eq "A280: the last run's stage decides, CRLF" "$got" "F4 [ ] -> [~]  RUN-0009 stage 1 landed sha9 - start it, then coded"
   [ "$n1" -gt 0 ] || { echo "FAIL: A280: the shims counted nothing"; fail=1; }
   eq "A280: processes for 9 run files, as for 1" "$n2" "$n1"
+  # A290: the awk that reads the run files fails: said, and no proposal from half of the facts
+  printf '#!/bin/sh\n[ "$1" = "-F|" ] && exit 2\nexec "%s" "$@"\n' "$(command -v awk)" > "$T/a280/awk"
+  got=$(PATH="$T/a280:$PATH" sh "$self" reconcile 2> "$T/err"); rc=$?
+  [ "$rc" = 1 ] && [ -z "$got" ] && grep -q 'a run file could not be read' "$T/err" || { echo "FAIL: A290: unread run files (rc $rc): $got $(cat "$T/err")"; fail=1; }
   rm -f .skillator/run-000[2-9]-x.md
   # review: from a run worktree, a commit on its branch is not main's
   git worktree add -q -b side "$T/f81w" > /dev/null 2>&1 && cd "$T/f81w" || die "cannot add the fixture worktree"
@@ -3033,7 +3054,7 @@ selftest() {
   # A305: another write, or a lock lost to a breaker, between our read and our write (a `tail` that
   # does it, first on PATH): refused and said, the other's work kept - never a success that is not there.
   mkdir -p "$T/a305"
-  printf '#!/bin/sh\ncase "$*" in *TICKETS.md) if [ "$A305_DO" = board ]; then echo "- [ ] F2 - other" >> TICKETS.md; else echo "4242 ps1" > TICKETS.md.lock; fi ;; esac\nexec "%s" "$@"\n' "$(command -v tail)" > "$T/a305/tail"
+  printf '#!/bin/sh\ncase "$*" in *TICKETS.md) if [ "$A305_DO" = board ]; then echo "- [ ] F2 - other" >> TICKETS.md; else echo "4242 ps1" > TICKETS.md.lock; touch -t 202001010000 TICKETS.md.lock; fi ;; esac\nexec "%s" "$@"\n' "$(command -v tail)" > "$T/a305/tail"
   chmod +x "$T/a305/tail"
   for w in board lock; do
     printf -- '- [~] F1 %s One\n' "$D" > TICKETS.md
@@ -3041,9 +3062,15 @@ selftest() {
     [ "$rc" = 1 ] && [ ! -s "$T/out" ] && grep -q 'nothing was written, run it again' "$T/err" && grep -q '^- \[~\] F1' TICKETS.md ||
       { echo "FAIL: A305 ($w): wrote after another program had the board (rc $rc): $(cat "$T/out" "$T/err" TICKETS.md)"; fail=1; }
     if [ "$w" = board ]; then eq "A305: the other write is kept" "$(sed -n 2p TICKETS.md)" "- [ ] F2 - other"
-    else eq "A305: the breaker's lock is kept" "$(cat TICKETS.md.lock)" "4242 ps1"; fi
+    else eq "A305: the breaker's lock is kept" "$(cat TICKETS.md.lock)" "4242 ps1"
+      [ -z "$(find TICKETS.md.lock -mtime -1)" ] || { echo "FAIL: A290: a loser renewed the breaker's lock"; fail=1; }; fi
     rm -f TICKETS.md.lock
   done
+  # A290: migrate-verified shows no row that it did not write
+  printf -- '- [v] F1 %s One\n' "$D" > TICKETS.md
+  ( A305_DO=board; PATH="$T/a305:$PATH"; export A305_DO PATH; sh "$self" migrate-verified ) > "$T/out" 2> "$T/err"; rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$T/out" ] && grep -q 'nothing was written, run it again' "$T/err" ||
+    { echo "FAIL: A290: migrate-verified tells rows that it did not write (rc $rc): $(cat "$T/out" "$T/err")"; fail=1; }
   git checkout -q -- TICKETS.md
 
   # B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags count
@@ -3342,9 +3369,9 @@ cmd_migrate_verified() {
       if (NR > 1) printf "\n" > ENVIRON["OUT"]
       printf "%s%s", line, cr > ENVIRON["OUT"] }
     END { if (NR && ENVIRON["EOL"] == "1") printf "\n" > ENVIRON["OUT"]; print "migrated: " n + 0 }' "$f") || { rm -f "$tmp"; die "write failed"; }
-  printf '%s\n' "$out"
-  case $out in *'migrated: 0') rm -f "$tmp"; board_unlock; return 0 ;; esac
+  case $out in *'migrated: 0') printf '%s\n' "$out"; rm -f "$tmp"; board_unlock; return 0 ;; esac
   board_put "$tmp" "$f"
+  printf '%s\n' "$out"   # A290: only what is on the board
   board_commit "$f" "board: migrate-verified"
   board_unlock
 }

@@ -438,6 +438,8 @@ lock() {
   lock_id; LOCK="${1:-$RUN.lock}"; _li=0
   until ( set -C; echo "$LOCK_ME" > "$LOCK" ) 2>/dev/null; do
     _li=$((_li+1))
+    # A290: a holder that died can keep the board for LOCK_BOARD_S; say why nothing happens
+    [ "$_li" != 40 ] || echo "relay-morpheus.sh: waiting for the lock $LOCK, held by '$(lock_read "$LOCK" 2>/dev/null)'" >&2
     if [ $((_li % 10)) = 1 ] && _lc=$(lock_read "$LOCK"); then
       lock_dead "$LOCK" "$_lc" && lock_break "$_lc" || :
     fi
@@ -465,15 +467,16 @@ unlock() {
   LOCK=""
 }
 
-# lock_held: renew $LOCK, then 0 while it is still ours (A305).
-lock_held() {
-  touch -c "$LOCK" 2>/dev/null || :
+# lock_ours: 0 while $LOCK names us; an unreadable read is retried.
+lock_ours() {
   for _lk in 1 2 3 4 5; do
     if _lc=$(lock_read "$LOCK"); then [ "$_lc" = "$LOCK_ME" ]; return; fi
     sleep 0.05 2>/dev/null || sleep 1
   done
   return 1
 }
+# lock_held: renew $LOCK while it is ours (A305), never another holder's (A290); 0 when it still is.
+lock_held() { lock_ours && { touch -c "$LOCK" 2>/dev/null || :; } && lock_ours; }
 
 # Touch `updated:` on every mutation. A run file whose header is older than its
 # rows has been edited by hand, which is allowed but worth being able to see.
@@ -3565,6 +3568,11 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
     _ta=$(( $(date +%s) - $1 ))
     touch -d "@$_ta" "$2" 2>/dev/null || touch -t "$(date -r "$_ta" +%Y%m%d%H%M.%S)" "$2"
   }
+  # A290: a long wait names the lock and its holder
+  echo "$LOCK_ME" > "$RUN.w.lock"; ( lock "$RUN.w.lock"; unlock ) 2>"$RUN.w.err" & p1=$!
+  r1=0; until grep -q "waiting for the lock .*held by '$LOCK_ME'" "$RUN.w.err" || [ "$r1" -ge 60 ]; do r1=$((r1+1)); sleep 1; done
+  rm -f "$RUN.w.lock"; wait "$p1" || :; [ "$r1" -lt 60 ] || die "A290: a long wait for a lock says nothing"
+  rm -f "$RUN.w.err"
   for c in "$LOCK_ME" "1 ps1"; do
     # A305: the judge itself, on each side of the limit - a waiter's start is too early to show a short one
     for f in "$RUN.lock 40 90" "$RUN.TICKETS.md.lock 240 330"; do
@@ -3719,8 +3727,8 @@ F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothin
     # A305: another write, or a lock lost to a breaker, while `ticket-meta flow` runs: the flip is
     # refused and said, the other's work kept.
     mkdir "$d82/c"; tm82=$(CDPATH= cd -- "$HERE/../../tickets-zordon/scripts" && pwd)/ticket-meta.sh
-    printf '#!/bin/sh\nif [ "$1" = flow ]; then case $A305_DO in board) echo "- [ ] F2 - other" >> "%s";; *) echo "4242 ps1" > "%s.lock";; esac; fi\nexec sh "%s" "$@"\n' \
-      "$d82/c/TICKETS.md" "$d82/c/TICKETS.md" "$tm82" > "$d82/meta.sh"
+    printf '#!/bin/sh\nif [ "$1" = flow ]; then case $A305_DO in board) echo "- [ ] F2 - other" >> "%s";; *) echo "4242 ps1" > "%s.lock"; touch -t 202001010000 "%s.lock";; esac; fi\nexec sh "%s" "$@"\n' \
+      "$d82/c/TICKETS.md" "$d82/c/TICKETS.md" "$d82/c/TICKETS.md" "$tm82" > "$d82/meta.sh"
     git init -q "$d82/c"
     for w82 in board lock; do
       printf '%s\n' "- [ ] F9 $em one" > "$d82/c/TICKETS.md"
@@ -3728,7 +3736,8 @@ F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothin
       [ "$rc" = 1 ] && [ ! -s "$d82/out" ] && grep -q 'nothing was written, run it again' "$d82/err" && grep -q "^- \\[ \\] F9 $em one\$" "$d82/c/TICKETS.md" ||
         die "A305 ($w82): flipped after another program had the board (rc $rc): $(cat "$d82/out" "$d82/err" "$d82/c/TICKETS.md")"
       if [ "$w82" = board ]; then grep -q '^- \[ \] F2 - other$' "$d82/c/TICKETS.md" || die "A305: the other write is gone: $(cat "$d82/c/TICKETS.md")"
-      else [ "$(cat "$d82/c/TICKETS.md.lock" 2>/dev/null)" = '4242 ps1' ] || die "A305: the breaker's lock is gone"; rm -f "$d82/c/TICKETS.md.lock"; fi
+      else [ "$(cat "$d82/c/TICKETS.md.lock" 2>/dev/null)" = '4242 ps1' ] || die "A305: the breaker's lock is gone"
+        [ -z "$(find "$d82/c/TICKETS.md.lock" -mtime -1)" ] || die "A290: a loser renewed the breaker's lock"; rm -f "$d82/c/TICKETS.md.lock"; fi
     done
   fi
   RUN=$sv6_run; DIR=$sv6_dir

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'dev', b: 'bench', '^': 'live', v: 'dev', '>': 'deferred', x: 'done', '-': 'cancelled' };
 // F218: no verified status - a legacy [v] row reads as dev; a verdict is the [verified: ..] tag
@@ -162,7 +162,7 @@ function insertTag(body, set) {
   return body.slice(0, end) + ' ' + set + body.slice(end);
 }
 
-function replaceBoard(path, contents, mode) {
+function replaceBoard(path, contents, mode, was) {
   const temp = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temp, 'wx', mode);
   try {
@@ -171,7 +171,9 @@ function replaceBoard(path, contents, mode) {
       if (process.platform !== 'win32') fchmodSync(fd, mode);
     } finally { closeSync(fd); }
     // A305: a run that slept past the lock's limit has lost it (the rule: relay-morpheus LOCK_BOARD_S)
-    if (held && readFileSync(held.lock, 'utf8') !== held.owner) throw new Error('Another program took the lock meanwhile. Nothing was written; run it again.');
+    let holder = '';
+    try { if (held) holder = readFileSync(held.lock, 'utf8'); } catch { /* A290: the breaker is done already */ }
+    if ((held && holder !== held.owner) || !was.equals(readFileSync(path))) throw new Error(`Another program took the lock or changed ${basename(path)} meanwhile. Nothing was written; run it again.`);
     renameSync(temp, path);
   } catch (error) { unlinkSync(temp); throw error; }
 }
@@ -205,7 +207,7 @@ function apply(path, token, plan) {
     const { changes, rule, selectors, done } = plan(ticketRows(lines));
     if (previewToken(path, bytes, rule, selectors) !== token) throw new Error('The board or rule changed. Run a new preview before applying.');
     for (const { ticket, level, rule } of changes) lines[ticket.index] = updateLine(ticket, level, rule?.n);
-    if (changes.length) replaceBoard(path, lines.join(''), mode);
+    if (changes.length) replaceBoard(path, lines.join(''), mode, bytes);
     console.log(`${heading('Applied')}\n${changes.length} ticket(s) ${done}.`);
   });
 }
@@ -364,7 +366,7 @@ function editRules(path, rev, change) {
     const result = change({ rules, severityRules, lines, eol, missing: snapshot.missing });
     const contents = lines.join('');
     if (snapshot.missing) writeFileSync(path, contents, { mode: snapshot.mode, flag: 'wx' });
-    else replaceBoard(path, contents, snapshot.mode);
+    else replaceBoard(path, contents, snapshot.mode, snapshot.bytes);
     return { ...result, revision: revisionOf(Buffer.from(contents)) };
   });
 }
@@ -491,7 +493,7 @@ function autoCommand(root, [trigger, ...ids]) {
   if (invalid.length) throw new Error(`Fix line ${invalid[0].line} of ${join('.skillator', 'priority-rules.md')} first: ${invalid[0].reason}`);
   const board = join(root, 'TICKETS.md');
   withLock(board, 'TICKETS.md is locked by another board edit. Retry after it finishes.', () => {
-    const { lines, mode } = boardSnapshot(board);
+    const { bytes, lines, mode } = boardSnapshot(board);
     const tickets = ticketRows(lines);
     const wanted = new Set(ids.map(id => id.replace(/^([a-z]{1,3})(\d+)([a-z]?)$/i, (_, prefix, n, suffix) => prefix.toUpperCase() + n + suffix.toLowerCase())));
     for (const id of wanted) if (!tickets.some(ticket => ticket.id === id)) throw new Error(`No ticket ${clean(id)} on the board.`);
@@ -555,7 +557,7 @@ function autoCommand(root, [trigger, ...ids]) {
       }
       lines[ticket.index] = ticket.prefix + body;
     }
-    if (changed.length) replaceBoard(board, lines.join(''), mode);
+    if (changed.length) replaceBoard(board, lines.join(''), mode, bytes);
     out.push(...asks);
     if (trigger === 'pick') {
       const order = scope.filter(({ attributes }) => open.has(attributes.get('status'))).sort((a, b) => (a.priority ?? 'P6').localeCompare(b.priority ?? 'P6'));
@@ -583,7 +585,7 @@ function assignMissing(root, args) {
   const preview = args.length === 1;
   const path = join(root, 'TICKETS.md');
   const run = () => {
-    const { lines, mode } = boardSnapshot(path);
+    const { bytes, lines, mode } = boardSnapshot(path);
     const all = ticketRows(lines);
     const tickets = all.filter(t => open.has(t.attributes.get('status')));
     validateMatches(all, tickets);
@@ -634,7 +636,7 @@ function assignMissing(root, args) {
       report.push(id + ' ' + tags);
       changed++;
     }
-    if (!preview && changed) replaceBoard(path, lines.join(''), mode);
+    if (!preview && changed) replaceBoard(path, lines.join(''), mode, bytes);
     console.log((preview ? 'Preview: ' : 'Updated: ') + changed + ' of ' + tickets.length + ' open tickets.');
     for (const line of report) console.log(line);
     for (const [field, ids] of Object.entries(missing)) {

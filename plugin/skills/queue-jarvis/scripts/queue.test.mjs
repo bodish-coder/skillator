@@ -116,16 +116,23 @@ test('preview is read-only and approved bulk apply edits just priority tags', t 
 });
 
 test('A305: a run that lost its lock before the write writes nothing and says so', t => {
-  const { cwd, board } = fixture(t);
-  // another program breaks the lock while the new board text is written
+  const { cwd, board } = fixture(t), lock = board + '.lock';
+  // another program breaks the lock while the new board text is written; A290: it is done already, or it wrote with no lock
+  for (const [does, left, text] of [
+    [`fs.writeFileSync(${JSON.stringify(lock)}, '4242 ps1\\n')`, '4242 ps1\n', boardText],
+    [`fs.unlinkSync(${JSON.stringify(lock)})`, null, boardText],
+    [`fs.appendFileSync(${JSON.stringify(board)}, 'by hand\\n')`, null, boardText + 'by hand\n'],
+  ]) {
   const breaker = join(cwd, 'breaker.mjs');
   writeFileSync(breaker, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
-const open = fs.openSync; fs.openSync = (p, ...a) => { if (String(p).endsWith('.tmp')) fs.writeFileSync(${JSON.stringify(board + '.lock')}, '4242 ps1\\n'); return open(p, ...a); }; syncBuiltinESMExports();`);
+const open = fs.openSync; fs.openSync = (p, ...a) => { if (String(p).endsWith('.tmp')) ${does}; return open(p, ...a); }; syncBuiltinESMExports();`);
   const lost = spawnSync(process.execPath, ['--import', pathToFileURL(breaker).href, script, 'auto', 'start', 'B1'], { cwd, encoding: 'utf8' });
   assert.notEqual(lost.status, 0);
   assert.match(lost.stderr, /Nothing was written; run it again/);
-  assert.equal(readFileSync(board, 'utf8'), boardText);
-  assert.equal(readFileSync(`${board}.lock`, 'utf8'), '4242 ps1\n');
+  assert.equal(readFileSync(board, 'utf8'), text, does);
+  assert.equal(existsSync(lock) ? readFileSync(lock, 'utf8') : null, left);
+  rmSync(lock, { force: true });
+  }
 });
 
 test('apply refuses changed rule, stale board and the existing shared lock', t => {

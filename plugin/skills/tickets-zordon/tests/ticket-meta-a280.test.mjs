@@ -1,4 +1,4 @@
-// A280: the Reconcile button has a 30 s limit. The Claude Code pane runs the ps1 twin on Windows; the terminal
+// A280: the Reconcile button has a time limit (120 s since A280; this test keeps the 30 s of before). The Claude Code pane runs the ps1 twin on Windows; the terminal
 // board runs the sh twin when Git Bash started it. Both must end inside the limit on a board of the reported size.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ before(() => {
   for (let r = 1; r <= RUNS; r++) {
     writeFileSync(join(dir, '.skillator', `run-${String(r).padStart(4, '0')}-x.md`),
       `# RUN ${r}\n\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n`
-      + `| 1 | F1 thing | ${r === RUNS ? 'x' : '!'} | b | - | sha${r} |\n| 2 | F${r + 1} thing | x | b | - | own${r} |\n${log}`);
+      + `| 01 | F1 thing | ${r === RUNS ? 'x' : '!'} | b | - | sha${r} |\n| 2 | F${r + 1} thing | x | b | - | own${r} |\n${log}`);
   }
   const text = 'A long row, as real boards have them. '.repeat(61);
   writeFileSync(join(dir, 'TICKETS.md'), '# TICKETS\n\n' + Array.from({ length: TICKETS }, (_, i) => `- [~] F${i + 1} \u2014 ${text}\n`).join(''));

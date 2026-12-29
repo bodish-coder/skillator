@@ -21,14 +21,14 @@ test('A305: an approval that lost the board while the number was allocated write
   const board = join(root, 'TICKETS.md'), git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
   const text = '# Tickets\n\n## Bugs\n\n- [ ] B1 - One\n\n## Features\n'
   // the allocator (run by node here) is the slow step: another program has the board meanwhile
-  writeFileSync(join(root, 'alloc.mjs'), `import { appendFileSync, writeFileSync } from 'node:fs'
-if (process.env.A305_DO === 'board') appendFileSync(process.argv[3], '- [ ] F2 - other\\n'); else writeFileSync(process.argv[3] + '.lock', '4242 ps1\\n')
+  writeFileSync(join(root, 'alloc.mjs'), `import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
+if (process.env.A305_DO === 'board') appendFileSync(process.argv[3], '- [ ] F2 - other\\n'); else if (process.env.A305_DO === 'gone') rmSync(process.argv[3] + '.lock'); else writeFileSync(process.argv[3] + '.lock', '4242 ps1\\n')
 console.log(7)\n`)
   const run = (what, ...args) => spawnSync(process.execPath, [fileURLToPath(new URL('intake.mjs', scripts)), root, join(root, '.git'), 'git', process.execPath, join(root, 'alloc.mjs'), ...args],
     { cwd: root, encoding: 'utf8', env: { ...process.env, A305_DO: what, BOARD_LOCK_ME: '11 ps1' } })
   try {
     git('init', '-q'); git('config', 'core.autocrlf', 'false')
-    for (const what of ['board', 'lock']) {
+    for (const what of ['board', 'lock', 'gone']) {   // gone: the breaker is done already (A290)
       writeFileSync(board, text); writeFileSync(board + '.lock', '11 ps1\n')
       git('add', 'TICKETS.md'); git('-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', what)
       const draft = JSON.parse(run(what, 'add', payload({ type: 'B', title: 'Crash ' + what })).stdout)

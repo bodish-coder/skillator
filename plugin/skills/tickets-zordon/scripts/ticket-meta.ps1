@@ -475,8 +475,8 @@ function Unlock-Board {
   $script:LockF = $null
 }
 $script:BoardWas = ''
-function Get-BoardNow([string]$f) {   # renews our lock; the file's bytes as text, '' when none
-  try { [System.IO.File]::SetLastWriteTimeUtc($script:LockF, [DateTime]::UtcNow) } catch { }
+function Get-BoardNow([string]$f) {   # renews our lock (A290: only while it names us); the file's bytes as text, '' when none
+  try { if (([System.IO.File]::ReadAllText($script:LockF)).Trim() -ceq "$PID ps1") { [System.IO.File]::SetLastWriteTimeUtc($script:LockF, [DateTime]::UtcNow) } } catch { }
   if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return '' }
   return [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f))
 }
@@ -3343,7 +3343,7 @@ function Invoke-Selftest {
       W "$T/f82/TICKETS.md" "- [~] F1 $dash One`n"
       $msg = & {
         function Get-Worker([string]$line) {
-          if ($w -ceq 'board') { [System.IO.File]::AppendAllText("$T/f82/TICKETS.md", "- [ ] F2 - other`n") } else { [System.IO.File]::WriteAllText("$T/f82/TICKETS.md.lock", "4242 sh MINGW`n") }
+          if ($w -ceq 'board') { [System.IO.File]::AppendAllText("$T/f82/TICKETS.md", "- [ ] F2 - other`n") } else { [System.IO.File]::WriteAllText("$T/f82/TICKETS.md.lock", "4242 sh MINGW`n"); [System.IO.File]::SetLastWriteTimeUtc("$T/f82/TICKETS.md.lock", [DateTime]'2020-01-01') }
           return ''
         }
         ErrOf coded F1
@@ -3352,6 +3352,7 @@ function Invoke-Selftest {
       if ($msg -notmatch 'nothing was written, run it again' -or -not $now.StartsWith("- [~] F1 $dash One`n")) { Write-Output "FAIL: A305 ($w): wrote after another program had the board: [$msg] $now"; $script:fail = 1 }
       if ($w -ceq 'board') { if (-not $now.Contains('F2 - other')) { Write-Output "FAIL: A305: the other write is gone: $now"; $script:fail = 1 } }
       elseif (-not (Test-Path -LiteralPath "$T/f82/TICKETS.md.lock")) { Write-Output "FAIL: A305: the breaker's lock is gone"; $script:fail = 1 }
+      elseif ([System.IO.File]::GetLastWriteTimeUtc("$T/f82/TICKETS.md.lock").Year -ne 2020) { Write-Output "FAIL: A290: a loser renewed the breaker's lock"; $script:fail = 1 }
       Remove-Item -LiteralPath "$T/f82/TICKETS.md.lock" -Force -ErrorAction SilentlyContinue
     }
     & git checkout -q '--' TICKETS.md 2>$null | Out-Null
