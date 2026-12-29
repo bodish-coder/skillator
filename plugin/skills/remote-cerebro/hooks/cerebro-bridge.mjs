@@ -20,7 +20,7 @@ import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  IS_WIN, VERSION, stateDir, credsPath, codexHome, Audit, redact, blockFilter, chunkText, checkSpawnArgv,
+  IS_WIN, VERSION, stateDir, credsPath, codexHome, Audit, redact, NOT_CHECKED, blockFilter, chunkText, checkSpawnArgv,
   checkWidening, isElevated, requestPolicy, secretRoots, lineSplitter, writeArmToken, deleteArmToken,
   scrubEnv, parseEnvFile, checkCredsFile, pidAlive, killTree, which, PROFILE_TOOLS, parseTomlLite,
   procIdentity, procIdentityAsync, icaclsVerdict, sleepSync, allRoots, realResolve, isUnder,
@@ -319,6 +319,7 @@ export class Session {
     if (this.disarmed || !this.paired) return "unavailable";
     const nonce = crypto.randomBytes(16).toString("hex");
     const text = this.redact(`${title}\n${detail || ""}`.trim());
+    if (text === NOT_CHECKED) return "unavailable"; // nobody can approve what the phone cannot show
     this.audit.write("ask", { dir: "out", body: text });
     this.mirror(`[REMOTE] -> ask: ${this.#body(text, "approval")}`);
     return new Promise(async (resolve) => {

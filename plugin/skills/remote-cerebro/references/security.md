@@ -161,11 +161,13 @@ disabled sandbox.
   tokens; the password in `scheme://user:password@host`; and the value of any
   `name = value` / `name: value` whose name says secret, password, passphrase,
   token, api key, access key, private key or credential (this is what catches
-  `aws_secret_access_key=...`), quoted values with spaces included; a YAML block
+  `aws_secret_access_key=...`), quoted values with spaces included, also in JSON that
+  is itself in a string, and each item of a list (`"tokens": ["..."]`); a YAML block
   value under such a key (`password: |`), also with a quoted key, a tag
-  (`!!str`), an anchor or a comment before the value; `--password x` style flags;
+  (`!!str`), an anchor or a comment before the value, or with text before the key (a
+  diff, a `#` comment, a time, `db password`); `--password x` style flags;
   `Authorization: Basic ...`; XML elements named that way, with CDATA, comments
-  and child elements. Replaced by
+  and child elements; the `<string>` or `<data>` after such a plist `<key>`. Replaced by
   `[redacted:<kind>]`. The bot token and every env secret are also matched in
   their JSON-escaped, URL-encoded (`%3A`, lower-case hex, `+` for space) and
   base64 / base64url spellings (all three byte alignments inside a longer base64
@@ -173,7 +175,9 @@ disabled sandbox.
   glued to other text. A host's non-JSON stdout line is redacted whole **before**
   it is cut to 120 characters, so a secret straddling the cut cannot leak its head.
   In a host's text output, a filter with state also hides a listed form that is
-  split over lines or chunks, up to 64 K characters if it has no end.
+  split over lines or chunks. The limit is 64 K characters if no end comes (1 M for
+  lines of base64), and a YAML block has no limit if its key starts the line,
+  because its indent ends it.
   Not covered:
   - Any encoding not listed here (hex, gzip, a secret the agent re-types with
     changes), and a secret split over two messages.
@@ -181,31 +185,80 @@ disabled sandbox.
     ("Open this page to get a token:"). Hosts print their sign-in page there, and
     the two look the same. Below each other name (`api_key:`, `access_token:`,
     `password:`, `X_TOKEN=`) the link is hidden, also when it is a sign-in page.
-  - YAML that needs a full parser: words after the first in a value without quotes
-    on the line of its key, a quoted value over several lines, list items below a
-    key without a tag or comment, a `? key`, and a nested key with a harmless
-    name (`passwords:` then `db: x`). To hide all text below each such name would
-    also hide normal output.
-  - A YAML block whose lines have a prefix (a diff, or YAML in comments) or whose
-    key has a space or a slash; a base64 key with `\n` escapes in place of its line
-    ends; a quoted value with the other quote in it; a URL password after an `@`
-    that is not encoded. These gaps are known and are not closed yet.
-  - XML with the secret name in an attribute (`<entry key="password">`), the text
-    before an element of the same name inside an element, and an element whose
-    closing tag is not in the text.
+  - A value of less than 6 characters (4 after a flag), and a name that is not in the
+    list above (`pwd`, `pass`, `pin`, `auth`, `Cookie:`, `Authorization: Digest`) or
+    is written with escapes (`pass\u0077ord`).
+  - A name and a value with something other than `=` or `:` between them: `+=`, `:=`, `=>`, `==`, a table,
+    a sentence ("the password is x"), `curl -u user:x`, `mysql -px`, a flag that is
+    not in the list (`--db-password x`). Also a colour code between the name and the
+    value on one line (`jq -C`). Too many forms, and normal text looks the same.
+  - The words after the first in a value without quotes, and in a quoted value that
+    has no end on its line (`"""` over lines too), or has text directly after its last
+    quote behind a flag (`--password "a b"c`). A value in single quotes from the first `''` or `'\''` in
+    it, and all of it if the part before that has less than 6 characters.
+  - YAML that needs a full parser: list items below a key without a tag or comment,
+    a `? key`, and a nested key with a harmless name (`passwords:` then `db: x`, also
+    in JSON). To hide all text below each such name would also hide normal output.
+  - A YAML block with a prefix that changes its length or its words from line to line
+    (`[9]` then `[10]`, `[info]` then `[warn]`): its indent is not known. With a prefix
+    on each line, a plain value on the line after its key (`+password:`, `+  x`). A
+    removed line that looks like `name: x` in a value whose key did not change. A
+    commented block directly below an empty secret key. A key after more than 1000
+    characters on its line, after a `(`, or with only a comment, a tag, `>` or
+    `>-` after another word without quotes (`db password: >` looks the same as a
+    prompt, `if token: # x` is code).
+  - In whole text, directly after a base64 key without padding: a YAML block in `//`
+    comments or with a key such as `db password`. The key takes the first word.
+  - Text that is glued to a base64 key without its end, or follows it in an element that
+    is never closed or is closed with another name (`<token>`, the key, `</password>x`);
+    in whole text, an element that opens on the line where a private key without its
+    own END line stops. Such text is broken, and random tests still find cases.
+  - Lists: a list in a list, objects in a list, a comment in it, a string that is cut,
+    items of more words without quotes (`[see the docs]` is text), and a list in JSON
+    that is itself in a string. Line by line, a list over lines after `=` (this is code)
+    or with its `[` on the line after the name shows the items after the first line.
+  - A base64 key whose lines end with a shell `\`, with `%0A`, or with quotes or
+    another prefix on each line (a diff).
+  - A URL password with a space, with `/` after an `@` that is not encoded
+    (`p@a/b@host` looks the same as a host and a path), or with digits and then `/` at
+    its start (it looks the same as a port).
+  - XML with the secret name in an attribute (`<entry key="password">`) or with
+    `&lt;` for its tags, the text before an element of the same name inside an element,
+    and an element whose closing tag is not in the text. A plist value in `<array>`,
+    in CDATA or after a comment, and a plist key over lines or with a space in the name
+    (`API Key`).
   - In output that comes line by line, XML that looks the same as usage text or
     code, which must show, if there is no closing tag on that line: a child with a
     space or other text before it (`<password> <value>`, as in `<token> <file>`),
-    and a child on a line below a tag in a line that starts with "usage" or in a
-    type (`Promise<Token>`).
-  - Line by line, a third block that opens inside two others, if both end first.
-  - More than 4 K characters of plain text in an element that starts after other
-    text on its line, line by line: "Authorization: Bearer <token>" looks the same.
+    a child on a line below a tag in a line that starts with "usage" or in a
+    type (`Promise<Token>`), and a `<!DOCTYPE` in the element.
+  - Line by line, a fifth block that opens inside four others, if these end first. The
+    filter keeps four: with no limit, hostile text could make it slow and could keep it
+    closed.
+  - More than 64 K characters of normal words in a PEM block or an XML element, line by
+    line, and more than 4 K in an element that starts after other text on its line:
+    "Authorization: Bearer <token>" looks the same.
 
-  The other side of this: line by line, text after a line that ends with `<token>`
-  (alone in a list of arguments, or `Bearer <token>`) is hidden if the next line
-  starts with a tag (`<file>`, `<html>`), up to 64 K characters,
-  because it looks the same as an element with a child. A notice shows the place.
+  The other side of this: normal text is hidden too.
+  - Line by line, after `usage: login <token>` (or other text that ends with such a
+    tag) up to 4 K characters are withheld if no tag or closing tag comes.
+  - Line by line, text after a line that ends with `<token>`
+    (alone in a list of arguments, or `Bearer <token>`) is hidden if the next line
+    starts with a tag (`<file>`, `<html>`), up to 64 K characters,
+    because it looks the same as an element with a child.
+  - Line by line, the items of `tokens: [` up to its `]` or the first line that is no list, and in all output the strings of
+    a list with a secret name in code (`const tokens = ["first-item"]`).
+  - Line by line, text after a line with an open `<` directly before a word with a
+    secret name (`cat <token.txt`, `cat <<SECRETS`), up to 4 K characters, or 64 K if
+    the `<` starts the line: it looks the same as a tag that goes over lines.
+  - After an indented `password: |`, a list item at the start of a line whose text is
+    deeper than the key (`-   text`): it looks the same as a changed line in a diff.
+    And the deeper lines after code that ends with such a key (`x token: |`).
+  - After a line that is too long to check, up to 64 K characters.
+  - `PASSWORD=` alone on a line after a base64 key or below a second empty name: the
+    name can be hidden with its value.
+  - A text of many megabytes without a break: all of it, as `[redacted:not-checked]`.
+  A notice shows the place.
 - **Scrubbed child environment:** every `CEREBRO_*` variable is removed before the
   CLI starts; the four gate keys above are put back for pi only; the extension
   deletes them (and the attach nonce) from `process.env` before any tool runs.

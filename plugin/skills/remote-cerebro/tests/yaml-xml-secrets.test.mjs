@@ -1,8 +1,8 @@
-// A297: secrets in YAML and XML forms, whole and split at each line and at each byte.
+// A297, A301: secrets in YAML and XML forms and in rarer ones, whole and split at each line and at each byte.
 // All the secrets are fake; each has the word "hidden".
 import test from "node:test";
 import assert from "node:assert/strict";
-import { safeLines } from "../hooks/cerebro-bridge.mjs";
+import { safeLines, Session } from "../hooks/cerebro-bridge.mjs";
 import { blockFilter, redact } from "../hooks/cerebro-core.mjs";
 
 const env = {};
@@ -134,8 +134,83 @@ for (const [key, i] of [["flat", ""], ["indented", "  "]]) for (const [end, l] o
     SECRETS[`base64 key (${key}, ${end}), then ${s}`] = `${i}LS0tLS1CRUdJTiBhidden\n${i}${l}\n${s}`;
   }
 }
-for (const [name, s] of Object.entries(SECRETS)) {
-  test(`A297: hidden: ${name}`, () => {
+const E = "\x1b[", B64 = "LS0tLS1CRUdJTiBhidden";
+const RARE = {
+  "YAML block in a diff, added": "+password: |\n+  hidden one\n+\n+  hidden two",
+  "YAML block in a diff, changed": "   db:\n     password: |\n-      hidden one\n+      hidden two\n   x: 1",
+  "YAML block in a diff, removed": "-password: |\n-  hidden one",
+  "YAML block in comments": "# password: |\n#   hidden one\n#\n#   hidden two",
+  "YAML block in // comments": "  // password: >-\n  //   hidden one",
+  "YAML block in a quoted mail": "> password: |\n>   hidden one",
+  "YAML block, key with a space": '"db password": |\n  hidden one\n  hidden two',
+  "YAML block with |-, key with a space": "db password: |-\n  hidden one\n  hidden two",
+  "YAML block, key with a slash": "x:\n  db/password: |\n    hidden one\n    hidden two",
+  "YAML block after a log prefix": "[info] password: |\n  hidden one\n  hidden two",
+  "YAML comment after a log prefix": "[info] password: # c\n  hidden one",
+  "YAML block with a time on each line": "2026-12-29T00:00:01Z password: |\n2026-12-29T00:00:02Z   hidden one\n2026-12-29T00:00:03Z   hidden two",
+  "YAML block after a BOM": "\ufeffpassword: |\n  hidden one",
+  "YAML block with colour codes": `${E}32mpassword${E}0m:${E}33m |${E}0m\n${E}33m  hidden one${E}0m\n  hidden two`,
+  "YAML comment after a no-break space": "password:\u00a0# c\n  hidden one",
+  "YAML verbatim tag": "password: !<tag:yaml.org,2002:str> hidden1",
+  "YAML verbatim tag, quoted value": 'password: !<tag:yaml.org,2002:str> "hidden one"',
+  "YAML verbatim tag, block": "password: !<tag:yaml.org,2002:str> |\n  hidden one",
+  "value and a YAML key on its line": "Authorization: Bearer\nhidden-value password: !!binary |\n  hidden one",
+  "base64 key with \\n": `{"k":"${B64}\\nhiddenEE\\nhiddenE==\\n"}`,
+  "base64 key with \\r\\n": `k=${B64}\\r\\nhiddenEE\\r\\nhiddenE== `,
+  "base64 key with \\\\n": `"${B64}\\\\nhiddenEE\\\\nhiddenE=="`,
+  "base64 key with \\n, then a name": `k: "${B64}\\nhiddenE==\\nPASSWORD=\\"hidden value\\""\nPASSWORD="hidden value"`,
+  "value with the other quote": `password = "it's hidden one"\ntoken: 'say "hidden" hidden'`,
+  "value with the other quote, next line": `password:\n  "it's hidden one"`,
+  "value with an escaped quote": '{"password": "a\\"b hidden one"}',
+  "value that opens a quote, then a second name": `password="a' token="hidden value"`,
+  "value that ends with a backslash, then a second name": "password='C:\\hidden\\' token='hidden value'",
+  "JSON in a string": '"{\\"password\\":\\"hidden value\\",\\"api_key\\": \\"hidden1\\"}"',
+  "JSON in a string, short first value": '{\\"password\\":\\"a\\",\\"token\\":\\"hidden value\\"}',
+  "URL password with @": "https://bob:p@hidden@host/x https://bob:hidden@hidden@hidden@host/x",
+  "URL password without a user": "redis://:hidden@host:6379/0",
+  "JWT after other text": "a-eyJhidden.hidden1.hidden2",
+  "XML attribute with >, child": '<password hint="a > b">\n  <value>\n    hidden\n  </value>\n</password>',
+  "XML attribute with >, tag over lines": '<password\n  hint="a > b"\n  x="1">\n  <value>\n    hidden\n  </value>\n</password>',
+  "XML attribute with ->": "<password note='x->y'><value>\nhidden\n</value></password>",
+  "XML attribute with a quote that stays open": '<password a="x>hidden</password>',
+  "XML processing instruction": "<password><?pi x?>\nhidden\n</password>",
+  "XML processing instruction on a later line": "<password>\n  <?pi x?>\nhidden\n</password>",
+  "XML child after a colour code": `${E}1m<password>${E}0m\n  <value>\nhidden\n</value></password>`,
+  "flag with a quoted value": "run --password \"hidden 22 hidden\" x\nrun --api-key\n'hidden value'",
+  "Basic credentials in a JSON header": '{"Authorization": "Basic aGlkhidden"}',
+  "a third block in two others": "# password: |\n#   hidden one password: |\n  hidden <api_key>hidden\nhidden</api_key>",
+  "a third YAML key in the value": "# password: |\n#   hidden one password: # c\n  hidden two\n  password: # a\n# b\n    hidden three",
+  "YAML block in a diff, key with a space": "+  db password: |\n+    hidden one\n+    hidden two",
+  "YAML block in a diff of comments": "+# password: |\n+#   hidden one",
+  "list with a token in it": "tokens: [ghp_abcdefghijklmnopqrstuvwxyz0123, hiddenvalue, hiddentwo2]",
+  "long list on the next line": `"tokens":\n[${'"hiddenvalue",'.repeat(150)}"hiddenlast"]`,
+  "value with an escaped quote after a long part": '{"password":"hidden22\\"hidden two","b":1}\npassword="hidden22\\"hidden two"',
+  "value in triple quotes": `password = """hidden one two"""\npassword='''hidden'''`,
+  "base64 key after \\n, over lines": "x\\n" + B64 + "\nhiddenAAAA\nhiddenBB==",
+  "list item with a token and more": 'tokens: ["ghp_abcdefghijklmnopqrstuvwxyz hidden rest", "bbbbbbbb"]',
+  "list with a very long first item": `tokens:\n["${"hidden".repeat(200)}","hid]den1"], "password": "hidden2"`,
+  "long value that starts with <": `password:\n<${"a".repeat(1100)}<hidden rest`.replace(" rest", ""),
+  "Basic, a flag and a bot token after \\n in JSON": "a\\nAuthorization: Basic aGlkhidden\\n--password hidden12\\n123456789:" + "hidden".repeat(6),
+  "YAML key after a line separator": "foo\u2028password: |\n  hidden1",
+  "value that ends with a backslash, then a flag": "set password='C:\\hidden\\' --password 'hidden22x'",
+  "Bearer and Basic with a name after \\n in JSON": '{"o":"x\\nBearer access_token=hidden22x\\nAuthorization: Basic password=hidden22x\\nsk-access_token=hidden22x"}',
+  "long word that starts with [": `password:\n[ab]${"hidden".repeat(350)}`,
+  "YAML key that starts with -": "-password: |\n hidden one\n hidden two",
+  "a name after an escaped quote": '{"o":"Password:\\"api_key: hidden22x"}',
+  "value that looks like a verbatim tag": "password: !<a>bcdef hidden22",
+  "base64 key whose last line looks like a name, before other text": "LS0tLS1CRUdJTiBhidden\n  tokenhidden==[",
+  "tokens after \\n in JSON": "x\\nBearer hidden-tok-123\\nsk-hiddenhidden\\neyJhidden.hidden1.hidden2",
+  "open attribute quote before a longer closing tag": "<password hint='\n</password-hint> hidden4\n</password>",
+  "plist": "<key>password</key>\n<string>hidden</string>",
+  "plist on one line": "<dict><key>apiToken</key><string>hidden one</string></dict>",
+  "plist data": "<key>private_key</key>\n<data>\nhidden\nhidden\n</data>",
+  "JSON array": '{"tokens": ["hidden1", "hidden 2"], "b": 1}',
+  "JSON array over lines": '{"tokens": [\n  "hidden]1",\n  "hidden 2"\n]}',
+  "YAML flow list": "passwords: [hidden1, 'hidden 2']",
+  "list in code": "API_KEYS = ['hidden1', 'hidden2']",
+};
+for (const [name, s] of [...Object.entries(SECRETS).map(([k, v]) => [`A297: hidden: ${k}`, v]), ...Object.entries(RARE).map(([k, v]) => [`A301: hidden: ${k}`, v])]) {
+  test(name, () => {
     for (const [p, out] of Object.entries(paths(`before: 1\n${s}\n<x>after</x>`))) {
       assert.ok(!out.includes("hidden"), `${p}: ${JSON.stringify(out)}`);
       assert.ok(out.includes("before: 1\n") && out.includes("after</x>"), `${p}: normal text is lost: ${JSON.stringify(out)}`);
@@ -159,6 +234,62 @@ test("A297: normal output is not changed", () => {
   const text = (x) => x.replace(/\n+/g, "\n"); // the bridge does not show a chunk that is only a blank line
   for (const s of [...NORMAL, NORMAL.join("\n\n")]) for (const [p, out] of Object.entries(paths(s))) assert.equal(text(out), text(`${s}\n`), p);
 });
+test("A301: normal output is not changed", () => {
+  for (const s of ["tokens: [see the docs](https://example.com/x)", "tokens: [1, 2, 3]", "https://host:8080/a@b https://bob@host/x", "-  host: a\n+  host: b\n   port: 1", "[info] done\n  two files",
+    "<key>name</key>\n<string>bob</string>", '<TokenInput label="a > b" />\n<b>x</b>', "<T><?xml version='1.0'?>\n<a>b</a>", "# token: the login token\n#   see below", `say \\"token\\" and "it's"`]) {
+    for (const [p, out] of Object.entries(paths(s))) assert.equal(out, `${s}\n`, p);
+  }
+});
+test("A301: normal text after a false start shows", () => {
+  for (const s of ["Enter access token: >\n  1) visible 1\n  2) visible 2\nvisible 3", "def login(password: # noqa\n    visible 1, x):\n  visible 2\n  visible 3", "[2026] token: [info\nvisible 1\nvisible 2\nvisible 3",
+    "    if not token:  # none\n        visible 1\n        visible 2\nSet your api_key: # see docs\n  visible 3", '<token a="--><\nvisible 1\n  visible 2\nvisible 3', "grep secret_token: |\n    visible 1 |\nreadonly token: |\n   visible 2 |\nlet token: &str\n  visible 3", "token: [\nvisible 1\nvisible 2\nvisible 3", "<token><?php echo 1;\nvisible 1\nvisible 2\nvisible 3", "-password: |\n-  hidden1\n visible 1\n visible 2\n visible 3",
+    "<password><?x\nhidden\n</password>\nvisible 1\nvisible 2\nvisible 3", " db:\n-  password: |\n-    hidden1\n   user: visible 1\n   host: visible 2\n other:\n   a: visible 3\n"]) {
+    for (const [p, out] of Object.entries(paths(s))) assert.ok(/visible 1[^]*visible 2[^]*visible 3/.test(out) && !out.includes("hidden"), `${p}: ${out}`);
+  }
+});
+test("A301: a block over 64 K with a clear end is hidden to its end", () => {
+  const b64 = `${"QUJD".repeat(16)}\n`.repeat(1200), K = "PRIVATE KEY";
+  for (const s of [`password: |\n${"  two words\n".repeat(8000)}  hidden`, `-----BEGIN ${K}-----\n${b64}hidden\n-----END ${K}-----`, `<password>\n${b64}hidden\n</password>`]) {
+    const out = stream(`${s}\nend\n`.split(/(?<=\n)/));
+    assert.ok(!/hidden|QUJD|two words/.test(out) && out.includes("end"), out.slice(0, 300));
+  }
+});
+test("A301: a text that is too much for a pattern is hidden and stops nothing", () => {
+  const s = `password: ${"!a ".repeat(3 << 20)}hidden\n`;
+  assert.doesNotMatch(redact(s), /hidden/); assert.doesNotMatch(redact(blockFilter()(s)), /hidden/);
+});
+test("A301: a false or unclear start does not hide the output after it", () => {
+  for (const s of ['<password a="x\n</password>\nvisible 1\nvisible 2 <b>\nvisible 3\n', "password: |\n  my token: [abc\nvisible 1\nvisible 2\nvisible 3\n", "- name: a\n  password: |\n    hidden\n-   name: visible 1\n    port: visible 2\n-   name: visible 3\n",
+    '$t = "<token>";\n<?php echo 1; ?>\nvisible 1\nvisible 2\nvisible 3\n', 'usage: login <token>\n<?xml version="1.0"?>\n<a>visible 1</a>\nvisible 2\nvisible 3\n']) {
+    const out = stream(s.split(/(?<=\n)/)); assert.ok(/visible 1[^]*visible 2[^]*visible 3/.test(out) && !out.includes("hidden"), out);
+  }
+  const out = stream(`see -----BEGIN ${PRIVATE}-----\n${`commit ${"0123456789".repeat(4)}\n`.repeat(2000)}visible\n`.split(/(?<=\n)/));
+  assert.match(out, /visible/);
+});
+test("A301: a value that starts with a line of a known secret stays whole", () => {
+  assert.doesNotMatch(redact('password="[default]hiddenSek6"', { env: { AWS_CREDENTIALS: "[default]\nfoo = barbarbar" } }), /hidden/);
+});
+test("A301: no approval for a command that the phone cannot show", async () => {
+  const s = { disarmed: false, paired: true, redact };
+  assert.equal(await Session.prototype.ask.call(s, "Run?", `password: ${"a".repeat(24 << 20)}`), "unavailable");
+});
+test("A301: line by line, an element that opens after the end of a block that has another in it", () => {
+  assert.doesNotMatch(stream(`<token>\n  -----BEGIN RSA ${PRIVATE}-----</token><password>\n-----END RSA ${PRIVATE}-----\nhidden1\n</password>`.split(/(?<=\n)/)), /hidden/);
+});
+test("A301: a line of a known secret stays whole", () => {
+  for (const [v, text] of [["LS0tLS1CRUdJTiBhidden\nDB=hidden2-xyz\nz", "  LS0tLS1CRUdJTiBhidden\n  DB=hidden2-xyz\n"], ['{\n"tokens": ["hidden2x", "hid12"]\n}', '  "tokens": ["hidden2x", "hid12"]\n']]) {
+    assert.doesNotMatch(redact(text, { env: { MY_SECRET: v } }), /hid/);
+  }
+});
+test("A301: the lines after a line that is too much for the filter are withheld", () => {
+  const f = blockFilter(); f(`<token ${"'' ".repeat(8 << 20)}\n`);
+  assert.doesNotMatch(f("hiddenAAAA\n"), /hidden/);
+});
+test("A301: a long word with many eyJ does not block the bridge", () => {
+  const s = "eyJaaaaa-".repeat(65536 / 9), t0 = performance.now();
+  redact(s); redact(`token="${" ".repeat(65536)}`); redact("password: !<".repeat(65536 / 12)); assert.doesNotMatch(redact(`password: ${"!a ".repeat(300)}hidden`), /hidden/); assert.ok(performance.now() - t0 < 1000, `${performance.now() - t0} ms`);
+});
+
 test("A297: usage text with <token> at the end of a line, or with its own help, shows the lines after it", () => {
   for (const s of ["Arguments:\n  <TOKEN>\n          The token to use\n\n  <FILE>\n          The path\nOptions: -h",
     "  <token>  The token to use\n  <file>   The path\nOptions: -h", "usage: login <token>\n             <file>\nOptions: -h"]) {
@@ -214,7 +345,7 @@ test("A297: text that is withheld by mistake leaves a notice and has a limit", (
 
 test("A297: long text does not block the bridge", () => {
   const units = ["a.", "x ", "token", "token ", "<token ", "<token>", "<token> ", "<tokentoken", "</token>", "<token '", "secret.", "token=x ", "token: !a api_key: ", "<token>x<b>", "<token> <b> ", "</token ", "- ", "<token '' ", "<token><a><![CDATA[</token>]]>", "<token><![CDATA[", "password: # ",
-    "password: !!str ", "token: !a ", "token: \n", "  password: # c\n", "password:\n# c\n", "LS0tLS1CRUdJTiBh\n    ", "://a:", "a://b:c", " ", "\t#"];
+    "password: !!str ", "token: !a ", "token: \n", "  password: # c\n", "password:\n# c\n", "eyJaaaaa-", "tokens: [", "tokens: [a,", "token=\"a' ", "\\n", "<key>token</key>", "<password a=\"", "+password: |\n", "x password: |\n", "a@", "LS0tLS1CRUdJTiBh\n    ", "://a:", "a://b:c", " ", "\t#"];
   for (const size of [65536, 1048576]) for (const u of units) {
     const s = u.repeat(size / u.length), l = `${s.replace(/\n/g, " ")}\n`, f = blockFilter(), t0 = performance.now();
     redact(s); f(l); f(l);
@@ -225,8 +356,8 @@ test("A297: long text does not block the bridge", () => {
 });
 
 test("A297: a line that almost matches does not take exponential time", () => {
-  const starts = ["password: ", '"password": ', "password: !a", "  !a", "  - ", "<token ", "<password>", "<token a='", "LS0tLS1CRUdJTi", "token:", ""];
-  const pumps = [" #", " !a", " &a", " |", " >", " - ", "- ", " ", "\t", "#", "a: ", "' ", "\"", "=/", "a.", "\u2028", "\r", "<a ", "a\n"];
+  const starts = ["password: ", '"password": ', "password: !a", "  !a", "  - ", "<token ", "<password>", "<token a='", "LS0tLS1CRUdJTi", "token:", "tokens: [", "token=\"", "<key>token</key>", "http://a:", ""];
+  const pumps = ["\\n", "\\", "a, ", "\"a\",", "@", "!<a> ", " #", " !a", " &a", " |", " >", " - ", "- ", " ", "\t", "#", "a: ", "' ", "\"", "=/", "a.", "\u2028", "\r", "<a ", "a\n"];
   for (const a of starts) for (const p of pumps) for (const end of ["\u2028x", "\u2029x", "\rx", "x"]) for (const before of ["", "password:\n"]) {
     const s = `${before}${a}${p.repeat(2000)}${end}`, f = blockFilter(), t0 = performance.now();
     redact(s); for (const l of s.split(/(?<=\n)/)) f(l);
