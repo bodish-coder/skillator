@@ -22,7 +22,46 @@ function paths(text) {
   return out;
 }
 
+const PRIVATE = "PRIVATE KEY"; // joined at run time, so that a secret scanner does not see a key here
+const WORDS = "hidden ".repeat(200);
 const SECRETS = {
+  "a long quoted value on the next line": `api_key =\n"${WORDS}"`,
+  "a long quoted value on the next line, short first word": `password:\n  'a ${WORDS}'`,
+  "name at the end of a YAML block, then a long quoted value": `password: |\n  run --password\nhidden-value api_key =\n"${WORDS}"`,
+  // A name without a value on its line, then a line with a secret of its own.
+  "name, then a PEM key": `private_key:\n-----BEGIN RSA ${PRIVATE}-----\nhiddenAA\nhiddenBB\n-----END RSA ${PRIVATE}-----`,
+  "name, then a base64 key": "client_private_key:\n  LS0tLS1CRUdJTiBh\n  hiddenDDDD\n  hiddenEE==",
+  "name, then an XML element": "password:\n<password>\n  hidden one\n</password>",
+  "name, then a YAML block": "password:\nprivate_key: |\n  hidden1\n  hidden two",
+  "name, then a second name": "PASSWORD=\nAPI_KEY='hidden value'",
+  "name, then a second name, YAML": 'password:\napi_key: "hidden value"',
+  "name, then a JSON name": "password:\n\"api_key\": 'hidden value'",
+  "name, then Basic": "TOKEN=\nAuthorization: Basic hiddenhidden",
+  "name, then a flag": "token:\n--password hidden12",
+  "name, then a flag, lone CR": "token:\r--password hidden12\r",
+  "name, then a JSON name, lone CR": "password:\r\"api_key\": 'hidden value'\r",
+  "name, then a second name and a space": "password:\napi_key: hidden-value",
+  "a value that looks like a name with =": "SECRET=\nMyPassword1hidden=\nend",
+  "a value that looks like a name with :": "password:\nhidden_token: hello",
+  "base64 key whose last line looks like a name": "LS0tLS1CRUdJTiBhidden\nhiddentoken=\nthe end",
+  "base64 key, then a long name and a GitHub key": `LS0tLS1CRUdJTiBhidden\nhiddenEE==\nMYLONGVARIABLENAMEXXXXXX=ghp_${"hidden".repeat(7)}`,
+  "base64 key, then a path and a Stripe key": `LS0tLS1CRUdJTiBhidden\nhiddenEE==\nhome/user/projects/apps/sk_live_${"hidden".repeat(4)}`,
+  "base64 key after Bearer": "Authorization: Bearer LS0tLS1CRUdJTiBhidden\nhiddenEE\nhiddenE==",
+  "YAML tag, then a flag": "token: !!str --password hidden12\npassword: &a --password hidden12\npassword: --password hidden12",
+  "URL password after a long word": `${"a".repeat(70)}://u:hidden@host/x`,
+  "link below a quoted YAML token": "'token': # c\n  https://hooks.example/hidden",
+  "link below a JSON token": '{"token":\n"https://hooks.example/hidden"}',
+  "a second YAML key in the value": "password: # c\n  hidden one\n  password: # a\n# b\n    hidden two",
+  "three names": "PASSWORD=\nAPI_KEY=\nTOKEN=\nhidden-value",
+  "name at the end of a YAML block, then a second name": "password: |\n  run --password\nAPI_KEY=\nhidden-value",
+  "name at the end of a YAML block": "password: !!str\n  hidden one\n  run --password\nhidden-value",
+  "block that ends on the line where a block in it ends": "password: |\n  hidden key is LS0tLS1CRUdJTiBh\nhiddenAAAA==. Done",
+  "block that ends where an element in it ends": "password: |\n  hidden <api_key>hidden\nhidden two</api_key>",
+  "base64 key, then a diff": '+LS0tLS1CRUdJTiBPhidden\n+hiddenEE==\n+PASSWORD="hidden value"',
+  "base64 key, then a path and a name": 'LS0tLS1CRUdJTiBhidden\nhiddenEE==\na/PASSWORD="hidden value"',
+  "base64 key, then a JWT": "LS0tLS1CRUdJTiBhidden\nhiddenEE==\neyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.hidden1.hidden2",
+  "base64 key, then Bearer": "LS0tLS1CRUdJTiBhidden\nhiddenEE==\nBearer hidden-abc-def",
+  "base64 key, then a Google key": `LS0tLS1CRUdJTiBhidden\nhiddenEE==\nAIza${"hidden".repeat(5)}_hidden`,
   "YAML comment, value on the next line": "password: # prod\n  hidden-value",
   "YAML comment, two words and two lines": "password: # prod\n  hidden one\n  hidden two",
   "YAML comment on its own line": "password:\n  # prod\n\n  hidden one",
@@ -88,6 +127,13 @@ const SECRETS = {
   "XML attribute with a tag in quotes": "<password hint='<x>' b=\"it's\">hidden</password>",
   "XML tag over lines, child": '<password\n  type="x"><value>hidden</value>\n  <b>hidden</b></password>',
 };
+// A name below a base64 key looks like one more base64 line, and its value must not show for that.
+for (const [key, i] of [["flat", ""], ["indented", "  "]]) for (const [end, l] of [["==", "hiddenEE=="], ["=", "hiddenE="], ["no padding", "hiddenEE"]]) {
+  for (const s of ['PASSWORD="hidden-value"', "PASSWORD='hidden value'", "PASSWORD=$hidden", "PASSWORD=ab$hidden", 'password: "hidden value"',
+    "PASSWORD=\nhidden_value", 'PASSWORD=\n"hidden value"', 'productionSecretAccessKeys_a="hidden value"']) {
+    SECRETS[`base64 key (${key}, ${end}), then ${s}`] = `${i}LS0tLS1CRUdJTiBhidden\n${i}${l}\n${s}`;
+  }
+}
 for (const [name, s] of Object.entries(SECRETS)) {
   test(`A297: hidden: ${name}`, () => {
     for (const [p, out] of Object.entries(paths(`before: 1\n${s}\n<x>after</x>`))) {
@@ -134,6 +180,15 @@ test("A297: code with a tag or a type that has a secret name shows the lines aft
     for (const [p, out] of Object.entries(paths(s))) assert.match(out, /<Button>Go<\/Button>[^]*end/, `${p}: ${out}`);
   }
 });
+test("A297: a known secret with spaces, on the line after a name, stays hidden", () => {
+  const ctx = { env: { MY_PASSWORD: "correct horse hidden" } }, text = "password:\ncorrect horse hidden\nend\n"; let out = "";
+  const s = safeLines({ ctx, show: (t) => { out += redact(t, ctx); }, withhold() {} }); s.feed(Buffer.from(text));
+  for (const o of [out, redact(text, ctx)]) assert.ok(!/horse|hidden/.test(o) && o.includes("end"), o);
+});
+test("A297: a line of a known secret stays whole after a YAML block that ends with a flag", () => {
+  const ctx = { env: { PEMKEY_SECRET: "alpha beta one\ngamma delta two" } };
+  assert.doesNotMatch(redact("password: |\n  x --password\nalpha beta one\nend", ctx), /alpha|beta/);
+});
 test("A297: a lone CR in one event does not end a YAML block", () => {
   const f = blockFilter(), out = ["password: |\r  hidden one", "  hidden two", "end"].map((l) => redact(f(l))).join("\n");
   assert.ok(!out.includes("hidden") && out.includes("end"), out);
@@ -165,6 +220,8 @@ test("A297: long text does not block the bridge", () => {
     redact(s); f(l); f(l);
     assert.ok(performance.now() - t0 < 10000, `${JSON.stringify(u)} ${size}: ${performance.now() - t0} ms`); // quadratic = minutes
   }
+  const t0 = performance.now(); redact(`LS0tLS1CRUdJTiBh\n${"token=".repeat(170000)}\nabc`);
+  assert.ok(performance.now() - t0 < 5000, `names after a base64 key: ${performance.now() - t0} ms`);
 });
 
 test("A297: a line that almost matches does not take exponential time", () => {

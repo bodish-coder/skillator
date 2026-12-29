@@ -387,9 +387,9 @@ export class Session {
 // ------------------------------------------------------------------ adapters --
 /** Text output of a host in whole lines, without the parts of a secret that is split over
  *  chunks or lines: the listener redacts each event alone. show(lines) gets the text;
- *  withhold() is called for text that is not shown because it is cut, too long, or read when dead(). */
-export function safeLines({ dead = () => false, show, withhold }) {
-  const decoder = new StringDecoder("utf8"), filter = blockFilter();
+ *  ctx: that of redact(). withhold() is called for text that is not shown because it is cut, too long, or read when dead(). */
+export function safeLines({ ctx, dead = () => false, show, withhold }) {
+  const decoder = new StringDecoder("utf8"), filter = blockFilter(ctx);
   const clean = (s) => s.split(/(?<=[\r\n])/).map(filter).join("");
   let buf = "", skip = false; // skip: drop the rest of a line that was too long
   return {
@@ -423,13 +423,13 @@ export class ProcAdapter extends EventEmitter {
     const over = () => gone || !pidAlive(child.pid);
     const told = new Set();
     const withhold = (event) => { if (!told.has(event)) { told.add(event); this.emit(event, WITHHELD); } };
-    const filter = blockFilter();
+    const ctx = this.redactCtx || { env: this.env }, filter = blockFilter(ctx);
     const split = lineSplitter((l) => {
       let m;
       try { m = JSON.parse(l); } catch {
         if (cut || over()) return withhold("status");
         l = filter(l); if (!l.trim()) return;
-        return this.emit("status", `[non-json] ${redact(l, this.redactCtx || { env: this.env }).slice(0, 120)}`);
+        return this.emit("status", `[non-json] ${redact(l, ctx).slice(0, 120)}`);
       }
       this.onMsg(m);
     });
@@ -437,7 +437,7 @@ export class ProcAdapter extends EventEmitter {
     // Not at "exit": the pipe can still hold data then, and a flush would cut the last line in two.
     const lastOut = () => { cut = true; split.flush(); };
     stdout.on("end", lastOut);
-    const errLines = safeLines({ dead: over, show: (t) => this.emit("stderr", t), withhold: () => withhold("stderr") });
+    const errLines = safeLines({ ctx, dead: over, show: (t) => this.emit("stderr", t), withhold: () => withhold("stderr") });
     stderr.on("data", errLines.feed);
     const lastErr = errLines.end;
     stderr.on("end", lastErr);
@@ -1235,6 +1235,7 @@ export class NativeSupervisor {
       for (const stream of [child.stdout, child.stderr]) {
         let told = false; // no dead(): start() blocks, so a host that fails at once is gone before its error is read
         const lines = safeLines({
+          ctx,
           show: (t) => this.log(`[${host}] ${redact(t, ctx).trim()}`),
           withhold: () => { if (!told) { told = true; this.log(`[${host}] ${WITHHELD}`); } },
         });
