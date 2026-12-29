@@ -3,23 +3,23 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// Names a browser or worker process may keep, in any letter case, because a copy
-// of a Windows environment holds Path and SystemRoot.
+// Names a browser or worker process may keep. On Windows in any letter case, because
+// a copy of its environment holds Path and SystemRoot; elsewhere home is not HOME.
 const ALLOWED_ENV = new Set([
   'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR',
   'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
   'LANG', 'LC_ALL', 'LC_CTYPE',
   'PLAYWRIGHT_BROWSERS_PATH',
 ])
-const allowed = key => ALLOWED_ENV.has(key.toUpperCase())
+const allowed = (key, platform) => ALLOWED_ENV.has(platform === 'win32' ? key.toUpperCase() : key)
 
-export function sandboxEnv(source = process.env) {
-  return Object.fromEntries(Object.entries(source).filter(([key, value]) => typeof value === 'string' && value && allowed(key)))
+export function sandboxEnv(source = process.env, platform = process.platform) {
+  return Object.fromEntries(Object.entries(source).filter(([key, value]) => typeof value === 'string' && value && allowed(key, platform)))
 }
 
 export function keepAllowedEnv(env = process.env) {
   for (const key of Object.keys(env)) {
-    if (!allowed(key)) delete env[key]
+    if (!allowed(key, process.platform)) delete env[key]
   }
 }
 
@@ -45,5 +45,5 @@ export async function createArtifactDir(root = tmpdir()) {
 }
 
 export function discardArtifactDir(dir) {
-  return dir ? rm(dir, { recursive: true, force: true }) : Promise.resolve()
+  return dir ? rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) : Promise.resolve()
 }

@@ -36,7 +36,7 @@ export function validateJob(job) {
 export async function runJob(job, createRuntime) {
   const pages = validateJob(job)
   const server = createServer((request, response) => {
-    const body = request.method === 'GET' ? pages.get(request.url) : undefined
+    const body = request.method === 'GET' ? pages.get(request.url.split('?')[0]) : undefined   // a form adds a query
     response.writeHead(body === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     response.end(body)
   })
@@ -68,6 +68,7 @@ export async function runJob(job, createRuntime) {
     }
     return results
   } finally {
-    try { await runtime?.close() } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
+    // the results, or the first error, count more than a failed cleanup
+    try { await runtime?.close() } catch (error) { console.error(`Cleanup failed: ${String(error.message).split('\n', 1)[0]}`) } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
   }
 }

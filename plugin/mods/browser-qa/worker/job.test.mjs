@@ -35,6 +35,7 @@ test('worker supplies only its own fixture origin and releases the server and ru
             assert.equal(await page.text(), fixture.pages['/'])
             const other = await fetch(`${origin}/outside`)
             assert.equal(other.status, 404)
+            assert.equal(await (await fetch(`${origin}/frame?name=x`)).text(), fixture.pages['/frame'])
           },
           async text() { return 'Local fixture' },
         }
@@ -54,6 +55,14 @@ test('worker releases its runtime on failed actions', async () => {
     async close() { closed = true },
   })), /action failed/)
   assert.equal(closed, true)
+})
+
+test('A290: a failed cleanup keeps the results, and the error of an action', async t => {
+  const said = t.mock.method(console, 'error', () => {})
+  const runtime = goto => () => ({ async open() { return { goto, async text() { return 'kept' } } }, async close() { throw new Error('folder in use') } })
+  assert.deepEqual(await runJob(fixture, runtime(async () => {})), [{ text: 'kept' }])
+  assert.match(said.mock.calls[0].arguments[0], /Cleanup failed: folder in use/)
+  await assert.rejects(runJob(fixture, runtime(async () => { throw new Error('action failed') })), /action failed/)
 })
 
 // F255: the image holds only what the Dockerfile copies, so the worker must start from exactly those files.

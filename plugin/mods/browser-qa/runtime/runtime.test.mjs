@@ -5,7 +5,9 @@ import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { mkdtemp, readdir } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmod, mkdtemp, readdir } from 'node:fs/promises'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -275,10 +277,41 @@ test('F255: a download is not kept, during the session or after it', async t => 
 test('F255: an allowlist decides the environment, and the case of a name does not matter', () => {
   const secrets = Object.fromEntries(['GOOGLE_APPLICATION_CREDENTIALS', 'PGPASSWORD', 'SSH_PRIVATE_KEY', 'DATABASE_URL', 'UNKNOWN_FIXTURE_NAME', 'HTTP_PROXY', 'NODE_OPTIONS'].map(name => [name, 'hidden']))
   const windows = { Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', windir: 'C:\\Windows', ComSpec: 'cmd.exe' }   // a copy of process.env loses its case-insensitive lookup
-  assert.deepEqual(sandboxEnv({ ...windows, ...secrets }), windows)
+  assert.deepEqual(sandboxEnv({ ...windows, ...secrets }, 'win32'), windows)
+  assert.deepEqual(sandboxEnv({ HOME: '/tmp', home: 'other', Path: 'other' }, 'linux'), { HOME: '/tmp' })
   const worker = { PATH: '/usr/bin', HOME: '/home/node', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright', ...secrets }
   keepAllowedEnv(worker)
   assert.deepEqual(worker, { PATH: '/usr/bin', HOME: '/home/node', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright' })
+})
+
+// The folder cannot be removed while this holds it: on Windows a process works in it, elsewhere its parent is read-only.
+async function hold(root, dir) {
+  if (process.platform !== 'win32') { await chmod(root, 0o500); return () => chmod(root, 0o700) }
+  const child = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  await once(child.stdout, 'data')
+  return async () => { child.kill(); await once(child, 'exit') }
+}
+const noHold = process.getuid?.() === 0 && 'root can remove every folder'
+
+test('A290: a download folder that cannot be removed is told, and never hides a launch error', { skip: noHold }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bqa-held-'))
+  const runtime = createBrowserRuntime({ artifactRoot: root })
+  const launch = t.mock.method(chromium, 'launch', async () => ({ once() {}, close: async () => {}, newContext: async () => ({ newPage: async () => ({}) }) }))
+  const session = await runtime.open()
+  let free = await hold(root, launch.mock.calls[0].arguments[0].downloadsPath)
+  try { await assert.rejects(session.close(), /EBUSY|EPERM|EACCES/) } finally { await free() }
+  assert.equal(runtime.activeCount, 0)
+  launch.mock.mockImplementation(async options => { free = await hold(root, options.downloadsPath); return { once() {}, close: async () => { throw new Error('the browser did not close') }, newContext: async () => ({ newPage: async () => ({}) }) } })
+  const alive = await runtime.open()
+  try { await assert.rejects(alive.close(), /the browser did not close/) } finally { await free() }
+  launch.mock.mockImplementation(async options => { free = await hold(root, options.downloadsPath); throw new Error('the browser did not start') })
+  try { await assert.rejects(runtime.open(), /the browser did not start/) } finally { await free() }
+  assert.equal(runtime.activeCount, 0)
+  const left = (await readdir(root)).length
+  launch.mock.mockImplementation(async () => { throw new Error('the browser did not start') })
+  await assert.rejects(runtime.open(), /did not start/)
+  assert.equal((await readdir(root)).length, left, 'a failed launch leaves no folder')
+  await assert.rejects(runtime.close(), error => error.errors.length === 3)   // also those that another error covered
 })
 
 test('F255: WebRTC, speculation rules and workers of an approved page contact no other address', async t => {

@@ -66,18 +66,20 @@ function createSession(options, callerSignal, release) {
   let artifactDir
   let shutdown
   let busy = false
+  let stuck   // why the browser did not close: it says more than the folder that it holds
 
   function close(reason = new Error('Browser QA session closed')) {
     if (shutdown) return shutdown
     shutdown = Promise.resolve().then(async () => {
       if (!browser) await startup.catch(() => {})
       await browser?.close()
-    }).finally(() => {
+    }).catch(error => { stuck = error; throw error }).finally(() => {
       clearTimeout(expiry)
       callerSignal?.removeEventListener('abort', cancel)
       const dir = artifactDir
       artifactDir = undefined
-      return discardArtifactDir(dir).catch(() => {}).finally(release)
+      // A folder that stays holds downloads. runtime.close() tells it too, for a session that ended by itself.
+      return discardArtifactDir(dir).catch(error => { options.notRemoved.push(error); if (!stuck) throw error }).finally(release)
     })
     lifecycle.abort(reason)
     return shutdown
@@ -95,20 +97,15 @@ function createSession(options, callerSignal, release) {
   const startup = Promise.resolve().then(async () => {
     signal.throwIfAborted()
     artifactDir = await createArtifactDir(artifactRoot)
-    try {
-      browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: true,
-        timeout: Math.min(launchTimeoutMs, sessionTtlMs),
-        env: sandboxEnv(browserEnv),
-        args: await sandboxArgs(allowedOrigin),
-        downloadsPath: artifactDir,
-      })
-    } catch (error) {
-      await discardArtifactDir(artifactDir)
-      artifactDir = undefined
-      throw error
-    }
+    // If this fails, open() closes the session, and that removes the folder.
+    browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox: true,
+      timeout: Math.min(launchTimeoutMs, sessionTtlMs),
+      env: sandboxEnv(browserEnv),
+      args: await sandboxArgs(allowedOrigin),
+      downloadsPath: artifactDir,
+    })
     signal.throwIfAborted()
     browser.once('disconnected', () => closeInBackground(new Error('Browser QA browser disconnected')))
     const context = await browser.newContext({
@@ -188,7 +185,7 @@ export function createBrowserRuntime({
       throw new TypeError('allowedOrigin must be a canonical http://127.0.0.1 origin')
     }
   }
-  const options = { sessionTtlMs, actionTimeoutMs, launchTimeoutMs, browserEnv, allowedOrigin, artifactRoot }
+  const options = { sessionTtlMs, actionTimeoutMs, launchTimeoutMs, browserEnv, allowedOrigin, artifactRoot, notRemoved: [] }
   const sessions = new Set()
   let shutdown
   return Object.freeze({
@@ -208,7 +205,7 @@ export function createBrowserRuntime({
     },
     close() {
       shutdown ??= Promise.allSettled([...sessions].map(session => session.close())).then(results => {
-        const errors = results.filter(result => result.status === 'rejected').map(result => result.reason)
+        const errors = [...new Set([...results.filter(result => result.status === 'rejected').map(result => result.reason), ...options.notRemoved])]
         if (errors.length) throw new AggregateError(errors, 'Could not close all browser QA sessions')
       })
       return shutdown

@@ -4,6 +4,7 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { sampleMemory } from './memory.mjs'
 
 test('a powershell.exe in the caller\'s folder does not run', { skip: process.platform !== 'win32' }, () => {
   const folder = mkdtempSync(join(tmpdir(), 'browser-bench-memory-'))
@@ -28,4 +29,21 @@ test('a powershell.exe in the caller\'s folder does not run', { skip: process.pl
   } finally {
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
+})
+
+test('one query that reaches its time limit does not stop the sampling; three in a row do, and the report says so', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })   // only capture() takes samples here
+  const slow = () => { throw Object.assign(new Error('Command failed'), { killed: true }) }
+  const run = async (...answers) => {
+    let asked = 0
+    const memory = sampleMemory(7, async () => answers[asked++]())
+    for (let i = 0; i < answers.length; i++) await memory.capture()
+    return { asked, ...await memory.stop() }
+  }
+  const good = () => '7 1 2048\n8 7 1024\n'
+  const once = await run(slow, good, slow, slow, good)
+  assert.deepEqual([once.asked, once.samples, once.peakMiB, once.sampleError, once.samplingStopped], [5, 2, 3, 'Command failed', undefined])
+  const dead = await run(slow, slow, slow, good)
+  assert.deepEqual([dead.asked, dead.samples, dead.peakMiB], [3, 0, null])
+  assert.match(dead.samplingStopped, /3 queries in a row/)
 })
