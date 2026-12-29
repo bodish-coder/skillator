@@ -4,12 +4,12 @@ import { clean } from './lib/bandlines'
 import { gitBin } from './lib/host'
 import {
   abortConflictArgs, ACTION_ENV, ACTION_TIMEOUT_MS, appendActionOutput, beginActionRun, BRANCH_ARGS, BRANCHES_ARGS, buildConflictResolutionPlan, canRunSwitch, changeArgs, CHANGES,
-  COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, HEAD_ARGS,
-  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
+  COUNT_ARGS, DIFF_CACHED_ARGS, EMPTY, explorerLines, explorerOffset, finishActionRun, GIT_DIR_ARGS, GIT_LOCK_ARGS, HEAD_ARGS,
+  IN_PROGRESS, INCOMING_ARGS, isActionRunning, LOCK_TODO, LOG_ARGS, LS_ARGS, MAX_INSTRUCTIONS, modelDelegate, moveSel, NO_GIT, OUTGOING_ARGS,
   OUTGOING_LOG_ARGS, outputTail, parseCount, parseFiles, parseLog, parseStatus, pendingReview, pickBranch, planAction, pushToArgs, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, reviewSyncChangesAsync, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress, staleAction,
   STATUS_ARGS, syncDiffArgs, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withError,
-  withFiles, withIncoming, withLog, withReview, withUpstream, withWorktree, xwItem,
+  withFiles, withIncoming, withLockTodo, withLog, withReview, withUpstream, withWorktree, xwItem,
   observeGitActivity,
 } from './lib/explorer'
 import type { Action, ActionKind, AiReviewResult, Commit, Explorer, GitActivity, Here, ModelAnswer, ModelAsk, Need, StagePress } from './lib/explorer'
@@ -242,15 +242,29 @@ async function git($: EngineInterface, name: string, args: string[], timeoutMs =
     const r = await $.process.run([bin, ...args], { cwd: repo.root, timeoutMs, env })
     // both streams: git says CONFLICT on stdout, hints and fatals on stderr
     const said = [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join('\n') || 'exit ' + r.exitCode
-    if (r.exitCode !== 0) return { ok: false, err: `git ${name} failed: ${said}`, code: r.exitCode, out: r.stdout, said: r.stderr }
+    if (r.exitCode !== 0) return { ok: false, err: `git ${name} failed: ${withLockTodo(said)}`, code: r.exitCode, out: r.stdout, said: r.stderr }
     return { ok: true, out: r.stdout, said: r.stderr, cut: r.isStdoutTruncated }
   } catch (e) {
     const said = errText(e)
-    // the host kills git at the timeout: a write it was making can leave the index lock behind
     if (Date.now() - t0 >= timeoutMs || /timed? ?out/i.test(said))
-      return { ok: false, err: `git ${name} timed out after ${timeoutMs / 1000}s - .git/index.lock may be left; remove it once no git runs`, code: null, timedOut: true }
+      return { ok: false, err: await timeoutText($, bin, repo.root, name, timeoutMs), code: null, timedOut: true }
     return { ok: false, err: `git ${name} failed: ${said}`, code: null }
   }
+}
+
+// The host kills git at the timeout: a write it was making can leave the index lock behind. A303: the
+// lock that is there, by its real path, and what to do; not known: that one may be. Never deleted here.
+async function timeoutText($: EngineInterface, bin: string, root: string, name: string, timeoutMs: number): Promise<string> {
+  const said = `git ${name} timed out after ${timeoutMs / 1000}s`
+  try {
+    const r = await $.process.run([bin, ...GIT_LOCK_ARGS], { cwd: root, timeoutMs: 5000 })
+    const at = r.stdout.trim()
+    if (r.exitCode === 0 && at) {
+      const lock = /^([A-Za-z]:)?[\\/]/.test(at) ? at : root + '/' + at
+      return await $.fs.exists(lock) ? `${said} - ${lock} is there: ${LOCK_TODO}` : said
+    }
+  } catch { /* not known */ }
+  return `${said} - .git/index.lock may be left; remove it once no git runs`
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -269,7 +283,7 @@ async function gitStream($: EngineInterface, name: string, args: string[], timeo
   const stop = new AbortController()
   let timedOut = false
   let out = '', err = ''
-  const timeout = `git ${name} timed out after ${timeoutMs / 1000}s - .git/index.lock may be left; remove it once no git runs`
+  const late = async (): Promise<Git> => ({ ok: false, err: await timeoutText($, bin, repo.root, name, timeoutMs), code: null, out, said: err, timedOut: true })
   try {
     const child = $.process.spawn({ argv: [bin, ...args], cwd: repo.root, env })
     void $.clock.sleep(timeoutMs, { signal: stop.signal }).then(() => { timedOut = true; void child.return(undefined as never).catch(() => {}) }, () => {})
@@ -281,14 +295,14 @@ async function gitStream($: EngineInterface, name: string, args: string[], timeo
       await onOut(c.stream, c.text)
       step = await child.next()
     }
-    if (timedOut || !step.value) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    if (timedOut || !step.value) return await late()
     const end = step.value
     const said = [err.trim(), out.trim()].filter(Boolean).join('\n') || 'exit ' + (end.code ?? end.signal)
-    if (end.code !== 0) return { ok: false, err: `git ${name} failed: ${said}`, code: end.code, out, said: err }
+    if (end.code !== 0) return { ok: false, err: `git ${name} failed: ${withLockTodo(said)}`, code: end.code, out, said: err }
     return { ok: true, out, said: err, cut: false }
   } catch (e) {
     const said = errText(e)
-    if (timedOut || /timed? ?out/i.test(said)) return { ok: false, err: timeout, code: null, out, said: err, timedOut: true }
+    if (timedOut || /timed? ?out/i.test(said)) return await late()
     return { ok: false, err: `git ${name} failed: ${said}`, code: null, out, said: err }   // it could not start: nothing ran
   } finally {
     stop.abort()
@@ -335,9 +349,9 @@ export async function toggleExplorer($: EngineInterface, item: string): Promise<
 
 // A195: one stage or unstage at a time (git locks the index): run it, read the status, then the next press.
 async function pressRow($: EngineInterface, row: string): Promise<void> {
-  if (running) { say($, `■ git ${running} is still running`); return }
   const { root } = await read($, activityA)
   const x = await read($, explorerA)
+  if (running) { say($, `■ git ${running} is still running`); return }   // A303: after the reads, so nothing starts between this and the queue
   const n = Math.max(presses, ...(x.refused ?? []).map(r => r.before)) + 1   // the state outlives this module's count
   const isBusy = staging.length > 0, queue = stagePress(x, row, staging, n, root)
   if (queue === staging) return
@@ -357,7 +371,7 @@ async function pressRow($: EngineInterface, row: string): Promise<void> {
       const res = await git($, q.name, q.args, 15000, STAGE_ENV)
         .catch((e): Git => ({ ok: false, err: `git ${q!.name} failed: ${errText(e)}`, code: null }))   // the next press still runs
       $.ui.log(`git.action ${q.name} outcome=${res.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
-      if (!res.ok) say($, '■ ' + res.err)
+      if (!res.ok) say($, stageEnded(EMPTY, staging, res.err, 0).x.refused![0]!.text)   // the line the tab draws: it names the file
       if (await hasMoved(q.root)) { left = staging.length - 1; break }
       const queue = staging, made = presses, error = res.ok ? null : res.err
       staging = stageEnded(EMPTY, queue, error, made).queue
@@ -368,6 +382,8 @@ async function pressRow($: EngineInterface, row: string): Promise<void> {
       else say($, '■ ' + (st.ok ? 'git status output truncated' : st.err) + ' - Changes may be old')
       staging = staging.slice(1)
     }
+  } catch (e) {                                  // A303: the board's own state refused an update: the presses that wait are not dropped in silence
+    say($, `■ Changes not updated: ${errText(e)} - ${Math.max(0, staging.length - 1)} stage/unstage not run`)
   } finally { staging = [] }
   if (left > 0) say($, `■ checkout changed - ${left} stage/unstage not run`)
   if (left >= 0) await pollGitActivity($)        // after the reset: a press made meanwhile starts its own queue
@@ -388,7 +404,7 @@ export async function arrowExplorer($: EngineInterface, by: number, top: number,
   if (!to) return undefined
   await update($, explorerA, y => ({ ...y, selected: to }))
   void $.ui.focus({ requestId: 'ops-board', key: to }).catch(() => {})   // the ring follows, as on Tickets
-  return explorerOffset(explorerLines({ ...x, selected: to }, cols, [], 'files'), to, top, bodyRows, ['tabs', 'gap'])
+  return explorerOffset(explorerLines({ ...x, selected: to }, cols - 3, [], 'files'), to, top, bodyRows, ['tabs', 'gap'])
 }
 
 export async function readExplorer($: EngineInterface): Promise<Explorer> {
@@ -545,14 +561,20 @@ export async function handoffConflict($: EngineInterface): Promise<void> {
 export async function abortConflict($: EngineInterface): Promise<void> {
   const a = (await read($, actionA)) ?? conflictPlan
   if (!a) return
+  // A303: never beside a stage or an action; `running` keeps both out until it ended
+  if (running) { say($, `■ git ${running} is still running`); return }
+  if (staging.length) { say($, STAGES_RUN); return }
   const args = abortConflictArgs(a.kind)
-  conflictPlan = null
-  await cancelAction($)
-  const began = Date.now()
-  const r = await git($, args.join(' '), args)
-  $.ui.log(`git.action abort outcome=${r.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
-  if (r.ok) say($, `✓ git ${args.join(' ')}: aborted`)
-  else say($, `■ ${r.err}`)
+  running = args.join(' ')
+  try {
+    conflictPlan = null
+    await cancelAction($, true)
+    const began = Date.now()
+    const r = await git($, args.join(' '), args)
+    $.ui.log(`git.action abort outcome=${r.ok ? 'ok' : 'error'} ms=${Date.now() - began}`)
+    if (r.ok) say($, `✓ git ${args.join(' ')}: aborted`)
+    else say($, `■ ${r.err}`)
+  } finally { running = null }
   await enterExplorer($)
 }
 

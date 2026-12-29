@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rm } from 'node:fs/promises'
+import { access, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { initial, reduce, afterRun } from '../state'
+import { initial, reduce, afterRun, point } from '../state'
 import type { Effect, State, Step } from '../state'
 import { frame, cells } from '../draw'
 import { makeEngine } from '../engine'
-import { clone, engineFor, tempRepo, withRemote } from './gitrepo'
+import { clone, engineFor, gitBin, tempRepo, withRemote } from './gitrepo'
+import * as nodehost from '../nodehost'
 import { parseArgs } from '../app'
 import type { Host, RunResult } from '../nodehost'
 import {
@@ -15,7 +16,7 @@ import {
   findUntrackedSwitchBlockers, finishActionRun, formatGitFailure, INCOMING_ARGS, isActionRunning, LOG_ARGS,
   LS_ARGS, MAX_DIFF_BYTES, moveSel, NO_GIT, observeGitActivity, OUT_TAIL_MAX, parseStatus, pickBranch, planAction, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, stageArgs, stagedSignature, STATUS_ARGS, summarizeIncoming,
-  selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLog, withUpstream, withWorktree,
+  selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLockTodo, withLog, withUpstream, withWorktree,
 } from '../../hooks/lib/explorer'
 import {
   abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, explorerBody, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
@@ -1092,6 +1093,72 @@ test('A195 real git: q while presses wait does not drop them: it says so, and a 
     await e.key({ name: 'q' })
     assert.equal(e.state.quit, true)
   } finally { await repo.cleanup() }
+})
+
+test('A303: an abort does not run beside a stage, and no stage starts beside an abort', () => {
+  const s0 = initial(80, 24, 0)
+  const plan = { kind: 'merge', args: ['merge', '--no-edit', '--', 'x'], conflictAi: true, result: 'CONFLICT' } as never
+  const x = withWorktree({ ...s0.explorer.x, open: ['xs:changes'], selected: 'xw:a.txt' }, parseStatus('?? a.txt\0'))
+  const s: State = { ...s0, tab: 'explorer', explorer: { ...s0.explorer, x, action: null } }
+  const staging = reduce(s, { name: 'space' })
+  assert.equal(gits(staging.effects).length, 1)
+  const refused = abortExplorerConflict({ ...staging.state, explorer: { ...staging.state.explorer, action: plan } })
+  assert.deepEqual(refused.effects, [])
+  assert.match(refused.state.toast ?? '', /stage\/unstage is still running/)
+  assert.equal(refused.state.explorer.action, plan)
+  const abort = abortExplorerConflict({ ...s, explorer: { ...s.explorer, action: plan } })
+  assert.deepEqual(gits(abort.effects).map(e => e.args), [['merge', '--abort']])
+  assert.equal(isActionRunning(abort.state.explorer.action), true)       // so a press on a row or a second abort waits
+  const pressed = point(abort.state, { kind: 'row', area: 'explorer', id: 'xw:a.txt' })
+  assert.deepEqual(gits(pressed.effects), [])
+  const failed = afterRun(gits(abort.effects)[0]!, { code: 128, out: '', err: 'fatal: held', argv: [] }, abort.state, 0)
+  assert.equal(failed.state.explorer.action, plan)                       // refused by git: it can be tried again
+  assert.match(failed.state.toast ?? '', /merge failed: fatal: held/)
+})
+
+test('A303 real git: a git killed at its limit names the lock that is there, in a linked worktree too, and leaves it', async () => {
+  const { spawnArgv, spawnGit } = nodehost
+  const repo = await tempRepo()
+  try {
+    await repo.ok('config', 'alias.slow', '!sleep 4')
+    await repo.ok('worktree', 'add', '-q', join(repo.root, 'linked'), '-b', 'linked')
+    for (const dir of [repo.dir, join(repo.root, 'linked')]) {
+      const lock = (await spawnArgv([await gitBin(), 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock'], dir, 15000)).out.trim()
+      const free = await spawnGit([await gitBin(), 'slow'], dir, 1000)
+      assert.equal(free.err, 'timed out after 1 s')
+      await writeFile(lock, '')
+      const held = await spawnGit([await gitBin(), 'slow'], dir, 1000)
+      assert.match(held.err, /^timed out after 1 s - .*index\.lock is there: if no git runs, delete that file$/)
+      assert.ok(held.err.includes(lock.replace(/\\/g, '/').split('/.git/')[1]!), held.err)
+      await access(lock)
+    }
+  } finally { await repo.cleanup() }
+})
+
+test('A303 real git: a lock left behind is named on the screen with its whole path and what to do, and stays', async () => {
+  const repo = await tempRepo()
+  try {
+    const e = await three(repo)
+    await repo.write('.git/index.lock', '')
+    await e.key({ name: 'space' })
+    const flat = screenOf(e).replace(/\s*\n\s*/g, '')
+    assert.ok(flat.includes(join(repo.dir, '.git/index.lock').replace(/\\/g, '/').slice(-30)), screenOf(e))
+    assert.match(screenOf(e).replace(/\s+/g, ' '), /if no git runs, delete that file/)
+    await access(join(repo.dir, '.git/index.lock'))
+  } finally { await repo.cleanup() }
+})
+
+test('A303: a lock in the way keeps what git said beside it, and the newest refusal is first and whole', () => {
+  const lock = `fatal: Unable to create '/r/.git/index.lock': File exists.`
+  const git = `${lock}\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. If it still fails, a git process\nmay have crashed in this repository earlier:\nremove the file manually to continue.`
+  const want = `fatal: Unable to create '/r/.git/index.lock': File exists - if no git runs, delete that file`
+  assert.equal(withLockTodo(git), want)
+  assert.equal(withLockTodo(`${git}\nCONFLICT (content): Merge conflict in a.ts`), `${want}\nCONFLICT (content): Merge conflict in a.ts`)
+  assert.equal(withLockTodo(`${lock}\nCONFLICT x`), `${want}\nCONFLICT x`)
+  const refused = ['a', 'b', 'c', 'd'].map(p => ({ path: p, text: `■ ${p}: git stage failed: ${want}`, before: 1 }))
+  const rows = explorerLines({ ...EMPTY, refused }, 60).filter(l => l.key.startsWith('xref')).map(l => l.segs.map(g => g.text).join(''))
+  assert.match(rows.slice(0, -3).join(' '), /^■ d: .*if no git runs, delete that file$/)
+  assert.deepEqual(rows.slice(-3).map(r => r.slice(0, 7)), ['■ c: gi', '■ b: gi', '  … 1 m'])
 })
 
 test('A195: a refusal is drawn above a list longer than the screen, wherever the selection is', () => {

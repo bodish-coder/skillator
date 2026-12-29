@@ -1129,6 +1129,111 @@ test('A195 the pane: a host call that throws while presses wait is said for each
   await p.ui.unmount()
 })
 
+test('A303 the pane: an abort does not run beside a stage, and no stage starts beside an abort', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  const tab = async (key: string) => { await p.ui.press({ key }); await p.clock.settle() }
+  p.w.actionResult = ran('', 1, 'CONFLICT (content): Merge conflict in a.ts')
+  const dirty = p.w.dirty
+  p.w.dirty = ''
+  await tab('tab:runs'); await tab('key:merge'); await tab('xb:feature/x'); await tab('xa:go')
+  p.w.dirty = dirty
+  await tab('tab:explorer'); await tab('key:reload')
+  await p.press('a.txt', 'b.txt')
+  await tab('tab:runs'); await tab('xa:abort')
+  expect(p.w.actions.map(a => a.join(' '))).toEqual(['merge --no-edit -- feature/x'])
+  expect(p.w.toasts.at(-1)).toContain('stage/unstage is still running')
+  await p.go(); await p.go()
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt'])
+  const stageOnly = p.w.before!
+  let release = () => {}
+  p.w.before = args => (args.includes('--abort') ? new Promise<void>(done => { release = done }) : stageOnly(args))
+  p.w.actionResult = ran('')
+  void p.ui.press({ key: 'xa:abort' }); await p.clock.settle()       // the conflict is still there to abort
+  expect(p.w.toasts.at(-1)).toBe('Aborting…')
+  await tab('tab:explorer')                                          // the rows are out of reach until it ended
+  expect(p.w.toasts.at(-1)).toContain('git action is still running')
+  expect(await p.ui.find({ key: 'xw:c.txt' })).toBeUndefined()
+  release(); await p.clock.settle()
+  expect(p.w.actions.at(-1)).toEqual(['merge', '--abort'])
+  await tab('tab:explorer'); await p.press('c.txt')
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt', 'add c.txt'])
+  await p.go()
+  await p.ui.unmount()
+})
+
+test('A303 the pane: an abort that starts while a press is still being read keeps that press out', WITH, async ($, on) => {
+  let gate: Promise<void> | null = null, open = () => {}
+  on('state.get', async ($, e, next) => {
+    if (gate && e.plugin === 'ops-board' && e.key === 'gitActivity') { const g = gate; gate = null; await g }
+    return next(e)
+  })
+  const p = await quickPane($, on)
+  const tab = async (key: string) => { await p.ui.press({ key }); await p.clock.settle() }
+  const dirty = p.w.dirty
+  p.w.actionResult = ran('', 1, 'CONFLICT (content): Merge conflict in a.ts')
+  p.w.dirty = ''
+  await tab('tab:runs'); await tab('key:merge'); await tab('xb:feature/x'); await tab('xa:go')
+  p.w.dirty = dirty
+  await tab('tab:explorer'); await tab('key:reload')
+  gate = new Promise<void>(r => { open = r })
+  void p.ui.press({ key: 'xw:a.txt' }); await p.clock.settle()
+  const stageOnly = p.w.before!
+  let release = () => {}
+  p.w.before = args => (args.includes('--abort') ? new Promise<void>(done => { release = done }) : stageOnly(args))
+  await tab('tab:runs')
+  void p.ui.press({ key: 'xa:abort' }); await p.clock.settle()
+  open(); await p.clock.settle()
+  expect(p.sent()).toEqual([])
+  expect(p.w.toasts.at(-1)).toContain('git merge --abort is still running')
+  release(); await p.clock.settle()
+  await p.ui.unmount()
+})
+
+test('A303 the pane: a state update that is refused says how many presses were not run, and the next press works', WITH, async ($, on) => {
+  let refuse = false
+  on('state.set', ($, e, next) => (refuse && e.plugin === 'ops-board' && e.key === 'explorer' ? { deny: 'state is full' } : next(e)))
+  const p = await quickPane($, on)
+  await p.press('a.txt', 'b.txt', 'c.txt')
+  refuse = true
+  await p.go()
+  refuse = false
+  expect(p.sent()).toEqual(['add a.txt'])
+  expect(p.w.toasts.at(-1)).toMatch(/^■ Changes not updated: .*state is full.* - 2 stage\/unstage not run$/)
+  await p.press('b.txt')
+  expect(p.sent()).toEqual(['add a.txt', 'add b.txt'])
+  await p.go()
+  await p.ui.unmount()
+})
+
+test('A303 the pane: after a git killed at its limit the lock that is there is named with what to do; none there: not said', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  const git = p.w.git
+  p.w.git = args => (args.join(' ') === 'rev-parse --git-path index.lock' ? ran('.git/index.lock\n') : args.at(-1) === 'a.txt' ? 'process timed out after 15000 ms' as never : git(args))
+  p.w.exes.push('/r/.git/index.lock')
+  await p.press('a.txt'); await p.go()
+  const said = 'a.txt: git stage timed out after 15s - /r/.git/index.lock is there: if no git runs, delete that file'
+  expect(p.w.toasts.at(-1)).toBe('■ ' + said)
+  const drawn = (await p.ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' ').replace(/\s+/g, ' ')   // over two rows
+  expect(drawn).toContain(said)
+  p.w.exes.pop()
+  await p.press('a.txt'); await p.go()
+  expect(p.w.toasts.at(-1)).toBe('■ a.txt: git stage timed out after 15s')
+  expect(gitRuns(p.w).every(r => !r.argv.includes('clean'))).toBe(true)
+  await p.ui.unmount()
+})
+
+test('A303 the pane: the toast of a refusal names the file, in clean text; a lock in the way says what to do', WITH, async ($, on) => {
+  const p = await quickPane($, on)
+  const odd = 'a\u0085\u0007b.txt'
+  p.w.dirty = `?? ${odd}\0`
+  await p.ui.press({ key: 'key:reload' }); await p.clock.settle()
+  const git = p.w.git
+  p.w.git = args => (args.at(-1) === odd ? ran('', 128, `fatal: Unable to create '/r/.git/index.lock': File exists.\n\nAnother git process\u0007 seems to be running`) : git(args))
+  await p.press(odd); await p.go()
+  expect(p.w.toasts.at(-1)).toBe(`■ ab.txt: git stage failed: fatal: Unable to create '/r/.git/index.lock': File exists - if no git runs, delete that file`)
+  await p.ui.unmount()
+})
+
 // --- F151 / F152: the session's own model ($.model.complete) is the review delegate ---
 
 type Asked = { model: string; prompt: string; system?: string }

@@ -3,7 +3,7 @@ import type { Action, ActionKind, ActionRunState, AiReviewResult, Change, Commit
 import type { Seg } from './bandlines'
 import { clean } from './bandlines'
 import type { Model } from './ticketsmodel'
-import { offsetFor, toggleGroup } from './ticketsmodel'
+import { offsetFor, toggleGroup, wrapDescription } from './ticketsmodel'
 
 // F75: the Explorer tab's model - the project's git-tracked files as a tree and the
 // recent commits, each opening to the files it changed. Pure: explorertab.tsx runs git
@@ -129,6 +129,11 @@ export function stagePress(x: Explorer, row: string, queue: StagePress[], n: num
   return [...queue, { n, row, file, root, ...(isStaged ? { name: 'unstage' as const, args: unstageArgs(file) } : { name: 'stage' as const, args: stageArgs(file) }) }]
 }
 
+// A303: a lock in the way is named with what to do. The board never deletes one: it cannot know whose it is.
+export const LOCK_TODO = 'if no git runs, delete that file'
+export const withLockTodo = (said: string) => said.replace(/(Unable to create '[^\n]*\.lock': File exists)\.?(\s*Another git [\s\S]*?(to continue\.|\n\n|$))?/, `$1 - ${LOCK_TODO}`)
+export const GIT_LOCK_ARGS = ['rev-parse', '--git-path', 'index.lock']   // the real path: a linked worktree has its own
+
 // The first press ended; error null: git did it. A refusal stays until its file is pressed again
 // or a press made after it works. The next waiting press on a refused row wants what is there: not run.
 export function stageEnded(x: Explorer, queue: StagePress[], error: string | null, presses: number): { x: Explorer; queue: StagePress[] } {
@@ -138,7 +143,7 @@ export function stageEnded(x: Explorer, queue: StagePress[], error: string | nul
   const others = (x.refused ?? []).filter(r => r.path !== path)
   if (error === null) return { x: { ...x, refused: others.filter(r => r.before >= p.n) }, queue }
   const undone = /timed out after/.test(error) ? -1 : rest.findIndex(q => q.row === p.row)   // killed: it may have worked
-  return { x: { ...x, refused: [...others, { path, before: presses, text: `■ ${shown.length > 20 ? '…' + shown.slice(-19) : shown}: ${error}` }] },
+  return { x: { ...x, refused: [...others, { path, before: presses, text: `■ ${shown.length > 20 ? '…' + shown.slice(-19) : shown}: ${clean(error.replace(/\s*\n\s*/g, ' '))}` }] },
     queue: [{ ...p, refused: true }, ...rest.filter((_, i) => i !== undone)] }
 }
 
@@ -1281,7 +1286,11 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
   }
   if (mode !== 'commits') {
     const refused = x.refused ?? []
-    refused.slice(-3).forEach((r, i) => out.push({ key: 'xref:' + i, item: null, segs: [{ text: cut(r.text, cols - 1), color: 'error' }] }))
+    refused.slice(-3).reverse().forEach((r, i) => {
+      // the newest first and in full (a lock's path and what to do), the others one line each
+      const rows = i === 0 ? wrapDescription(r.text, cols - 1).slice(0, 6) : [cut(r.text, cols - 1)]
+      rows.forEach((text, n) => out.push({ key: `xref:${i}${n ? ':' + n : ''}`, item: null, segs: [{ text, color: 'error' }] }))
+    })
     if (refused.length > 3) out.push({ key: 'xref:more', item: null, segs: [{ text: `  … ${refused.length - 3} more refused`, color: 'error' }] })
   }
   if (mode !== 'commits' && hasChanges(x)) {

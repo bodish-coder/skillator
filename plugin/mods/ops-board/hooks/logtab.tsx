@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, RenderElement, TextProps, ToastOptions } from 'claude-code'
 import type { LogEntry } from '../types'
+import { clean } from './lib/bandlines'
 import { copyText, logLines, pushLog } from './lib/log'
 import { tint } from './paint'
 
@@ -15,7 +16,8 @@ const actionFocusA = atom({ plugin: 'ops-board', key: 'actionFocus' } as const, 
 
 // Say a popup: record it in the log, then toast it. The record is
 // fire-and-forget - a failed log update never swallows the popup itself.
-export function say($: EngineInterface, text: string, opts?: ToastOptions) {
+export function say($: EngineInterface, said: string, opts?: ToastOptions) {
+  const text = said.split('\n').map(clean).join('\n')   // A303: git's own words and file names, no control characters
   void update($, logA, xs => pushLog(xs, text, Date.now())).catch(() => {})
   return $.ui.toast(text, opts)
 }

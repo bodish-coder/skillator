@@ -12,7 +12,7 @@ import { findBins } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import type { Call } from '../hooks/lib/calls'
 import { inboxDirOfCommonGitDir } from '../hooks/lib/inbox'
-import { NO_GIT } from '../hooks/lib/explorer'
+import { GIT_LOCK_ARGS, LOCK_TODO, NO_GIT } from '../hooks/lib/explorer'
 import { createCodexSessions } from './codex-sessions'
 import type { CodexSessions, CodexSessionView } from './codex-sessions'
 import { findCodexCommand } from './codex-command'
@@ -226,6 +226,15 @@ export function spawnArgv(argv: string[], cwd: string, timeoutMs: number, stdin?
   })
 }
 
+// A303: git, and after a kill at the time limit the index lock that is there, by its real path. Never deleted.
+export async function spawnGit(argv: string[], cwd: string, timeoutMs: number, env?: Env, onOut?: (stream: 'stdout' | 'stderr', text: string) => void): Promise<RunResult> {
+  const r = await spawnArgv(argv, cwd, timeoutMs, undefined, env, onOut)
+  if (r.code !== -1 || !r.err.startsWith('timed out after')) return r
+  const at = (await spawnArgv([argv[0]!, ...GIT_LOCK_ARGS], cwd, 5000, undefined, env)).out.trim()
+  const lock = at && resolve(cwd, at)
+  return lock && existsSync(lock) ? { ...r, err: `${r.err} - ${norm(lock)} is there: ${LOCK_TODO}` } : r
+}
+
 // F79: one Run tab job - argv only, no shell; output piece by piece, then its end. Stop kills
 // the tree: taskkill /T by absolute path on Windows (A150), the process group elsewhere.
 export function spawnJob(argv: string[], cwd: string, onOut: (text: string) => void, onEnd: (code: number | null, err: string | null) => void): { stop(): void } {
@@ -365,7 +374,7 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
     async git(args, opts) {
       const bin = await gitFor(process.env, platformWin(), fileExists)
       if (!bin) return { code: 127, out: '', err: NO_GIT, argv: [] }
-      return spawnArgv([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, undefined, opts?.env ? { ...process.env, ...opts.env } : undefined, opts?.onOut)
+      return spawnGit([bin, ...args], repoRoot, opts?.timeoutMs ?? 15000, opts?.env ? { ...process.env, ...opts.env } : undefined, opts?.onOut)
     },
     readGitActivity: root => readGitActivityFile(root),
     writeGitActivity: (root, text) => writeGitActivityFile(root, text),

@@ -11,7 +11,7 @@ import {
   INCOMING_ARGS, isActionRunning, isSha, LOG_ARGS, LS_ARGS, moveSel, NO_GIT, observeGitActivity, OUTGOING_ARGS, parseCount, parseFiles, parseStatus,
   pickBranch, planAction, pushToArgs, reviewStagedCommit, reviewSyncChanges, selectedOf, STAGE_ENV, stagedSignature, stageEnded, stagePress,
   staleAction, STATUS_ARGS, toggle, UPSTREAM_ARGS, verifyCommitPreconditions, withActionNotice, withChanges,
-  withError, withFiles, withIncoming, withLog, withUpstream, withWorktree,
+  withError, withFiles, withIncoming, withLockTodo, withLog, withUpstream, withWorktree,
 } from '../hooks/lib/explorer'
 
 // The model, the file list it was drawn from, and the active standalone git action (F154).
@@ -25,7 +25,7 @@ const git = (args: string[], then: Then, o?: { env?: Record<string, string>; tim
 const ACT = { env: ACTION_ENV, timeoutMs: ACTION_TIMEOUT_MS }
 const setX = (s: State, f: (x: Explorer) => Explorer): State => ({ ...s, explorer: { ...s.explorer, x: f(s.explorer.x) } })
 const why = (name: string, r: RunResult) =>
-  (r.err === NO_GIT ? NO_GIT : `git ${name} failed: ${r.err.trim() || r.out.trim() || 'exit ' + r.code}`)
+  (r.err === NO_GIT ? NO_GIT : `git ${name} failed: ${withLockTodo(r.err.trim()) || r.out.trim() || 'exit ' + r.code}`)
 // A second failure joins the first, said once.
 const addError = (x: Explorer, e: string) => withError(x, x.error && x.error !== e ? `${x.error}; ${e}` : e)
 
@@ -584,6 +584,9 @@ export function executeExplorerAction(
 
 export function abortExplorerConflict(s: State): Step {
   const plan = s.explorer.action
+  // A303: never beside a stage; while it runs the confirm counts as running, so no press starts one
+  if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
+  const held: State = plan ? { ...s, explorer: { ...s.explorer, action: { ...plan, runState: { status: 'running', startedAt: s.now } } } } : s
   const args = abortConflictArgs(plan?.kind ?? 'merge')
   const then: Then = r => cur => {
     if (r.code !== 0) {
@@ -591,7 +594,7 @@ export function abortExplorerConflict(s: State): Step {
       return {
         ...cur,
         toast: '■ ' + msg,
-        explorer: { ...cur.explorer, x: addError(withActionNotice(cur.explorer.x, msg), msg) },
+        explorer: { ...cur.explorer, action: plan, x: addError(withActionNotice(cur.explorer.x, msg), msg) },
       }
     }
     const msg = `✓ git ${args.join(' ')}: aborted`
@@ -603,7 +606,7 @@ export function abortExplorerConflict(s: State): Step {
     const reload = enterExplorer(next)
     return { state: reload.state, effects: reload.effects }
   }
-  return { state: s, effects: [git(args, then, ACT)] }
+  return { state: held, effects: [git(args, then, ACT)] }
 }
 
 // F154: Run - what the plan stands on read again from git (branch, HEAD, tracked changes; a
