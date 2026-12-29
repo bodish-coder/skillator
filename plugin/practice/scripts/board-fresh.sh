@@ -60,6 +60,7 @@ setup() {
 recent() {
   t=$(date +%s) st=''
   [ -f "$sk/board-fresh.stamp" ] && st=$(tr -dc 0-9 < "$sk/board-fresh.stamp")
+  case $st in 0*|????????????*) st='' ;; esac   # A305: a broken stamp is no stamp, never a stopped write
   [ -n "$st" ] && [ "$st" -le "$t" ] && [ $((t - st)) -lt 600 ]
 }
 
@@ -71,23 +72,24 @@ fetch() {
   if recent; then return 0; fi
   fa='' fn=''
   [ -f "$sk/board-fresh.failed" ] && read -r fa fn < "$sk/board-fresh.failed"
-  case $fa in ''|*[!0-9]*) fa=0 ;; esac
-  case $fn in ''|*[!0-9]*) fn=0 ;; esac
+  case $fa in ''|0*|*[!0-9]*|????????????*) fa=0 ;; esac
+  case $fn in ''|0*|*[!0-9]*|??????????*) fn=0 ;; esac
   FETCH=unchecked
   if [ "$fn" -ge 2 ] && [ $((t - fa)) -lt 60 ] && [ $((t - fa)) -gt -60 ]; then return 0; fi
+  was=$(git -C "$top" rev-parse -q --verify "$up" 2> /dev/null)
   GIT_TERMINAL_PROMPT=0 git -C "$top" fetch -q "$remote" > /dev/null 2>&1 &
-  p=$! i=0
-  while kill -0 "$p" 2> /dev/null; do
-    if [ "$i" -ge $((box * 10)) ]; then kill "$p" 2> /dev/null; break; fi
+  p=$! t0=$(date +%s)
+  while kill -0 "$p" 2> /dev/null; do   # A305: the clock, not the turns - a turn takes 0.7 s on a busy computer
+    i=$(($(date +%s) - t0))   # below 0: the clock was set back
+    if [ "$i" -gt "$box" ] || [ "$i" -lt 0 ]; then kill "$p" 2> /dev/null; break; fi
     sleep 0.1
-    i=$((i + 1))
   done
   if wait "$p" 2> /dev/null; then
     FETCH=ok
     echo "$t" > "$sk/board-fresh.stamp"
     rm -f "$sk/board-fresh.failed"
-  elif recent; then
-    FETCH=skip   # another caller's fetch won the ref lock meanwhile: the refs are fresh
+  elif recent || [ "$(git -C "$top" rev-parse -q --verify "$up" 2> /dev/null)" != "$was" ]; then
+    FETCH=skip   # another caller's fetch won the ref lock meanwhile (A305: its stamp may come later): the refs are fresh
   else
     echo "$t $((fn + 1))" > "$sk/board-fresh.failed"
   fi
@@ -261,9 +263,12 @@ selftest() {
   bf "$A"
   [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "$un" ] && grep -q "$(printf '\tunchecked\t')" "$A/.git/skillator/board-fresh" || bad "pause: tried again inside a minute, or silent: rc $rc [$(cat "$t/e")]"
   echo "$(($(date +%s) - 61)) 2" > "$failed"; bf "$A"; [ "$(cat "$t/e")" = "$ff" ] || bad "pause: not tried after a minute [$(cat "$t/e")]"
-  printf '#!/bin/sh\ni=0; while [ ! -e "%s/go" ] && [ "$i" -lt 120 ]; do sleep 1; i=$((i + 1)); done; exit 1\n' "$t" > "$t/slow.sh"
+  printf '#!/bin/sh\ni=0; while [ ! -e "%s/go" ] && [ "$i" -lt 120 ]; do /bin/sleep 1; i=$((i + 1)); done; exit 1\n' "$t" > "$t/slow.sh"
+  # A305: the 5 s are real time - here a turn of the wait is a full second, as on a busy computer
+  mkdir "$t/bin"; printf '#!/bin/sh\necho x >> "%s/turns"\nexec /bin/sleep 1\n' "$t" > "$t/bin/sleep"; chmod +x "$t/bin/sleep"
   git -C "$A" config remote.origin.uploadpack "sh '$t/slow.sh'"; push hang; age; BOARD_FRESH_FETCH_S=
-  bf "$A"; : > "$t/go"; BOARD_FRESH_FETCH_S=120
+  opath=$PATH; PATH=$t/bin:$PATH; bf "$A"; PATH=$opath; : > "$t/go"; BOARD_FRESH_FETCH_S=120
+  [ "$(wc -l < "$t/turns")" -le 7 ] || bad "hang: the 5 s limit counted turns: $(wc -l < "$t/turns") of 1 s each"
   [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is" ] && grep -q ' 1$' "$failed" || bad "hang: rc $rc [$(cat "$t/e")]"
   git -C "$A" config --unset remote.origin.uploadpack; bf "$A"; [ "$(cat "$t/e")" = "$ff" ] || bad "hang: the next write did not fetch [$(cat "$t/e")]"
   # two callers at once: the one that loses the ref lock to the other's fetch is fresh too
@@ -271,6 +276,17 @@ selftest() {
   git -C "$A" config remote.origin.uploadpack "sh '$t/lost.sh'"; age; bf "$A"
   [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ ! -e "$failed" ] || bad "lost race: rc $rc [$(cat "$t/e")]"
   git -C "$A" config --unset remote.origin.uploadpack
+  # A305: the winner has moved the ref, its stamp is not there yet
+  git -C "$A" config remote.origin.uploadpack "git -C '$A' update-ref refs/remotes/origin/main HEAD~1; false"; age; bf "$A"
+  [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ ! -e "$failed" ] || bad "lost race, no stamp yet: rc $rc [$(cat "$t/e")]"
+  git -C "$A" config --unset remote.origin.uploadpack
+  # A305: a broken stamp or failed file is no record, and never stops the write
+  for s in 9999999999999999999999999 01898989898; do
+    echo "$s" > "$A/.git/skillator/board-fresh.stamp"; echo "$s 08" > "$failed"; bf "$A"
+    [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ ! -e "$failed" ] || bad "broken stamp $s: rc $rc [$(cat "$t/e")]"
+    echo 0 > "$A/.git/skillator/board-fresh.stamp"; echo "$s 08" > "$failed"; bf "$A"
+    [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ ! -e "$failed" ] || bad "broken failed file $s: rc $rc [$(cat "$t/e")]"
+  done
   # an old stamp that reads back differently is no fetch: said, never silent
   printf '#!/bin/sh\necho 7 > "%s"\nexit 1\n' "$A/.git/skillator/board-fresh.stamp" > "$t/lost.sh"
   git -C "$A" config remote.origin.uploadpack "sh '$t/lost.sh'"; age; bf "$A"; [ "$(cat "$t/e")" = "$un" ] || bad "old stamp: a failed fetch was silent [$(cat "$t/e")]"

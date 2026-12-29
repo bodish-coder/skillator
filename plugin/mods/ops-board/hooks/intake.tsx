@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { IntakeView as View } from '../types'
 import { closeForm } from './assign'
+import { warningsIn } from './lib/calls'
 import { runCall } from './lib/host'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from './lib/intake'
 import type { Draft, IntakePaths } from './lib/intake'
@@ -89,7 +90,7 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
       return
     }
     await closeForm($)
-    say($, action === 'accept' ? 'Accepted as ' + r.out.trim()
+    say($, action === 'accept' ? ['Accepted as ' + r.out.trim(), ...warningsIn(r.err)].join('\n')
       : action === 'reject' ? 'Intake draft rejected' : 'Intake draft edited. Reopen to review and approve.')
   }
   return <Box flexDirection="column">

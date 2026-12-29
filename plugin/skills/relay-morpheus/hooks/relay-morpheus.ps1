@@ -337,7 +337,8 @@ $LockMe = "$PID ps1"
 #   and the write) or `<pid> ps1` whose process is gone;
 # - any holder at all - a sh holder's MSYS pid, which Get-Process cannot see, a
 #   reused pid - once its file is older than $LockDeadS. One hold is a single
-#   read-modify-write, milliseconds; a holder alive past a minute is not.
+#   read-modify-write, milliseconds - but the board's holds a fetch and a
+#   commit too, minutes on a busy computer: $LockBoardS.
 # `.break` is judged by the same rules, and released only while it still holds
 # our id. A broken lock was judged dead under the break turn, and a dead holder
 # cannot release it, so what the rename takes is what was judged. ponytail:
@@ -346,8 +347,15 @@ $LockMe = "$PID ps1"
 # then remove a newer lock, and a give-back that loses to a fresh creator
 # leaves two holders. A lock DIR left by a version before A115 is stale once
 # older than $LockStaleS. ponytail: drop the dir case one release after A115.
+# A305, the rule of the board lock (TICKETS.md.lock) for all its programs - relay-morpheus,
+# ticket-meta, queue-jarvis: only relay-morpheus breaks a lock, a holder seen dead after
+# 10 s, any other once the lock file is older than $LockBoardS (the ops board stops a call then).
+# So a slow live holder can lose it (a plugin before A305 breaks at 60 s): it renews the file
+# after the guard and just before its write, and writes only while the lock still names it
+# and the board is still the text it read. Else nothing is written, and it says so, exit 1.
 $LockStaleS = 10
 $LockDeadS = 60
+$LockBoardS = 300
 # Every read shares Delete, so a reading waiter never fails the holder's
 # release or a breaker's rename. $null: unreadable; '': empty.
 function LockRead($p) {
@@ -365,7 +373,8 @@ function LockDead($p, $judged) {
   if ($dir) { return $true }
   $now = LockRead $p
   if ($null -eq $now -or $now -cne $judged) { return $false }
-  if ($judged -eq '' -or $age -gt $LockDeadS) { return $true }
+  $limit = if ($p -like '*TICKETS.md.lock*') { $LockBoardS } else { $LockDeadS }
+  if ($judged -eq '' -or $age -gt $limit) { return $true }
   if ($judged -notmatch '^(\d{1,9}) ps1$') { return $false }
   return -not (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)
 }
@@ -425,6 +434,17 @@ function Unlock {
     }
   }
   $script:Lock = $null
+}
+
+# Renew the lock, then $true while it is still ours (A305).
+function LockHeld {
+  try { [IO.File]::SetLastWriteTimeUtc($script:Lock, [DateTime]::UtcNow) } catch {}
+  foreach ($k in 1..5) {
+    $cur = LockRead $script:Lock
+    if ($null -ne $cur) { return $cur -ceq $LockMe }
+    Start-Sleep -Milliseconds 50
+  }
+  return $false
 }
 
 # LF, no BOM, written to a sibling temp then moved - matching relay-morpheus.sh's
@@ -1925,6 +1945,7 @@ function DoBoard {
       $null = & $bfr $m
       if ($LASTEXITCODE -eq 2) { throw "REFUSED: board: $Ticket not flipped - see board-fresh's report above" }
     }
+    $null = LockHeld
     $raw = [IO.File]::ReadAllText($f); $nl = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = $raw -split "`r?`n"; $hit = $false; $old = ''
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -1960,7 +1981,11 @@ function DoBoard {
       }
     }
     [IO.File]::WriteAllText("$f.tmp.$PID", ($lines -join $nl), (New-Object Text.UTF8Encoding($false)))
-    Move-Item -Force -LiteralPath "$f.tmp.$PID" -Destination $f
+    if (-not (LockHeld) -or -not $raw.Equals([IO.File]::ReadAllText($f))) {   # A305: never over another's write
+      Remove-Item -Force -LiteralPath "$f.tmp.$PID"
+      Die "board: $Ticket not flipped - another program took the board lock or changed $f meanwhile; nothing was written, run it again"
+    }
+    [IO.File]::Replace("$f.tmp.$PID", $f, [NullString]::Value)   # one step: Move-Item -Force deletes $f first
     $ErrorActionPreference = 'Continue'
     $null = & git -C $m ls-files --error-unmatch '--' $f 2>$null
     if ($LASTEXITCODE -eq 0) {
@@ -3240,6 +3265,15 @@ function ChainSelftest($d) {
   # both at once; A115's 30s force path broke them too (A124).
   $mid = (Get-Date).AddSeconds(-30)
   foreach ($c in @("$PID ps1", '1 sh MINGW')) {
+    # A305: the judge itself, on each side of the limit - a waiter's start is too early to show a short one
+    foreach ($q in @(@("$Run.lock", 40, 90), @("$Run.TICKETS.md.lock", 240, 330))) {
+      [IO.File]::WriteAllText($q[0], "$c`n"); $lk = Get-Item -LiteralPath $q[0]
+      $lk.LastWriteTime = (Get-Date).AddSeconds(-$q[1]); $early = LockDead $q[0] $c
+      $lk.LastWriteTime = (Get-Date).AddSeconds(-$q[2]); $late = LockDead $q[0] $c
+      Remove-Item -Force -LiteralPath $q[0]
+      if ($early) { Die "lock: a live holder is judged dead after $($q[1]) s ($c, $($q[0]))" }
+      if (-not $late) { Die "lock: a holder of $($q[2]) s is never judged dead ($c, $($q[0]))" }
+    }
     [IO.File]::WriteAllText("$Run.lock", "$c`n"); (Get-Item -LiteralPath "$Run.lock").LastWriteTime = $mid
     $t = "A115 live $($c.Split(' ')[1])"
     $pa = Spawn "-Mode add -Title `"$t`" -Run `"$Run`""
@@ -4133,6 +4167,23 @@ function DoSelftest {
           $o = R6 @('-Mode', 'board', '-Ticket', 'F9', '-Mark', 'x')
           if ($o.rc -ne 2 -or $o.out -notmatch 'REFUSED the board write' -or -not ([IO.File]::ReadAllText("$d82/a/TICKETS.md")).Contains("- [~] F9 $([char]0x2014) one")) { Die "F82: a stale board was flipped (rc $($o.rc)): $($o.out)" }
           if (Test-Path "$d82/a/TICKETS.md.lock") { Die 'F82: a refused flip left the lock' }
+          # A305: another write, or a lock lost to a breaker, while `ticket-meta flow` runs: the flip is
+          # refused and said, the other's work kept.
+          $b82 = "$d82/c/TICKETS.md"; $u82 = New-Object Text.UTF8Encoding($false); $row82 = "- [ ] F9 $([char]0x2014) one`n"
+          $tm82 = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tickets-zordon\scripts\ticket-meta.ps1')).Path
+          New-Item -ItemType Directory -Force "$d82/c" | Out-Null; $ErrorActionPreference = 'Continue'; $null = & git init -q "$d82/c" 2>&1; $ErrorActionPreference = $prev82
+          [IO.File]::WriteAllText("$d82/meta.ps1", "if (`$args[0] -eq 'flow') { if (`$env:A305_DO -eq 'board') { [IO.File]::AppendAllText('$b82', `"- [ ] F2 - other``n`") } else { [IO.File]::WriteAllText('$b82.lock', '4242 sh MINGW') } }`n& '$tm82' @args`nexit `$LASTEXITCODE`n")
+          $d6 = "$d82/c"; $env:RELAY_TICKET_META = "$d82/meta.ps1"
+          try {
+            foreach ($w82 in @('board', 'lock')) {
+              [IO.File]::WriteAllText($b82, $row82, $u82); $env:A305_DO = $w82
+              $o = R6 @('-Mode', 'board', '-Ticket', 'F9', '-Mark', '~'); $now82 = [IO.File]::ReadAllText($b82)
+              if ($o.rc -ne 1 -or ($o.out -replace '\s+', ' ') -notmatch 'nothing was written, run it again' -or -not $now82.StartsWith($row82)) { Die "A305 ($w82): flipped after another program had the board (rc $($o.rc)): $($o.out) $now82" }
+              if ($w82 -ceq 'board') { if (-not $now82.Contains('F2 - other')) { Die "A305: the other write is gone: $now82" } }
+              elseif (-not (Test-Path "$b82.lock")) { Die "A305: the breaker's lock is gone" }
+              Remove-Item -Force "$b82.lock" -ErrorAction SilentlyContinue
+            }
+          } finally { $env:RELAY_TICKET_META = $null; $env:A305_DO = $null }
         } finally { $d6 = $d6s; $ErrorActionPreference = $prev82; $env:BOARD_FRESH_FETCH_S = $null }
       }
     } finally { $env:RELAY_LEVEL_CMD = $svl }

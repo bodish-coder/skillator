@@ -18,6 +18,16 @@ export type Call = 'pending' | 'pending-kv' | 'pending-machine' | 'meta-assign' 
   | 'shift-off'
   | 'orchestrate-lead' | 'orchestrate-switch' | 'orchestrate-clear' | 'orchestrate-off'
 
+// A305: a board write that worked can still warn on stderr - board-fresh's `unchecked`,
+// ticket-meta's `not committed`. The words after the ticket line are shown from `out`, so
+// the warnings go there; an intake answer is data and stays as it is.
+export const warningsIn = (text: string) => text.split(/\r?\n/).filter(l => /^board-fresh: .* unchecked |^ticket-meta: .* not committed /.test(l))
+export const withWarnings = <R extends { code: number; out: string; err: string }>(call: Call, r: R): R => {
+  if (r.code !== 0 || !call.startsWith('meta-') || call === 'meta-intake' || call === 'meta-reconcile') return r
+  const warn = warningsIn(r.err)
+  return warn.length ? { ...r, out: [r.out.trimEnd(), ...warn].join('\n') + '\n' } : r
+}
+
 // Exists under a skills dir: what marks a directory as one.
 export const MARKER = 'tickets-zordon/scripts/ticket-meta.sh'
 export const NO_SCRIPTS = 'skillator scripts not found - set SKILLATOR_ROOT'

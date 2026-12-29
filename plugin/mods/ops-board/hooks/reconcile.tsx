@@ -3,6 +3,7 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { Proposal } from '../types'
 import { STATE_NAME } from './lib/board'
 import { runCall } from './lib/host'
+import { warningsIn } from './lib/calls'
 import { appliedHead, appliedLine, applyOf, canApply, parseReconcile, reconcileReady } from './lib/ticketsmodel'
 import { closeForm, isFormUp } from './assign'
 import { paint, tint } from './paint'
@@ -53,7 +54,7 @@ export async function applyReconcile($: EngineInterface, all: boolean) {
   for (const p of todo) {
     const { call, args } = applyOf(p)
     const r = await runCall($, call, args)
-    lines.push(appliedLine(p, r.code === 0 ? null : why(r)))
+    lines.push(appliedLine(p, r.code === 0 ? null : why(r)), ...warningsIn(r.out))
   }
   const ok = lines.filter(l => l.startsWith('✓')).length
   say($, [appliedHead(ok, todo.length), ...lines].join('\n'), { timeoutMs: 10000 })

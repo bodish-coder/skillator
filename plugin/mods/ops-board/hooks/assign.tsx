@@ -4,7 +4,7 @@ import type { AssignDraft, AutoPriorityDraft, Box as State, LiveSession, Member,
 import { assignRefusal, parseBoard, printedBox, PRIORITIES, priorityFilterOptions, prioritySelectors, SESSION_HEARTBEAT_MS, STATE_NAME, ticketById } from './lib/board'
 export { isOpen } from './lib/board'
 import { runCall } from './lib/host'
-import { norm } from './lib/calls'
+import { norm, warningsIn } from './lib/calls'
 import { sameHandle } from './lib/team'
 import { benchTesters, liveTesters } from './lib/ticketsmodel'
 import type { Call } from './lib/host'
@@ -448,7 +448,7 @@ async function addPerson($: EngineInterface) {
     await update($, personA, x => (x ? { ...x, result: why } : x))
     return
   }
-  say($, [`✓ ${h} added to .skillator/team.md`, ran(r.argv)].join('\n'), { timeoutMs: 8000 })
+  say($, [`✓ ${h} added to .skillator/team.md`, ...warningsIn(r.out), ran(r.argv)].join('\n'), { timeoutMs: 8000 })
   const d = await read($, assignA)
   if (p.back === 'assign' && d) {
     // Back on the assign form, the new person picked; the 2 s poll lists them.

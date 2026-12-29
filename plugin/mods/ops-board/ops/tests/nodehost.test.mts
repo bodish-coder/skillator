@@ -127,6 +127,10 @@ test('run: argv from the call table, cwd = repo root, never rejects', async () =
   assert.ok(isAbsolute(r.argv[0]!), r.argv[0])
   const m = await h.run('meta-assign', ['F1', '@a'])
   assert.match(m.out, /assign\s+F1\s+@a/)
+  // A305: the warning of a write that worked is in the words the board shows
+  writeFileSync(join(dir, 'tickets-zordon/scripts/ticket-meta.sh'), '#!/bin/sh\necho "- [~] F1"\necho "board-fresh: origin/main unchecked (x) - y" >&2\n')
+  writeFileSync(join(dir, 'tickets-zordon/scripts/ticket-meta.ps1'), "Write-Output '- [~] F1'\n[Console]::Error.WriteLine('board-fresh: origin/main unchecked (x) - y')\n")
+  assert.equal((await h.run('meta-start', ['F1'])).out, '- [~] F1\nboard-fresh: origin/main unchecked (x) - y\n')
   const none = await isolated(t, () => makeHost({ appDir: '/x', cwd: t }))
   const n = await none.run('pending', [])
   assert.deepEqual(n, { code: 127, out: '', err: NO_SCRIPTS, argv: [] })

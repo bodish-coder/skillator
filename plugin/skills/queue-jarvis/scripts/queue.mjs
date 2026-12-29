@@ -170,10 +170,13 @@ function replaceBoard(path, contents, mode) {
       writeFileSync(fd, contents);
       if (process.platform !== 'win32') fchmodSync(fd, mode);
     } finally { closeSync(fd); }
+    // A305: a run that slept past the lock's limit has lost it (the rule: relay-morpheus LOCK_BOARD_S)
+    if (held && readFileSync(held.lock, 'utf8') !== held.owner) throw new Error('Another program took the lock meanwhile. Nothing was written; run it again.');
     renameSync(temp, path);
   } catch (error) { unlinkSync(temp); throw error; }
 }
 
+let held;   // the lock withLock holds, and our name in it
 function withLock(path, busy, action) {
   const lock = `${path}.lock`;
   let fd;
@@ -186,8 +189,10 @@ function withLock(path, busy, action) {
   try { writeFileSync(fd, owner); }
   catch (error) { closeSync(fd); unlinkSync(lock); throw error; }
   closeSync(fd);
+  held = { lock, owner };
   try { return action(); }
   finally {
+    held = undefined;
     try { if (readFileSync(lock, 'utf8') === owner) unlinkSync(lock); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }

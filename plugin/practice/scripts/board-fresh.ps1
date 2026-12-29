@@ -45,7 +45,12 @@ function Start-Git([string[]]$a, [string]$to = '', [int]$ms = -1) {
   $err = $p.StandardError.ReadToEndAsync()
   if ($to) { $fs = [IO.File]::Create($to); try { $p.StandardOutput.BaseStream.CopyTo($fs) } finally { $fs.Close() } }
   else { $null = $p.StandardOutput.ReadToEndAsync() }
-  if (-not $p.WaitForExit($ms)) { try { $p.Kill() } catch {}; return -1 }
+  if (-not $p.WaitForExit($ms)) {
+    # A305: git's own children (git-remote-https) end with it; Kill is for a system without taskkill
+    try { $null = & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $p.Id 2>&1 } catch {}
+    try { $p.Kill() } catch {}
+    return -1
+  }
   $p.WaitForExit(); $null = $err.Result
   return $p.ExitCode
 }
@@ -68,7 +73,8 @@ function Setup([string]$d) {
 function Recent {
   $n = Now; $st = ''
   try { $st = ([IO.File]::ReadAllText("$($script:sk)/board-fresh.stamp")) -replace '[^0-9]', '' } catch {}
-  $st -and [int64]$st -le $n -and ($n - [int64]$st) -lt 600
+  if ($st -notmatch '^[1-9][0-9]{0,10}$') { return $false }   # A305: a broken stamp is no stamp, never a stopped write
+  [int64]$st -le $n -and ($n - [int64]$st) -lt 600
 }
 
 # 'ok' | 'unchecked' (failed, killed, or not tried so soon after two failures)
@@ -78,11 +84,13 @@ function Fetch-Up {
   if (Recent) { return 'skip' }
   $t = Now; $sf = "$($script:sk)/board-fresh.stamp"
   $ff = "$($script:sk)/board-fresh.failed"; $fa = [int64]0; $fn = 0
-  try { if ([IO.File]::ReadAllText($ff) -match '^([0-9]{1,18}) ([0-9]{1,9})\s*$') { $fa = [int64]$Matches[1]; $fn = [int]$Matches[2] } } catch {}
+  try { if ([IO.File]::ReadAllText($ff) -match '^([1-9][0-9]{0,10}) ([1-9][0-9]{0,8})\s*$') { $fa = [int64]$Matches[1]; $fn = [int]$Matches[2] } } catch {}
   if ($fn -ge 2 -and ($t - $fa) -lt 60 -and ($t - $fa) -gt -60) { return 'unchecked' }
+  $was = "$((G @('-C', $script:top, 'rev-parse', '-q', '--verify', $script:up))[1])"
   $c = Start-Git @('-C', $script:top, 'fetch', '-q', $script:remote) '' ($script:box * 1000)
   if ($c -ne 0) {
-    if (Recent) { return 'skip' }   # another caller's fetch won the ref lock meanwhile: the refs are fresh
+    # another caller's fetch won the ref lock meanwhile (A305: its stamp may come later): the refs are fresh
+    if ((Recent) -or "$((G @('-C', $script:top, 'rev-parse', '-q', '--verify', $script:up))[1])" -cne $was) { return 'skip' }
     try { [IO.File]::WriteAllText($ff, "$(Now) $($fn + 1)`n") } catch {}
     return 'unchecked'
   }
@@ -93,8 +101,10 @@ function Fetch-Up {
 
 function State([string]$s, [string]$behind, [string]$reason) {
   $f = "$($script:sk)/board-fresh"
-  [IO.File]::WriteAllText("$f.$PID", "$(Now)`t$s`t$behind`t$($script:up)`t$reason`n")
-  Move-Item -Force -LiteralPath "$f.$PID" -Destination $f
+  try {
+    [IO.File]::WriteAllText("$f.$PID", "$(Now)`t$s`t$behind`t$($script:up)`t$reason`n")
+    Move-Item -Force -LiteralPath "$f.$PID" -Destination $f -ErrorAction Stop
+  } catch { Remove-Item -Force -LiteralPath "$f.$PID" -ErrorAction SilentlyContinue }
 }
 
 function Guard([string]$d) {
@@ -243,7 +253,12 @@ function Run-Selftest {
     [IO.File]::WriteAllText($failed, "$((Now) - 61) 2`n"); Bf { Guard $A }; if ($e -cne $ok) { Bad "pause: not tried after a minute [$e]" }
     $sl = $t -replace '\\', '/'
     [IO.File]::WriteAllText("$t/slow.sh", "#!/bin/sh`ni=0; while [ ! -e `"$sl/go`" ] && [ `"`$i`" -lt 120 ]; do sleep 1; i=`$((i + 1)); done; exit 1`n")
-    Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/slow.sh'"); Push 'hang'; Age; $env:BOARD_FRESH_FETCH_S = ''; Bf { Guard $A }; [IO.File]::WriteAllText("$t/go", ''); $env:BOARD_FRESH_FETCH_S = '120'
+    Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/slow.sh'"); Push 'hang'; Age; $env:BOARD_FRESH_FETCH_S = ''; Bf { Guard $A }
+    # A305: a stopped fetch leaves no program of its own behind
+    Start-Sleep -Seconds 1
+    $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -like "*$(Split-Path -Leaf $t)*slow.sh*" })
+    if ($left.Count) { Bad "hang: $($left.Count) programs of the stopped fetch still run: $(@($left | ForEach-Object { $_.Name }) -join ' ')" }
+    [IO.File]::WriteAllText("$t/go", ''); $env:BOARD_FRESH_FETCH_S = '120'
     if ($rc -ne 0 -or $e -cne ($un -replace '120', '5') -or (Failed-Now) -notmatch ' 1\n$') { Bad "hang: rc $rc [$e]" }
     Q $A @('config', '--unset', 'remote.origin.uploadpack'); Bf { Guard $A }; if ($e -cne $ok) { Bad "hang: the next write did not fetch [$e]" }
     # two callers at once: the one that loses the ref lock to the other's fetch is fresh too
@@ -251,6 +266,17 @@ function Run-Selftest {
     Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/lost.sh'"); Age; Bf { Guard $A }
     if ($rc -ne 0 -or $e -or (Failed-Now)) { Bad "lost race: rc $rc [$e]" }
     Q $A @('config', '--unset', 'remote.origin.uploadpack')
+    # A305: the winner has moved the ref, its stamp is not there yet
+    Q $A @('config', 'remote.origin.uploadpack', "git -C '$($A -replace '\\', '/')' update-ref refs/remotes/origin/main HEAD~1; false"); Age; Bf { Guard $A }
+    if ($rc -ne 0 -or $e -or (Failed-Now)) { Bad "lost race, no stamp yet: rc $rc [$e]" }
+    Q $A @('config', '--unset', 'remote.origin.uploadpack')
+    # A305: a broken stamp or failed file is no record, and never stops the write
+    foreach ($s in @('9999999999999999999999999', '01898989898')) {
+      foreach ($st in @($s, '0')) {
+        [IO.File]::WriteAllText("$A/.git/skillator/board-fresh.stamp", "$st`n"); [IO.File]::WriteAllText($failed, "$s 08`n")
+        try { Bf { Guard $A }; if ($rc -ne 0 -or $e -or (Failed-Now)) { Bad "broken stamp ${st}: rc $rc [$e]" } } catch { Bad "broken stamp ${st}: threw $_" }
+      }
+    }
     # an old stamp that reads back differently is no fetch: said, never silent
     [IO.File]::WriteAllText("$t/lost.sh", [IO.File]::ReadAllText("$t/lost.sh").Replace('date +%s', 'echo 7'))
     Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/lost.sh'"); Age; Bf { Guard $A }; if ($e -cne $un) { Bad "old stamp: a failed fetch was silent [$e]" }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cells, screen } from '../draw'
-import { initial, reduce } from '../state'
+import { initial, reduce, settle } from '../state'
 import type { State, Step } from '../state'
 
 test('Tickets reviews, edits, accepts and rejects one intake draft', () => {
@@ -32,6 +32,10 @@ test('Tickets reviews, edits, accepts and rejects one intake draft', () => {
   const accepted = call(reduce(reopened, { name: 'a' }), ['accept', draft.id, 'v2'], 'B4')
   assert.deepEqual(accepted.effects, [{ kind: 'poll', what: 'board' }])
   assert.match(accepted.state.toast ?? '', /Accepted as B4/)
+  const un = 'board-fresh: origin/main unchecked (x) - y'   // A305: said on stderr, the answer is data
+  const eff = reduce(reopened, { name: 'a' }).effects[0]
+  assert.ok(eff?.kind === 'run')
+  assert.equal(settle(eff.then({ code: 0, out: 'B4\n', err: un + '\n', argv: ['sh'] })(reopened)).state.toast, 'Accepted as B4\n' + un)
   assert.equal(call(reduce(review, { name: 'x' }), ['reject', draft.id, 'v1'], '{}').state.intake, null)
 })
 

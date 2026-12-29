@@ -105,6 +105,7 @@ TOP=''
 MAIN=''
 LOCKF=''
 LOCK_ME=''
+BOARD_WAS=''
 # Guarded options never come from the inherited environment.
 GUARDED_STATUS='' EXPECT_ROW='' DROP_WAIT='' KEEP_SESSION='' SET_SESSION='' DROP_SESSION='' DROP_DECIDE=''
 FILL_APP='' SET_SRC=''
@@ -365,6 +366,8 @@ join_list() { awk 'NR > 1 { printf ", " } { printf "%s", $0 } END { if (NR) prin
 # The board lock relay-morpheus's `board` takes: TICKETS.md.lock, made by an
 # exclusive create holding "<pid> sh <uname tag>". Waited on, never broken -
 # after TICKET_META_LOCK_WAIT seconds (30) it refuses; only ours is released.
+# A305: relay-morpheus can break ours when we are slow (the rule: LOCK_BOARD_S there), so
+# board_was renews it before the first read, and board_put writes only what it still may.
 board_lock() {
   LOCK_ME="$$ sh $(uname -s 2>/dev/null | cut -c1-5)"
   w=${TICKET_META_LOCK_WAIT:-30}
@@ -385,6 +388,19 @@ board_unlock() {
   [ "$(cat "$LOCKF" 2>/dev/null)" = "$LOCK_ME" ] && rm -f "$LOCKF"
   LOCKF=''
   trap - HUP INT TERM
+}
+# board_was <file>: renew our lock and keep the sum of the file about to be read ('' when none).
+board_was() { touch -c "$LOCKF" 2>/dev/null; BOARD_WAS=$(cksum 2>/dev/null < "$1") || BOARD_WAS=''; }
+# board_held <file>: renew our lock; 0 while it is ours and the file is what board_was saw.
+board_held() {
+  touch -c "$LOCKF" 2>/dev/null
+  _bh=$(cksum 2>/dev/null < "$1") || _bh=''
+  [ "$_bh" = "$BOARD_WAS" ] && [ "$(cat "$LOCKF" 2>/dev/null)" = "$LOCK_ME" ]
+}
+# board_put <temp> <file>: the one way a file is replaced under the board lock.
+board_put() {
+  board_held "$2" || { rm -f "$1"; die "another program took the board lock or changed $2 meanwhile; nothing was written, run it again"; }
+  mv -f "$1" "$2" || { rm -f "$1"; die "cannot replace $2"; }
 }
 
 # Reserved waits only at the top parenthesis level; nested prose is data.
@@ -578,6 +594,7 @@ edit_line() {
   [ -f "$f" ] || die "no TICKETS.md at $f"
   board_lock "$f.lock"
   board_fresh
+  board_was "$f"
   re="^[ \t]*- \\[.\\][ \t]+$ID([ \t]+\\(was[ \t]+[A-Z][A-Z]?[A-Z]?[0-9]+[a-z]?\\))?[ \t]*($EMD|$ENDASH|-)"
   n=$(RE=$re awk '$0 ~ ENVIRON["RE"] { c++ } END { print c + 0 }' "$f")
   [ "$n" = 1 ] || die "$ID: $n matching lines in $f, need exactly 1"
@@ -835,7 +852,7 @@ edit_line() {
       if (NR > 1) printf "\n"
       printf "%s%s", line, cr }
     END { if (NR && ENVIRON["EOL"] == "1") printf "\n" }' "$f" > "$tmp" || { rm -f "$tmp"; die "write failed"; }
-  mv -f "$tmp" "$f" || { rm -f "$tmp"; die "cannot replace $f"; }
+  board_put "$tmp" "$f"
   board_commit "$f" "board: $SUB $ID"
   board_unlock
   RE=$re awk '$0 ~ ENVIRON["RE"]' "$f"
@@ -1649,6 +1666,7 @@ team_add() {
   EMS=$(printf '%s\n' "$ems" | join_list)
   f=$(team_file) || f="$MAIN/.skillator/team.md"
   board_lock "$MAIN/TICKETS.md.lock"
+  board_was "$f"
   cr=''
   tmp="$f.ticket-meta.$$"
   if [ -f "$f" ]; then
@@ -1663,7 +1681,7 @@ team_add() {
     printf '# Team\n\n' > "$tmp" || { rm -f "$tmp"; die "write failed"; }
   fi
   printf -- '- %s: %s%s\n  name: %s%s\n' "$TH" "$EMS" "$cr" "$NAME" "$cr" >> "$tmp" || { rm -f "$tmp"; die "write failed"; }
-  mv -f "$tmp" "$f" || { rm -f "$tmp"; die "cannot replace $f"; }
+  board_put "$tmp" "$f"
   board_commit "$f" "board: team add $TH"
   board_unlock
   printf -- '- %s: %s\n  name: %s\n' "$TH" "$EMS" "$NAME"
@@ -1677,6 +1695,7 @@ team_remove() {
   team_handle "$1" '@[A-Za-z0-9_.-]+' 'letters, digits, _ . -'
   f=$(team_file) || die "no .skillator/team.md - this repo has no people"
   board_lock "$MAIN/TICKETS.md.lock"
+  board_was "$f"
   team_members "$f" | cut -f1 | grep -qxF -- "$TH" || die "$TH is not in $f"
   lead_of
   [ "$(lc "$TH")" != "$(lc "$LEAD")" ] || die "$TH is the lead - hand the lead over first (team lead @other), then remove"
@@ -1694,7 +1713,7 @@ team_remove() {
       if (k++) printf "\n"
       printf "%s", $0 }
     END { if (k && ENVIRON["EOL"] == "1") printf "\n" }' "$f" > "$tmp" || { rm -f "$tmp"; die "write failed"; }
-  mv -f "$tmp" "$f" || { rm -f "$tmp"; die "cannot replace $f"; }
+  board_put "$tmp" "$f"
   board_commit "$f" "board: team remove $TH"
   board_unlock
   echo "removed: $TH"
@@ -1735,6 +1754,7 @@ team_lead() {
   me_of || :
   tl=$(team_file) || die "no .skillator/team.md - this repo has no people"
   board_lock "$MAIN/TICKETS.md.lock"
+  board_was "$tl"
   [ "$TH" = - ] || team_members "$tl" | cut -f1 | grep -qxF -- "$TH" || die "$TH is not in $tl"
   lead_of
   if [ -n "$LEAD" ]; then
@@ -1762,7 +1782,7 @@ team_lead() {
         if (!had && !done && l ~ /^# Team[ \t]*$/) { if (nl != "") out(nl); done = 1 } }
       END { if (k && ENVIRON["EOL"] == "1") printf "\n" }' "$tl" "$tl" > "$tmp" || { rm -f "$tmp"; die "write failed"; }
   fi
-  mv -f "$tmp" "$tl" || { rm -f "$tmp"; die "cannot replace $tl"; }
+  board_put "$tmp" "$tl"
   board_commit "$tl" "board: team lead $TH"
   board_unlock
   if [ "$TH" = - ]; then echo "lead cleared"; else echo "lead: $TH"; fi
@@ -3010,6 +3030,21 @@ selftest() {
   eq "F82: behind and clean - fast-forwarded, then written" "$(run start F1)" "- [~] F1 $D One"
   eq "F82: written on the upstream's tip, committed" "$(git log -2 --format=%s | tr '\n' ' ')" "board: start F1 other "
   unset BOARD_FRESH_FETCH_S
+  # A305: another write, or a lock lost to a breaker, between our read and our write (a `tail` that
+  # does it, first on PATH): refused and said, the other's work kept - never a success that is not there.
+  mkdir -p "$T/a305"
+  printf '#!/bin/sh\ncase "$*" in *TICKETS.md) if [ "$A305_DO" = board ]; then echo "- [ ] F2 - other" >> TICKETS.md; else echo "4242 ps1" > TICKETS.md.lock; fi ;; esac\nexec "%s" "$@"\n' "$(command -v tail)" > "$T/a305/tail"
+  chmod +x "$T/a305/tail"
+  for w in board lock; do
+    printf -- '- [~] F1 %s One\n' "$D" > TICKETS.md
+    ( A305_DO=$w; PATH="$T/a305:$PATH"; export A305_DO PATH; sh "$self" coded F1 ) > "$T/out" 2> "$T/err"; rc=$?
+    [ "$rc" = 1 ] && [ ! -s "$T/out" ] && grep -q 'nothing was written, run it again' "$T/err" && grep -q '^- \[~\] F1' TICKETS.md ||
+      { echo "FAIL: A305 ($w): wrote after another program had the board (rc $rc): $(cat "$T/out" "$T/err" TICKETS.md)"; fail=1; }
+    if [ "$w" = board ]; then eq "A305: the other write is kept" "$(sed -n 2p TICKETS.md)" "- [ ] F2 - other"
+    else eq "A305: the breaker's lock is kept" "$(cat TICKETS.md.lock)" "4242 ps1"; fi
+    rm -f TICKETS.md.lock
+  done
+  git checkout -q -- TICKETS.md
 
   # B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags count
   # only in the line's tag area (the trailing run of tags, notes and handles); writes go there.
@@ -3236,7 +3271,8 @@ cmd_intake() {
   _board="$MAIN/TICKETS.md"
   board_lock "$_board.lock"
   [ "${1:-}" != accept ] || board_fresh
-  _out=$("$_n" "$_dir/intake.mjs" "$MAIN" "$_common" "$_git" "$_shell" "$_allocator" "$@") || { board_unlock; return 1; }
+  touch -c "$LOCKF" 2>/dev/null
+  _out=$(BOARD_LOCK_ME=$LOCK_ME "$_n" "$_dir/intake.mjs" "$MAIN" "$_common" "$_git" "$_shell" "$_allocator" "$@") || { board_unlock; return 1; }
   if [ "${1:-}" = accept ]; then board_commit "$_board" "board: intake $_out"; fi
   board_unlock
   printf '%s\n' "$_out"
@@ -3281,6 +3317,7 @@ cmd_migrate_verified() {
   [ -f "$f" ] || die "no TICKETS.md at $f"
   board_lock "$f.lock"
   board_fresh
+  board_was "$f"
   eol=0
   [ "$(tail -c 1 "$f" | od -An -tx1 | tr -d ' \n')" = 0a ] && eol=1
   tmp="$f.ticket-meta.$$"
@@ -3307,7 +3344,7 @@ cmd_migrate_verified() {
     END { if (NR && ENVIRON["EOL"] == "1") printf "\n" > ENVIRON["OUT"]; print "migrated: " n + 0 }' "$f") || { rm -f "$tmp"; die "write failed"; }
   printf '%s\n' "$out"
   case $out in *'migrated: 0') rm -f "$tmp"; board_unlock; return 0 ;; esac
-  mv -f "$tmp" "$f" || { rm -f "$tmp"; die "cannot replace $f"; }
+  board_put "$tmp" "$f"
   board_commit "$f" "board: migrate-verified"
   board_unlock
 }

@@ -10,7 +10,7 @@ import type { Draft, IntakePaths } from '../hooks/lib/intake'
 import type { View } from '../hooks/lib/ticketsmodel'
 import { documentationRows } from '../hooks/lib/ticketsmodel'
 export type RunResult = { code: number; out: string; err: string; argv: string[] }
-import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus } from '../hooks/lib/calls'
+import { NO_SCRIPTS, decideQuestionsPrompt, holoTicketCmd, loginMessage, loginStatus, warningsIn } from '../hooks/lib/calls'
 import { SHIFT_OFF, shiftKey, shiftOffToast, shiftToast } from '../hooks/lib/shift'
 import type { ShiftView } from '../hooks/lib/shift'
 import { ASK_MCQ, quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/dashboard'
@@ -795,7 +795,7 @@ function addPerson(s: State): Step {
       const text = timedOut(r) ? 'ticket-meta did not finish in 30 s' : why(r, 'ticket-meta')
       return x.person ? { ...x, person: { ...x.person, result: text } } : toast(x, text)
     }
-    const y: State = { ...closePerson(x), toast: [`✓ ${h} added to .skillator/team.md`, ran(r.argv)].join('\n') }
+    const y: State = { ...closePerson(x), toast: [`✓ ${h} added to .skillator/team.md`, ...warningsIn(r.out), ran(r.argv)].join('\n') }
     if (p.back === 'assign' && x.dialog) {
       y.dialog = { ...x.dialog, handle: h, result: null }
       y.dialogIndex = Math.max(0, peopleOf(y).findIndex(m => m.handle === h))
@@ -976,7 +976,7 @@ function intakeKey(s: State, k: Key): Step {
     if (r.code !== 0) return toast({ ...x, intake: x.intake ? { ...x.intake, busy: false } : null }, why(r, 'ticket-meta intake'))
     return {
       state: toast({ ...x, intake: null }, e ? 'Intake draft edited. Reopen to review and approve.' :
-        args[0] === 'accept' ? 'Accepted as ' + r.out.trim() : 'Intake draft rejected'),
+        args[0] === 'accept' ? ['Accepted as ' + r.out.trim(), ...warningsIn(r.err)].join('\n') : 'Intake draft rejected'),
       effects: args[0] === 'accept' ? [{ kind: 'poll', what: 'board' }] : [],
     }
   })] }
@@ -1023,7 +1023,7 @@ function applyReconcile(s: State, all: boolean): Step {
   const effects: Effect[] = todo.map(p => {
     const { call, args } = applyOf(p)
     return run(call, args, r => x => {
-      const lines = [...(x.toast ?? '').split('\n').slice(1), appliedLine(p, r.code === 0 ? null : why(r, 'ticket-meta'))]
+      const lines = [...(x.toast ?? '').split('\n').slice(1), appliedLine(p, r.code === 0 ? null : why(r, 'ticket-meta')), ...warningsIn(r.out)]
       return toast(x, [appliedHead(lines.filter(l => l.startsWith('✓')).length, todo.length), ...lines].join('\n'))
     })
   })
@@ -1929,7 +1929,7 @@ function ticketsKey(s: State, k: Key): Step {
 
 function completeDocumentation(s: State, ticket: Ticket | null): Step {
   if (!ticket || ticket.archived || !canCompleteDocumentation(ticket)) return { state: s, effects: [] }
-  const done: Then = r => x => r.code === 0 ? toast(x, `${ticket.id} documentation complete`) : toast(x, why(r, 'ticket-meta'))
+  const done: Then = r => x => r.code === 0 ? toast(x, [`${ticket.id} documentation complete`, ...warningsIn(r.out)].join('\n')) : toast(x, why(r, 'ticket-meta'))
   return { state: s, effects: [run('meta-done', closeArgs(ticket.id, 'documented', ticket.line), done)] }
 }
 
@@ -2221,7 +2221,7 @@ function connectKey(s: State, k: Key): Step {
     if (!p) return same
     const then: Then = onConnect(v.formId, (x, cc, r) => r.code !== 0
       ? toast(withC(x, { busy: null }), `✗ not added: ${why(r, 'ticket-meta')}`)
-      : { state: withC(x, { others: cc.others.filter(o => o.email !== p.email), busy: 'Linking team members…', index: 0 }), effects: [{ kind: 'poll', what: 'board' }, run('team-graph-link', [], linkThen(v.formId))] })
+      : { state: withC(warningsIn(r.out).length ? { ...x, toast: warningsIn(r.out).join('\n') } : x, { others: cc.others.filter(o => o.email !== p.email), busy: 'Linking team members…', index: 0 }), effects: [{ kind: 'poll', what: 'board' }, run('team-graph-link', [], linkThen(v.formId))] })
     return { state: withC(s, { busy: `Adding ${p.email}…` }), effects: [run('meta-team-add', [handleFor(p.email, s.team.map(m => m.handle)), p.name || p.email.split('@')[0]!, p.email], then)] }
   }
   if (key === 'connect:link') return { state: { ...s, setupField: 'gLink', setup: { ...v, page: 'graph', connect: null, result: null } }, effects: [showGraph] }

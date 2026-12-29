@@ -423,7 +423,7 @@ for (const surface of SURFACES) {
 
   test(`${surface}: + add person in the assign form runs ticket-meta team add, then picks the new person`, WITH, async ($, on) => {
     const [w, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
-    w.answer = argv => argv.includes('team') ? ran('- @ravi: ravi@example.com, r@x.org   name: Ravi Kumar\n') : null
+    w.answer = argv => argv.includes('team') ? ran('- @ravi: ravi@example.com, r@x.org   name: Ravi Kumar\n', 0, 'board-fresh: origin/main unchecked (x) - y\n') : null
     await start($, clock)
     const pane = await mountPane($, surface)
     await select($, 'B1')
@@ -437,7 +437,7 @@ for (const surface of SURFACES) {
     expect((await pane.find({ key: 'runs' }))?.text).toBe('Runs    ticket-meta team add @ravi "Ravi Kumar" ravi@example.com,r@x.org')
     await pane.press({ key: 'add' })
     expect(w.runs.map(r => r.argv)).toEqual([['/bin/sh', META + '.sh', 'team', 'add', '@ravi', 'Ravi Kumar', 'ravi@example.com,r@x.org']])
-    expect(w.toasts[0]).toContain('✓ @ravi added to .skillator/team.md')
+    expect(w.toasts[0]).toContain('✓ @ravi added to .skillator/team.md\nboard-fresh: origin/main unchecked (x) - y')   // A305
     // back on the assign form, the new person picked
     expect(await state($, 'person')).toBeNull()
     expect((await state($, 'assign') as { handle: string }).handle).toBe('@ravi')

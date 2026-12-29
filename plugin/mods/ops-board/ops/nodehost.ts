@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat as fsStat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from '../hooks/lib/calls'
+import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up, withWarnings } from '../hooks/lib/calls'
 import { findBins } from '../hooks/lib/runentries'
 import type { Bins } from '../hooks/lib/runentries'
 import type { Call } from '../hooks/lib/calls'
@@ -356,7 +356,7 @@ export async function makeHost(opts: { appDir: string; cwd: string; skills?: str
         if (!sh) return { code: 127, out: '', err: NO_SH, argv: [] }
         bin = sh
       }
-      return spawnArgv(argvFor(call, win, skillsDir, args, bin), repoRoot, callTimeoutMs(call, args), stdin)
+      return withWarnings(call, await spawnArgv(argvFor(call, win, skillsDir, args, bin), repoRoot, callTimeoutMs(call, args), stdin))
     },
     async stat(path) {
       try { const s = await fsStat(abs(path)); return { mtimeMs: s.mtimeMs, size: s.size } } catch { return null }

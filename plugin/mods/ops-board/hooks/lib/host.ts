@@ -2,7 +2,7 @@ import type { FsEntry, ProcessRunInit, ProcessRunResult, SessionRepo, SessionUsa
 import type { Usage } from '../../types'
 import { usageFrom, usageFromFlags } from './facts'
 import type { Flag } from './facts'
-import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up } from './calls'
+import { argvFor, callTimeoutMs, devTunnelsArgv, loginMessage, loginStatus, findExe, findNode, isNodeCall, MARKER, NO_NODE, NO_SCRIPTS, NO_SH, norm, shellFor, systemRoot, up, withWarnings } from './calls'
 import type { Call } from './calls'
 
 export { argvFor, callTimeoutMs, findNode, NO_SCRIPTS } from './calls'
@@ -217,7 +217,7 @@ export async function runCall($: HostApi, call: Call, args: string[], stdin?: st
   const init: ProcessRunInit = { ...(repo ? { cwd: repo.root } : {}), timeoutMs, ...(stdin !== undefined ? { stdin } : {}) }
   try {
     const r = await $.process.run(argv, init)
-    return { code: r.exitCode, out: r.stdout, err: r.stderr, argv }
+    return withWarnings(call, { code: r.exitCode, out: r.stdout, err: r.stderr, argv })
   } catch (e) {
     return { code: -1, out: '', err: e instanceof Error ? e.message : String(e), argv }
   }

@@ -445,6 +445,8 @@ function Set-Note([string]$line, [string]$note, [string]$pat) {
 # The board lock relay-morpheus's `board` takes: TICKETS.md.lock, made by an
 # exclusive create holding "<pid> ps1". Waited on, never broken - after
 # TICKET_META_LOCK_WAIT seconds (30) it refuses; only ours is released.
+# A305: relay-morpheus can break ours when we are slow (the rule: $LockBoardS there), so
+# Set-BoardWas renews it before the first read, and Put-Board writes only what it still may.
 $script:LockF = $null
 function Lock-Board([string]$p) {
   $w = 30
@@ -471,6 +473,29 @@ function Unlock-Board {
     } catch { }
   }
   $script:LockF = $null
+}
+$script:BoardWas = ''
+function Get-BoardNow([string]$f) {   # renews our lock; the file's bytes as text, '' when none
+  try { [System.IO.File]::SetLastWriteTimeUtc($script:LockF, [DateTime]::UtcNow) } catch { }
+  if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return '' }
+  return [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f))
+}
+function Set-BoardWas([string]$f) { $script:BoardWas = Get-BoardNow $f }
+# The one way a file is replaced under the board lock.
+function Put-Board([string]$tmp, [string]$f) {
+  $now = Get-BoardNow $f; $h = ''
+  foreach ($k in 1..5) { try { $h = ([System.IO.File]::ReadAllText($script:LockF)).Trim(); break } catch { Start-Sleep -Milliseconds 50 } }
+  if ($h -cne "$PID ps1" -or -not [string]::Equals($now, $script:BoardWas, [StringComparison]::Ordinal)) {
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    Fail "another program took the board lock or changed $f meanwhile; nothing was written, run it again"
+  }
+  try {
+    if (Test-Path -LiteralPath $f -PathType Leaf) { [System.IO.File]::Replace($tmp, $f, [NullString]::Value) }
+    else { [System.IO.File]::Move($tmp, $f) }
+  } catch {
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    Fail "cannot replace $f ($($_.Exception.Message))"
+  }
 }
 
 # Only top-level reserved groups are managed; nested prose remains byte-identical.
@@ -520,6 +545,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
   Lock-Board "$f.lock"
   try {
     Assert-BoardFresh (Get-MainRoot)
+    Set-BoardWas $f
     $text = $Utf8.GetString([System.IO.File]::ReadAllBytes($f))
     $lines = $text.Split([char]10)
     $re = '^[ \t]*- \[.\][ \t]+' + $id + '([ \t]+\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))?[ \t]*(' + [char]0x2014 + '|' + [char]0x2013 + '|-)'
@@ -752,12 +778,7 @@ function Edit-Line([string]$id, [hashtable]$o) {
     $lines[$i] = $line + $cr
     $tmp = "$f.ticket-meta.$PID"
     [System.IO.File]::WriteAllBytes($tmp, $Utf8.GetBytes([string]::Join([string][char]10, $lines)))
-    try {
-      [System.IO.File]::Replace($tmp, $f, [NullString]::Value)
-    } catch {
-      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-      Fail "cannot replace $f ($($_.Exception.Message))"
-    }
+    Put-Board $tmp $f
     Commit-Board $f "board: $($script:Sub) $id"
   } finally {
     Unlock-Board
@@ -1298,6 +1319,7 @@ function Do-MigrateVerified([string[]]$a) {
   Lock-Board "$f.lock"
   try {
     Assert-BoardFresh (Get-MainRoot)
+    Set-BoardWas $f
     $lines = $Utf8.GetString([System.IO.File]::ReadAllBytes($f)).Split([char]10)
     $dp = '[0-9]{4}-[0-9]{2}-[0-9]{2}'
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -1322,12 +1344,7 @@ function Do-MigrateVerified([string[]]$a) {
     if ($out.Count -gt 0) {
       $tmp = "$f.ticket-meta.$PID"
       [System.IO.File]::WriteAllBytes($tmp, $Utf8.GetBytes([string]::Join([string][char]10, $lines)))
-      try {
-        [System.IO.File]::Replace($tmp, $f, [NullString]::Value)
-      } catch {
-        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-        Fail "cannot replace $f ($($_.Exception.Message))"
-      }
+      Put-Board $tmp $f
       Commit-Board $f 'board: migrate-verified'
     }
   } finally {
@@ -1637,13 +1654,7 @@ $script:TeamUsage = 'usage: team add @handle "Name" email[,email...] | team remo
 function Write-TeamFile([string]$f, [byte[]]$bytes) {
   $tmp = "$f.ticket-meta.$PID"
   [System.IO.File]::WriteAllBytes($tmp, $bytes)
-  try {
-    if (Test-Path -LiteralPath $f -PathType Leaf) { [System.IO.File]::Replace($tmp, $f, [NullString]::Value) }
-    else { [System.IO.File]::Move($tmp, $f) }
-  } catch {
-    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-    Fail "cannot replace $f ($($_.Exception.Message))"
-  }
+  Put-Board $tmp $f
 }
 
 # add: `- @handle: a@x, b@y` and `  name: Name` under it, appended to the team
@@ -1673,6 +1684,7 @@ function Do-TeamAdd([string[]]$a) {
   if ($null -eq $f) { $f = "$mainRoot/.skillator/team.md" }
   Lock-Board "$mainRoot/TICKETS.md.lock"
   try {
+    Set-BoardWas $f
     if (Test-Path -LiteralPath $f -PathType Leaf) {
       foreach ($r in (Get-TeamMembers $f)) { if ($r.h.ToLowerInvariant() -ceq $h) { Fail "$h is already in $f" } }
       $prev = [System.IO.File]::ReadAllBytes($f)
@@ -1706,6 +1718,7 @@ function Do-TeamRemove([string[]]$a) {
   $mainRoot = Get-MainRoot
   Lock-Board "$mainRoot/TICKETS.md.lock"
   try {
+    Set-BoardWas $f
     $known = $false
     foreach ($r in (Get-TeamMembers $f)) { if ($r.h -ceq $h) { $known = $true } }
     if (-not $known) { Fail "$h is not in $f" }
@@ -1790,6 +1803,7 @@ function Do-TeamLead([string[]]$a) {
   if ($null -eq $f) { Fail 'no .skillator/team.md - this repo has no people' }
   Lock-Board ((Get-MainRoot) + '/TICKETS.md.lock')
   try {
+    Set-BoardWas $f
     if ($h -cne '-') {
       $known = $false
       foreach ($r in (Get-TeamMembers $f)) { if ($r.h -ceq $h) { $known = $true } }
@@ -1886,13 +1900,14 @@ function Do-Intake([string[]]$a) {
   $lock = $a[0] -cne 'spreadsheet'
   if ($lock) { Lock-Board "$board.lock" }
   try {
-    if ($a[0] -ceq 'accept') { Assert-BoardFresh $root }
+    if ($a[0] -ceq 'accept') { Assert-BoardFresh $root; $null = Get-BoardNow $board; $env:BOARD_LOCK_ME = "$PID ps1" }
     $ErrorActionPreference = 'Continue'
     $out = & $node "$PSScriptRoot/intake.mjs" $root $common $git $shell $allocator @a
     if ($LASTEXITCODE -ne 0) { Fail 'intake command failed' }
     if ($a[0] -ceq 'accept') { Commit-Board $board "board: intake $out" }
     return $out
   } finally {
+    $env:BOARD_LOCK_ME = $null
     if ($lock) { Unlock-Board }
   }
 }
@@ -3322,6 +3337,24 @@ function Invoke-Selftest {
     Eq 'F82: behind and clean - fast-forwarded, then written' $got "- [~] F1 $dash One"
     Eq 'F82: written on the upstream''s tip, committed' (& git log -2 --format=%s) 'board: start F1 other'
     Remove-Item Env:\BOARD_FRESH_FETCH_S
+    # A305: another write, or a lock lost to a breaker, between our read and our write (a Get-Worker
+    # that does it): refused and said, the other's work kept - never a success that is not there.
+    foreach ($w in @('board', 'lock')) {
+      W "$T/f82/TICKETS.md" "- [~] F1 $dash One`n"
+      $msg = & {
+        function Get-Worker([string]$line) {
+          if ($w -ceq 'board') { [System.IO.File]::AppendAllText("$T/f82/TICKETS.md", "- [ ] F2 - other`n") } else { [System.IO.File]::WriteAllText("$T/f82/TICKETS.md.lock", "4242 sh MINGW`n") }
+          return ''
+        }
+        ErrOf coded F1
+      }
+      $now = [System.IO.File]::ReadAllText("$T/f82/TICKETS.md", $Utf8)
+      if ($msg -notmatch 'nothing was written, run it again' -or -not $now.StartsWith("- [~] F1 $dash One`n")) { Write-Output "FAIL: A305 ($w): wrote after another program had the board: [$msg] $now"; $script:fail = 1 }
+      if ($w -ceq 'board') { if (-not $now.Contains('F2 - other')) { Write-Output "FAIL: A305: the other write is gone: $now"; $script:fail = 1 } }
+      elseif (-not (Test-Path -LiteralPath "$T/f82/TICKETS.md.lock")) { Write-Output "FAIL: A305: the breaker's lock is gone"; $script:fail = 1 }
+      Remove-Item -LiteralPath "$T/f82/TICKETS.md.lock" -Force -ErrorAction SilentlyContinue
+    }
+    & git checkout -q '--' TICKETS.md 2>$null | Out-Null
 
     # F247: the pre-commit priority hook (priority-hook.sh runs under Git for Windows' sh); the
     # real queue.mjs, and a HOME with no plugin caches.

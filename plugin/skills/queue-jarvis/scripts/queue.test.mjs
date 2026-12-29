@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const script = fileURLToPath(new URL('./queue.mjs', import.meta.url));
 const boardText = '\uFEFF# TICKETS\r\n\r\n- [ ] B1 — Installer crash [app: desktop, installer] [src: tester] [owner: @sher] [severity: high] [release: R2] [depends-on: B7, F2]\r\n- [%] B2 — Startup flicker [priority: P5] [app: installer] [src: tester]\n- [x] B3 — Closed bug [app: installer]\r\n  - [ ] F7a — Child [owner: @other] (testing: fixture)\r\n- [~] F8 (was F4) — Previous release [priority: P1] [release: R1]';
@@ -113,6 +113,19 @@ test('preview is read-only and approved bulk apply edits just priority tags', t 
   assert.equal(existsSync(`${board}.lock`), false);
   assert.notEqual(run(cwd, 'apply', first.token, 'P1', 'app=installer', 'src=tester').status, 0);
   assert.doesNotMatch(run(cwd, 'preview', 'P1', 'app=installer', 'src=tester').stdout, /Preview token:/);
+});
+
+test('A305: a run that lost its lock before the write writes nothing and says so', t => {
+  const { cwd, board } = fixture(t);
+  // another program breaks the lock while the new board text is written
+  const breaker = join(cwd, 'breaker.mjs');
+  writeFileSync(breaker, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const open = fs.openSync; fs.openSync = (p, ...a) => { if (String(p).endsWith('.tmp')) fs.writeFileSync(${JSON.stringify(board + '.lock')}, '4242 ps1\\n'); return open(p, ...a); }; syncBuiltinESMExports();`);
+  const lost = spawnSync(process.execPath, ['--import', pathToFileURL(breaker).href, script, 'auto', 'start', 'B1'], { cwd, encoding: 'utf8' });
+  assert.notEqual(lost.status, 0);
+  assert.match(lost.stderr, /Nothing was written; run it again/);
+  assert.equal(readFileSync(board, 'utf8'), boardText);
+  assert.equal(readFileSync(`${board}.lock`, 'utf8'), '4242 ps1\n');
 });
 
 test('apply refuses changed rule, stale board and the existing shared lock', t => {

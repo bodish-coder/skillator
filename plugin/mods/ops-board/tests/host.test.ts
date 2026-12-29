@@ -306,6 +306,13 @@ test('A298: Reconcile\'s writes get 5 minutes - a slow computer never reads as r
     expect([call, seen.runs.at(-1)!.init?.timeoutMs]).toEqual([call, 300000])
   }
 })
+test('A305: a board write that worked shows its warnings; a reader and an intake answer stay as they are', async () => {
+  const un = 'board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is'
+  const nc = 'ticket-meta: /r/TICKETS.md written but not committed (git refused) - recorded in .skillator/dirty.log'
+  const [$] = fake({ exists: ['/s/skills' + META], repo: repo('/r'), run: () => ran('- [~] F1\n', 0, `${un}\nnoise\n${nc}\n`) })
+  expect((await runCall($, 'meta-start', ['F1'])).out).toBe(`- [~] F1\n${un}\n${nc}\n`)
+  for (const call of ['meta-intake', 'meta-reconcile', 'pending'] as const) expect((await runCall($, call, [])).out).toBe('- [~] F1\n')
+})
 test('runCall: a command that cannot start or times out resolves code -1', async () => {
   const [$] = fake({ exists: ['/s/skills' + META], run: () => { throw new Error('timed out after 30000 ms') } })
   expect(await runCall($, 'pending', [])).toEqual({ code: -1, out: '', err: 'timed out after 30000 ms', argv: [SH, `/s/skills/${PE}.sh`] })

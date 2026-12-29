@@ -301,6 +301,19 @@ test('A298 the last write of a slow Reconcile leaves a form opened meanwhile as 
   await pane.unmount()
 })
 
+test('A305 a row applied without a check for updates says so', WITH, async ($, on) => {
+  const un = 'board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is'
+  const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  w.answer = argv => argv[2] === 'reconcile' ? ran(PROPOSALS) : argv[2] === 'start' ? ran('- [~] B1', 0, un + '\n') : null
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:reconcile' })
+  await pane.press({ key: 'rec:B1' })
+  await pane.press({ key: 'reconcile:picked' })
+  await clock.settle()
+  expect(w.toasts.at(-1)).toBe('✓ reconcile: 1 of 1 applied\n✓ B1 now in progress\n' + un)
+  await pane.unmount()
+})
+
 test('B16 reconcile with only stays rows: a toast naming each row and why, no dead form', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
   w.answer = () => ran("A157 [!] -> [!]  evidence unclear: blocked on 'x', no ticket to check\n")

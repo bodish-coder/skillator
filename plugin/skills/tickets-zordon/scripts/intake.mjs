@@ -175,6 +175,10 @@ async function run([root, common, git, shell, allocator, action, id, revision, p
   const existing = lines.find(line => line.match(ticket)?.[2] === draft.ticketId)
   if (existing && existing.replace(/\r$/, '') !== row) throw new Error(`reserved ticket ID ${draft.ticketId} already exists with different content`)
   if (!existing) {
+    // A305: the allocator can take long; the board lock (ticket-meta's) may be lost and the board changed
+    const me = process.env.BOARD_LOCK_ME
+    if (readFileSync(board, 'utf8') !== raw || (me && readFileSync(board + '.lock', 'utf8').trim() !== me))
+      throw new Error('another program took the board lock or changed TICKETS.md meanwhile; nothing was written, approve it again')
     lines.splice(end, 0, row + (eol === '\r\n' && end < lines.length ? '\r' : ''))
     atomicWrite(board, lines.join('\n'))
   }

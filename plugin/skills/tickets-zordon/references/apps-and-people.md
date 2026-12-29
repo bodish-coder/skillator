@@ -182,6 +182,7 @@ lead: @vidul
   tag stay; leaving `[~]` warns like `assign`.
 - Every edit prints the edited line — that is the read-back. All write under
   `TICKETS.md.lock`, the lock relay-morpheus's `board` flip takes, and refuse
-  after 30 s rather than break someone else's.
+  after 30 s rather than break someone else's. A write that lost the lock,
+  or finds the board changed since it read it, says `nothing was written, run it again`.
 - Tags go before the trailing `(..)` groups and before a bare `Plan: S<n>`, so
   `check-tickets.sh` still sees that pointer.

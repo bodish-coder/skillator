@@ -367,7 +367,8 @@ lock_id() { [ -n "$LOCK_ME" ] || LOCK_ME="$$ sh $(uname -s 2>/dev/null | cut -c1
 #   tables differ - ponytail: such a mix can break a live holder after 10s;
 #   one runtime per run file;
 # - any holder at all - the other port, a reused pid - once its file is older
-#   than LOCK_DEAD_S. One hold is a single read-modify-write, milliseconds.
+#   than LOCK_DEAD_S. One hold is a single read-modify-write, milliseconds - but
+#   the board's holds a fetch and a commit too, minutes on a busy computer: LOCK_BOARD_S.
 # `.break` is judged by the same rules, and released only while it still holds
 # our id. A broken lock was judged dead under the break turn, and a dead holder
 # cannot release it, so what the rename takes is what was judged.
@@ -378,8 +379,15 @@ lock_id() { [ -n "$LOCK_ME" ] || LOCK_ME="$$ sh $(uname -s 2>/dev/null | cut -c1
 # that; Git Bash has no flock.
 # A lock DIR left by a version before A115 is stale once older than
 # LOCK_STALE_S. ponytail: drop the dir case one release after A115.
+# A305, the rule of the board lock (TICKETS.md.lock) for all its programs - relay-morpheus,
+# ticket-meta, queue-jarvis: only relay-morpheus breaks a lock, a holder seen dead after
+# 10 s, any other once the lock file is older than LOCK_BOARD_S (the ops board stops a call then).
+# So a slow live holder can lose it (a plugin before A305 breaks at 60 s): it renews the file
+# after the guard and just before its write, and writes only while the lock still names it
+# and the board is still the text it read. Else nothing is written, and it says so, exit 1.
 LOCK_STALE_S=10
 LOCK_DEAD_S=60
+LOCK_BOARD_S=300
 # lock_read <path>: its holder, '' when empty. Fails (status 1) when it holds
 # bytes it could not read - unreadable is never judged as empty.
 lock_read() {
@@ -391,12 +399,13 @@ lock_read() {
 lock_dead() {
   _lf=$1; if [ -d "$_lf" ] && [ -e "$_lf/pid" ]; then _lf="$_lf/pid"; fi
   _lm=$(stat -c %Y "$_lf" 2>/dev/null || stat -f %m "$_lf" 2>/dev/null) || return 1
-  _la=$(( $(date +%s) - _lm ))
+  _la=$(( $(date +%s) - _lm )); _ll=$LOCK_DEAD_S
+  case $1 in *TICKETS.md.lock*) _ll=$LOCK_BOARD_S ;; esac
   [ "$_la" -gt "$LOCK_STALE_S" ] || return 1
   [ ! -d "$1" ] || return 0
   _lv=$(lock_read "$1") || return 1
   [ "$_lv" = "$2" ] || return 1
-  [ -n "$2" ] && [ "$_la" -le "$LOCK_DEAD_S" ] || return 0
+  [ -n "$2" ] && [ "$_la" -le "$_ll" ] || return 0
   set -- $2
   [ "${2:-}" = sh ] && [ "${3:-}" = "${LOCK_ME##* sh }" ] || return 1
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
@@ -454,6 +463,16 @@ unlock() {
     done
   fi
   LOCK=""
+}
+
+# lock_held: renew $LOCK, then 0 while it is still ours (A305).
+lock_held() {
+  touch -c "$LOCK" 2>/dev/null || :
+  for _lk in 1 2 3 4 5; do
+    if _lc=$(lock_read "$LOCK"); then [ "$_lc" = "$LOCK_ME" ]; return; fi
+    sleep 0.05 2>/dev/null || sleep 1
+  done
+  return 1
 }
 
 # Touch `updated:` on every mutation. A run file whose header is older than its
@@ -963,6 +982,7 @@ cmd_board() {
     echo "REFUSED: board: $bid not flipped - see board-fresh's report above" >&2
     exit 2
   fi
+  lock_held || :; _bwas=$(cksum < "$_bf")   # A305: the board as every read below must find it
   # F109: the box before the flip - a move out of [~] keeps the worker's session tag (A143)
   _bo=$(awk -v id="$bid" 'substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { print substr($0, 4, 1); exit }' "$_bf")
   # F216: only a move `ticket-meta flow` draws (from the box now, to the mark) under a box-only key - a move
@@ -991,6 +1011,10 @@ cmd_board() {
   fi
   # P4: [!] -> [ ] drops the (blocked: ..) note, as ticket-meta unblock does
   if awk -v id="$bid" -v mk="$mk" -v o="$_bo" '!f && substr($0, 1, 3) == "- [" && substr($0, 5, 2) == "] " && substr($0, 7, length(id) + 1) == id " " { $0 = "- [" mk substr($0, 5); if (o == "!" && mk == " ") gsub(/[ \t]+\(blocked:[^()]*\)/, ""); f = 1 } { print } END { exit !f }' "$_bf" > "$_bf.tmp.$$"; then
+    if ! lock_held || [ "$(cksum < "$_bf")" != "$_bwas" ]; then   # A305: never over another's write
+      rm -f "$_bf.tmp.$$"; unlock; LOCK=$_bsv
+      die "board: $bid not flipped - another program took the board lock or changed $_bf meanwhile; nothing was written, run it again"
+    fi
     mv "$_bf.tmp.$$" "$_bf"
     if git -C "$_bm" ls-files --error-unmatch -- "$_bf" > /dev/null 2>&1 && ! git -C "$_bm" diff --quiet HEAD -- "$_bf" 2> /dev/null &&
        ! git -C "$_bm" commit -q -m "board: $bid [$mk]" -- "$_bf" > /dev/null 2>&1; then
@@ -3542,6 +3566,14 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
     touch -d "@$_ta" "$2" 2>/dev/null || touch -t "$(date -r "$_ta" +%Y%m%d%H%M.%S)" "$2"
   }
   for c in "$LOCK_ME" "1 ps1"; do
+    # A305: the judge itself, on each side of the limit - a waiter's start is too early to show a short one
+    for f in "$RUN.lock 40 90" "$RUN.TICKETS.md.lock 240 330"; do
+      _q=${f##* }; f=${f% *}; _p=${f##* }; f=${f% *}
+      echo "$c" > "$f"; touch_ago "$_p" "$f"; r1=0; lock_dead "$f" "$c" || r1=$?
+      touch_ago "$_q" "$f"; r2=0; lock_dead "$f" "$c" || r2=$?; rm -f "$f"
+      [ "$r1" != 0 ] || die "lock: a live holder is judged dead after $_p s ($c, $f)"
+      [ "$r2" = 0 ] || die "lock: a holder of $_q s is never judged dead ($c, $f)"
+    done
     echo "$c" > "$RUN.lock"; touch_ago 30 "$RUN.lock"
     RELAY_RUN="$RUN" sh "$me" add "A115 live ${c#* }" >/dev/null 2>&1 & p1=$!
     sleep 2
@@ -3684,6 +3716,20 @@ F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothin
     [ "$rc" = 2 ] && grep -q 'REFUSED the board write' "$d82/err" && grep -q "^- \\[~\\] F9 $em one\$" "$d82/a/TICKETS.md" ||
       die "F82: a stale board was flipped (rc $rc): $(cat "$d82/err")"
     [ ! -e "$d82/a/TICKETS.md.lock" ] || die "F82: a refused flip left the lock"
+    # A305: another write, or a lock lost to a breaker, while `ticket-meta flow` runs: the flip is
+    # refused and said, the other's work kept.
+    mkdir "$d82/c"; tm82=$(CDPATH= cd -- "$HERE/../../tickets-zordon/scripts" && pwd)/ticket-meta.sh
+    printf '#!/bin/sh\nif [ "$1" = flow ]; then case $A305_DO in board) echo "- [ ] F2 - other" >> "%s";; *) echo "4242 ps1" > "%s.lock";; esac; fi\nexec sh "%s" "$@"\n' \
+      "$d82/c/TICKETS.md" "$d82/c/TICKETS.md" "$tm82" > "$d82/meta.sh"
+    git init -q "$d82/c"
+    for w82 in board lock; do
+      printf '%s\n' "- [ ] F9 $em one" > "$d82/c/TICKETS.md"
+      set +e; ( cd "$d82/c" && RUN= && RELAY_TICKET_META="$d82/meta.sh" && A305_DO=$w82 && export RELAY_TICKET_META A305_DO && cmd_board F9 '~' >"$d82/out" 2>"$d82/err" ); rc=$?; set -e
+      [ "$rc" = 1 ] && [ ! -s "$d82/out" ] && grep -q 'nothing was written, run it again' "$d82/err" && grep -q "^- \\[ \\] F9 $em one\$" "$d82/c/TICKETS.md" ||
+        die "A305 ($w82): flipped after another program had the board (rc $rc): $(cat "$d82/out" "$d82/err" "$d82/c/TICKETS.md")"
+      if [ "$w82" = board ]; then grep -q '^- \[ \] F2 - other$' "$d82/c/TICKETS.md" || die "A305: the other write is gone: $(cat "$d82/c/TICKETS.md")"
+      else [ "$(cat "$d82/c/TICKETS.md.lock" 2>/dev/null)" = '4242 ps1' ] || die "A305: the breaker's lock is gone"; rm -f "$d82/c/TICKETS.md.lock"; fi
+    done
   fi
   RUN=$sv6_run; DIR=$sv6_dir
   # F37: four stages - a.py, b.py, a.py again, c.py. --all at cap 2 offers the

@@ -628,6 +628,8 @@ test('+ add person from the dialog: validation, then meta-team-add, back on the 
   assert.match(after.toast ?? '', /\nran: sh tm team add$/)
   assert.ok(dialogLines(after).includes('  › @zed'))                         // listed before the poll re-reads the team
   assert.deepEqual(step.effects, [{ kind: 'poll', what: 'board' }])          // the team is read again
+  const un = 'board-fresh: origin/main unchecked (x) - y'                      // A305
+  assert.ok(settle(r.effects[0]!.then(ok('- @zed: z@x\n' + un + '\n'))(r.state)).state.toast?.includes('\n' + un))
   // the re-read team has @zed: the cursor stays on it
   const reread = onBoard(after, after.board!, [...team, { handle: '@zed', emails: ['z@x'], name: 'zed' }], '@vidul')
   assert.ok(dialogLines(reread).includes('  › @zed      zed'))
@@ -758,6 +760,14 @@ test('F81 reconcile: a accepts all - each row its subcommand, the toast says eac
   x = settle((r.effects[0] as { then: (y: unknown) => (z: State) => State }).then(ok('- [~] F1'))(x)).state
   x = settle((r.effects[1] as { then: (y: unknown) => (z: State) => State }).then({ code: 1, out: '', err: 'ticket-meta: F9 is [ ], not [!] - nothing to change', argv: ['sh'] })(x)).state
   assert.equal(x.toast, '✗ reconcile: 1 of 2 applied\n✓ F1 now in progress\n✗ F9 refused: ticket-meta: F9 is [ ], not [!] - nothing to change')
+})
+
+test('A305 reconcile: a row applied without a check for updates says so', () => {
+  const r0 = reduce(s0, key('c'))
+  const r = reduce(settle(r0.effects[0]!.then(ok(PROPOSALS))(r0.state)).state, key('a'))
+  const un = 'board-fresh: origin/main unchecked (x) - the board is written as it is'
+  const x = settle((r.effects[0] as { then: (y: unknown) => (z: State) => State }).then(ok('- [~] F1\n' + un + '\n'))(r.state)).state
+  assert.equal(x.toast, '✗ reconcile: 1 of 2 applied\n✓ F1 now in progress\n' + un)
 })
 
 test('F81 reconcile: space picks, enter applies only the picked; a kept row is never picked; esc is none', () => {

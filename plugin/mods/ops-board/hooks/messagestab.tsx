@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, FsEntry, RenderElement, RenderInput, TextProps } from 'claude-code'
 import type { GraphView, Msg, PeerLive, PeerMsg, PeersView, SetupView, TeamsCfgView } from '../types'
 import { copyHost, gitBin, runCall } from './lib/host'
-import { loginMessage, loginStatus } from './lib/calls'
+import { loginMessage, loginStatus, warningsIn } from './lib/calls'
 import { inboxDirOfCommonGitDir, INBOX_FILE, messageLines, moveSel, parseInbox, plainText, pullToast, READ_FILE, selectedOf, shownMsgs, unreadCount, windowLines } from './lib/inbox'
 import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive, peersPaths, peersView, PEERS_READ_MAX } from './lib/peers'
 import { orchPath, ORCH_READ_MAX, parseOrch } from './lib/orch'
@@ -474,6 +474,8 @@ async function addPerson($: EngineInterface, p: Person, taken: string[]) {
   const r = await runCall($, 'meta-team-add', [handleFor(p.email, taken), p.name || p.email.split('@')[0]!, p.email])
   if (form !== generation || !connect) return
   if (r.code !== 0) { say($, `✗ not added: ${why(r)}`, { timeoutMs: 8000 }); return setC($, { busy: null }) }
+  const warn = warningsIn(r.out)
+  if (warn.length) say($, warn.join('\n'), { timeoutMs: 8000 })
   const l = parseLinked((await runCall($, 'team-graph-link', [])).out)
   if (form !== generation || !connect) return
   await setC($, { busy: null, others: connect.others.filter(o => o.email !== p.email), ...(l.ok ? { linked: [...new Set([...connect.linked, ...l.linked])] } : {}) })
