@@ -158,7 +158,7 @@ export function leadOf(text: string, runId: string | null, runs: RunView[]): Lea
   if (named) return { run: named.id, n: Number(m![2]) }
   const words = new Set(text.split(/[^A-Za-z0-9]+/))
   for (const r of runs) {
-    const st = r.stages.find(s => words.has(s.code))
+    const st = r.stages.find(s => s.code && words.has(s.code))   // F273: a stage from a bare table has no code
     if (st) return { run: r.id, n: st.n }
     const f = runId ? r.flights.find(x => x.run === runId) : undefined
     if (f) return { run: r.id, n: f.n }

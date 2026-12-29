@@ -1095,6 +1095,25 @@ test('A195 real git: q while presses wait does not drop them: it says so, and a 
   } finally { await repo.cleanup() }
 })
 
+test('F273: v takes the commit under the marker at the press, not where the marker went while git was read, and names it', () => {
+  const s0 = initial(100, 40, 0)
+  const x = withLog({ ...s0.explorer.x, open: ['xs:commits'], worktree: [] }, LOG)
+  let s: State = { ...s0, tab: 'runs', runsOpen: ['commits'], runsSelected: 'xc:' + SHA2, explorer: { ...s0.explorer, x } }
+  const pressed = reduce(s, { name: 'v' })
+  const moved = reduce(pressed.state, { name: 'up' })
+  assert.equal(moved.state.runsSelected, 'xc:' + SHA1)
+  s = moved.state
+  const queue = [...gits(pressed.effects)]
+  while (queue.length) {
+    const e = queue.shift()!, a = e.args.join(' ')
+    const next = afterRun(e, a === 'rev-parse HEAD' ? ok(SHA1 + '\n') : /show-current/.test(a) ? ok('main\n') : /status/.test(a) ? ok('') : { code: 1, out: '', err: '', argv: [] }, s, 0)
+    s = next.state
+    queue.push(...gits(next.effects))
+  }
+  assert.deepEqual(s.explorer.action?.args, ['revert', '--no-edit', SHA2])
+  assert.match(text(s), /commit {2}89abcde F74: rename/)
+})
+
 test('A303: an abort does not run beside a stage, and no stage starts beside an abort', () => {
   const s0 = initial(80, 24, 0)
   const plan = { kind: 'merge', args: ['merge', '--no-edit', '--', 'x'], conflictAi: true, result: 'CONFLICT' } as never

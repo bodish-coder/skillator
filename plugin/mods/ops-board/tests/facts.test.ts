@@ -257,11 +257,10 @@ test('stageDetailLines: B68 a no-chain-block stage is marked "no chain block"', 
   const added = r.stages.find(s => s.n === 91)!
   expect(stageDetailLines(r, added, 80).some(l => l.segs.some(sg => sg.text === 'no chain block'))).toBe(true)
 })
-test('parseRuns: B68 a stages table with no ## Chain section is left as before - no synthesised stages', () => {
-  // A finished run that kept only its stage table (25 of this repo's runs): hasChain
-  // is false, so nothing is listed - the pre-B68 behaviour, not every row flagged.
+test('parseRuns: B68 F273 a stages table with no ## Chain section lists its stages, unflagged, finished or not', () => {
   const text = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 5 | AA05 F1 done | x | build | - | abc |\n'
-  expect(parseRuns(LIST, { 'RUN-0012': text })[0]!.stages).toEqual([])
+  const [s, ...more] = parseRuns(LIST, { 'RUN-0012': text })[0]!.stages
+  expect([s!.n, s!.ticket, s!.title, s!.state, s!.noChainBlock, more.length]).toEqual([5, 'F1', 'F1 done', 'x', undefined, 0])
 })
 test('parseRuns: no runs', () => {
   expect(parseRuns('no runs in /r/.skillator\n', {})).toEqual([])

@@ -1129,6 +1129,19 @@ test('A195 the pane: a host call that throws while presses wait is said for each
   await p.ui.unmount()
 })
 
+test('F273 the pane: revert takes the commit marked at the press, not where the marker went while git was read, and names it', WITH, async ($, on) => {
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
+  await ui.press({ key: 'xs:commits' }); await ui.press({ key: 'xc:' + SHA2 }); await clock.settle()
+  let release = () => {}
+  w.pauseRun = new Promise<void>(r => { release = r })
+  void ui.press({ key: 'key:revert' }); await clock.settle()
+  await ui.press({ key: 'xc:' + SHA1 }); await clock.settle()
+  release(); await clock.settle()
+  expect((await ui.find({ key: 'xa:argv' }))?.text).toContain('git revert --no-edit ' + SHA2)
+  expect((await ui.find({ key: 'xa:commit' }))?.text).toContain(SHA2.slice(0, 7) + ' F74')
+  await ui.unmount()
+})
+
 test('A303 the pane: an abort does not run beside a stage, and no stage starts beside an abort', WITH, async ($, on) => {
   const p = await quickPane($, on)
   const tab = async (key: string) => { await p.ui.press({ key }); await p.clock.settle() }

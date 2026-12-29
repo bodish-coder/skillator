@@ -5,7 +5,7 @@ import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
-import { needsRead, noStagesText, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from './lib/runs'
+import { isSettled, needsRead, keptText, noStagesText, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from './lib/runs'
 import type { RunText } from './lib/runs'
 import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryParts, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
@@ -49,7 +49,7 @@ let polling = false
 // on while focus sits on the key row itself. Set only by that choice, never by focus passing a row,
 // so Tab from run A over run B to "engage" still engages A. Module state, as `polling`.
 let aimed: string | null = null
-const RUN_KEYS = ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending']
+const RUN_KEYS = ['key:start-run', 'key:engage', 'key:diagnose', 'key:push-pending', 'key:read-run']
 
 // F273: the run files read, the reads under way, those that failed, and the list they belong to.
 // Module state, as `polling`: lost with the module, and then a poll reads the opened runs again.
@@ -63,7 +63,7 @@ async function readRun($: EngineInterface, run: RunView, root: string): Promise<
   reading.add(run.id)
   try {
     const c = await runCall($, 'relay-resume', [run.id])
-    if (c.code !== 0) { texts.delete(run.id); unread.add(run.id); return }
+    if (c.code !== 0) { if (!isSettled(run)) texts.delete(run.id); unread.add(run.id); return }   // F273: a finished run keeps the stages it showed
     let js: string | undefined
     const path = scriptPathOf(c.out, root)
     if (path) { try { js = await $.fs.read(path) } catch { /* no script: an agents run */ } }
@@ -72,10 +72,10 @@ async function readRun($: EngineInterface, run: RunView, root: string): Promise<
   } finally { reading.delete(run.id) }
 }
 
-// F273: the polls leave finished runs unread; opening one reads it, without waiting for a poll. An open run's file is the poll's.
+// F273: the polls leave finished runs unread; opening one reads it, each time, without waiting for a poll. An open run's file is the poll's.
 export async function readOpenedRun($: EngineInterface, id: string): Promise<void> {
   const run = (await read($, runsA))?.find(r => r.id === id)
-  if (!run || run.read === 'ok' || !(isFinished(run) || run.read === 'failed') || reading.has(id)) return
+  if (!run || !(isSettled(run) || run.read === 'failed') || reading.has(id)) return
   if (!runList) return pollRuns($)   // the module came back after the runs were listed
   const show = () => update($, runsA, rs => viewRuns(runList).map(r => {
     const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
@@ -85,6 +85,7 @@ export async function readOpenedRun($: EngineInterface, id: string): Promise<voi
   await show()
   await readRun($, run, (await $.session.repo())?.root ?? '')
   await show()
+  if (unread.has(id) && (await read($, runsA))?.some(r => r.id === id && r.read === 'ok')) say($, keptText(id))
 }
 
 // One read of relay: the list, then the files and scripts of open, metered and opened runs. A failed list keeps what was shown.
@@ -129,7 +130,7 @@ export async function pollRuns($: EngineInterface): Promise<void> {
     if (text !== await read($, relayA)) await update($, relayA, () => text)
     // F273: a finished run opened after this poll chose its reads
     const nowOpen = await read($, openRunIdsA)
-    for (const x of runs) if (isFinished(x) && !x.read && nowOpen.includes(x.id)) await readOpenedRun($, x.id)
+    for (const x of runs) if (isSettled(x) && !x.read && nowOpen.includes(x.id)) await readOpenedRun($, x.id)
   } finally {
     polling = false
   }
@@ -397,9 +398,24 @@ export type RunsView = { runs: RunView[]; loaded?: boolean; board: Board | null;
 // Active runs (for agents tree attachment); finished runs draw in Runs with active ones (F273).
 export const openRuns = (runs: RunView[]) => runs.filter(r => !isFinished(r))
 
-// F273: the opened runs whose file could not be read: while there is one, r reads them again
+// F273: r reads again the opened runs whose file could not be read; with none, the opened finished run the key row acts on
 const unreadOpen = (runs: RunView[], openIds: string[]) => runs.filter(r => r.read === 'failed' && openIds.includes(r.id))
-export async function hasUnreadOpen($: EngineInterface, runs: RunView[]): Promise<boolean> { return unreadOpen(runs, await read($, openRunIdsA)).length > 0 }
+async function rereadRun($: EngineInterface, runs: RunView[], current: RunView | undefined): Promise<RunView | undefined> {
+  const openIds = await read($, openRunIdsA)
+  if (!(await read($, runsOpenA)).includes('runs')) return undefined   // the section is folded: r is its header's
+  return current && current.read === 'ok' && isSettled(current) && openIds.includes(current.id) && !unreadOpen(runs, openIds).length ? current : undefined
+}
+export async function hasReadKey($: EngineInterface, runs: RunView[]): Promise<boolean> {
+  return unreadOpen(runs, await read($, openRunIdsA)).length > 0 || !!(await rereadRun($, runs, await currentRun($, runs)))
+}
+// The run the key row acts on: the one in focus, else the one picked, else, with focus on the key row, the one last chosen.
+async function currentRun($: EngineInterface, runs: RunView[]): Promise<RunView | undefined> {
+  const [focus, picked] = await Promise.all([read($, actionFocusA), read($, pickedRunA)])
+  const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
+  const onKeys = !!focus && (RUN_KEYS.includes(focus) || focus === 'runs:picker' || focus === 'runs:picker-btn')
+  if (focusRun) return runs.find(r => r.id === focusRun)
+  return runs.find(r => r.id === picked) ?? (onKeys ? runs.find(r => r.id === aimed) : undefined)
+}
 
 async function toggleRunOpen($: EngineInterface, id: string) {
   aimed = id
@@ -571,14 +587,12 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
   const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
   if (sr) return []
   const { Box, Text, Button, Select } = els
-  const [focus, rawPicked, pickerOpen] = await Promise.all([read($, actionFocusA), read($, pickedRunA), read($, runsPickerOpenA)])
+  const pickerOpen = await read($, runsPickerOpenA)
   // B63: two run files can share a number (run-0025-a.md, run-0025-b.md); the host refuses a Select
   // listing one value twice and then draws nothing, so the picker offers each id once.
   const runs = orderRuns(v.runs).filter((r, i, all) => all.findIndex(x => x.id === r.id) === i)
-  const picked = rawPicked && runs.some(r => r.id === rawPicked) ? rawPicked : null
-  const focusRun = focus?.startsWith('run:') ? focus.slice(4) : focus?.startsWith('stage:') ? /^stage:(.+):\d+$/.exec(focus)?.[1] : undefined
-  const onKeys = !!focus && (RUN_KEYS.includes(focus) || focus === 'runs:picker' || focus === 'runs:picker-btn')
-  const current = focusRun ? runs.find(r => r.id === focusRun) : (picked ? runs.find(r => r.id === picked) : (onKeys ? runs.find(r => r.id === aimed) : undefined))
+  const current = await currentRun($, runs)
+  const again = await rereadRun($, runs, current)
   const now = await $.clock.now()
   const fin = current ? isFinished(current) : true
   const canEngage = !!current && !fin && !('refused' in engageOf(current, now))
@@ -607,6 +621,7 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
           {canEngage && <Button key="key:engage" plain hotkey="e" onPress={() => { void openEngage($, current!.id) }}>{tint(Text, 'engage')}</Button>}
           {current && <Button key="key:diagnose" plain hotkey="d" onPress={() => { void once($, 'diagnose:' + current.id, `Diagnosing ${current.id}…`, () => openDiagnose($, current.id)) }}>{tint(Text, 'diagnose')}</Button>}
           {hasPending && <Button key="key:push-pending" plain hotkey="p" onPress={() => { void once($, 'push-pending:' + current!.id, `Pushing the pending stages of ${current!.id}…`, () => pushPendingRunNative($, current!.id)) }}>{tint(Text, 'push pending')}</Button>}
+          {again && <Button key="key:read-run" plain hotkey="r" onPress={() => { void readOpenedRun($, again.id) }}>{tint(Text, 'read again')}</Button>}
         </Box>
       </Box>
       {!useSelect && pickerOpen && (

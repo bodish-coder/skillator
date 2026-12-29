@@ -10,7 +10,7 @@ import type { Seg as BaseSeg } from '../hooks/lib/bandlines'
 import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
 import { shiftText } from '../hooks/lib/shift'
 import { cells, cut, prefix } from '../hooks/lib/cells'
-import { noStagesText } from '../hooks/lib/runs'
+import { isSettled, noStagesText } from '../hooks/lib/runs'
 import { sessionLines, sessionRow } from '../hooks/lib/healthlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
@@ -333,7 +333,7 @@ function keysOf(s: State, m: Model): Seg[][] {
     const run = runAtCursor(s, cur)
     const live = !!run && !isFinished(run)
     const engage = live && !('refused' in engageOf(run, s.now)) ? [h('e engage', 'e')] : []
-    const unread = !!run && s.openRunIds.includes(run.id) && run.read !== 'ok'   // F273: r reads it again, it does not rerun it
+    const unread = !!run && s.openRunIds.includes(run.id) && (run.read !== 'ok' || isSettled(run))   // F273: r reads it again, it does not rerun it
     const rerun = !run || unread && !run.read ? [] : [h(unread ? 'r read again' : 'r rerun', 'r')]
     const push = live && run.stages.some(st => st.state === 'pending' || st.state === ' ') ? [h('p push pending', 'p')] : []
     const pickerLabel = s.cols <= 40 ? (run ? `[g ${run.id} ▾]` : '[g run ▾]') : (run ? `[g run: ${run.id} ▾]` : '[g select run ▾]')

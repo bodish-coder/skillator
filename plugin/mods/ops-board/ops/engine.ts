@@ -13,7 +13,7 @@ import { liveFileCode, ownerShown, parsePeerBus, parsePeerConfig, parsePeerLive,
 import type { PeerLive, PeerMsg } from '../types'
 import { ARCHIVE_FILE, parseArchive, parseBoard, withWorkingStates } from '../hooks/lib/board'
 import { meOf, parseTeam } from '../hooks/lib/team'
-import { needsRead, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from '../hooks/lib/runs'
+import { isSettled, keptText, needsRead, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from '../hooks/lib/runs'
 import type { RunText } from '../hooks/lib/runs'
 import { isFinished } from '../hooks/lib/runlines'
 import { NO_SCRIPTS } from '../hooks/lib/calls'
@@ -412,7 +412,7 @@ export function makeEngine(o: EngineOpts): Engine {
     try {
       const c = await command(`relay-resume ${run.id}`, () => host.run('relay-resume', [run.id]))
       if (stopped) return
-      if (c.code !== 0) { texts.delete(run.id); unread.add(run.id); return }
+      if (c.code !== 0) { if (!isSettled(run)) texts.delete(run.id); unread.add(run.id); return }   // F273: a finished run keeps the stages it showed
       let js: string | undefined
       const path = scriptPathOf(c.out, host.repoRoot)
       if (path) { try { js = await host.read(path) } catch { /* no script: an agents run */ } }
@@ -430,6 +430,7 @@ export function makeEngine(o: EngineOpts): Engine {
     await readRun(run)
     if (stopped) return
     showRuns(runList)
+    if (unread.has(id) && state.runs.some(r => r.id === id && r.read === 'ok')) state = { ...state, toast: keptText(id) }
     draw()
   }
 
@@ -466,7 +467,7 @@ export function makeEngine(o: EngineOpts): Engine {
     showRuns(r.out, nextLifecycles)
     draw()
     // F273: a finished run opened after this poll chose its reads
-    for (const x of state.runs) if (isFinished(x) && !x.read && state.openRunIds.includes(x.id)) await readOpenedRun(x.id)
+    for (const x of state.runs) if (isSettled(x) && !x.read && state.openRunIds.includes(x.id)) await readOpenedRun(x.id)
   }
 
   // Machine facts (and the red → hold rule), relay's first open run for the band, usage

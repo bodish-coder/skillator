@@ -10,6 +10,9 @@ const ROW = /^(RUN-\S+)  (.*?)\s+(\d+)\/(\d+) done(?:  \(stage ([\d,]+) open\))?
 const BLOCK = /^### (\S+) - stage (\d+) - (.*)$/
 const TABLE_ROW = /^\|\s*(\d+)\s*\|([^|]*)\|([^|]*)\|/
 
+// F273: the stage code a `## Stages` cell leads with, before its ticket id: `AA01 F81 reconcile`
+const CODE_LEAD = /^(?![BFAD]\d+[a-z]?\s)(?:[A-Z0-9]{4}|[A-Z]{1,2}\d{1,3})\s+(?=[BFAD]\d+[a-z]?(?:\s|$))/
+
 type Parsed = { stages: Stage[]; hasChain: boolean; states: Map<number, string>; landed: Map<number, string>; decisions: string[]
   mode: string | null; driver: string | null; flights: Flight[]; branch: string | null }
 
@@ -132,14 +135,13 @@ function parseChain(text: string): Parsed {
   // `## Stages` row but no `## Chain` block (so does a verify/main stage that never
   // gets one). List it too - flagged - so the Workflows pane never hides a real stage;
   // its state still comes from the table (via `states`). Without a `## Chain` nothing is
-  // flagged; parseRuns lists those rows for a finished run only. Each new row is spliced
-  // in by number without reordering the chain blocks.
+  // flagged. Each new row is spliced in by number without reordering the chain blocks.
   {
     const chainNs = new Set(stages.map(s => s.n))
     for (const n of [...states.keys()].filter(k => !chainNs.has(k)).sort((a, b) => a - b)) {
       const label = labels.get(n) ?? ''
       const ticket = label.split(/\s+/).filter(w => /^[BFAD]\d+[a-z]?$/.test(w)).join(' ')   // ids in the cell, never the stage code
-      const stage: Stage = { n, code: '', ticket, title: hasChain || !ticket || !label.startsWith(ticket + ' ') ? label : label.slice(ticket.length + 1), after: '-', files: '-', state: '', model: null, ...(hasChain ? { noChainBlock: true as const } : {}) }
+      const stage: Stage = { n, code: '', ticket, title: label.replace(CODE_LEAD, ''), after: '-', files: '-', state: '', model: null, ...(hasChain ? { noChainBlock: true as const } : {}) }
       const at = stages.findIndex(s => s.n > n)
       if (at === -1) stages.push(stage); else stages.splice(at, 0, stage)
     }
@@ -194,7 +196,6 @@ export function parseRuns(list: string, chains: Record<string, string>, scripts:
     if (text === undefined) continue
     const p = parseChain(text)
     run.read = 'ok'
-    if (!p.hasChain && run.done < run.total) p.stages = []   // B68: only a finished run lists a bare stage table
     const openSet = open.get(run.id) ?? new Set<number>()
     run.planned = p.hasChain && p.stages.length > 0 && run.done === 0 && openSet.size === 0 &&
       [...p.states.values()].every(s => s === 'pending')
@@ -212,9 +213,11 @@ export function parseRuns(list: string, chains: Record<string, string>, scripts:
 }
 
 // F273: the run files read so far, by run id. `at` is the count the list gave then: a finished run's
-// file is read once, when it is opened, and again only when that count is another.
+// file is read when it is opened and on r; a poll reads an open one again only when that count is another.
 export type RunText = { at: string; text: string; js?: string }
 export const runAt = (r: RunView) => `${r.done}/${r.total}`
+// No poll reads it by itself: done, or without stages in the list (0/0).
+export const isSettled = (r: RunView) => r.done >= r.total
 // Two run files can share an id (B63): a file kept at the count of either one serves both.
 const isKept = (r: RunView, runs: readonly RunView[], texts: ReadonlyMap<string, RunText>) =>
   runs.some(x => x.id === r.id && runAt(x) === texts.get(r.id)?.at)
@@ -232,6 +235,8 @@ export function textsOf(texts: ReadonlyMap<string, RunText>, list: string): [Rec
   }
   return [chains, scripts]
 }
+// Said when a finished run's file cannot be read again: its stages stay as they were.
+export const keptText = (id: string) => `■ ${id} not read again - its stages are from the last read`
 // What an open run says while it has no stage to show.
 export const noStagesText = (r: RunView) => r.read === 'ok' ? 'no stages in its run file'
   : r.read === 'failed' ? 'stages not read - r tries again' : 'reading its stages…'

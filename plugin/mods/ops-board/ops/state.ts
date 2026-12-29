@@ -24,7 +24,7 @@ import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions,
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, mutedWords, muteText, parseMachine, unmuteDue, usageFromLevel } from '../hooks/lib/facts'
-import { parseRuns } from '../hooks/lib/runs'
+import { isSettled, parseRuns } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, isFinished, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
@@ -1277,14 +1277,11 @@ export function onRuns(s: State, list: string, chains: Record<string, string>, s
   const detail = s.stageDetail
   const stageDetail = detail && runs.find(r => r.id === detail.id)?.stages.some(st => st.n === detail.n)
     ? detail : null
-  const runsSelOk = (sel: string | null) => {
-    if (!sel) return false
-    if (isHead(sel)) return true
-    if (runs.some(r => r.id === sel)) return true
-    const m = /^stage:(RUN-\S+):(\d+)$/.exec(sel)
-    return !!m && runs.some(r => r.id === m[1] && r.stages.some(st => st.n === Number(m[2])))
-  }
-  const runsSelected = runsSelOk(s.runsSelected) ? s.runsSelected : runs[0]?.id ?? null
+  // F273: the marker stays on its row; only a run that is gone gives it (or its stage's) to the run now in its place.
+  let runsSelected = s.runsSelected ?? runs[0]?.id ?? null
+  const id = /^(?:stage:)?(RUN-[^\s:]+)/.exec(runsSelected ?? '')?.[1]
+  if (id && !runs.some(r => r.id === id))
+    runsSelected = runs[Math.min(Math.max(0, s.runs.findIndex(r => r.id === id)), runs.length - 1)]?.id ?? null
   return { ...s, runs, runsSelected, openRunIds, stageDetail, runsRead: true, relay: first ? `${first.id} ${first.done}/${first.total}` : null }
 }
 
@@ -1305,6 +1302,11 @@ export function runsCursor(s: State): string {
   const items = runsItems(s)
   const want = s.runsSelected
   if (want && items.includes(want)) return want
+  // F273: a stage that is gone, or not read now: its run
+  const run = /^stage:(RUN-\S+):\d+$/.exec(want ?? '')?.[1]
+  if (run && items.includes(run)) return run
+  // a commit row that is gone or folded away: its list's header, else the section's
+  if (want?.startsWith('x')) return items.find(i => i === (s.commitView === 'incoming' ? 'xs:incoming' : 'xs:commits')) ?? headKey('commits')
   return items[0]!                          // a hidden run (or none): the Runs header
 }
 
@@ -1351,8 +1353,8 @@ function rerunRun(s: State): Step {
   const cur = runIdAtCursor(s)
   const r0 = cur ? s.runs.find(r => r.id === cur) : undefined
   if (!r0) return { state: toast(s, 'r reruns the run under the cursor'), effects: [{ kind: 'poll', what: 'runs' }] }
-  // F273: open with its stages not read, r reads them; it never queues a run nobody has seen
-  if (s.openRunIds.includes(r0.id) && r0.read !== 'ok') return { state: s, effects: readOpened(s, r0.id) }
+  // F273: open with its stages not read, or finished, r reads its file; it never queues such a run
+  if (s.openRunIds.includes(r0.id) && (r0.read !== 'ok' || isSettled(r0))) return { state: s, effects: readOpened(s, r0.id) }
   const then: Then = r => x => {
     if (r.code !== 0) return toast(x, `■ ${r0.id} rerun failed: ${r.err.trim() || r.out.trim() || `exit ${r.code}`}`)
     return { state: toast(x, `✓ ${r0.id} queued for rerun. Continue prompt:\n${continuePrompt(r0.id)}`), effects: [{ kind: 'poll', what: 'runs' }] }
@@ -1516,9 +1518,9 @@ function pickRunFromPicker(s: State, id: string): Step {
   return { state: { ...s, runPickerOpen: false, runsOpen, openRunIds, runsSelected: run.id }, effects: readOpened(s, run.id) }
 }
 
-// F273: the polls leave finished runs unread; opening one reads it. An open run's file is the poll's.
+// F273: the polls leave finished runs unread; opening one reads it, each time. An open run's file is the poll's.
 const readOpened = (s: State, id: string): Effect[] =>
-  s.runs.some(r => r.id === id && r.read !== 'ok' && (isFinished(r) || r.read === 'failed')) ? [{ kind: 'run-read', id }] : []
+  s.runs.some(r => r.id === id && (isSettled(r) || r.read === 'failed')) ? [{ kind: 'run-read', id }] : []
 
 function runsKey(s: State, k: Key): Step {
   const confirmed = explorerConfirmKey(s, k)

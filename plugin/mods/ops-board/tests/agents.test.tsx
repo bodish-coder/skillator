@@ -224,6 +224,9 @@ test('F85 tree: leads by chain code, RUN-n sN and the In-flight run id; the rest
   ])
   expect(txt(treeLines(null, runs, agents, workflows, board))).toEqual(['  ● Explore the auth flow  subagent Explore  running · —'])
   expect(txt(treeLines(null, runs, [row({ id: 'a4', description: 'Loose', model: 'opus' })], [], board))).toEqual(['  ● Loose  subagent Explore  running · opus'])   // F273
+  // F273: a stage from a bare table has no code; an agent with no name does not match it
+  const bare = parseRuns('RUN-0021  bare  1/1 done\n', { 'RUN-0021': '## Stages\n| 1 | S1 F1 one | x | w | - | a |' })
+  expect(txt(treeLines(null, bare, [row({ id: 'a5', name: null, description: 'Loose' })], [], board))).toHaveLength(1)
   const lines = agentLines({ agents, workflows, cols: 120, runs, board })
   expect(lines.find(l => l.key === 'agents:cols')!.segs[0]!.text).toStartWith('stage'.padEnd(30) + 'name')
   expect(lines.find(l => l.key === 'agent:a1')!.segs[0]!.text).toStartWith('s137 B10 Muse marketplace a…  ')

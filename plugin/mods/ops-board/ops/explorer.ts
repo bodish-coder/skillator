@@ -417,18 +417,23 @@ export function enterExplorer(s: State): Step {
 
 // --- F154 / F151 / F152 / F153 / F155 / F156: standalone Explorer action parity ---
 
+// F273: on Workflows the commit under the marker is the one acted on (a revert's), with the list it was in.
+// A row that is gone or folded away holds no marker.
+type Marker = Pick<Explorer, 'selected' | 'commits'>
+const markerOf = (s: State): Marker =>
+  ({ selected: s.tab === 'runs' ? commitCursorItems(s).find(i => i === s.runsSelected) ?? null : selectedOf(s.explorer.x, 'commits'), commits: s.explorer.x.commits })
+
 export function planExplorerAction(
   s: State,
   kind: ActionKind,
   here: Here,
-  opts?: { delegate?: ExplorerAiDelegate | null; diff?: string; instructions?: string }
+  opts?: { delegate?: ExplorerAiDelegate | null; diff?: string; instructions?: string; marker?: Marker }
 ): State {
   if (isActionRunning(s.explorer.action)) {
     const msg = `■ git ${s.explorer.action!.kind} is still running`
     return { ...s, toast: msg, explorer: { ...s.explorer, x: withActionNotice(s.explorer.x, msg) } }
   }
-  // F273: on Workflows the commit under the marker is the one acted on
-  const x = { ...s.explorer.x, selected: s.tab === 'runs' ? s.runsSelected : selectedOf(s.explorer.x, 'commits') }
+  const x = { ...s.explorer.x, ...(opts?.marker ?? markerOf(s)) }
   const p = planAction(x, kind, here)
   if ('refused' in p) {
     const msg = '■ ' + p.refused
@@ -666,6 +671,7 @@ function openActionByKey(s: State, kind: ActionKind): Step {
     return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
   }
   if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
+  const marker = markerOf(s)   // at the key press: the marker can move while git is read
   const plan = (here: Here) => (s4: State): State | Step => {
     if (kind === 'merge' || kind === 'switch') {
       return { state: s4, effects: [git(BRANCHES_ARGS, bl => s5 =>
@@ -681,7 +687,7 @@ function openActionByKey(s: State, kind: ActionKind): Step {
     if (kind === 'commit') {
       return { state: s4, effects: [git(DIFF_CACHED_ARGS, df => s5 => planExplorerAction(s5, kind, here, { diff: df.code === 0 ? df.out : '' }))] }
     }
-    return planExplorerAction(s4, kind, here)
+    return planExplorerAction(s4, kind, here, { marker })
   }
   const thenBranch: Then = brRes => s1 => {
     if (brRes.code !== 0) return setX(s1, x => addError(x, why('branch', brRes)))
@@ -818,6 +824,7 @@ export function actionConfirmSegs(a: Action): Seg[][] {
     })
     rows.push(pick)
   }
+  if (a.commit) rows.push([{ text: '  commit  ', color: 'permission' }, { text: clean(a.commit), bold: true }])
   rows.push([{ text: '  on      ', color: 'permission' }, { text: clean(a.branch), color: 'warning', bold: true }])
   if (a.message) {
     rows.push([{ text: '  message ', color: 'permission' }, { text: clean(a.message), bold: true }])

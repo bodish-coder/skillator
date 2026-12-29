@@ -428,6 +428,7 @@ async function readHere($: EngineInterface): Promise<{ branch: string; head: str
 // A key: what the plan needs read now (branch, HEAD, tracked changes, branches, upstream,
 // git-dir markers, root), then the plan - refused in a toast, or the confirm up, Esc its Cancel.
 export async function openAction($: EngineInterface, kind: ActionKind): Promise<void> {
+  const pressed = await read($, explorerA)       // F273: the marked commit at the press: the marker can move while git is read
   const curAction = await read($, actionA)
   if (running || isActionRunning(curAction)) { say($, `■ git ${running ?? curAction?.kind ?? 'action'} is still running`); return }
   if (staging.length) { say($, STAGES_RUN); return }
@@ -456,7 +457,7 @@ export async function openAction($: EngineInterface, kind: ActionKind): Promise<
   }
   const upstream = up && !up.ok && up.code === 128 ? 'none' as const : up && up.ok ? (x.upstream && x.upstream !== 'none' ? x.upstream : { name: up.out.trim(), ahead: 0, behind: 0 }) : up ? null : x.upstream
   const activeTicket = here.branch.match(/run\/RUN-\d+-([a-z0-9]+)/i)?.[1]?.toUpperCase()
-  const p = planAction({ ...x, upstream, selected: selectedOf(x, 'commits') }, kind, {
+  const p = planAction({ ...x, upstream, commits: pressed.commits, selected: selectedOf(pressed, 'commits') }, kind, {
     ...here, root: (await $.session.repo())?.root ?? '', branches: lines(branches), inProgress, pushTo: { remote, ref },
     activeTicket, outgoing: outgoing?.ok ? outgoing.out : undefined })
   if ('refused' in p) { say($, '■ ' + p.refused); return }
@@ -695,6 +696,7 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     a.args.length
       ? <Box key="xa:argv" flexDirection="row" flexWrap="wrap"><Text dimColor>{'runs    '}</Text><Text wrap="wrap">{'git ' + a.args.join(' ')}</Text></Box>
       : <Text key="xa:pickhead" dimColor>{pickPrompt}</Text>,
+    ...(a.commit ? [<Box key="xa:commit" flexDirection="row" flexWrap="wrap"><Text dimColor>{'commit  '}</Text><Text bold>{clean(a.commit)}</Text></Box>] : []),
     <Box key="xa:on" flexDirection="row" flexWrap="wrap"><Text dimColor>{'on      '}</Text><Text>{clean(a.branch)}</Text></Box>,
     ...(a.message ? [<Box key="xa:msg" flexDirection="row" flexWrap="wrap"><Text dimColor>{'message '}</Text><Text bold>{clean(a.message)}</Text></Box>] : []),
     ...(a.files ? a.files.slice(0, 8).map((f, i) =>

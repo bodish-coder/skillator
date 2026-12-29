@@ -236,6 +236,7 @@ export type Action = {
   branch: string
   head: string
   message?: string
+  commit?: string                       // F273: a revert's commit: its short sha and title
   files?: WorkTreeFile[]
   digest?: string[]
   auditWarning?: string

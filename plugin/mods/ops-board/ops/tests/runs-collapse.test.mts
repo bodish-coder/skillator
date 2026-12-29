@@ -5,7 +5,7 @@ import type { LifecycleIO } from '../../hooks/lib/runs'
 import { finishedLine, LIFECYCLE_COLOR, runCollapseHead, runDotColor, runLifecycle, runLines, stageAfterLabel, stageModelLabel, stageStatusLabel, stageSummaryLine, stageSummaryParts } from '../../hooks/lib/runlines'
 import { HEX } from '../../hooks/lib/board'
 import type { RunView } from '../../types'
-import { initial, onRuns, point, reduce, runsItems } from '../state'
+import { initial, onRuns, point, reduce, runsCursor, runsItems } from '../state'
 import type { State } from '../state'
 import { planExplorerAction } from '../explorer'
 import { makeEngine } from '../engine'
@@ -665,7 +665,7 @@ async function board(list: string, files: Record<string, string>) {
 }
 const DONE2 = 'RUN-0011  done before  2/2 done\nRUN-0010  older  2/2 done\n'
 
-test('F273: a finished run is read when it is opened, once, and shows its stages', async () => {
+test('F273: a finished run is read when it is opened, not by a poll, and shows its stages', async () => {
   for (const [what, file] of [['with a chain', CHAINS['RUN-0011']], ['with only a stage table', tableOnly]] as const) {
     const b = await board(DONE2, { 'RUN-0011': file, 'RUN-0010': file })
     assert.deepEqual(b.w.reads, [], 'no poll reads the finished runs')
@@ -677,8 +677,10 @@ test('F273: a finished run is read when it is opened, once, and shows its stages
     assert.match(b.text(), / s1 F1 .*landed/, what)
     assert.match(b.text(), / s2 F2 .*landed/, what)
     assert.doesNotMatch(b.text(), /reading its stages/)
-    await b.poll(); await b.click('RUN-0011'); await b.click('RUN-0011')
-    assert.match(b.text(), / s2 F2 /, 'kept over a poll and a close')
+    await b.poll(); await b.click('RUN-0011')
+    await b.poll()
+    assert.match((await b.click('RUN-0011'), b.text()), / s2 F2 /, 'kept over a poll and a close')
+    b.w.reads.pop()                                  // the second opening's own read
     assert.deepEqual(b.w.reads, ['RUN-0011'], what)
   }
 })
@@ -692,7 +694,7 @@ test('F273: a run opened and closed again before its read ends is read once and 
   assert.doesNotMatch(b.text(), / s1 F1 /)
   await b.click('RUN-0011')
   assert.match(b.text(), / s1 F1 /)
-  assert.deepEqual(b.w.reads, ['RUN-0011'])
+  assert.deepEqual(b.w.reads, ['RUN-0011', 'RUN-0011'])
 })
 test('F273: a run that finishes while it is open keeps its stages, read once more', async () => {
   const b = await board('RUN-0011  done before  1/2 done\n', { 'RUN-0011': CHAINS['RUN-0011'].replace('| 2 | U2 F2 | x |', '| 2 | U2 F2 | ~ |') })
@@ -803,4 +805,82 @@ test('F273: a run that finishes during a poll and is opened before the poll ends
   go(); await settle()
   assert.match(b.text(), /RUN-0011 .*2\/2 done\n.* s1 F1 /)
   assert.deepEqual(b.w.reads, ['RUN-0012', 'RUN-0011'])
+})
+
+// --- F273 round 4 ---
+const commitRow = (n: number) => ({ sha: `${n}`.repeat(40), short: `${n}`.repeat(7), date: '2026-10-18', author: 'A', email: 'a@b.c', subject: 's' + n })
+test('F273: every row that can hold the marker keeps it over a real poll; a row that is gone gives it to a near one', async () => {
+  const b = await board('RUN-0012  board  1/2 done\n' + DONE2, { ...CHAINS, 'RUN-0011': tableOnly })
+  await b.click('RUN-0011')
+  const st = b.eng.state
+  st.runsOpen = ['runs', 'workflows', 'norun', 'agents', 'commits']
+  const explorer = { ...st.explorer, x: { ...st.explorer.x, commits: [commitRow(1), commitRow(2)], incoming: [commitRow(3)], upstream: { name: 'origin/main', ahead: 2, behind: 1 }, open: ['xs:commits', 'xs:incoming'] } as State['explorer']['x'] }
+  st.explorer = explorer
+  for (const side of ['local', 'incoming'] as const) {
+    b.eng.state.commitView = side
+    b.eng.state.explorer = explorer
+    const items = runsItems(b.eng.state)
+    assert.ok(items.includes(side === 'local' ? 'xc:' + commitRow(2).sha : 'xi:' + commitRow(3).sha) && items.includes('stage:RUN-0011:2'), items.join())
+    for (const id of items) {
+      Object.assign(b.eng.state, { runsSelected: id, explorer })
+      const before = b.eng.state.runs
+      // off a run, r polls the runs alone: a whole read would also ask this host for git, which it has not
+      if (/^(RUN-|stage:)/.test(id)) await b.eng.readAll(); else await b.press('r')
+      await settle()
+      assert.notEqual(b.eng.state.runs, before, 'polled')
+      assert.equal(runsCursor(b.eng.state), id)
+      assert.equal(markedRow(b.eng.state), id)
+    }
+  }
+  // gone: a commit gives the marker to its list's header, never to a run
+  Object.assign(b.eng.state, { commitView: 'local', explorer })
+  b.eng.state.runsSelected = 'xc:' + '9'.repeat(40)
+  await b.press('r')
+  assert.equal(runsCursor(b.eng.state), 'xs:commits')
+  assert.equal(planExplorerAction(b.eng.state, 'revert', { branch: 'main', head: commitRow(1).sha, dirty: 0 }).explorer.action, null, 'no revert of a commit that is not marked')
+  // a stage: to its run; a run: to the one now in its place
+  b.eng.state.runsSelected = 'stage:RUN-0011:2'
+  b.w.files['RUN-0011'] = ST(['| 1 | U1 F1 one | x | build | - | a1 |'])
+  await b.press('r'); await settle()
+  assert.equal(runsCursor(b.eng.state), 'RUN-0011')
+  b.w.list = 'RUN-0012  board  1/2 done\nRUN-0010  older  2/2 done\n'
+  await b.eng.readAll(); await settle()
+  assert.equal(b.eng.state.runsSelected, 'RUN-0010')
+})
+test('F273: an unfinished run with only a stage table shows its stages', async () => {
+  const b = await board('RUN-0012  board  1/3 done\n', { 'RUN-0012': ST(['| 1 | S1 F401 work item 1 | x | b | - | a1 |', '| 2 | S2 F402 work item 2 | ~ | b | - | |', '| 3 | S3 F403 work item 3 |  | b | - | |']) })
+  await b.click('RUN-0012')
+  assert.match(b.text(), / s1 F401 work item 1 .*landed/)      // the code and the ticket once
+  assert.match(b.text(), / s2 F402 work item 2 .*in flight/)
+  assert.match(b.text(), / s3 F403 work item 3 .*pending/)
+  assert.doesNotMatch(b.text(), /no stages in its run file/)
+  const title = (cell: string) => parseRuns('RUN-1  x  1/1 done\n', { 'RUN-1': ST([`| 1 | ${cell} | x | b | - | a |`]) })[0]!.stages[0]!.title
+  assert.deepEqual(['AABA F81 reconcile', 'F81 reconcile', 'harness A87 A88', 'verify F81 build'].map(title), ['F81 reconcile', 'F81 reconcile', 'harness A87 A88', 'verify F81 build'])
+})
+test('F273: a finished run opened again, or r on it, reads its file again; a poll does not', async () => {
+  const one = (title: string) => ST([`| 1 | U1 F1 ${title} | x | build | - | a1 |`])
+  const b = await board('RUN-0011  done before  1/1 done\n', { 'RUN-0011': one('first') })
+  await b.click('RUN-0011')
+  b.w.files = { 'RUN-0011': one('second') }
+  await b.poll()
+  assert.match(b.text(), / s1 F1 first/)
+  await b.click('RUN-0011'); await b.poll()
+  assert.deepEqual(b.w.reads, ['RUN-0011'], 'no poll reads it, open or closed')
+  await b.click('RUN-0011')
+  assert.match(b.text(), / s1 F1 second/)
+  b.w.files = { 'RUN-0011': one('third') }
+  assert.match(b.text(), /\[r read again\]/)
+  await b.press('r')
+  assert.match(b.text(), / s1 F1 third/)
+  assert.deepEqual([b.w.reads.length, b.w.other.includes('relay-queue-add')], [3, false])
+  b.w.files = {}                                       // a read that fails keeps the stages and says so
+  await b.press('r')
+  assert.match(b.text(), / s1 F1 third/)
+  assert.match(b.text(), /RUN-0011 not read again/)
+})
+test('F273: a 0/0 run is read when it is opened, without a poll', async () => {
+  const b = await board('RUN-0006  nostages  0/0 done\n', { 'RUN-0006': '# Resuming x.md\n' })
+  await b.click('RUN-0006')
+  assert.match(b.text(), /no stages in its run file/)
+  assert.deepEqual(b.w.reads, ['RUN-0006'])
 })

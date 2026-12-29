@@ -19,7 +19,7 @@ import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
 import { hostingProfileName, sessionRow } from './lib/healthlines'
-import { DiagnoseView, EngageConfirm, hasUnreadOpen, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
+import { DiagnoseView, EngageConfirm, hasReadKey, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
@@ -537,7 +537,7 @@ async function RunsAndWorkflows($: EngineInterface, els: Els, cols: number, asci
   const open = await read($, runsOpenA)
   const runs = await readRuns($, cols)
   const agents = await readAgents($, cols)
-  const rReads = open.includes('runs') && await hasUnreadOpen($, runs.runs)   // F273: r reads a failed run again
+  const rReads = open.includes('runs') && await hasReadKey($, runs.runs)   // F273: r reads a run's file again
   const active = openRuns(runs.runs)   // agents tree matches active runs only
   const out: RenderElement[] = [...(await RunsTopBar($, els, runs, cols, ascii))]
   for (const sec of [...RUNS_SECTIONS, 'norun', 'agents', 'commits'] as RunsSection[]) {

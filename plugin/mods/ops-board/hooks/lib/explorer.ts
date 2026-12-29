@@ -1026,7 +1026,8 @@ export function planAction(
     return { action: { kind, args: [], warn, pick: (ctx.branches ?? []).filter(b => b !== branch && !b.startsWith('(')), conflictAi: true, ...on } }
   }
   const args = ACTION_ARGS[kind](sel.slice(3))
-  return { action: { kind, args, warn, pick: null, ...on } }
+  const c = kind === 'revert' ? x.commits?.find(y => y.sha === sel.slice(3)) : undefined
+  return { action: { kind, args, warn, pick: null, ...(c ? { commit: `${c.short} ${c.subject}` } : {}), ...on } }
 }
 
 // Run: why the plan no longer stands (the branch or HEAD moved, or the tree turned dirty since the confirm opened), or null.
