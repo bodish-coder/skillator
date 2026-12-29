@@ -347,6 +347,19 @@ const INPUT: [string, [number, string][], string[]][] = [
   ['A300 Esc and at once a mouse press', [[0, '\x1b'], [20, '\x1b[<0;12;3M']], ['escape', 'mouse 12,3']],
   ['A300 typed [ 5 after Esc, then nothing', [[0, '\x1b'], [300, '['], [50, '5']], ['escape', '[', '5']],
   ['A300 a late F5 that never ends', [[0, '\x1b'], [250, '[1;5']], ['escape']],
+  ['A290 alt+[, then a key after the wait', [[0, '\x1b['], [1200, 'D']], ['D']],
+  ['A290 alt+shift+O, then a key after the wait', [[0, '\x1bO'], [1200, 'D']], ['D']],
+  ['A290 digits typed after a cut mouse report', [[0, '\x1b[<0;1'], [600, '2'], [600, '3'], [100, '4']], ['3', '4']],
+  ['A290 a late tail that another key interrupts', [[0, '\x1b'], [250, '[1;5'], [50, '\x1b[A']], ['escape', 'up']],
+  ['A290 a late tail of a mouse press, then a key', [[0, '\x1b'], [250, '[<0;1'], [50, 'q']], ['escape', 'q']],
+  ['A290 a typed O after Esc, then an arrow key', [[0, '\x1b'], [300, 'O'], [200, '\x1b[A']], ['escape', 'O', 'up']],
+  ['A290 a typed [ after Esc, then two keys in one read', [[0, '\x1b'], [300, '['], [200, 'ok']], ['escape', '[', 'o', 'k']],
+  ['A290 text pasted soon after Esc', [[0, '\x1b'], [300, 'Objec']], ['escape', 'O', 'b', 'j', 'e', 'c']],
+  ['A290 text with a [ pasted soon after Esc', [[0, '\x1b'], [300, '[Done']], ['escape', '[', 'D', 'o', 'n', 'e']],
+  ['A290 a late shift+left as ESC O 5 D', [[0, '\x1b'], [250, 'O5D']], ['escape']],
+  ['A290 a late left arrow and two keys in one read', [[0, '\x1b'], [250, '[Dxy']], ['escape', 'x', 'y']],
+  ['A290 alt+shift+O, then a digit', [[0, '\x1bO'], [400, '5']], ['5']],
+  ['A290 a late left arrow and a key in one read', [[0, '\x1b'], [250, '[Dx']], ['escape', 'x']],
 ]
 for (const [name, parts, want] of INPUT) test(`A289 terminal input: ${name}`, async () => {
   const got: string[] = []
@@ -356,6 +369,18 @@ for (const [name, parts, want] of INPUT) test(`A289 terminal input: ${name}`, as
   await wait(1300)     // longer than both waits: nothing more can come
   input.close()
   assert.deepEqual(got, want)
+})
+
+// A290: after a busy moment a read can come before the timer that is already due
+test('A290 terminal input: a key that is read after the wait does not join Esc, also when the timer is late', async () => {
+  const got: string[] = []
+  const input = terminalInput(k => got.push((k.meta && k.name !== 'escape' ? 'alt+' : '') + k.name), () => {})
+  input.write('\x1b')
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
+  input.write('q')
+  await new Promise(done => setTimeout(done, 50))
+  input.close()
+  assert.deepEqual(got, ['escape', 'q'])
 })
 
 test('live: Setup login confirmation cancels without launching or saving at 60 columns', async () => {
