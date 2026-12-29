@@ -23,6 +23,7 @@ const lengthOf = (cues) => cues.reduce((m, c) => Math.max(m, c.end), 0);
 // shortcut: English word lists, one per language when a transcript in another language needs them
 const HESITATION = new Set('um umm uhm uh uhh er err erm ah hmm hm'.split(' '));
 const ANSWER = new Set('right ok okay yes yeah yep yup no nope nah sure exactly correct true huh mm mhm mm-hmm uh-huh uh-uh'.split(' '));
+const RETAKE_SECONDS = 10;                                  // our choice: after a longer wait the same words can be meant
 const PADDING = /\b(?:you know|i mean|let me see|hold on|so|like|well|anyway|basically|actually)\b/g;
 
 /** '' for speech, 'filler' for sounds and padding only, 'one word' for what can be a real answer. */
@@ -57,7 +58,7 @@ export function cutList(input, floor = 0.45) {
       const before = words(take.text), n = Math.min(5, before.length);
       if (n >= 3 && before.slice(0, n).every((w, i) => w === now[i])) {
         const nothingLost = before.every((w, i) => w === now[i]);
-        add(nothingLost && alone(take) ? 'cut' : 'check', 'restart', take.start, take.end, take.text);
+        add(nothingLost && alone(take) && c.start - take.end <= RETAKE_SECONDS ? 'cut' : 'check', 'restart', take.start, take.end, take.text);
       }
     }
     take = c;
@@ -117,7 +118,7 @@ export function draftChapters(cues, count = 7) {
 /** The lines of a description that open with a time; the others are not chapters. */
 export function parseChapters(text) {
   return text.replace(/^\uFEFF/, '').split(/\r?\n/).flatMap((line) => {
-    const m = /^[\s\-*•([]*((?:(\d+):)?(\d+):(\d\d))(?!\d)[\s)\]\-–—:|]*(.*)$/.exec(line);
+    const m = /^\s*(?:\d+[.)]\s+)?[\s\-*•([]*((?:(\d+):)?(\d+):(\d\d))(?!\d)[\s)\]\-–—:|]*(.*)$/.exec(line);
     if (!m) return [];
     const [, label, h, min, s, title] = m;
     const bad = Number(s) > 59 || (h !== undefined && Number(min) > 59);

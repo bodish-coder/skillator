@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
-import { listTarget, read, search, trends } from '../scripts/tube.mjs';
+import { listTarget, main, read, search, trends } from '../scripts/tube.mjs';
 
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), 'utf8');
 const NOW = Date.parse('2026-12-27T00:00:00Z');
@@ -59,6 +59,7 @@ test('search: words give rows with clean titles and rebuilt links', () => {
   const { cmd, args, opts } = calls[0];
   assert.equal(cmd, 'yt-dlp');
   assert.ok(args.includes('--ignore-config') && !opts.shell && opts.timeout > 0);
+  assert.equal(args[args.indexOf('--extractor-args') + 1], 'youtubetab:approximate_date');
   assert.deepEqual(args.slice(-2), ['--', 'ytsearch3:harbour cranes --exec']);
 });
 
@@ -175,4 +176,34 @@ test('a playlist among the hits of a channel does not use up the limit', () => {
   const { run, calls } = stub(JSON.stringify({ channel_id, entries: [{ id: 'PL' + 'x'.repeat(32), title: 'a list', channel_id }, video(1), video(2), video(3)] }));
   assert.deepEqual(search('moon', { in: '@NASA', limit: 2, run }).videos.map((v) => v.title), ['v1', 'v2']);
   assert.ok(Number(calls[0].args[calls[0].args.indexOf('--playlist-end') + 1]) > 2);
+});
+
+test('A290: a date that makes no sense leaves its video in the list, and out of the median', () => {
+  const page = JSON.parse(fixture('channel.json'));
+  const dated = page.entries.filter((e) => e.timestamp).length;
+  for (const timestamp of [1e300, 'soon', {}]) {
+    const bad = JSON.stringify({ ...page, entries: [{ ...page.entries[0], id: 'bbbbbbbbbbb', view_count: 9, timestamp }, ...page.entries] });
+    assert.equal(search('@dockfilms', { run: stub(bad).run }).videos[0].published_about, null);
+    const got = trends(['@dockfilms'], { run: stub(bad).run, now: NOW });
+    assert.equal(got.channels[0].median_views, 6000);
+    assert.ok(dated >= got.channels[0].compared);
+  }
+});
+
+test('command line: --in, --channels, --limit and --top reach the search', (t) => {
+  const cli = (output, ...argv) => {
+    const lines = [], { run, calls } = stub(fixture(output));
+    const log = t.mock.method(console, 'log', (s) => lines.push(s));
+    try { return { exit: main(argv, run), got: JSON.parse(lines.join('')), args: calls[0].args }; } finally { log.mock.restore(); }
+  };
+  const inside = cli('channel-search.json', 'search', 'big', 'cranes', '--in', '@dockfilms', '--limit', '3');
+  assert.deepEqual([inside.exit, inside.got.listed, inside.args.at(-1)], [0, 'channel search', 'https://www.youtube.com/@dockfilms/search?query=big%20cranes']);
+  assert.equal(inside.args[inside.args.indexOf('--playlist-end') + 1], '23');
+  const channels = cli('channels.json', 'search', '--channels', 'harbour', 'cranes');
+  assert.deepEqual([channels.exit, channels.got.listed, channels.got.channels.length], [0, 'channels', 2]);
+  assert.match(channels.args.at(-1), /search_query=harbour%20cranes&sp=/);
+  const top = cli('channel.json', 'trends', '@dockfilms', '--top', '2');
+  assert.deepEqual([top.exit, top.got.videos.length, top.got.videos[0].title], [0, 2, 'New one']);
+  assert.throws(() => main(['trends', '@dockfilms', '--in', '@x']), /unknown option --in/);
+  assert.throws(() => main(['search', 'x', '--in']), /--in needs a value/);
 });

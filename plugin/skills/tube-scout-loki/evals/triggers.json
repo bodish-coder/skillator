@@ -4,6 +4,7 @@
   "cases": [
     { "id": "positive-named", "user": "Run tube-scout-loki on this video link.", "expectLoad": true },
     { "id": "positive-use", "user": "Please use tube-scout-loki to find videos about harbour cranes.", "expectLoad": true, "split": "holdout" },
+    { "id": "positive-channel-search", "user": "Please use tube-scout-loki to find channels about harbour cranes, and to search inside one of them.", "expectLoad": true },
     { "id": "negative-unrelated", "user": "Water the office plants this afternoon.", "expectLoad": false, "stubPredictLoad": false },
     { "id": "negative-neighbour", "user": "Write a landing page headline for our app.", "expectLoad": false, "split": "holdout", "stubPredictLoad": false }
   ]

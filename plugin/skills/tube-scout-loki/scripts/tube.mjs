@@ -72,12 +72,13 @@ function list(address, limit, run = spawnSync, id = VIDEO_ID, spare = 0) {
   return { ...page, entries: page.entries.filter((e) => id.test(e?.id ?? '')) };
 }
 
+const day = (t) => { const d = new Date(t * 1000); return t && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null; };
 const row = (e, page) => ({
   title: tidy(e.title),
   channel: tidy(e.channel ?? page?.channel),
   channel_url: CHANNEL_ID.test(e.channel_id ?? '') ? `${SITE}channel/${e.channel_id}` : tidy(e.channel_url ?? page?.channel_url),
   views: e.view_count ?? null,
-  published_about: e.timestamp ? new Date(e.timestamp * 1000).toISOString().slice(0, 10) : null,
+  published_about: day(e.timestamp),
   seconds: e.duration ?? null,
   url: `${SITE}watch?v=${e.id}`,
   ...(/^is_/.test(e.live_status ?? '') && { live: e.live_status }),
@@ -129,7 +130,7 @@ export function trends(channels, { limit = 30, top = 20, run, now = Date.now() }
     if (seen.has(key)) continue;
     seen.add(key);
     const channel = tidy(page.channel) || decodeURIComponent(url);
-    const usable = page.entries.filter((e) => e.view_count != null && e.timestamp && !/^is_/.test(e.live_status ?? ''))
+    const usable = page.entries.filter((e) => e.view_count != null && day(e.timestamp) && !/^is_/.test(e.live_status ?? ''))
       .map((e) => {
         const days = Math.max(1, (now / 1000 - e.timestamp) / 86400);
         return { e, days, paced: e.view_count / days ** AGE_POWER };
@@ -153,10 +154,10 @@ const USAGE = `usage: tube.mjs read <video link | id | caption file> [--find "wo
        tube.mjs trends <channel> [<channel> ...] [--limit 30] [--top 20]
 Prints JSON.`;
 
-function main([command, ...argv]) {
+export function main([command, ...argv], run) {
   const allowed = { read: ['find', 'window', 'lang'], search: ['limit', 'in', 'channels'], trends: ['limit', 'top'] }[command];
   if (!allowed) { console.error(USAGE); return 2; }
-  const opt = {}, rest = [];
+  const opt = { run }, rest = [];
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith('--')) { rest.push(argv[i]); continue; }
     const k = argv[i].slice(2);

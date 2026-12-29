@@ -496,8 +496,8 @@ Deactivating is deleting `.skillator/grayskull.md`.
   Claude Code, which has its own Remote Control. Invoke with `/remote-cerebro`.
 
 - **tube-scout-loki**, **tube-write-loki**, **tube-cut-loki** — the Loki video family.
-  Find and read public YouTube videos with the installed `yt-dlp` (`/tube-transcript`,
-  `/tube-search`, `/tube-trends`); write a script, title, description, replies and upload
+  Find and read public YouTube videos with the installed `yt-dlp`, also find channels and
+  search inside one (`/tube-transcript`, `/tube-search`, `/tube-trends`); write a script, title, description, replies and upload
   plan, never posted (`/tube-script`, `/tube-title`, `/tube-description`, `/tube-reply`,
   `/tube-plan`); list cuts, chapters, Shorts and retention drops from a transcript,
   never changing media (`/tube-cuts`, `/tube-chapters`, `/tube-shorts`, `/tube-retention`,

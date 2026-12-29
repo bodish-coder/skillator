@@ -56,7 +56,7 @@ must be installed beside this one. Exit 1 = chapters rejected; 2 = bad input.
 |---|---|
 | `silence` | No speech for longer than the floor. Half the floor stays on each side. A silent demo is also silence: tell the user to look before they cut it. |
 | `filler` | Only sounds and padding ("um", "you know"). |
-| `restart` | The next take opens with the same words. It is a `check` when the first take also says something else. |
+| `restart` | The next take opens with the same words. It is a `check` when the first take also says something else, or when more than 10 s lie between the takes. |
 | `one word` | Always a `check`. |
 
 - "No gaps between its cues": the file cannot show silence, and automatic

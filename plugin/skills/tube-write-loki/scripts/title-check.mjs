@@ -15,7 +15,7 @@ const STOP = new Set(('a an the and or but if so of for to in on at by with from
   "they them their this that these those there here how what why when where who which i'm don't can't won't").split(' '));
 
 const chars = (s) => [...s].length;
-const WORD = String.raw`(?:\p{N}+(?:[.,]\p{N}+)+|[\p{L}\p{M}\p{N}]+(?:['’]\p{L}+)*)`;
+const WORD = String.raw`(?:[\p{L}\p{M}\p{N}]+(?:(?<=\p{N})[.,]\p{N}[\p{L}\p{M}\p{N}]*)*(?:['’]\p{L}+)*)`;   // 3.5M and 1,000 are one word
 const words = (s) => s.toLowerCase().replaceAll('’', "'").match(new RegExp(WORD, 'gu')) ?? [];
 const content = (s) => new Set(words(s).map((w) => w.replace(/'s$/, '')).filter((w) => !STOP.has(w)));
 

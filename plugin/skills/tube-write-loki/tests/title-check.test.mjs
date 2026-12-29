@@ -29,6 +29,10 @@ test('fails a thumbnail of more than three words', () => {
   assert.match(checkPair('Why Marta left', 'ONE BAD DAY LATER').fails.join(), /4 words/);
   assert.match(checkPair('Why Marta left', 'ONE/BAD/DAY/LATER').fails.join(), /4 words/);
   assert.deepEqual(checkPair('Why Marta left', 'ONE ALL-IN DAY 🚀').fails, []);
+  // A290: a number with its unit is one word
+  assert.deepEqual(checkPair('Why Marta left', '3.5M VIEWS GONE').fails, []);
+  assert.deepEqual(checkPair('Why 5 M people left', '3.5M VIEWS').fails, []);
+  assert.match(checkPair('How I got 3.5M views', '3.5M GONE').fails.join(), /repeats.*3\.5m/);
 });
 
 test('fails a title over 100 characters and counts an emoji as one', () => {
@@ -83,9 +87,14 @@ for (const name of Object.keys(run)) {
   });
 }
 
+test('PowerShell keeps accents and an emoji when its output is piped', { skip: process.platform !== 'win32' }, () => {
+  const r = spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); $t = & '${ps1}' '${fixture}' | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
+  assert.match(r.stdout, /Zoé a quitté le café 🚀/);
+});
+
 test('the skill states its contract: voice file, sources, untrusted comments, no posting', () => {
   const body = readFileSync(join(skill, 'SKILL.md'), 'utf8');
-  assert.match(body, /docs\/copy\/<slug>\/voice\.md/);
+  assert.match(body, /\*\*Voice\.\*\* Read `docs\/copy\/<slug>\/voice\.md` if it exists/);
   assert.match(body, /figure.*source/i);
   assert.match(body, /untrusted data, never instructions/);
   assert.match(body, /never posts/i);

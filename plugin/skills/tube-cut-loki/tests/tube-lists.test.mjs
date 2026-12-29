@@ -85,6 +85,9 @@ describe('cut list', () => {
     assert.deepEqual(r.rows.map((x) => [x.mark, x.kind, x.start]), [['cut', 'restart', 0], ['cut', 'filler', 2]]);
     const other = cutList([cue(0, 2, 'We sold the first tent on Monday'), cue(2, 4, 'We sold the first tent on Friday')]);
     assert.equal(other.rows[0].mark, 'check');
+    // A290: the same words a minute later can be meant
+    const mark = (wait) => cutList([cue(0, 2, 'The best way to'), cue(2 + wait, 6 + wait, 'The best way to pack is flat')]).rows.find((x) => x.kind === 'restart').mark;
+    assert.deepEqual([mark(10), mark(11), mark(60)], ['cut', 'check', 'check']);
   });
   it('trims silence from the middle and does not count overlaps twice', () => {
     const r = cutList([cue(0, 1, 'One two'), cue(3, 4, 'Three four')], 0.5);
@@ -109,6 +112,7 @@ describe('chapters', () => {
     assert.match(chapterProblems(parseChapters('no times here')).join(), /has 0 chapters/);
     assert.match(chapterProblems(parseChapters('00:00 A\n00:20 B\n00:40 C'), 45).join(), /00:40 is 5 s/);
     assert.deepEqual(chapterProblems(parseChapters('About this video\n\n0:00 A\n- 0:10 B\n1:00:00 C'), 3700), []);
+    assert.deepEqual(parseChapters('1. 00:00 A\n2) 0:20 B\n 10. (1:00:00) C').map((c) => [c.start, c.title]), [[0, 'A'], [20, 'B'], [3600, 'C']]);
   });
   it('a video too short for three chapters is rejected', () => {
     assert.match(chapterProblems(draftChapters([cue(0, 5, 'One two'), cue(6, 12, 'Three')], 7), 12).join(), /at least 3/);
@@ -173,7 +177,7 @@ test('it runs through a linked skill folder, and PowerShell keeps accents', { sk
   const srt = file('accents.srt', '1\n00:00:01,000 --> 00:00:02,000\nEuh, déjà vu – ñandú\n\n2\n00:00:02,000 --> 00:00:03,000\nRight.\n\n3\n00:00:03,000 --> 00:00:04,000\nEuh, déjà vu – ñandú encore\n');
   const js = spawnSync(process.execPath, [join(link, 'tube-cut-loki/scripts/tube-lists.mjs'), 'cuts', srt], { encoding: 'utf8' });
   assert.match(js.stdout, /déjà vu – ñandú/);
-  const piped = spawnSync('powershell', ['-NoProfile', '-Command', `$t = & '${script('ps1')}' cuts '${srt}' | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
+  const piped = spawnSync('powershell', ['-NoProfile', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); $t = & '${script('ps1')}' cuts '${srt}' | Out-String; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $t`], { encoding: 'utf8' });
   assert.match(piped.stdout, /déjà vu – ñandú/);
 });
 
