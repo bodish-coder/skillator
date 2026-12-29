@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { evidenceRows, fetchCaptions, parseTranscript, videoId } from '../scripts/transcript.mjs';
@@ -39,16 +39,21 @@ describe('transcript', () => {
       assert.deepEqual(parseTranscript(JSON.stringify(j)), [{ start: 0, end: 1.5, text: 'Hi there' }]);
     assert.throws(() => parseTranscript('{"a":1}'), /no list of segments/);
     assert.throws(() => parseTranscript('just words'), /no timed text/);
+    // A290: Windows Notepad and PowerShell can save a file as UTF-16
+    const srt = '1\n00:00:01,000 --> 00:00:02,000\nHi\n', wide = Buffer.from('\uFEFF' + srt, 'utf16le');
+    for (const bytes of [wide, Buffer.from(wide).swap16()]) assert.throws(() => parseTranscript(bytes.toString('utf8')), /UTF-16.*save it as UTF-8/);
+    assert.deepEqual(parseTranscript('00:05.000 --> 00:03.000\nbackward\n'), [{ start: 5, end: 5, text: 'backward' }]);
   });
   it('says each line of scrolling automatic captions once', () => {
     assert.deepEqual(texts(rolling), ['welcome back to the show', 'today we test three tents', 'in heavy rain']);
   });
   it('takes every form of one video link as one source, and nothing else', () => {
-    const forms = [`https://youtu.be/${ID}?t=9`, `https://www.youtube.com/watch?app=x&v=${ID}`, `https://m.youtube.com/shorts/${ID}`];
+    const forms = [`https://youtu.be/${ID}?t=9`, `https://www.youtube.com/watch?app=x&v=${ID}`, `https://m.youtube.com/shorts/${ID}`,
+      `https://www.youtube.com/watch/?v=${ID}`, `https://www.youtube.com/v/${ID}`, `https://gaming.youtube.com/watch?v=${ID}`, `youtu.be/${ID}`, `www.youtube.com/watch?v=${ID}`];
     const sources = forms.map((url) => evidenceRows([{ start: 5, end: 6, text: 'a' }], { url })[0]);
     assert.deepEqual([...new Set(sources.map((r) => r.source))], ['youtube:' + ID]);
     assert.equal(sources[0].url, `https://www.youtube.com/watch?v=${ID}&t=5s`);
-    for (const bad of ['https://youtube.com.evil.io/watch?v=' + ID, 'https://youtu.be/short', 'file:///' + ID, '--exec=x']) assert.equal(videoId(bad), null);
+    for (const bad of ['https://youtube.com.evil.io/watch?v=' + ID, 'https://youtu.be/short', 'file:///' + ID, '--exec=x', 'https://www.youtube.com/embed/videoseries?list=A', `evil.io/youtu.be/${ID}`]) assert.equal(videoId(bad), null);
   });
   it('makes rows the claim checker accepts: a real quote passes, a changed one fails, one video is not two sources', () => {
     const items = evidenceRows(parseTranscript(rolling), { url: `https://youtu.be/${ID}`, window: 3 });
@@ -72,6 +77,19 @@ describe('transcript', () => {
     assert.equal(pair(told, { ...web('w1', other), source: ' ' }).errors[0]?.code, 'verified_needs_two');
     assert.equal(pair(told, web('w1', 'https://vimeo.com/76979872')).ok, true);
     assert.equal(pair({ ...web('w1', 'https://example.org/a'), source: '' }, { ...web('w2', 'https://example.org/b'), source: '' }).ok, true);
+    // A290: other ways to write one address, a source that two pages share, and values that name no source
+    const page = 'https://example.org/a/tents';
+    for (const same of [page + '/', page + '?t=1m30s', page.slice(8) + '#t=30s', page + '#rain', 'http://www.Example.org/a/tents'])
+      assert.equal(pair(web('w1', page), web('w2', same)).errors[0]?.code, 'verified_needs_two', same);
+    for (const two of ['https://example.org/a/Tents', page + '?id=2', page + '#/two', 'https://sub.example.org/a/tents'])
+      assert.equal(pair(web('w1', page), web('w2', two)).ok, true, two);
+    assert.equal(pair(web('w1', 'https://example.org/#a'), web('w2', 'https://example.org/#b')).ok, true);
+    assert.equal(pair(web('w1', 'https://example.org/'), web('w2', 'https://example.org/#t=30s')).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(web('w1', other), web('w2', other + '?t=30')).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(web('w1', page + '?q=a%20b'), web('w2', page + '?q=a%20b&t=30s')).errors[0]?.code, 'verified_needs_two');
+    assert.equal(pair(web('w1', 'https://example.org/forum?t=1234'), web('w2', 'https://example.org/forum?t=5678')).ok, true);
+    assert.equal(pair({ ...web('w1', 'https://example.org/a'), source: 'wire' }, { ...web('w2', 'https://example.org/b'), source: 'wire' }).errors[0]?.code, 'verified_needs_two');
+    for (const none of ['n/a', { href: page }, Object.create(null)]) assert.equal(pair(web('w1', none), web('w2', none)).ok, true);
   });
   it('tells two files of one name apart, and knows a copy', () => {
     const src = (text, file) => evidenceRows([{ start: 0, end: 1, text }], { file })[0].source;
@@ -125,6 +143,13 @@ describe('transcript', () => {
       [{ status: 1, stdout: '', stderr: '' }, /yt-dlp failed \(exit code 1\)/],
       [{ status: null, signal: 'SIGKILL', stderr: '' }, /yt-dlp failed \(SIGKILL\)/],
       [{ status: 1, stderr: 'WARNING: your version is old\n' }, /yt-dlp failed \(exit code 1\)$/],
+      // A290: the exit code is always told, the last line of a failed run wins over a warning, and ERROR over both
+      [{ status: 1, stderr: 'WARNING: your version\n  is old\n' }, /yt-dlp: is old \(exit code 1\)$/],
+      [{ status: 1, stderr: 'WARNING: no subtitles for en\nMemoryError\n' }, /yt-dlp: MemoryError \(exit code 1\)$/],
+      [{ status: 1, stderr: 'ERROR: Private video\nWARNING: no subtitles for en\n' }, /yt-dlp: ERROR: Private video/],
+      [{ status: 0, stderr: 'WARNING: [youtube] x: Unable to download API page: timed out\n' }, /yt-dlp: WARNING: .*Unable to download/],
+      [{ status: 1, stderr: `  File "${join(homedir(), 'yt', 'x.py')}", line 1\n` }, /yt-dlp: File "~/],
+      [{ status: 1, stderr: `PermissionError: '${join(homedir(), 'yt').replaceAll('\\', '\\\\')}'\n` }, /yt-dlp: PermissionError: '~/],
       // yt-dlp ends well, but says that it could not get the captions
       [{ status: 0, stderr: 'WARNING: [youtube] x: There are missing subtitles languages because a PO token was not provided. Subtitles for these languages are missing: en.\nWARNING: your version is old\n' }, /yt-dlp: WARNING: .*missing subtitles/],
     ]) assert.throws(f(r), (e) => says.test(e.message) && !/no captions/.test(e.message), JSON.stringify(r));

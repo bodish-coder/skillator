@@ -111,8 +111,7 @@ export function checkClaimSupport(evidenceMap, claimsDoc) {
     }
 
     // F317: rows of one video (`source`) are one source, however many are cited; A285: also when a row has only the link,
-    // on any site; a start time (#t=30s) is the same video
-    const nameOf = (v) => (videoId(v) ? `youtube:${videoId(v)}` : String(v ?? '').trim().replace(/#t=[^#]*$/, ''));
+    // on any site
     const sourceOf = (ev) => nameOf(ev.source) || nameOf(ev.url) || ev.id;
     if (confidence === 'verified' && (evidenceIds.length < 2 || (linked.length === evidenceIds.length && new Set(linked.map(sourceOf)).size < 2))) {
       errors.push({
@@ -139,6 +138,24 @@ export function checkClaimSupport(evidenceMap, claimsDoc) {
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+/** One name for each way to write a page's address: a start time, http, www., a last / and a place in the page change nothing. */
+function nameOf(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (videoId(text)) return `youtube:${videoId(text)}`;
+  if (/^(n\/?a|none|unknown|-)$/i.test(text)) return '';
+  const link = /^([\w-]+\.)+[a-z]{2,}\//i.test(text) ? 'https://' + text : text;
+  if (!/^https?:\/\//i.test(link) || !URL.canParse(link)) return text;
+  const u = new URL(link);
+  // shortcut: a bare number in t= is a start time on these sites only, because forums number their threads so
+  const video = /(^|\.)(vimeo|dailymotion|twitch|ted)\.(com|tv)$/.test(u.hostname);
+  const time = u.searchParams.get('t') ?? '';
+  if (/^(?=\d)(\d+h)?(\d+m)?(\d+s)?$/.test(time) || (video && /^\d+$/.test(time))) u.searchParams.delete('t');
+  // some sites name the page itself there: #/two, #!two, and on a start page also #two
+  const place = /^#[!/]/.test(u.hash) || (u.pathname === '/' && !/^#t=/.test(u.hash)) ? u.hash : '';
+  const query = u.searchParams.toString();             // one spelling for %20 and +
+  return u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + (query && '?' + query) + place;
 }
 
 function selftest() {

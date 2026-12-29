@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeForAnchor } from './claim-support-check.mjs';
@@ -24,15 +24,15 @@ const plain = (s) => tidy(String(s)
   .replace(/<\/?(?:[cibuv]|lang|ruby|rt|font)(?:[ .][^<>]*)?>|<[\d:.]+>|\{\\[^}]*\}/gi, '')
   .replace(/&(amp|lt|gt|quot|nbsp|#39);/g, (_, e) => ENTITIES[e]));
 
-/** The 11-character id of a YouTube link (watch, youtu.be, shorts, embed, live), else null. */
+/** The 11-character id of a YouTube link (watch, youtu.be, shorts, embed, live, v), with or without https://, else null. */
 export function videoId(url) {
   let u;
-  try { u = new URL(url); } catch { return null; }
+  try { u = new URL(/^([a-z]+\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(url) ? 'https://' + url : url); } catch { return null; }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-  const host = u.hostname.replace(/^(www|m|music)\./, '');
+  const host = u.hostname.replace(/^(www|m|music|gaming)\./, '');
   const id = host === 'youtu.be' ? u.pathname.split('/')[1]
     : host === 'youtube.com' || host === 'youtube-nocookie.com'
-      ? (u.pathname === '/watch' ? u.searchParams.get('v') : /^\/(?:shorts|embed|live)\/([^/]+)/.exec(u.pathname)?.[1])
+      ? (/^\/watch\/?$/.test(u.pathname) ? u.searchParams.get('v') : /^\/(?:shorts|embed|live|v)\/(?!videoseries)([^/]+)/.exec(u.pathname)?.[1])
       : null;
   return /^[\w-]{11}$/.test(id ?? '') ? id : null;
 }
@@ -78,11 +78,12 @@ function unroll(cues) {
 
 /** @returns {Array<{ start: number, end: number, text: string }>} */
 export function parseTranscript(raw) {
+  if (raw.includes('\0')) throw new Error('this file is not UTF-8 (it looks like UTF-16) - save it as UTF-8, then run this again');
   const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const cues = (/^\s*[[{]/.test(text) ? jsonCues(JSON.parse(text)) : textCues(text))
     .filter((c) => c.lines.length && Number.isFinite(c.start) && Number.isFinite(c.end));
   if (!cues.length) throw new Error('no timed text found - expected SRT, VTT or Whisper JSON');
-  return unroll(cues).map((c) => ({ start: c.start, end: c.end, text: c.lines.join(' ') }));
+  return unroll(cues).map((c) => ({ start: c.start, end: Math.max(c.start, c.end), text: c.lines.join(' ') }));
 }
 
 const clock = (s) => [Math.floor(s / 3600), Math.floor(s / 60) % 60, Math.floor(s) % 60].map((n) => String(n).padStart(2, '0')).join(':');
@@ -144,10 +145,13 @@ export function fetchCaptions(url, { lang = 'en', run = spawnSync } = {}) {
     if (!files.length) {
       // only a run that succeeded, with no warning about the captions, can say that there are none
       const said = (r.stderr ?? '').split('\n').filter((l) => l.trim());
-      const why = plain(said.findLast((l) => l.startsWith('ERROR')) ?? said.findLast((l) => /^WARNING.*(subtitle|caption)/i.test(l))
-        ?? (r.status === 0 ? '' : said.findLast((l) => !l.startsWith('WARNING')) ?? '')).slice(0, 200);
-      if (why) throw new Error('yt-dlp: ' + why);
-      throw new Error(r.status === 0 ? `this video has no captions in "${lang}"` : `yt-dlp failed (${r.signal ?? 'exit code ' + r.status})`);
+      const home = homedir().length > 1 ? homedir() : '\0';   // in a container the home can be /
+      const ended = r.status === 0 ? '' : ` (${r.signal ?? 'exit code ' + r.status})`;
+      const why = plain(said.findLast((l) => l.startsWith('ERROR')) || (ended && said.findLast((l) => !l.startsWith('WARNING')))
+        || said.findLast((l) => /^WARNING.*(subtitle|caption|unable to download)/i.test(l)) || '')
+        .replaceAll(home.replaceAll('\\', '\\\\'), '~').replaceAll(home, '~').slice(0, 200);   // Python doubles the \ of a path
+      if (why) throw new Error('yt-dlp: ' + why + ended);
+      throw new Error(ended ? 'yt-dlp failed' + ended : `this video has no captions in "${lang}"`);
     }
     let info = {};
     try { info = JSON.parse((r.stdout ?? '').trim().split('\n').at(-1)); } catch { /* captions without their title */ }
