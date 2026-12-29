@@ -239,8 +239,11 @@ export async function shellFor(scriptsWin: boolean, platformWin: boolean, env: {
 // The process timeout for a call, on both boards. F176: ops-status may read several profiles, each up to 55 s.
 // B62: relay-list reads every run file - 30 s was too short for a repo with ~40 runs under Git Bash.
 // A280: reconcile takes 3 s alone, but passed 30 s six times while two boards polled a busy computer.
+// A298: the writes of Reconcile (applyOf) - one Start took 67 s on a busy computer; stopped at 30 s, the board said
+// refused though the ticket had changed.
+const SLOW_WRITES: readonly Call[] = ['meta-start', 'meta-coded', 'meta-unblock', 'meta-block']
 export const callTimeoutMs = (call: Call, args: readonly string[]): number =>
-  call === 'pending-machine' ? 15000 : call === 'ops-status' ? 300000 : call === 'team-graph-wait' ? 600000
+  call === 'pending-machine' ? 15000 : call === 'ops-status' || SLOW_WRITES.includes(call) ? 300000 : call === 'team-graph-wait' ? 600000
   : call === 'intake-files' && args[0] === 'pick' ? 130000 : call === 'relay-list' || call === 'meta-reconcile' ? 120000 : 30000
 
 // `bin`: the absolute program the call runs - node for a node call (findNode, or the

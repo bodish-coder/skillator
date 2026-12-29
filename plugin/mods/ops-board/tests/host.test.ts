@@ -1,5 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import type { EngineInterface, ProcessRunInit, ProcessRunResult, FsEntry, SessionRepo, SessionUsage } from 'claude-code'
+import { applyOf } from '../hooks/lib/ticketsmodel'
 import { argvFor, callTimeoutMs, findNode, gitBin, isWindows, skillatorRoot, runCall, readUsage, readSkillDocHost } from '../hooks/lib/host'
 import type { Call, HostApi } from '../hooks/lib/host'
 
@@ -296,6 +297,14 @@ test('B62: relay-list gets 120 s - it reads every run file; other calls keep the
   expect(callTimeoutMs('pending-machine', [])).toBe(15000)
   expect(callTimeoutMs('ops-status', [])).toBe(300000)
   expect(callTimeoutMs('meta-reconcile', [])).toBe(120000)   // A280
+})
+test('A298: Reconcile\'s writes get 5 minutes - a slow computer never reads as refused', async () => {
+  const [$, seen] = fake({ exists: ['/s/skills' + META], repo: repo('/r') })
+  for (const to of [' ', '~', 'c', '!'] as const) {
+    const { call, args } = applyOf({ id: 'F1', from: ' ', to, why: 'w' })
+    await runCall($, call, args)
+    expect([call, seen.runs.at(-1)!.init?.timeoutMs]).toEqual([call, 300000])
+  }
 })
 test('runCall: a command that cannot start or times out resolves code -1', async () => {
   const [$] = fake({ exists: ['/s/skills' + META], run: () => { throw new Error('timed out after 30000 ms') } })

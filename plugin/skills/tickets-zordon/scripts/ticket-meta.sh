@@ -3002,12 +3002,14 @@ selftest() {
   (cd "$T/f82b" && echo o > o.txt && git add -A && git commit -qm other && git push -q) > /dev/null 2>&1
   { echo l > l.txt && git add -A && git commit -qm local; } > /dev/null 2>&1
   cp TICKETS.md "$T/f82.md"
+  BOARD_FRESH_FETCH_S=120; export BOARD_FRESH_FETCH_S   # A298: a slow computer is no failed fetch
   sh "$self" start F1 > "$T/out" 2> "$T/err"; rc=$?
   [ "$rc" = 2 ] && grep -q 'REFUSED the board write' "$T/err" && cmp -s TICKETS.md "$T/f82.md" ||
     { echo "FAIL: F82 stale board written or not refused (rc $rc): $(cat "$T/err")"; fail=1; }
   git reset -q --hard HEAD~1
   eq "F82: behind and clean - fast-forwarded, then written" "$(run start F1)" "- [~] F1 $D One"
   eq "F82: written on the upstream's tip, committed" "$(git log -2 --format=%s | tr '\n' ' ')" "board: start F1 other "
+  unset BOARD_FRESH_FETCH_S
 
   # B52: example tags in a ticket's own words - backticked, or bare mid-text - are text. Tags count
   # only in the line's tag area (the trailing run of tags, notes and handles); writes go there.

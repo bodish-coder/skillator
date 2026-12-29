@@ -278,6 +278,29 @@ test('A280 a late reconcile answer never opens over another tab or form: a toast
   await pane.unmount()
 })
 
+test('A298 the last write of a slow Reconcile leaves a form opened meanwhile as it is', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  let done = () => {}
+  const held = new Promise<void>(r => { done = r })
+  w.answer = argv => argv[2] === 'reconcile' ? ran(PROPOSALS) : argv[2] === 'start' ? held.then(() => ran(''))
+    : argv[2] === 'intake' ? ran(JSON.stringify([{ id: 'draft-id', revision: 'r1', type: 'B', title: 'Login crash', description: 'Repro', duplicates: [] }])) : null
+  const pane = await start($, clock, 'terminal')
+  await pane.press({ key: 'key:reconcile' })
+  await pane.press({ key: 'rec:B1' })
+  const apply = pane.press({ key: 'reconcile:picked' })
+  await clock.settle()
+  await pane.press({ key: 'reconcile:none' })
+  await pane.press({ key: 'key:intake' })
+  await clock.settle()
+  expect((await pane.find({ key: 'form:title' }))?.text).toBe('Intake draft')
+  done()
+  await apply
+  await clock.settle()
+  expect(w.toasts.at(-1)).toBe('✓ reconcile: 1 of 1 applied\n✓ B1 now in progress')
+  expect((await pane.find({ key: 'form:title' }))?.text).toBe('Intake draft')
+  await pane.unmount()
+})
+
 test('B16 reconcile with only stays rows: a toast naming each row and why, no dead form', WITH, async ($, on) => {
   const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
   w.answer = () => ran("A157 [!] -> [!]  evidence unclear: blocked on 'x', no ticket to check\n")

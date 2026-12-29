@@ -3506,6 +3506,17 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
   # pid and died: a waiter that came first sees the pid appear and breaks the
   # lock once the file is that old. The pid is an impossible one - an OS reuses
   # a just-exited process's pid. (olddir) a pre-A115 lock dir, on the same clock.
+  # A298: a waiter spins when it outlives 25 s and then three plain adds on a copy
+  # nobody locks - the same work under the same load, so a slow computer is not a spin.
+  lock_spins() {   # <pid>: 0 when it still waits then
+    k=0; while kill -0 "$1" 2>/dev/null && [ "$k" -lt 25 ]; do sleep 1; k=$((k+1)); done
+    for k in 1 2 3; do
+      kill -0 "$1" 2>/dev/null || return 1
+      RELAY_RUN="$d/plain/run.md" sh "$me" add "A298 plain" >/dev/null 2>&1 || die "lock: a plain add with no lock failed"
+    done
+    kill -0 "$1" 2>/dev/null
+  }
+  git init -q "$d/plain"; cp "$RUN" "$d/plain/run.md"
   lock_id
   for c in nopid late olddir; do
     case $c in
@@ -3515,8 +3526,7 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
     esac
     RELAY_RUN="$RUN" sh "$me" add "A115 $c" >/dev/null 2>&1 & p1=$!
     if [ "$c" = late ]; then sleep 1; echo "99999999 ${LOCK_ME#* }" > "$RUN.lock"; fi
-    k=0; while kill -0 "$p1" 2>/dev/null && [ "$k" -lt 25 ]; do sleep 1; k=$((k+1)); done
-    if kill -0 "$p1" 2>/dev/null; then kill "$p1"; rm -rf "$RUN.lock"; die "lock ($c): a waiter still spins on a dead holder's lock after 25s"; fi
+    if lock_spins "$p1"; then kill "$p1"; rm -rf "$RUN.lock"; die "lock ($c): a waiter still spins on a dead holder's lock after 25s and three plain adds"; fi
     set +e; wait "$p1"; r1=$?; set -e
     [ "$r1" = 0 ] || { rm -rf "$RUN.lock"; die "lock ($c): a waiter on a dead holder's lock exited $r1"; }
     grep -q "| A115 $c |" "$RUN" || die "lock ($c): the waiter's add did not land"
@@ -3549,8 +3559,7 @@ b" >/dev/null 2>&1); then die "F48: watchdog hold took a two-line reason"; fi
     echo "99999999 ps1" > "$RUN.lock"; touch -t 202001010000 "$RUN.lock"
     [ "$c" = foreign ] || { echo "88888888 ps1" > "$RUN.lock.break"; touch -t 202001010000 "$RUN.lock.break"; }
     RELAY_RUN="$RUN" sh "$me" add "A124 $c" >/dev/null 2>&1 & p1=$!
-    k=0; while kill -0 "$p1" 2>/dev/null && [ "$k" -lt 25 ]; do sleep 1; k=$((k+1)); done
-    if kill -0 "$p1" 2>/dev/null; then kill "$p1"; rm -f "$RUN".lock*; die "lock ($c): a waiter still spins after 25s"; fi
+    if lock_spins "$p1"; then kill "$p1"; rm -f "$RUN".lock*; die "lock ($c): a waiter still spins after 25s and three plain adds"; fi
     set +e; wait "$p1"; r1=$?; set -e
     [ "$r1" = 0 ] && grep -q "| A124 $c |" "$RUN" || die "lock ($c): the waiter exited $r1 or lost its row"
     for x in "$RUN".lock*; do [ ! -e "$x" ] || die "lock ($c): left $x behind"; done
@@ -3670,7 +3679,8 @@ F9 is [~] in progress - board [?] is not drawn; from [~] the flow allows: nothin
     { git -C "$d82/b" pull -q && echo o > "$d82/b/o.txt" && git -C "$d82/b" add -A && git -C "$d82/b" commit -qm other && git -C "$d82/b" push -q; } >/dev/null 2>&1 || die "F82: fixture push"
     echo l > "$d82/a/l.txt"; { git -C "$d82/a" add -A && git -C "$d82/a" commit -qm local; } >/dev/null 2>&1
     echo 0 > "$d82/a/.git/skillator/board-fresh.stamp"
-    set +e; ( cd "$d82/a" && cmd_board F9 x >/dev/null 2>"$d82/err" ); rc=$?; set -e
+    # A298: BOARD_FRESH_FETCH_S - a slow computer is no failed fetch
+    set +e; ( cd "$d82/a" && export BOARD_FRESH_FETCH_S=120 && cmd_board F9 x >/dev/null 2>"$d82/err" ); rc=$?; set -e
     [ "$rc" = 2 ] && grep -q 'REFUSED the board write' "$d82/err" && grep -q "^- \\[~\\] F9 $em one\$" "$d82/a/TICKETS.md" ||
       die "F82: a stale board was flipped (rc $rc): $(cat "$d82/err")"
     [ ! -e "$d82/a/TICKETS.md.lock" ] || die "F82: a refused flip left the lock"

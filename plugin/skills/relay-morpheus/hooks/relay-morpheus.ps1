@@ -3207,6 +3207,18 @@ function ChainSelftest($d) {
   # lock once the file is that old. The pid is an impossible one (odd; Windows
   # pids are multiples of 4) - a just-exited process's pid is soon reused.
   # (olddir) a pre-A115 lock dir, on the same clock.
+  # A298: a waiter spins when it outlives 25 s and then three plain adds on a copy
+  # nobody locks - the same work under the same load, so a slow computer is not a spin.
+  $plain = Join-Path $d 'plain'; G init -q $plain
+  $plain = Join-Path $plain 'run.md'; Copy-Item -LiteralPath $Run $plain
+  function Spins($p) {
+    if ($p.WaitForExit(25000)) { return $false }
+    foreach ($i in 1..3) {
+      if ($p.HasExited) { return $false }
+      if ((Reap (Spawn "-Mode add -Title `"A298 plain`" -Run `"$plain`"")) -ne 0) { Die 'lock: a plain add with no lock failed' }
+    }
+    -not $p.HasExited
+  }
   $old = (Get-Date).AddMinutes(-5)
   foreach ($c in @('nopid', 'late', 'olddir')) {
     if ($c -eq 'olddir') {
@@ -3216,7 +3228,7 @@ function ChainSelftest($d) {
     if ($c -eq 'nopid') { (Get-Item -LiteralPath "$Run.lock").LastWriteTime = $old }
     $pa = Spawn "-Mode add -Title `"A115 $c`" -Run `"$Run`""
     if ($c -eq 'late') { Start-Sleep -Seconds 2; [IO.File]::WriteAllText("$Run.lock", "99999999 ps1`n") }
-    if (-not $pa.WaitForExit(25000)) { $pa.Kill(); Remove-Item -Recurse -Force "$Run.lock" -ErrorAction SilentlyContinue; Die "lock ($c): a waiter still spins on a dead holder's lock after 25s" }
+    if (Spins $pa) { $pa.Kill(); Remove-Item -Recurse -Force "$Run.lock" -ErrorAction SilentlyContinue; Die "lock ($c): a waiter still spins on a dead holder's lock after 25s and three plain adds" }
     $ra = Reap $pa
     if ($ra -ne 0) { Remove-Item -Recurse -Force "$Run.lock" -ErrorAction SilentlyContinue; Die "lock ($c): a waiter on a dead holder's lock exited $ra" }
     if (-not (Select-String -Path $Run -SimpleMatch "| A115 $c |" -Quiet)) { Die "lock ($c): the waiter's add did not land" }
@@ -3235,7 +3247,7 @@ function ChainSelftest($d) {
     $held = try { [IO.File]::ReadAllText("$Run.lock").Trim() } catch { '' }
     if ($held -cne $c -or $pa.HasExited) { if (-not $pa.HasExited) { $pa.Kill() }; Remove-Item -Force "$Run.lock" -ErrorAction SilentlyContinue; Die "lock: a waiter broke a live holder's lock ($c)" }
     Remove-Item -Force "$Run.lock"
-    if (-not $pa.WaitForExit(25000)) { $pa.Kill(); Die "lock: a waiter on a released lock still spins ($c)" }
+    if (Spins $pa) { $pa.Kill(); Die "lock: a waiter on a released lock still spins ($c)" }
     $ra = Reap $pa
     if ($ra -ne 0 -or -not (Select-String -Path $Run -SimpleMatch "| $t |" -Quiet)) { Die "lock: a waiter on a released lock exited $ra or lost its row ($c)" }
   }
@@ -3246,7 +3258,7 @@ function ChainSelftest($d) {
     [IO.File]::WriteAllText("$Run.lock", "99999999 sh MINGW`n"); (Get-Item -LiteralPath "$Run.lock").LastWriteTime = $old
     if ($c -eq 'crashed') { [IO.File]::WriteAllText("$Run.lock.break", "88888888 sh MINGW`n"); (Get-Item -LiteralPath "$Run.lock.break").LastWriteTime = $old }
     $pa = Spawn "-Mode add -Title `"A124 $c`" -Run `"$Run`""
-    if (-not $pa.WaitForExit(25000)) { $pa.Kill(); Remove-Item -Force "$Run.lock*" -ErrorAction SilentlyContinue; Die "lock ($c): a waiter still spins after 25s" }
+    if (Spins $pa) { $pa.Kill(); Remove-Item -Force "$Run.lock*" -ErrorAction SilentlyContinue; Die "lock ($c): a waiter still spins after 25s and three plain adds" }
     $ra = Reap $pa
     if ($ra -ne 0 -or -not (Select-String -Path $Run -SimpleMatch "| A124 $c |" -Quiet)) { Die "lock ($c): the waiter exited $ra or lost its row" }
     if (Get-ChildItem -Path (Split-Path $Run) -Filter "$(Split-Path -Leaf $Run).lock*") { Die "lock ($c): left a lock behind" }
@@ -4116,11 +4128,12 @@ function DoSelftest {
           $null = & git -C "$d82/b" add -A 2>&1; $null = & git -C "$d82/b" commit -qm other 2>&1; $null = & git -C "$d82/b" push -q 2>&1
           [IO.File]::WriteAllText("$d82/a/l.txt", "l`n"); $null = & git -C "$d82/a" add -A 2>&1; $null = & git -C "$d82/a" commit -qm local 2>&1
           [IO.File]::WriteAllText("$d82/a/.git/skillator/board-fresh.stamp", "0`n")
+          $env:BOARD_FRESH_FETCH_S = '120'   # A298: a slow computer is no failed fetch
           $ErrorActionPreference = $prev82
           $o = R6 @('-Mode', 'board', '-Ticket', 'F9', '-Mark', 'x')
           if ($o.rc -ne 2 -or $o.out -notmatch 'REFUSED the board write' -or -not ([IO.File]::ReadAllText("$d82/a/TICKETS.md")).Contains("- [~] F9 $([char]0x2014) one")) { Die "F82: a stale board was flipped (rc $($o.rc)): $($o.out)" }
           if (Test-Path "$d82/a/TICKETS.md.lock") { Die 'F82: a refused flip left the lock' }
-        } finally { $d6 = $d6s; $ErrorActionPreference = $prev82 }
+        } finally { $d6 = $d6s; $ErrorActionPreference = $prev82; $env:BOARD_FRESH_FETCH_S = $null }
       }
     } finally { $env:RELAY_LEVEL_CMD = $svl }
 

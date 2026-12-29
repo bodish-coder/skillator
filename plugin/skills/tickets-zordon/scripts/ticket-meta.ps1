@@ -3308,6 +3308,7 @@ function Invoke-Selftest {
     & git add -A 2>$null | Out-Null; & git commit -qm local 2>$null | Out-Null
     $was = [System.IO.File]::ReadAllBytes("$T/f82/TICKETS.md")
     $script:Refused = $false
+    $env:BOARD_FRESH_FETCH_S = '120'   # A298: a slow computer is no failed fetch
     $orig = [Console]::Error; [Console]::SetError([System.IO.TextWriter]::Null)
     try { $msg = ErrOf start F1 } finally { [Console]::SetError($orig) }
     if (-not $script:Refused -or $msg -notmatch 'board was not written' -or
@@ -3320,6 +3321,7 @@ function Invoke-Selftest {
     try { $got = Run start F1 } finally { [Console]::SetError($orig) }
     Eq 'F82: behind and clean - fast-forwarded, then written' $got "- [~] F1 $dash One"
     Eq 'F82: written on the upstream''s tip, committed' (& git log -2 --format=%s) 'board: start F1 other'
+    Remove-Item Env:\BOARD_FRESH_FETCH_S
 
     # F247: the pre-commit priority hook (priority-hook.sh runs under Git for Windows' sh); the
     # real queue.mjs, and a HOME with no plugin caches.

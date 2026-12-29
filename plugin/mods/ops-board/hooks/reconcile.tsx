@@ -57,7 +57,10 @@ export async function applyReconcile($: EngineInterface, all: boolean) {
   }
   const ok = lines.filter(l => l.startsWith('✓')).length
   say($, [appliedHead(ok, todo.length), ...lines].join('\n'), { timeoutMs: 10000 })
-  await closeForm($)
+  // A298: a form opened while the writes ran is not ours to close (update sees the value now; read repeats the first one)
+  let ours = false
+  await update($, reconcileA, x => { ours = !!x; return x })
+  if (ours) await closeForm($)
 }
 
 export async function renderReconcile($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement | null> {

@@ -15,7 +15,8 @@ the peer channel on every host).
   -ExecutionPolicy Bypass -File "<practice>/scripts/board-fresh.ps1"`;
   `<practice>` is skillator's `practice/` - `<root>/practice/` in a clone or
   plugin, `<skills>/practice/` installed). It fetches the upstream (5 s at most,
-  once per 10 min) and fast-forwards when that is safe, saying so in one line.
+  once per 10 min; the next write tries a failed fetch again) and fast-forwards
+  when that is safe, saying so in one line.
   `unchecked` (offline) → `board unchecked` in the active-set line. A refusal
   (exit 2) → show its report as printed, `board refused: <N> behind` in the
   active-set line, and no board write until the user reconciles - never pull,

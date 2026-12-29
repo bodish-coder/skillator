@@ -7,8 +7,10 @@
 #   board-fresh.ps1 -Record <file> -Who <who>   a skillator writer left <file> uncommitted
 #   board-fresh.ps1 -Selftest
 #
-# Fetch at most once per 10 min per clone, killed after 5 s ('unchecked' on a
-# failure, never blocking); behind with no local commits and only TICKETS.md
+# Fetch at most once per 10 min per clone, killed after 5 s
+# (BOARD_FRESH_FETCH_S: the selftests wait longer) ('unchecked' on a
+# failure, never blocking; the next write tries again, after two failures in a
+# row one write a minute); behind with no local commits and only TICKETS.md
 # dirty -> git merge --ff-only (--autostash after a clean git merge-file check);
 # behind any other way -> exit 2 and the report, nothing pulled, merged, reset
 # or stashed. State for pending: <git common dir>/skillator/board-fresh.
@@ -50,6 +52,7 @@ function Start-Git([string[]]$a, [string]$to = '', [int]$ms = -1) {
 
 # $script: top br up remote sk <- the checkout holding $d; $false when there is nothing to guard.
 function Setup([string]$d) {
+  $script:box = 5; if ("$env:BOARD_FRESH_FETCH_S" -match '^[1-9][0-9]{0,4}$') { $script:box = [int]$env:BOARD_FRESH_FETCH_S }
   if (-not (Test-Path -LiteralPath $d -PathType Container)) { return $false }
   $r = G @('-C', $d, 'rev-parse', '--show-toplevel'); if ($r[0] -ne 0) { return $false }; $script:top = $r[1][0]
   $r = G @('-C', $script:top, 'symbolic-ref', '-q', '--short', 'HEAD'); if ($r[0] -ne 0) { return $false }; $script:br = $r[1][0]
@@ -60,15 +63,32 @@ function Setup([string]$d) {
   return $true
 }
 
-# 'ok' | 'unchecked' | 'skip' (fetched in the last 10 min, or a local upstream).
+# $true when a fetch succeeded in the last 10 min. A clash on a file with another
+# caller, here and below, reads as no record, never a stopped write.
+function Recent {
+  $n = Now; $st = ''
+  try { $st = ([IO.File]::ReadAllText("$($script:sk)/board-fresh.stamp")) -replace '[^0-9]', '' } catch {}
+  $st -and [int64]$st -le $n -and ($n - [int64]$st) -lt 600
+}
+
+# 'ok' | 'unchecked' (failed, killed, or not tried so soon after two failures)
+#   | 'skip' (fetched in the last 10 min, or a local upstream).
 function Fetch-Up {
   if (-not $script:remote -or $script:remote -eq '.') { return 'skip' }
-  $t = Now; $sf = "$($script:sk)/board-fresh.stamp"; $st = ''
-  if (Test-Path -LiteralPath $sf) { $st = ([IO.File]::ReadAllText($sf)) -replace '[^0-9]', '' }
-  if ($st -and [int64]$st -le $t -and ($t - [int64]$st) -lt 600) { return 'skip' }
-  [IO.File]::WriteAllText($sf, "$t`n")
-  $c = Start-Git @('-C', $script:top, 'fetch', '-q', $script:remote) '' 5000
-  if ($c -eq 0) { 'ok' } else { 'unchecked' }
+  if (Recent) { return 'skip' }
+  $t = Now; $sf = "$($script:sk)/board-fresh.stamp"
+  $ff = "$($script:sk)/board-fresh.failed"; $fa = [int64]0; $fn = 0
+  try { if ([IO.File]::ReadAllText($ff) -match '^([0-9]{1,18}) ([0-9]{1,9})\s*$') { $fa = [int64]$Matches[1]; $fn = [int]$Matches[2] } } catch {}
+  if ($fn -ge 2 -and ($t - $fa) -lt 60 -and ($t - $fa) -gt -60) { return 'unchecked' }
+  $c = Start-Git @('-C', $script:top, 'fetch', '-q', $script:remote) '' ($script:box * 1000)
+  if ($c -ne 0) {
+    if (Recent) { return 'skip' }   # another caller's fetch won the ref lock meanwhile: the refs are fresh
+    try { [IO.File]::WriteAllText($ff, "$(Now) $($fn + 1)`n") } catch {}
+    return 'unchecked'
+  }
+  try { [IO.File]::WriteAllText($sf, "$t`n") } catch {}
+  Remove-Item -Force -LiteralPath $ff -ErrorAction SilentlyContinue
+  'ok'
 }
 
 function State([string]$s, [string]$behind, [string]$reason) {
@@ -81,7 +101,7 @@ function Guard([string]$d) {
   if (-not (Setup $d)) { return 0 }
   $top = $script:top; $up = $script:up; $br = $script:br; $sk = $script:sk
   $fetched = Fetch-Up
-  if ($fetched -eq 'unchecked') { Say "${prog}: $up unchecked (the fetch failed or took over 5 s) - the board is written as it is" }
+  if ($fetched -eq 'unchecked') { Say "${prog}: $up unchecked (the fetch failed or took over $($script:box) s) - the board is written as it is" }
   $r = G @('-C', $top, 'rev-list', '--left-right', '--count', "HEAD...$up")
   $ab = @("$($r[1][0])" -split '\s+'); $ahead = '0'; $behind = '0'
   if ($r[0] -eq 0 -and $ab.Count -ge 2) { $ahead = $ab[0]; $behind = $ab[1] }
@@ -155,7 +175,7 @@ function Record-Dirty([string]$f, [string]$w) {
 function Run-Selftest {
   $t = Join-Path ([IO.Path]::GetTempPath()) ("boardfresh-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   $null = New-Item -ItemType Directory -Path $t
-  $savedGlobal = $env:GIT_CONFIG_GLOBAL
+  $savedGlobal = $env:GIT_CONFIG_GLOBAL; $savedBox = $env:BOARD_FRESH_FETCH_S; $env:BOARD_FRESH_FETCH_S = '120'
   [IO.File]::WriteAllText("$t/gitconfig", "[user]`n`tname = t`n`temail = t@x.invalid`n[init]`n`tdefaultBranch = main`n[core]`n`tautocrlf = false`n")
   $env:GIT_CONFIG_GLOBAL = "$t/gitconfig"
   $script:fail = 0
@@ -168,8 +188,8 @@ function Run-Selftest {
     $script:e = ($sw.ToString() -replace "`r", '').TrimEnd("`n")
   }
   function Q([string]$dir, [string[]]$a) { $null = & git -C $dir @a 2>&1; if ($LASTEXITCODE -ne 0) { Bad "fixture: git $a" } }
-  $A = "$t/a"; $Bc = "$t/b"
-  function Age { [IO.File]::WriteAllText("$A/.git/skillator/board-fresh.stamp", "0`n") }
+  $A = "$t/a"; $Bc = "$t/b"; $failed = "$A/.git/skillator/board-fresh.failed"
+  function Age { [IO.File]::WriteAllText("$A/.git/skillator/board-fresh.stamp", "0`n"); Remove-Item -Force -LiteralPath $failed -ErrorAction SilentlyContinue }
   function Push([string]$m, [string]$file = 'app.txt') {
     Q $Bc @('pull', '-q', '--ff-only'); [IO.File]::AppendAllText("$Bc/$file", "$m`n")
     Q $Bc @('add', '-A'); Q $Bc @('commit', '-qm', $m); Q $Bc @('push', '-q')
@@ -206,17 +226,49 @@ function Run-Selftest {
     if ((Behind) -ne '1' -or (G @('-C', $A, 'stash', 'list'))[1].Count) { Bad 'foreign dirty: something moved' }
     Q $A @('checkout', '-q', '--', '.'); Age; Bf { Guard $A }; if ($rc -ne 0) { Bad "after the dirt: no ff ($rc)" }
     Q $A @('remote', 'set-url', 'origin', "$t/gone.git"); Age; Bf { Guard $A }
-    if ($rc -ne 0 -or $e -cne 'board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is') { Bad "offline: rc $rc [$e]" }
-    Q $A @('remote', 'set-url', 'origin', "$t/up.git"); Push 'six'; Age; Bf { if (Setup $A) { $null = Fetch-Up }; 0 }
+    if ($rc -ne 0 -or $e -cne 'board-fresh: origin/main unchecked (the fetch failed or took over 120 s) - the board is written as it is') { Bad "offline: rc $rc [$e]" }
+    # A298: the next write tries again; two failures in a row -> one try a minute, and
+    # the writes between say 'unchecked' too; a fetch that hangs is killed the same way
+    $un = 'board-fresh: origin/main unchecked (the fetch failed or took over 120 s) - the board is written as it is'
+    $ok = 'board-fresh: fast-forwarded main to origin/main (was 1 behind)'
+    function Failed-Now { if (Test-Path -LiteralPath $failed) { [IO.File]::ReadAllText($failed) } else { '' } }
+    Push 'retry'; Age; Bf { Guard $A }; if ($e -cne $un) { Bad "retry: first failure [$e]" }
+    Q $A @('remote', 'set-url', 'origin', "$t/up.git"); Bf { Guard $A }
+    if ($rc -ne 0 -or $e -cne $ok -or (Failed-Now)) { Bad "retry: the write after a failed fetch did not fetch: rc $rc [$e]" }
+    Q $A @('remote', 'set-url', 'origin', "$t/gone.git"); Push 'pause'; Age; Bf { Guard $A }; Bf { Guard $A }
+    if ($e -cne $un -or (Failed-Now) -notmatch ' 2\n$') { Bad "pause: second failure [$e]" }
+    Q $A @('remote', 'set-url', 'origin', "$t/up.git"); [IO.File]::WriteAllText($failed, "$((Now) + 50) 2`n")   # + 50: a slow computer gets 110 s
+    Bf { Guard $A }
+    if ($rc -ne 0 -or $e -cne $un -or [IO.File]::ReadAllText("$A/.git/skillator/board-fresh") -notmatch "`tunchecked`t") { Bad "pause: tried again inside a minute, or silent: rc $rc [$e]" }
+    [IO.File]::WriteAllText($failed, "$((Now) - 61) 2`n"); Bf { Guard $A }; if ($e -cne $ok) { Bad "pause: not tried after a minute [$e]" }
+    $sl = $t -replace '\\', '/'
+    [IO.File]::WriteAllText("$t/slow.sh", "#!/bin/sh`ni=0; while [ ! -e `"$sl/go`" ] && [ `"`$i`" -lt 120 ]; do sleep 1; i=`$((i + 1)); done; exit 1`n")
+    Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/slow.sh'"); Push 'hang'; Age; $env:BOARD_FRESH_FETCH_S = ''; Bf { Guard $A }; [IO.File]::WriteAllText("$t/go", ''); $env:BOARD_FRESH_FETCH_S = '120'
+    if ($rc -ne 0 -or $e -cne ($un -replace '120', '5') -or (Failed-Now) -notmatch ' 1\n$') { Bad "hang: rc $rc [$e]" }
+    Q $A @('config', '--unset', 'remote.origin.uploadpack'); Bf { Guard $A }; if ($e -cne $ok) { Bad "hang: the next write did not fetch [$e]" }
+    # two callers at once: the one that loses the ref lock to the other's fetch is fresh too
+    [IO.File]::WriteAllText("$t/lost.sh", "#!/bin/sh`ndate +%s > `"$($A -replace '\\', '/')/.git/skillator/board-fresh.stamp`"`nexit 1`n")
+    Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/lost.sh'"); Age; Bf { Guard $A }
+    if ($rc -ne 0 -or $e -or (Failed-Now)) { Bad "lost race: rc $rc [$e]" }
+    Q $A @('config', '--unset', 'remote.origin.uploadpack')
+    # an old stamp that reads back differently is no fetch: said, never silent
+    [IO.File]::WriteAllText("$t/lost.sh", [IO.File]::ReadAllText("$t/lost.sh").Replace('date +%s', 'echo 7'))
+    Q $A @('config', 'remote.origin.uploadpack', "sh '$sl/lost.sh'"); Age; Bf { Guard $A }; if ($e -cne $un) { Bad "old stamp: a failed fetch was silent [$e]" }
+    Q $A @('config', '--unset', 'remote.origin.uploadpack')
+    # a clash on the failed file never stops the write
+    Q $A @('remote', 'set-url', 'origin', "$t/gone.git"); Age; $fs = [IO.File]::Open($failed, 'Create', 'ReadWrite', 'None')
+    try { Bf { Guard $A }; if ($rc -ne 0 -or $e -cne $un) { Bad "clash: rc $rc [$e]" } } catch { Bad "clash: threw $_" } finally { $fs.Dispose() }
+    Q $A @('remote', 'set-url', 'origin', "$t/up.git")
+    Push 'six'; Age; Bf { if (Setup $A) { $null = Fetch-Up }; 0 }
     if ($rc -ne 0 -or $e -or (Behind) -ne '1') { Bad "-Fetch: rc $rc [$e]" }
     Q $t @('init', '-q', "$t/plain"); Bf { Guard "$t/plain" }; if ($rc -ne 0 -or $e) { Bad "no upstream: rc $rc [$e]" }
     $null = New-Item -ItemType Directory -Path "$t/nogit"; Bf { Guard "$t/nogit" }; if ($rc -ne 0 -or $e) { Bad "not git: rc $rc [$e]" }
   } finally {
-    $env:GIT_CONFIG_GLOBAL = $savedGlobal
+    $env:GIT_CONFIG_GLOBAL = $savedGlobal; $env:BOARD_FRESH_FETCH_S = $savedBox
     Remove-Item -Recurse -Force -LiteralPath $t -ErrorAction SilentlyContinue
   }
   if ($script:fail) { exit 1 }
-  Write-Output 'ok - board-fresh.ps1 selftest passed (silent when fresh, ff clean, 10-min stamp, ff dirty board kept, board conflict refused, local commit refused, foreign dirty refused with writers, offline unchecked, -Fetch, no upstream, not git)'
+  Write-Output 'ok - board-fresh.ps1 selftest passed (silent when fresh, ff clean, 10-min stamp, ff dirty board kept, board conflict refused, local commit refused, foreign dirty refused with writers, offline unchecked, tried again by the next write and then once a minute, a hung fetch killed, -Fetch, no upstream, not git)'
 }
 
 if ($Selftest) { Run-Selftest; exit 0 }

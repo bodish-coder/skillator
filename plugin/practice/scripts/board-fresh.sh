@@ -12,9 +12,13 @@
 # The guard acts on a checkout whose branch has an upstream; detached, no
 # upstream or not git: nothing to compare, exit 0, silent.
 #   1. Fetch the upstream's remote - at most once per 10 min per clone (stamp:
-#      <git common dir>/skillator/board-fresh.stamp, written on every attempt),
-#      killed after 5 s. A failed fetch says 'unchecked' and the write goes on:
-#      never blocked on the network.
+#      <git common dir>/skillator/board-fresh.stamp, written when a fetch
+#      succeeds), killed after 5 s (BOARD_FRESH_FETCH_S: the selftests wait
+#      longer, so a slow computer is no failed fetch). A failed or killed fetch says 'unchecked' and
+#      the write goes on: never blocked on the network. The next write tries
+#      again; after two failures in a row only one write a minute tries, so
+#      offline work stays quick, and the others say 'unchecked' too (A298; the
+#      count: board-fresh.failed beside the stamp, gone at the next success).
 #   2. Behind, no local commits, and nothing dirty but TICKETS.md -> `git merge
 #      --ff-only` onto the fetched upstream (the pull without a second fetch);
 #      --autostash when TICKETS.md is dirty, and only after `git merge-file`
@@ -43,6 +47,7 @@ usage() {
 
 # top br up remote sk <- the checkout holding $1; 1 when there is nothing to guard.
 setup() {
+  box=${BOARD_FRESH_FETCH_S:-5}; case $box in ''|0*|*[!0-9]*) box=5 ;; esac
   top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
   br=$(git -C "$top" symbolic-ref -q --short HEAD 2>/dev/null) || return 1
   up=$(git -C "$top" rev-parse -q --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || return 1
@@ -51,22 +56,41 @@ setup() {
   mkdir -p "$sk"
 }
 
-# FETCH <- ok | unchecked | skip (fetched in the last 10 min, or a local upstream).
+# recent: 0 when a fetch succeeded in the last 10 min; t <- now.
+recent() {
+  t=$(date +%s) st=''
+  [ -f "$sk/board-fresh.stamp" ] && st=$(tr -dc 0-9 < "$sk/board-fresh.stamp")
+  [ -n "$st" ] && [ "$st" -le "$t" ] && [ $((t - st)) -lt 600 ]
+}
+
+# FETCH <- ok | unchecked (failed, killed, or not tried so soon after two failures)
+#   | skip (fetched in the last 10 min, or a local upstream).
 fetch() {
   FETCH=skip
   case $remote in ''|.) return 0 ;; esac
-  t=$(date +%s) st=''
-  [ -f "$sk/board-fresh.stamp" ] && st=$(tr -dc 0-9 < "$sk/board-fresh.stamp")
-  if [ -n "$st" ] && [ "$st" -le "$t" ] && [ $((t - st)) -lt 600 ]; then return 0; fi
-  echo "$t" > "$sk/board-fresh.stamp"
+  if recent; then return 0; fi
+  fa='' fn=''
+  [ -f "$sk/board-fresh.failed" ] && read -r fa fn < "$sk/board-fresh.failed"
+  case $fa in ''|*[!0-9]*) fa=0 ;; esac
+  case $fn in ''|*[!0-9]*) fn=0 ;; esac
+  FETCH=unchecked
+  if [ "$fn" -ge 2 ] && [ $((t - fa)) -lt 60 ] && [ $((t - fa)) -gt -60 ]; then return 0; fi
   GIT_TERMINAL_PROMPT=0 git -C "$top" fetch -q "$remote" > /dev/null 2>&1 &
   p=$! i=0
   while kill -0 "$p" 2> /dev/null; do
-    if [ "$i" -ge 50 ]; then kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; FETCH=unchecked; return 0; fi
+    if [ "$i" -ge $((box * 10)) ]; then kill "$p" 2> /dev/null; break; fi
     sleep 0.1
     i=$((i + 1))
   done
-  if wait "$p"; then FETCH=ok; else FETCH=unchecked; fi
+  if wait "$p" 2> /dev/null; then
+    FETCH=ok
+    echo "$t" > "$sk/board-fresh.stamp"
+    rm -f "$sk/board-fresh.failed"
+  elif recent; then
+    FETCH=skip   # another caller's fetch won the ref lock meanwhile: the refs are fresh
+  else
+    echo "$t $((fn + 1))" > "$sk/board-fresh.failed"
+  fi
 }
 
 # state <ok|ff|unchecked|refused> <behind> <reason>
@@ -78,7 +102,7 @@ state() {
 guard() {
   setup "$1" || return 0
   fetch
-  [ "$FETCH" = unchecked ] && say "$prog: $up unchecked (the fetch failed or took over 5 s) - the board is written as it is"
+  [ "$FETCH" = unchecked ] && say "$prog: $up unchecked (the fetch failed or took over $box s) - the board is written as it is"
   set -- $(git -C "$top" rev-list --left-right --count "HEAD...$up" 2> /dev/null)
   ahead=${1:-0} behind=${2:-0}
   if [ "$behind" = 0 ]; then
@@ -158,7 +182,8 @@ selftest() {
   trap 'rm -rf "$t"' EXIT
   printf '[user]\n\tname = t\n\temail = t@x.invalid\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n' > "$t/gitconfig"
   GIT_CONFIG_GLOBAL=$t/gitconfig
-  export GIT_CONFIG_GLOBAL
+  BOARD_FRESH_FETCH_S=120
+  export GIT_CONFIG_GLOBAL BOARD_FRESH_FETCH_S
   fail=0
   bad() { echo "FAIL: $1"; fail=1; }
   bf() { sh "$self" "$@" 2> "$t/err"; rc=$?; tr -d '\r' < "$t/err" > "$t/e"; }
@@ -169,7 +194,7 @@ selftest() {
     age
     [ "$(pst "$A")" = "$(cat "$t/e")" ] || bad "$1: board-fresh.ps1 says [$(pst "$A")], the sh [$(cat "$t/e")]"
   }
-  age() { echo 0 > "$A/.git/skillator/board-fresh.stamp"; }
+  age() { echo 0 > "$A/.git/skillator/board-fresh.stamp"; rm -f "$A/.git/skillator/board-fresh.failed"; }
   push() { (cd "$t/b" && git pull -q --ff-only && echo "$1" >> "${2:-app.txt}" && git add -A && git commit -qm "$1" && git push -q) > /dev/null 2>&1 || bad "fixture push $1"; }
   A=$t/a
 
@@ -219,16 +244,44 @@ selftest() {
   git -C "$A" checkout -q -- .; age; bf "$A"; [ "$rc" = 0 ] || bad "after the dirt: no ff ($rc)"
   # offline: unchecked, the write goes on
   git -C "$A" remote set-url origin "$t/gone.git"; age; bf "$A"
-  [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is" ] ||
+  [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "board-fresh: origin/main unchecked (the fetch failed or took over 120 s) - the board is written as it is" ] ||
     bad "offline: rc $rc [$(cat "$t/e")]"
   twin offline
+  # A298: the next write tries again; two failures in a row -> one try a minute, and
+  # the writes between say 'unchecked' too; a fetch that hangs is killed the same way
+  un="board-fresh: origin/main unchecked (the fetch failed or took over 120 s) - the board is written as it is"
+  ff="board-fresh: fast-forwarded main to origin/main (was 1 behind)"
+  failed=$A/.git/skillator/board-fresh.failed
+  push retry; age; bf "$A"; [ "$(cat "$t/e")" = "$un" ] || bad "retry: first failure [$(cat "$t/e")]"
+  git -C "$A" remote set-url origin "$t/up.git"; bf "$A"
+  [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "$ff" ] && [ ! -e "$failed" ] || bad "retry: the write after a failed fetch did not fetch: rc $rc [$(cat "$t/e")]"
+  git -C "$A" remote set-url origin "$t/gone.git"; push pause; age; bf "$A"; bf "$A"
+  [ "$(cat "$t/e")" = "$un" ] && grep -q ' 2$' "$failed" || bad "pause: second failure [$(cat "$t/e")]"
+  git -C "$A" remote set-url origin "$t/up.git"; echo "$(($(date +%s) + 50)) 2" > "$failed"   # + 50: a slow computer gets 110 s
+  bf "$A"
+  [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "$un" ] && grep -q "$(printf '\tunchecked\t')" "$A/.git/skillator/board-fresh" || bad "pause: tried again inside a minute, or silent: rc $rc [$(cat "$t/e")]"
+  echo "$(($(date +%s) - 61)) 2" > "$failed"; bf "$A"; [ "$(cat "$t/e")" = "$ff" ] || bad "pause: not tried after a minute [$(cat "$t/e")]"
+  printf '#!/bin/sh\ni=0; while [ ! -e "%s/go" ] && [ "$i" -lt 120 ]; do sleep 1; i=$((i + 1)); done; exit 1\n' "$t" > "$t/slow.sh"
+  git -C "$A" config remote.origin.uploadpack "sh '$t/slow.sh'"; push hang; age; BOARD_FRESH_FETCH_S=
+  bf "$A"; : > "$t/go"; BOARD_FRESH_FETCH_S=120
+  [ "$rc" = 0 ] && [ "$(cat "$t/e")" = "board-fresh: origin/main unchecked (the fetch failed or took over 5 s) - the board is written as it is" ] && grep -q ' 1$' "$failed" || bad "hang: rc $rc [$(cat "$t/e")]"
+  git -C "$A" config --unset remote.origin.uploadpack; bf "$A"; [ "$(cat "$t/e")" = "$ff" ] || bad "hang: the next write did not fetch [$(cat "$t/e")]"
+  # two callers at once: the one that loses the ref lock to the other's fetch is fresh too
+  printf '#!/bin/sh\ndate +%%s > "%s"\nexit 1\n' "$A/.git/skillator/board-fresh.stamp" > "$t/lost.sh"
+  git -C "$A" config remote.origin.uploadpack "sh '$t/lost.sh'"; age; bf "$A"
+  [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ ! -e "$failed" ] || bad "lost race: rc $rc [$(cat "$t/e")]"
+  git -C "$A" config --unset remote.origin.uploadpack
+  # an old stamp that reads back differently is no fetch: said, never silent
+  printf '#!/bin/sh\necho 7 > "%s"\nexit 1\n' "$A/.git/skillator/board-fresh.stamp" > "$t/lost.sh"
+  git -C "$A" config remote.origin.uploadpack "sh '$t/lost.sh'"; age; bf "$A"; [ "$(cat "$t/e")" = "$un" ] || bad "old stamp: a failed fetch was silent [$(cat "$t/e")]"
+  git -C "$A" config --unset remote.origin.uploadpack
   # --fetch fetches, never merges; no upstream / not git: silent
   git -C "$A" remote set-url origin "$t/up.git"; push six; age; bf --fetch "$A"
   [ "$rc" = 0 ] && [ ! -s "$t/e" ] && [ "$(git -C "$A" rev-list --count HEAD..origin/main)" = 1 ] || bad "--fetch: rc $rc [$(cat "$t/e")]"
   git init -q "$t/plain"; bf "$t/plain"; [ "$rc" = 0 ] && [ ! -s "$t/e" ] || bad "no upstream: rc $rc [$(cat "$t/e")]"
   mkdir "$t/nogit"; bf "$t/nogit"; [ "$rc" = 0 ] && [ ! -s "$t/e" ] || bad "not git: rc $rc [$(cat "$t/e")]"
   [ "$fail" = 0 ] || exit 1
-  echo "ok - board-fresh.sh selftest passed (silent when fresh, ff clean, 10-min stamp, ff dirty board kept, board conflict refused, local commit refused, foreign dirty refused with writers, offline unchecked, --fetch, no upstream, not git)"
+  echo "ok - board-fresh.sh selftest passed (silent when fresh, ff clean, 10-min stamp, ff dirty board kept, board conflict refused, local commit refused, foreign dirty refused with writers, offline unchecked, tried again by the next write and then once a minute, a hung fetch killed, --fetch, no upstream, not git)"
 }
 
 case ${1:-} in
