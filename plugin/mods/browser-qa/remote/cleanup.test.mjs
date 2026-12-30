@@ -368,7 +368,7 @@ test('A299: a worker ends when its browser has gone', async t => {
   const { root } = await folders(t)
   const { create, workers } = await start(t)
   assert.equal((await create()).status, 201)
-  const browser = await chromium.connect(workers[0].wsEndpoint)
+  const browser = await chromium.connectOverCDP(workers[0].wsEndpoint)
   const cdp = await browser.newBrowserCDPSession()
   await cdp.send('Browser.close').catch(() => {})
   // Windows can take minutes to let an ended browser go, and until then Playwright does not see the end.

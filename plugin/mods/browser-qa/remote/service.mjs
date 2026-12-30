@@ -276,10 +276,10 @@ export function createRemoteBrowserService({
     await Promise.all(ending.values())
   }
 
-  function scheduleExpiry(id) {
+  function scheduleExpiry(id, expiresAt) {
     return setTimeout(() => {
       void endSession(id)
-    }, sessionTtlMs)
+    }, expiresAt - Date.now())   // the start of the worker took a part of the time
   }
 
   function createSession(allowedOrigin) {
@@ -294,7 +294,7 @@ export function createRemoteBrowserService({
     const sessionToken = token()
     const expiresAt = Date.now() + sessionTtlMs
     const worker = await spawnWorker({ sessionTtlMs, allowedOrigin, workerModule })
-    const timer = scheduleExpiry(id)
+    const timer = scheduleExpiry(id, expiresAt)
     timer.unref()
     sessions.set(id, { sessionToken, expiresAt, worker, timer })
     return { id, sessionToken, expiresAt, worker }
@@ -404,11 +404,11 @@ export function createRemoteBrowserService({
   })
 }
 
-/** Document how common clients attach; Puppeteer needs the Playwright ws URL unchanged today. */
+/** How common clients attach. The address is a CDP browser WebSocket. */
 export function remoteCdpClientHints(wsEndpoint) {
   return {
-    playwright: `import { chromium } from 'playwright'; const browser = await chromium.connect(${JSON.stringify(wsEndpoint)});`,
-    puppeteerStub: 'Use the wsEndpoint value as browserWSEndpoint when your Puppeteer build accepts Playwright CDP URLs.',
+    playwright: `import { chromium } from 'playwright'; const browser = await chromium.connectOverCDP(${JSON.stringify(wsEndpoint)});`,
+    puppeteer: `import puppeteer from 'puppeteer-core'; const browser = await puppeteer.connect({ browserWSEndpoint: ${JSON.stringify(wsEndpoint)} });`,
     wsEndpoint,
   }
 }

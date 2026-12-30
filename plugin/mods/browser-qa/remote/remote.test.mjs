@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -38,9 +38,10 @@ async function request(baseUrl, path, { method = 'GET', token, body } = {}) {
   return { status: response.status, payload }
 }
 
-test('remote CDP client compatibility stub names Playwright connect', () => {
+test('remote CDP client hints name the CDP connect of Playwright and Puppeteer', () => {
   const hints = remoteCdpClientHints('ws://127.0.0.1:1234/ws')
-  assert.match(hints.playwright, /chromium\.connect/)
+  assert.match(hints.playwright, /chromium\.connectOverCDP\("ws:/)
+  assert.match(hints.puppeteer, /browserWSEndpoint: "ws:/)
   assert.equal(hints.wsEndpoint, 'ws://127.0.0.1:1234/ws')
 })
 
@@ -151,7 +152,7 @@ async function connect(service, body) {
   const created = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken, body })
   assert.equal(created.status, 201)
   const { payload } = await request(service.url(), `/v1/sessions/${created.payload.id}/cdp`, { token: created.payload.cdp.token })
-  return chromium.connect(payload.wsEndpoint)
+  return chromium.connectOverCDP(payload.wsEndpoint)
 }
 
 test('A299: a session leaves the environment of the host process unchanged', async t => {
@@ -252,7 +253,7 @@ peer.createDataChannel('x'); peer.createOffer().then(offer => peer.setLocalDescr
 fetch('/own').then(response => response.text()).then(text => { document.querySelector('#own').textContent = text })
 </script>`)
   })
-  const ways = ['/fetch', '/image', '/navigation', '/node', '/proxy', '/redirect', '/worker', 'WebRTC']
+  const ways = ['/fetch', '/image', '/navigation', '/proxy', '/redirect', '/worker', 'WebRTC']
   await withService({ sessionTtlMs: 120_000 }, async service => {
     let wait = 0
     for (const body of [undefined, { allowedOrigin: own }]) {
@@ -262,7 +263,6 @@ fetch('/own').then(response => response.text()).then(text => { document.querySel
       const start = Date.now()
       await page.goto(own)
       await page.locator('#own', { hasText: 'reached' }).waitFor()
-      await page.request.get(`${other}/node`).catch(() => {})
       await (await browser.newPage()).goto(`${other}/navigation`).catch(() => {})
       const proxied = await browser.newContext({ proxy: { server: other } })
       await (await proxied.newPage()).goto('http://name.invalid/proxy').catch(() => {})
@@ -310,6 +310,185 @@ test('F256: a plain CDP client can use the address of a session', async t => {
       socket.onclose = ({ code, reason }) => end(reject, new Error(`the address closed the CDP client: ${code} ${reason}`))
     })
     assert.match(String(answer.result?.product), /Chrome\//, JSON.stringify(answer).slice(0, 300))
+  })
+})
+
+// A raw CDP client: calls with an optional flat session, and the events that came.
+async function cdpClient(t, wsEndpoint) {
+  const socket = new WebSocket(wsEndpoint)
+  t.after(() => socket.close())
+  const waiting = new Map()
+  const events = []
+  let id = 0
+  const closed = new Promise(resolve => { socket.onclose = resolve })
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.id) waiting.get(message.id)(message)
+    else events.push(message)
+  }
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('refused')) })
+  const call = async (method, params, sessionId) => {
+    const answer = await new Promise((resolve, reject) => {
+      waiting.set(++id, resolve)
+      void closed.then(() => reject(new Error(`closed before the answer to ${method}`)))
+      socket.send(JSON.stringify({ id, method, params, sessionId }))
+    })
+    assert.equal(answer.sessionId, sessionId)
+    assert.equal(answer.error, undefined, `${method}: ${JSON.stringify(answer.error)}`)
+    return answer.result
+  }
+  return { call, events, closed, socket }
+}
+
+// The status of a WebSocket handshake.
+function handshake(address, headers = {}) {
+  const { hostname, port, pathname } = new URL(address)
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest({ hostname, port, path: pathname, headers: {
+      connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'AAAAAAAAAAAAAAAAAAAAAA==', ...headers,
+    } })
+    outgoing.once('upgrade', (response, socket) => resolve({ status: 101, socket }))
+    outgoing.once('response', response => { response.resume(); resolve({ status: response.statusCode }) })
+    outgoing.once('error', reject)
+    outgoing.end()
+  })
+}
+
+test('F256: CDP clients work, and only with the address of their own session', async t => {
+  await ownTemp(t)
+  const site = createServer((incoming, response) => response.writeHead(200, { 'content-type': 'text/html' }).end(`<title>Page ${incoming.url}</title>`))
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
+  t.after(() => { site.closeAllConnections(); site.close() })
+  const origin = `http://127.0.0.1:${site.address().port}`
+  await withService({ sessionTtlMs: 240_000 }, async service => {
+    const open = async () => {
+      const { payload } = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken })
+      const cdp = token => request(service.url(), `/v1/sessions/${payload.id}/cdp`, { token })
+      return { token: payload.cdp.token, cdp, wsEndpoint: (await cdp(payload.cdp.token)).payload.wsEndpoint }
+    }
+    const [one, two] = [await open(), await open()]
+
+    await t.test('Playwright connectOverCDP opens a page and reads its title, also a second time', async () => {
+      for (const path of ['/first', '/second']) {
+        const browser = await chromium.connectOverCDP(one.wsEndpoint)
+        const page = await (await browser.newContext()).newPage()
+        await page.goto(origin + path)
+        assert.equal(await page.title(), `Page ${path}`)
+        await browser.close()
+      }
+    })
+
+    // The repo does not install Puppeteer. PUPPETEER_CORE names the folder of a puppeteer-core that is on the computer.
+    await t.test('the real Puppeteer opens a page, disconnects, and connects again', { skip: !process.env.PUPPETEER_CORE }, async () => {
+      const puppeteer = createRequire(import.meta.url)(process.env.PUPPETEER_CORE)
+      for (const path of ['/puppeteer', '/again']) {
+        const browser = await (puppeteer.default ?? puppeteer).connect({ browserWSEndpoint: one.wsEndpoint })
+        const page = await browser.newPage()
+        await page.goto(origin + path)
+        assert.equal(await page.title(), `Page ${path}`)
+        await page.close()
+        await browser.disconnect()
+      }
+    })
+
+    // The same without the library: these are its requests only.
+    await t.test('the requests that Puppeteer sends at connect and newPage', async t => {
+      const { call, events } = await cdpClient(t, one.wsEndpoint)
+      assert.match((await call('Browser.getVersion')).product, /Chrome\//)
+      await call('Target.getBrowserContexts')
+      await call('Target.setDiscoverTargets', { discover: true, filter: [{}] })
+      await call('Target.setAutoAttach', { waitForDebuggerOnStart: true, flatten: true, autoAttach: true, filter: [{ type: 'page', exclude: true }, {}] })
+      const { targetId } = await call('Target.createTarget', { url: 'about:blank' })
+      // Chromium attaches the new tab, and the tab attaches its page in the same way, one level down.
+      const attached = async (wanted, from) => {
+        const found = () => events.find(({ method, params, sessionId }) => method === 'Target.attachedToTarget' && sessionId === from && wanted(params.targetInfo))
+        for (let i = 0; i < 100 && !found(); i++) await delay(100)
+        assert.ok(found(), 'no attachedToTarget')
+        return found().params.sessionId
+      }
+      const tab = await attached(({ type }) => type === 'tab')
+      assert.ok(events.some(({ method, params }) => method === 'Target.targetCreated' && params.targetInfo.targetId === targetId))
+      await call('Target.setAutoAttach', { waitForDebuggerOnStart: true, flatten: true, autoAttach: true, filter: [{}] }, tab)
+      await call('Runtime.runIfWaitingForDebugger', {}, tab)
+      const page = await attached(info => info.targetId === targetId, tab)
+      await call('Page.enable', {}, page)
+      await call('Runtime.runIfWaitingForDebugger', {}, page)
+      await call('Page.navigate', { url: `${origin}/raw` }, page)
+      for (let i = 0; i < 100 && !events.some(event => event.method === 'Page.loadEventFired' && event.sessionId === page); i++) await delay(100)
+      assert.equal((await call('Runtime.evaluate', { expression: 'document.title' }, page)).result.value, 'Page /raw')
+    })
+
+    await t.test('two clients of one session use the same ids, and each gets its own answers and events', async t => {
+      const [a, b] = await Promise.all([cdpClient(t, one.wsEndpoint), cdpClient(t, one.wsEndpoint)])
+      await a.call('Target.setDiscoverTargets', { discover: true })
+      const [made, version] = await Promise.all([a.call('Target.createBrowserContext', { disposeOnDetach: true }), b.call('Browser.getVersion')])
+      assert.ok(made.browserContextId)
+      assert.ok(version.product)
+      assert.deepEqual(b.events, [])
+      a.socket.close()
+      let left
+      for (let i = 0; i < 100; i++, await delay(100)) {
+        left = (await b.call('Target.getBrowserContexts')).browserContextIds
+        if (!left.includes(made.browserContextId)) break
+      }
+      assert.ok(!left.includes(made.browserContextId), 'the context of a client that has gone stays')
+    })
+
+    await t.test('no token, a wrong one, or the one of another session gives no address', async () => {
+      for (const token of [undefined, 'bad', two.token, serviceToken]) assert.equal((await one.cdp(token)).status, 403)
+    })
+
+    await t.test('no CDP without the exact address, from a web page, or through another host name', async () => {
+      const { host, pathname } = new URL(one.wsEndpoint)
+      const base = `ws://${host}`
+      assert.notEqual(pathname, new URL(two.wsEndpoint).pathname)
+      for (const path of ['/', '/json/version', '/devtools/browser', `${pathname}x`, new URL(two.wsEndpoint).pathname]) {
+        assert.equal((await handshake(base + path)).status, 400, path)
+      }
+      for (const path of ['/json/version', '/json/list', pathname]) {
+        const answer = await fetch(`http://${host}${path}`)
+        assert.equal(answer.status, 426, path)
+        assert.ok(!(await answer.text()).includes(pathname.slice(1)))
+      }
+      for (const headers of [{ origin: 'http://evil.example' }, { origin: `http://${host}` }, { origin: 'null' }, { host: 'evil.example' }, { host: '127.0.0.1.evil.example' }]) {
+        assert.equal((await handshake(one.wsEndpoint, headers)).status, 401, JSON.stringify(headers))
+      }
+      const control = await handshake(one.wsEndpoint)
+      assert.equal(control.status, 101, 'the control: the exact address works')
+      control.socket.destroy()
+    })
+
+    await t.test('a message that is too long or no JSON ends only its own connection', async t => {
+      const other = await cdpClient(t, one.wsEndpoint)
+      const { socket } = await handshake(one.wsEndpoint)
+      t.after(() => socket.destroy())
+      const header = Buffer.from([0x81, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])   // the start of a masked text of the given length
+      header.writeBigUInt64BE(100n * 1024n * 1024n + 1n, 2)
+      const answer = new Promise(resolve => socket.once('data', resolve))
+      socket.write(header)
+      assert.equal((await answer).readUInt16BE(2), 1009)
+      const bad = await cdpClient(t, one.wsEndpoint)
+      bad.socket.send('{')
+      assert.equal((await bad.closed).code, 1007)
+      assert.ok((await other.call('Browser.getVersion')).product)
+    })
+  })
+})
+
+test('F256: expiry closes a CDP connection that is open', async t => {
+  const root = await ownTemp(t)
+  await withService({ sessionTtlMs: 45_000 }, async service => {
+    const { payload } = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken })
+    const { payload: { wsEndpoint } } = await request(service.url(), `/v1/sessions/${payload.id}/cdp`, { token: payload.cdp.token })
+    const { call, closed } = await cdpClient(t, wsEndpoint)
+    assert.ok((await call('Browser.getVersion')).product, 'the control: the connection works')
+    await closed
+    const late = Date.now() - payload.expiresAt
+    assert.ok(late > -1000 && late < 5000, `closed ${late} ms after the expiry`)
+    await assert.rejects(handshake(wsEndpoint), /ECONNREFUSED|ECONNRESET/)
+    for (let i = 0; i < 600 && (await readdir(root)).length; i++) await delay(100)
+    assert.deepEqual(await readdir(root), [])
+    assert.deepEqual(await processesOf(root), [])
   })
 })
 
