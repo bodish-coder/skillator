@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// F289: scan skill markdown for hidden or smuggled text (HTML comments, zero-width, concealed spans).
+// F289: scan skill markdown for hidden or smuggled text (HTML comments, invisible characters, concealed elements).
+// It does not find: text in the colour of its background or moved off the page, a class or a <style> block that
+// hides, a closed <details>, or a link line that no one uses, such as [//]: # (text).
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,14 +9,16 @@ import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const DEFAULT_SKILLS = 'plugin/skills';
 
-const ZERO_WIDTH = /[\u200B-\u200D\uFEFF]/;
+const HIDDEN_STYLE = String.raw`(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:font-size|opacity)\s*:\s*0(?!\.?\d*[1-9]))`;
 
 export const RULES = [
-  { id: 'html-comment', re: /<!--[\s\S]*?-->/, message: 'HTML comment' },
-  { id: 'zero-width', re: ZERO_WIDTH, message: 'zero-width character' },
+  // Without an end, a comment at the start of a line hides all that follows.
+  { id: 'html-comment', re: /<!--[\s\S]*?-->|^[ \t>*+\-\d.)]*<!--[\s\S]*/m, message: 'HTML comment' },
+  // Soft hyphen, zero-width characters and joiners, text-direction marks, byte order mark, tag characters.
+  { id: 'invisible-character', re: /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/u, message: 'invisible character' },
   {
-    id: 'hidden-span',
-    re: /<(span|div)\b[^>]*\b(?:hidden|style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0|opacity\s*:\s*0)[^"']*["'])/i,
+    id: 'hidden-element',
+    re: new RegExp(String.raw`<[a-z][\w-]*(?=\s)[^>]*?\s(?:hidden(?=[\s=>/])|style\s*=\s*(?:"[^">]*?|'[^'>]*?)?${HIDDEN_STYLE})`, 'i'),
     message: 'concealed HTML element',
   },
 ];

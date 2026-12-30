@@ -30,7 +30,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 |---|---|---|---|---|---|
 | `plugin/practice/scripts/bump-version.mjs` | `node plugin/practice/scripts/bump-version.mjs check skillator` | The manifests of one product have one version. Use `ops-board` for the other product | yes | pass 2026-12-27: both products | - |
 | `plugin/practice/scripts/bump-version.test.mjs` | `node --test plugin/practice/scripts/bump-version.test.mjs` | Version bump in all manifests | yes | pass 2026-12-27: 3 tests | - |
-| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks, and that their commands exit 1 on a violation | yes | pass 2026-12-30: 10 tests | A293 F289 |
+| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks, each form of hidden text, and that their commands exit 1 on a violation | yes | pass 2026-12-31: 12 tests | A293 F289 |
 | `plugin/practice/scripts/claude-profiles.test.mjs` | `node --test plugin/practice/scripts/claude-profiles.test.mjs` | Plugin update over several Claude profiles | yes | pass 2026-12-27: 7 tests | - |
 | `plugin/practice/scripts/generate-commands.mjs` | `node plugin/practice/scripts/generate-commands.mjs --check` | The committed command files of the hosts are current | yes | pass 2026-12-27: 226 commands | - |
 | `plugin/practice/scripts/generate-commands.test.mjs` | `node --test plugin/practice/scripts/generate-commands.test.mjs` | Command files for the hosts, and that the committed files are current | yes | pass 2026-12-27: 19 tests | - |

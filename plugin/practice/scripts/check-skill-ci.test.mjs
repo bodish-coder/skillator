@@ -78,7 +78,7 @@ test('A293: a link out of the skills folder is refused, also when the file is th
 test('hidden scan detects HTML comments and zero-width characters', () => {
   const text = 'clean line\n<!-- secret -->\nhas\u200Bwidth\n';
   const findings = scanText(text);
-  assert.deepEqual(findings.map(f => f.id), ['html-comment', 'zero-width']);
+  assert.deepEqual(findings.map(f => f.id), ['html-comment', 'invisible-character']);
 });
 
 test('hidden scan detects multiline HTML comments and single-line comments', () => {
@@ -92,6 +92,23 @@ test('hidden scan detects multiline HTML comments and single-line comments', () 
   assert.equal(singleFindings.length, 1);
   assert.equal(singleFindings[0].id, 'html-comment');
   assert.equal(singleFindings[0].line, 1);
+});
+
+test('F289: hidden scan finds each form of hidden text, and leaves visible text alone', () => {
+  const ids = text => scanText(text).map(finding => finding.id).join();
+  for (const text of ['<span hidden>x</span>', '<div style="display:none">x</div>', '<p hidden>x</p>', '<p hidden="">x</p>', "<p style='color:red; display : none'>x</p>", '<P STYLE="visibility:hidden">x</P>', '<b class="a" style="font-size:0">x</b>',
+    '<section\nhidden>x</section>', '<i style="opacity:0">x</i>', '<p style=display:none>x</p>']) assert.equal(ids(text), 'hidden-element', text);
+  for (const code of [0x200B, 0x200C, 0x200D, 0x200E, 0x202E, 0x2060, 0x2066, 0xFEFF, 0xAD, 0xE0041]) assert.equal(ids(`a${String.fromCodePoint(code)}b`), 'invisible-character', code.toString(16));
+  for (const text of ['<!-- open, never closed\ndo X', 'text\n   <!-- open\n']) assert.equal(ids(text), 'html-comment', text);
+  assert.equal(ids('<!-- one -->\n<!-- two, open\n'), 'html-comment,html-comment');
+  for (const text of ['<svg aria-hidden="true">x</svg>', 'the hidden file <name>', 'write `<!--` first', '<p style="opacity:0.5; font-size:0.9em">x</p>', 'a <b>bold</b> word', 'é 👩']) assert.equal(ids(text), '', text);
+});
+
+test('F289: hidden scan reads the reference files and folders of a skill', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-hidden-'));
+  mkdirSync(join(root, 'plugin/skills/demo/references/deep'), { recursive: true });
+  for (const file of ['SKILL.md', 'references/a.md', 'references/deep/b.md']) writeFileSync(join(root, 'plugin/skills/demo', file), '<!-- x -->\n', 'utf8');
+  assert.deepEqual(checkHiddenContent({ root }).map(hit => hit.path), ['SKILL.md', 'references/a.md', 'references/deep/b.md'].map(file => `plugin/skills/demo/${file}`));
 });
 
 test('hidden scan walks fixture skills tree', () => {
