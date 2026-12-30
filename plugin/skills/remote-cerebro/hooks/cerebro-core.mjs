@@ -251,7 +251,8 @@ export function classifyPath(raw, ctx) {
 const SECRET_WORDS = /(^|[\\/\s"'=])(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.netrc|\.npmrc|\.git-credentials|cerebro\.env|arm\.token|auth\.json|cli-config\.json|oauth_creds\.json|google_accounts\.json|\.credentials\.json|\.claude\.json|id_(rsa|ed25519|ecdsa|dsa)[\w.]*|\.env(\.[\w.-]+)?|[\w.-]+\.pem|[\w.-]+\.key)(?=$|[\\/\s"';|&)<>])/i;
 
 /** Best-effort literal scan of a shell command for a secret path. An obfuscated
- *  command still goes to the phone for approval; this only hard-blocks the plain ones. */
+ *  command still goes to the phone for approval; this only hard-blocks the plain ones.
+ *  ctx.prose: the text is not a command, so "//" in it is not a network path. */
 export function commandSecretHit(command, ctx) {
   const cmd = String(command ?? "");
   const w = SECRET_WORDS.exec(cmd);
@@ -261,7 +262,7 @@ export function commandSecretHit(command, ctx) {
     if (!tok || !/[\\/~$%.@]/.test(tok)) continue;
     if (/^-/.test(tok) || /^[a-z][a-z0-9+.-]+:\/\//i.test(tok) && !/^file:/i.test(tok)) continue;
     const c = classifyPath(tok, { ...ctx, roots });
-    if (c.secret || c.unsafe) return tok;
+    if (c.secret || (c.unsafe && !ctx.prose)) return tok;
   }
   return null;
 }
@@ -291,29 +292,43 @@ export const PROFILE_TOOLS = {
   write: ["read", "grep", "find", "ls", "bash", "edit", "write"],
 };
 
-/** Text of a file change: longer than this it is named with its size, not shown. */
-export const EDIT_MAX = 300;
+const EDIT_MAX = 300;
+const cutText = (s) => (s.length > EDIT_MAX ? `(${s.length} characters, not shown)` : s);
+/** Is a part of an approval left out? cutText and a value with too many levels say so. */
+export const CUT = /\((?:\d+ characters|too many levels), not shown\)/;
+/** The names of the old and new text of an edit: only these can be cut, and only these are not read by the secret check. */
+export const EDIT_TEXT = /(?:^|\.)(?:oldText|newText|old_string|new_string)$|^rawInput\.content$/;
+const PI_EDIT_TEXT = /(?:^|\.)(?:oldText|newText)$|^content$/;
 /** A list of arguments on one line; one with a blank or a quote is in quotes. */
-export const argText = (list) => list.map((x) => (typeof x !== "string" ? JSON.stringify(x) : /[\s"']|^$/.test(x) ? JSON.stringify(x) : x)).join(" ");
-/** A value of a request as "name: value" lines, one for each value in it. A text over max is not shown at all: a cut one could show the head of a secret. */
-export function fieldLines(v, name, max = Infinity, depth = 0) {
-  if (v == null) return [];
-  const list = Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string");
-  if (list || typeof v !== "object") { const s = list ? argText(v) : String(v); return [`${name}: ${s.length > max ? `(${s.length} characters, not shown)` : s}`]; }
-  if (depth > 20) return [`${name}: (too many levels, not shown)`];
-  const all = Object.entries(v);
-  if (!all.length) return [`${name}: ${Array.isArray(v) ? "[]" : "{}"}`];
-  return all.flatMap(([k, x]) => fieldLines(x, Array.isArray(v) ? `${name}[${k}]` : `${name}.${keyText(k)}`, max, depth + 1));
-}
+const argText = (list) => list.map((x) => (/[\s"']|^$/.test(x) ? JSON.stringify(x) : x)).join(" ");
 const keyText = (k) => (/^[\w$-]+$/.test(k) ? k : JSON.stringify(k));
+const TOO_DEEP = Symbol("too many levels");
+/** Each value of a request as [name, raw value]; a list of texts is one value. The text for the phone and the secret check both come from here, so they cannot differ. */
+function leaves(v, name, depth = 0) {
+  if (v == null) return [];
+  if (typeof v !== "object" || (Array.isArray(v) && v.length && v.every((x) => typeof x === "string"))) return [[name, v]];
+  if (depth > 20) return [[name, TOO_DEEP]];
+  const all = Object.entries(v);
+  if (!all.length) return [[name, Array.isArray(v) ? "[]" : "{}"]];
+  return all.flatMap(([k, x]) => leaves(x, Array.isArray(v) ? `${name}[${k}]` : name ? `${name}.${keyText(k)}` : keyText(k), depth + 1));
+}
+const isCut = (cut, name, v) => !!cut && typeof v === "string" && cut.test(name);
 /** Each field of a request as lines. used: names that the caller shows in another way. ids: names that
- *  do not decide what runs; the last line names them. A field that is in neither list is shown, also one that is new in the protocol. */
-export function requestLines(request, { used = [], ids = [], max } = {}) {
+ *  do not decide what runs; the last line names them. A field that is in neither list is shown, also one that is new in the protocol. cut: names of long texts that are not shown. */
+export function requestLines(request, { used = [], ids = [], cut } = {}) {
   const entries = Object.entries(request ?? {}).filter(([k]) => !used.includes(k));
-  const lines = entries.filter(([k]) => !ids.includes(k)).flatMap(([k, v]) => fieldLines(v, keyText(k), max));
+  const lines = entries.filter(([k]) => !ids.includes(k)).flatMap(([k, v]) => leaves(v, keyText(k)))
+    .map(([name, v]) => `${name}: ${v === TOO_DEEP ? "(too many levels, not shown)" : Array.isArray(v) ? argText(v) : isCut(cut, name, v) ? cutText(v) : v}`);
   const left = entries.filter(([k, v]) => ids.includes(k) && v != null).map(([k]) => k);
   return left.length ? [...lines, `not shown (they do not change what runs): ${left.join(", ")}`] : lines;
 }
+/** Each text of a request as the host sent it, for the policy: never the text for the phone. null: too many levels to read. */
+export function requestStrings(request, { cut } = {}) {
+  const all = leaves(request, "").filter(([name, v]) => !isCut(cut, name, v)).map(([, v]) => v);
+  return all.includes(TOO_DEEP) ? null : all.flat().filter((v) => typeof v === "string");
+}
+/** The text of a change that codex names in an earlier message. */
+export const diffText = (diff) => (typeof diff === "string" ? cutText(diff) : "(not in the request)");
 // All that a screen does not show: control, format, private and unassigned characters, line separators, each blank but the normal one. U+2800 is blank, but no property says so.
 const UNSEEN = /\r(?!\n)|(?![\t\n\r ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** Text for an approval: a character that nobody can see is a code (<U+202E>), and a long blank part is cut. */
@@ -327,7 +342,7 @@ export function gateDecide(toolName, input, ctx) {
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
   const c2 = { ...ctx, roots };
   const block = (reason, detail = "") => ({ action: "block", reason, detail });
-  const ask = (reason, detail, max) => ({ action: "ask", reason, detail: [detail, ...requestLines(input, { used: [toolName === "bash" ? "command" : "path"], max })].join("\n") });
+  const ask = (reason, detail, cut) => ({ action: "ask", reason, detail: [detail, ...requestLines(input, { used: [toolName === "bash" ? "command" : "path"], cut })].join("\n") });
   if (!tools.includes(toolName)) return block(PROFILE_TOOLS.write.includes(toolName) ? "tool-not-in-profile" : "unknown-tool", toolName);
   if (["read", "grep", "find", "ls"].includes(toolName)) {
     const c = classifyPath(input?.path ?? ".", c2);
@@ -348,7 +363,7 @@ export function gateDecide(toolName, input, ctx) {
   const c = classifyPath(input?.path ?? "", c2);
   if (c.unsafe) return block("unnormalizable-path", `${c.unsafe}: ${input?.path}`);
   if (c.secret) return block("secret-path", c.abs);
-  return ask(toolName, `${toolName}: ${c.abs}`, EDIT_MAX);
+  return ask(toolName, `${toolName}: ${c.abs}`, PI_EDIT_TEXT);
 }
 
 /** The policy for a structured approval request from an ACP or codex-app host.
@@ -370,7 +385,11 @@ export function requestPolicy(req, ctx) {
     const inner = roots.find((r) => [g.abs, ...g.reals].some((x) => isUnder(r, x)));
     if (inner) return { action: "deny", reason: "grant-contains-secret", detail: `${g.abs} holds ${inner}` };
   }
-  if (req.command) { const hit = commandSecretHit(req.command, c2); if (hit) return { action: "deny", reason: "secret-path", detail: hit }; }
+  // strings: each raw text of the request, the command too. Any of them can say what runs, not only the command.
+  if (req.strings === null) return { action: "deny", reason: "the request has too many levels to read" };
+  const prose = !req.command && !["execute", "command"].includes(req.kind);
+  const said = commandSecretHit((req.strings || [req.command]).filter(Boolean).join("\n"), { ...c2, prose });
+  if (said) return { action: "deny", reason: "secret-path", detail: said };
   // A request that carries a command runs that command, whatever kind the host put on
   // it (ACP kinds are agent-supplied hints): it is treated as execute, never auto-allowed.
   const readish = ["read", "search", "fetch-local", "list"].includes(req.kind) && !req.command;

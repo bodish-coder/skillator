@@ -134,16 +134,21 @@ are denied without reaching the phone. Everything else goes to the phone.
 codex-cli 0.180.0 and the ACP schema in cursor-agent 2026.11.22):
 - **Each field of the request, with its name and value,** also a field that cerebro does not
   know. The exceptions are named in the text: ids, times and offers for later requests, in the
-  line `not shown (they do not change what runs)`; the text of a file change; a value of an
-  edit over 300 characters (`(9000 characters, not shown)`); a value more than 20 levels deep.
-  A field that is null is left out.
+  line `not shown (they do not change what runs)`; and the old or new text of an edit over 300
+  characters (`(9000 characters, not shown)`). Such a text is known by its field name
+  (`oldText`, `newText`, `old_string`, `new_string`, `rawInput.content`, `content` of pi, a codex
+  diff), and in ACP only if the request has the kind `edit` and no command. A field that is null is left out.
+- **The secret check reads each text of a codex or ACP request as the host sent it,** never the text for the phone:
+  the command, the arguments, the parsed commands, the title, the reason and unknown fields.
+  Only the edit texts above are not read. So a title or a reason that only names a secret path is refused too. A
+  request with more than 20 levels is refused.
 - **A request that does not say what it runs or calls is declined,** and the phone and the desk
   hear why: codex without a command, a network host or a parsed command; ACP without a command,
   an input, a content or a title that is more than its kind. An ACP execute with a title only is
   shown, and the text says that it has no command field.
 - **What a screen does not show is a code** (`<U+202E>`): control, format, direction, private and
   unassigned characters, and each blank other than the normal one. More than two blank lines in
-  sequence, or 100 blanks, are cut to a note. Such a text has its own warning.
+  sequence, or 100 blanks, are cut to a note. Such a text has its own warning, and so has a text that is not shown.
 - **A warning is the first and the last line.** A text over 4096 characters, the warnings
   included, gives no approval: the request is refused and the phone gets a notice.
 - Not covered: a character that looks like another one (a Cyrillic `a`); a value with a line

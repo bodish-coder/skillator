@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Bridge, HIDDEN_WARNING, SIGNS_WARNING, Session, writeState } from "../hooks/cerebro-bridge.mjs";
+import { Bridge, CUT_WARNING, HIDDEN_WARNING, SIGNS_WARNING, Session, writeState } from "../hooks/cerebro-bridge.mjs";
 import { Audit, gateDecide, secretRoots, stateDir } from "../hooks/cerebro-core.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cerebro-fields-")), open = [];
@@ -83,6 +83,7 @@ test("A312: the warning is the first and the last line", async () => {
 test("A312: a text over the Telegram limit gives no approval, and the phone and the desk hear it", async () => {
   const r = await codex.ask(CMD, { command: `echo ${"x".repeat(4200)}` }); assert.equal(r.text, undefined); assert.equal(r.answer.decision, "decline");
   for (const t of [r.sent, r.desk]) assert.match(t, /too long/); assert.ok(r.sent.length < 200);
+  const t = Date.now(), many = await cursor.ask(ACP, { toolCall: { kind: "other", title: "x y", rawInput: { list: "a/b ".repeat(1e5) } }, options: [] }); assert.match(many.sent, /too long/); assert.ok(Date.now() - t < 2000);
   const ok = await codex.ask(CMD, { command: `echo ${"x".repeat(3900)}` }); assert.ok(ok.text.length <= 4096);
 });
 test("A312: characters that nobody can see are codes, and a long blank part is cut, with a warning", async () => {
@@ -119,4 +120,48 @@ test("A312: random requests: each string of the request is in the approval, or t
     for (const s of list) assert.ok(r.text.includes(signs(s)) || r.text.includes(signs(JSON.stringify(s).slice(1, -1))), JSON.stringify([s, all, r.text], null, 1));
   }
   assert.ok(shown > 800, `${shown}`);
+});
+
+const SECRET = "~/.ssh/id_ed25519", WS = [" ", "\t", "\n", "\r\n", "\u00a0", "\u3000"];
+const refused = (r, what) => { assert.equal(r.text, undefined, `${what} is on the phone:\n${r.text}`); assert.match(r.sent, /secret-path/, what); };
+test("A312: the secret check reads the raw command, not the text for the phone", async () => {
+  for (const w of WS) for (const p of [SECRET, ".env"]) {
+    refused(await codex.ask(CMD, { command: `cat${w}${p}` }), JSON.stringify(["codex", w, p]));
+    refused(await cursor.ask(ACP, { toolCall: { kind: "execute", title: "run", rawInput: { command: `cat${w}${p}` } }, options: [] }), JSON.stringify(["acp", w, p]));
+    refused(await cursor.ask(ACP, { toolCall: { kind: "execute", title: "run", rawInput: { command: "sh", args: ["-c", `cat${w}${p}`] } }, options: [] }), JSON.stringify(["acp args", w, p]));
+  }
+});
+test("A312: the secret check reads the parsed commands of codex and each text of an ACP request", async () => {
+  refused(await codex.ask(CMD, { command: null, commandActions: [{ type: "unknown", command: "ls" }, { type: "unknown", command: `cat ${SECRET}` }] }), "commandActions");
+  for (const kind of ["execute", "other", "edit", "fetch"]) for (const [what, tc] of Object.entries({ title: { title: `cat ${SECRET}` }, input: { title: "run", rawInput: { cmd: `cat ${SECRET}` } }, list: { title: "run", rawInput: { cmd: ["cat", SECRET] } }, content: { title: "run", content: [{ type: "content", content: { type: "text", text: `cat ${SECRET}` } }] } }))
+    refused(await cursor.ask(ACP, { toolCall: { kind, ...tc }, options: [] }), `${kind} ${what}`);
+});
+test("A312: a normal edit is not refused for its text", async () => {
+  const text = "// see .env and ~/.ssh/config\n//server/share\nconst a = 1;";
+  for (const rawInput of [{ file_path: "a.js", old_string: text, new_string: text }, { path: "a.js", content: text }, { path: "a.js", edits: [{ oldText: text, newText: text }] }]) has(await cursor.ask(ACP, { toolCall: { kind: "edit", title: "a.js: // old => // new", rawInput, locations: [{ path: "a.js" }] }, options: [] }), "a.js");
+});
+test("A312: only the known texts of an edit are cut, and then the warning is the first and the last line", async () => {
+  const long = "y".repeat(900), ends = (r, w) => { const l = r.text.split("\n"); assert.equal(l[0], w, r.text); assert.equal(l.at(-1), w); };
+  for (const rawInput of [{ script: long }, { cmd: { run: long } }, { input: [long, "b"] }, { "x.newText": long }]) { const r = await cursor.ask(ACP, { toolCall: { kind: "edit", title: "write a.js", rawInput }, options: [] }); has(r, long); assert.doesNotMatch(r.text, /WARNING/); }
+  for (const rawInput of [{ content: long }, { old_string: "a", new_string: long }, { edits: [{ oldText: long, newText: "b" }] }]) { const r = await cursor.ask(ACP, { toolCall: { kind: "edit", title: "write a.js", rawInput }, options: [] }); has(r, "(900 characters, not shown)"); ends(r, CUT_WARNING); }
+  has(await cursor.ask(ACP, { toolCall: { kind: "execute", title: "run", rawInput: { command: "sh", content: long } }, options: [] }), long);
+  codex.b.adapter.files.i1 = [{ path: "a.js", kind: { type: "update" }, diff: long }]; ends(await codex.ask(EDIT, {}), CUT_WARNING);
+  codex.b.adapter.files.i1 = [{ path: "a.js", kind: { type: "update" }, diff: "+ short" }]; has(await codex.ask(EDIT, {}), "+ short");
+  ends(await pi.ask("confirm", { title: "allow?", message: gateDecide("write", { path: "a.js", content: long }, { cwd: pi.cwd, home: path.join(root, "pi"), env: {}, profile: "write" }).detail }), CUT_WARNING);
+});
+test("A312: a request with too many levels is refused", async () => {
+  let deep = SECRET; for (let i = 0; i < 40; i++) deep = { a: deep };
+  for (const r of [await cursor.ask(ACP, { toolCall: { kind: "execute", title: "run", rawInput: deep }, options: [] }), await codex.ask(CMD, { command: "ls", deep })]) { assert.equal(r.text, undefined); assert.match(r.sent, /levels/); }
+});
+test("A312: random requests: a secret path in any text gets the same answer as in the command", async () => {
+  let seed = 5; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, pick = (a) => a[rnd(a.length)];
+  const KEYS = ["cmd", "args", "cwd", "url", "reason", "script", "stdin", "env", "input", "description", "content", "newText", "x"];
+  const nest = (v) => { for (let d = rnd(4); d--;) v = rnd(3) ? { [pick(KEYS)]: v } : ["a", v]; return v; };
+  for (let i = 0; i < 400; i++) {
+    const bad = `${pick(["", "cat", "x y", "-f"])}${pick(WS)}${pick([SECRET, ".env", "~/.aws/credentials", "id_rsa"])}`, kind = pick(["execute", "other", "fetch"]), key = pick(KEYS), what = JSON.stringify([bad, kind, key]);
+    refused(await codex.ask(CMD, { command: bad }), what);
+    refused(await codex.ask(CMD, { command: "ls", [key]: nest(bad) }), what);
+    refused(await cursor.ask(ACP, { toolCall: { kind, title: "do it", ...(rnd(2) ? { rawInput: { [key]: nest(bad) } } : { ["z" + key]: nest(bad) }) }, options: [] }), what);
+    refused(await cursor.ask(ACP, { toolCall: { kind, title: bad }, options: [] }), what);
+  }
 });

@@ -24,7 +24,7 @@ import {
   checkWidening, isElevated, requestPolicy, secretRoots, lineSplitter, writeArmToken, deleteArmToken,
   scrubEnv, parseEnvFile, checkCredsFile, pidAlive, killTree, which, PROFILE_TOOLS, parseTomlLite,
   procIdentity, procIdentityAsync, icaclsVerdict, sleepSync, allRoots, realResolve, isUnder,
-  argText, requestLines, visible, EDIT_MAX,
+  requestLines, requestStrings, visible, diffText, CUT, EDIT_TEXT,
 } from "./cerebro-core.mjs";
 
 export const HOOKS = path.dirname(fileURLToPath(import.meta.url));
@@ -166,7 +166,16 @@ const LEGACY_OFFSET = (home) => path.join(stateDir(home), "offset"); // one file
 export const HIDDEN_WARNING = "WARNING: a part of this command is hidden. It can change what the command does or which address it calls. Deny it if you cannot check the full command.";
 /** The same, when nothing is hidden but the text is not as the host sent it: see visible(). */
 export const SIGNS_WARNING = "WARNING: this text has characters that you cannot see, shown here as codes such as <U+202E>, or a long blank part, cut here. They can make a command look like another one. Deny it if you do not expect them.";
+/** The same, when a long text is left out. */
+export const CUT_WARNING = "WARNING: a long text is not shown here, only its size. Deny it if you cannot check it at the desk.";
 const TEXT_MAX = 4096; // Telegram, for one message
+
+/** Nobody can approve what the phone cannot show. */
+function tooLong(session, why) {
+  session.mirror(`[approval] a request is too long ${why}: the phone cannot approve it`);
+  session.send(`A request is too long ${why}, so you cannot approve it here. See the desk.`, "notice").catch(() => {});
+  return "unavailable";
+}
 
 /** Auth, pairing, nonce-bound approvals, rate limit and the dead-man, for one
  *  arming. Everything inbound goes through handle(); nothing else reads updates. */
@@ -329,14 +338,10 @@ export class Session {
     while (" \t\r\n".includes(original[end - 1] ?? "-")) end--; // trim() also drops characters that must be seen
     original = original.slice(0, end);
     const clean = this.redact(original), shown = visible(clean);
-    const warning = [clean !== original && HIDDEN_WARNING, shown !== clean && SIGNS_WARNING].filter(Boolean).join(" ");
+    const warning = [clean !== original && HIDDEN_WARNING, shown !== clean && SIGNS_WARNING, CUT.test(original) && CUT_WARNING].filter(Boolean).join(" ");
     const text = warning ? `${warning}\n${shown}\n${warning}` : shown;
-    if (clean === NOT_CHECKED || text.length > TEXT_MAX) { // nobody can approve what the phone cannot show
-      const why = clean === NOT_CHECKED ? "to check for secrets" : "for one message";
-      this.mirror(`[approval] a request is too long ${why}: the phone cannot approve it`);
-      this.send(`A request is too long ${why}, so you cannot approve it here. See the desk.`, "notice").catch(() => {});
-      return "unavailable";
-    }
+    if (clean === NOT_CHECKED) return tooLong(this, "to check for secrets");
+    if (text.length > TEXT_MAX) return tooLong(this, "for one message");
     this.audit.write("ask", { dir: "out", body: text });
     this.mirror(`[REMOTE] -> ask: ${this.#body(text, "approval")}`);
     return new Promise(async (resolve) => {
@@ -576,14 +581,15 @@ export class AcpAdapter extends ProcAdapter {
       const locations = Array.isArray(tc.locations) ? tc.locations : [];
       const paths = [...locations.map((l) => l?.path), ri.file_path, ri.dir_path, ri.path, ri.absolute_path].filter(Boolean);
       const opts = m.params?.options || [];
-      const command = argText([ri.command, ri.args].flat().filter((x) => x != null && x !== "")), execute = kind === "execute";
+      const command = [ri.command, ri.args].flat().filter((x) => x != null && x !== "").map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "), execute = kind === "execute";
       const title = typeof tc.title === "string" && tc.title.trim() ? tc.title : null, named = title && title.trim().toLowerCase() !== String(kind).toLowerCase();
       const input = typeof ri === "object" ? Object.keys(ri).some((k) => !execute || k !== "cwd") : true;
       const says = command || named || input || tc.content?.length || (!execute && locations.length);
+      const cut = kind === "edit" && !command ? EDIT_TEXT : undefined;
       const detail = [execute && !command ? "The request has no command field: check the rest of this text." : null,
-        ...requestLines(tc, { used: title ? ["title"] : [], ids: ["toolCallId", "status"], max: kind === "edit" && !command ? EDIT_MAX : undefined }),
+        ...requestLines(tc, { used: title ? ["title"] : [], ids: ["toolCallId", "status"], cut }),
         ...requestLines(rest, { ids: ["sessionId", "options"] })].filter(Boolean).join("\n");
-      this.emit("request", { kind, title: title || String(kind), detail, paths, command, refuse: says ? null : SAYS_NOTHING }, (d) => {
+      this.emit("request", { kind, title: title || String(kind), detail, paths, command, strings: requestStrings({ ...tc, rest }, { cut }), refuse: says ? null : SAYS_NOTHING }, (d) => {
         const opt = opts.find((o) => o.kind === (d === "allow" ? "allow_once" : "reject_once")); // never allow_always
         this.respond(m.id, opt ? { outcome: { outcome: "selected", optionId: opt.optionId } } : { outcome: { outcome: "cancelled" } });
       });
@@ -689,6 +695,7 @@ export class CodexAppAdapter extends ProcAdapter {
     }
     if (m.id == null) return;
     const yesNo = (d) => ({ decision: d === "allow" ? "accept" : "decline" }); // never acceptForSession
+    const strings = requestStrings(p);
     const reason = typeof p.reason === "string" && p.reason ? `reason (model-written): ${p.reason}` : null;
     const rest = (used, ids = []) => requestLines(p, { used: [reason && "reason", ...used], ids: [...CODEX_IDS, ...ids] });
     if (m.method === "item/commandExecution/requestApproval") {
@@ -699,23 +706,23 @@ export class CodexAppAdapter extends ProcAdapter {
       const detail = [p.kind === "writeStdin" ? "This writes input to a running program. If you do not see the input in this text, deny it." : null,
         ...(grant?.lines || []).map((l) => `extra permission: ${l}`), reason,
         ...rest([command && "command", "additionalPermissions"], command ? ["commandActions"] : [])].filter(Boolean).join("\n"); // commandActions is a parse of the command, for display
-      this.emit("request", { kind: "command", title: command ? `command: ${command}` : net ? `network access: ${net}` : "command", detail, command, refuse,
+      this.emit("request", { kind: "command", title: command ? `command: ${command}` : net ? `network access: ${net}` : "command", detail, command, strings, refuse,
         paths: [...acts.map((a) => a?.path).filter(Boolean), ...(grant?.paths || [])], grantPaths: grant?.paths }, (d) => this.respond(m.id, yesNo(d), false));
     } else if (m.method === "item/fileChange/requestApproval") {
       // grantRoot asks for writes under that root for the rest of the session: it is
       // shown, and checked as a grant (denied if it is, or holds, a secret root).
       const changes = this.files[p.itemId] || [], files = changes.flatMap((c) => [c?.path, c?.kind?.move_path]).filter(Boolean); const root = typeof p.grantRoot === "string" && p.grantRoot ? [p.grantRoot] : [];
       if (p.grantRoot != null && !root.length) return this.respond(m.id, yesNo("deny"), false);
-      const detail = [...changes.map((c) => `${c?.kind?.type || "change"}: ${c?.path || "?"}${c?.kind?.move_path ? ` -> ${c.kind.move_path}` : ""}`),
-        files.length ? "The text of the change is not shown." : "The request does not name the files. Deny it if you cannot check them.",
+      const detail = [...changes.map((c) => `${c?.kind?.type || "change"}: ${c?.path || "?"}${c?.kind?.move_path ? ` -> ${c.kind.move_path}` : ""}\ntext of the change: ${diffText(c?.diff)}`),
+        files.length ? null : "The request does not name the files. Deny it if you cannot check them.",
         ...root.map((r) => `AND write access to everything under ${r} for the rest of the session`), reason, ...rest(["grantRoot"])].filter(Boolean).join("\n");
-      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
+      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, strings, paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
     } else if (m.method === "item/permissions/requestApproval") {
       const g = renderGrant(p.permissions);
       if (!g) { this.emit("status", "codex asked for a permission grant cerebro cannot read in full; declined"); return this.respond(m.id, { permissions: {} }, false); }
       const detail = [...g.lines, reason, ...rest(["permissions"])].filter(Boolean).join("\n");
       // Allow returns exactly the grant that was shown, every field of it.
-      this.emit("request", { kind: "permissions", title: "extra permissions (the whole grant is below)", detail, paths: g.paths, grantPaths: g.paths }, (d) => this.respond(m.id, d === "allow" ? { permissions: p.permissions, scope: "turn" } : { permissions: {} }, false));
+      this.emit("request", { kind: "permissions", title: "extra permissions (the whole grant is below)", detail, strings, paths: g.paths, grantPaths: g.paths }, (d) => this.respond(m.id, d === "allow" ? { permissions: p.permissions, scope: "turn" } : { permissions: {} }, false));
     } else if (m.method === "mcpServer/elicitation/request") this.respond(m.id, { action: "decline" }, false);
     else if (m.method === "execCommandApproval" || m.method === "applyPatchApproval") this.respond(m.id, { decision: "denied" }, false);
     else this.respondError(m.id, `cerebro does not serve ${m.method}`, false);
@@ -1191,6 +1198,8 @@ export class Bridge {
   async #request(req, respond) {
     const s = this.session;
     let d;
+    // No approval can show it, and the secret check looks at each path on the disk: a long text would stop the loop that reads /kill.
+    if (req.strings?.join("").length > 2 * TEXT_MAX) return respond(tooLong(s, "for one message"));
     if (req.refuse) d = { action: "deny", reason: req.refuse };
     else if (req.kind === "dialog") d = { action: "ask" }; // the pi gate already applied the policy
     else d = requestPolicy(req, { cwd: this.cwd, home: this.home, env: this.env, profile: this.profile, roots: this.roots });
