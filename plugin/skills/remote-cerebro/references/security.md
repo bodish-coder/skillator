@@ -169,7 +169,10 @@ disabled sandbox.
   diff, a `#` comment, a time, a line number, `db password`, `private key`); `--password x` style flags;
   `Authorization: Basic ...`; XML elements named that way, with CDATA, comments
   and child elements; the `<string>` or `<data>` after such a plist `<key>`. Replaced by
-  `[redacted:<kind>]`. The bot token and every env secret are also matched in
+  `[redacted:<kind>]`. If the hidden password of a URL has a character that can end the
+  host (`https://a:b@x?c=@y`: the host is `x`, not `y`), the marker is
+  `[redacted:url-password,THE-HOST-IS-NOT-CLEAR]`: deny such a request if you do
+  not know the host. The bot token and every env secret are also matched in
   their JSON-escaped, URL-encoded (`%3A`, lower-case hex, `+` for space) and
   base64 / base64url spellings (all three byte alignments inside a longer base64
   run). Token prefixes (`ghp_`, `glpat-`, `npm_`, `AIza`, `sk_live_` ...) match even
@@ -198,7 +201,8 @@ disabled sandbox.
     quote behind a flag (`--password "a b"c`). A value in backticks, and the part after a
     `;` or `,` in a connection string (`Password=a;b;`), count as values without quotes. A value in single
     quotes from the first `'\''` in it. A value with a doubled quote (`''`, `""`) if the
-    part before that has less than 6 characters.
+    part before that has less than 6 characters. A value after a YAML tag or anchor of more than 1000
+    characters: without that limit the pattern is slow on hostile text.
   - YAML that needs a full parser: list items below a key without a tag or comment,
     a `? key`, and a nested key with a harmless name (`passwords:` then `db: x`, also
     in JSON). To hide all text below each such name would also hide normal output.
@@ -209,7 +213,9 @@ disabled sandbox.
     commented block directly below an empty secret key. A key after more than 1000
     characters on its line, after a `(`, or with only a comment, a tag, `>` or
     `>-` after another word without quotes (`db password: >` looks the same as a
-    prompt, `if token: # x` is code).
+    prompt, `if token: # x` is code). A key on a context line of `grep -n`
+    (`4-password: |`, `a.yml-4-  password: |`): the `-` looks the same as a part of the name
+    or as a list item.
   - In whole text, directly after a base64 key without padding: a YAML block in `//`
     comments or with a key such as `db password`. The key takes the first word.
   - Text that is glued to a base64 key without its end, or follows it in an element that

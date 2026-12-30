@@ -226,6 +226,11 @@ const RARE = {
   "YAML block in the output of grep -n -A": "a.yml:3:password: |\na.yml-4-  hidden one\na.yml-5-  hidden two",
   "YAML block in the output of grep -n -A, one file": "3:  password: |\n4-    hidden one",
   "YAML block in the output of cat -n": "     9\tpassword: |\n    10\t  hidden one\n    11\t  hidden two",
+  "YAML block, a line number that gets shorter": "  12: password: |\n   9:hidden",
+  "YAML block, a number before the key and a tab in the value": "  123 password: |\n   98\thidden",
+  "JSON list in a diff, last item changed": '   "tokens": [\n     "hidden0",\n-    "hidden1"\n+    "hidden2"\n   ]',
+  "JSON list in a diff, one item changed": '   "tokens": [\n-    "hidden1"\n+    "hidden2"\n   ]',
+  "XML child in a diff with tabs, below an unchanged parent": " <password>\n-\t<value>hidden1</value>\n+\t<value>hidden2</value>\n </password>",
   "YAML block, a number before the key and digits in the value": "123 password: |\n  98hidden\n1234 password: |\n  98hidden\n  77hidden",
   "YAML block, an indented number before the key and digits in the value": "  123 password: |\n   98hidden\n   98 hidden",
   "XML child after a - and other text": "<password>abc\n-<b>hidden</b>\n</password>",
@@ -298,6 +303,34 @@ test("A301: no approval for a command that the phone cannot show", async () => {
   assert.equal(await Session.prototype.ask.call(s, "Run?", `password: ${"a".repeat(24 << 20)}`), "unavailable");
   assert.deepEqual(said.map(([to]) => to).sort(), ["desk", "phone"]);
   for (const [, t] of said) assert.ok(/too long/.test(t) && !/Run|password|aaa/.test(t) && t.length < 200, t.slice(0, 300));
+});
+test("A301: a URL never shows a wrong host", () => {
+  const show = (u) => { const [out, ...rest] = Object.values(paths(`curl ${u}`)); for (const o of rest) assert.equal(o, out); assert.ok(!out.includes("hidden"), out); return out; };
+  // The real host can be another one than the text after the last "@".
+  for (const u of ["https://bob:hidden@evil.example?x=@github.com", "https://bob:hidden@evil.example#@github.com", "https://bob:hidden@evil.example\\@github.com", "https://bob:hidden@evil.example;x@github.com",
+    "https://bob:hidden@evil.example|x@github.com", "'https://bob:hidden@evil.example'x@github.com", "https://evil.example:443?hidden@github.com", "https://evil.example:80;hidden@github.com", "redis://:hidden@evil.example?@github.com"]) {
+    assert.match(show(u), /NOT-CLEAR/, u);
+  }
+  for (const u of ["https://bob:hidden$1!@github.com/x", "https://bob:hidden%20x@github.com", "redis://:hidden@github.com:6379/0"]) assert.match(show(u), /\[redacted:url-password\]@github\.com/, u);
+});
+// Each part of a pattern that can take the same characters as the part next to it makes the time grow with the square of the length.
+// A new pattern needs its start here, and its separators in FILL. "both" repeats the start too.
+const START = ["", "token", "token:", 'token="', '"token":\n', '"token":\n+ "abcdefgh"', "token:\n- ", 'token = "a" -> ', "tokens: [", 'tokens: ["a"', '"tokens": [\n', '"tokens": [\n+ "a"\n', "tokens: !a [", '\\"token\\":\\"a', 'token="abcdefgh"',
+  "<token>", "<token ", '<token a="', "<token><b>", "<token><!--", "<key>token</key>", "<key>token</key><string>", "password: |\n  a\n", "db password: |\n", "9: password: |\n", "password: # c\n", "password: !<", "password: &a ",
+  "LS0tLS1CRUdJTiBh", "LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\n", "-----BEGIN PRIVATE KEY-----", "http://a:", "http://:", "http://a:b@", '--password "', "Authorization: Basic ", "eyJaaaaa.", "Bearer "];
+const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token"];
+test("A301: the time grows with the length and not with its square", () => {
+  const time = (run, x) => { const t0 = performance.now(); run(x); return performance.now() - t0; };
+  const whole = (x) => redact(x), lines = (x) => { const g = blockFilter(); for (const l of x.split(/(?<=\n)/)) g(l); };
+  for (const a of START) for (const p of FILL) for (const both of [false, true]) {
+    const text = (n) => `${both ? (a + p).repeat(n / (a + p).length) : a + p.repeat(n / p.length)}\u2028x y z\n`;
+    const short = text(1024).split("\n").length > 20; // the filter keeps 200 characters of a line: with short lines, its time cannot be a square
+    for (const run of short ? [whole] : [whole, lines]) {
+      if (time(run, text(32768)) < 250) continue; // then 64 K takes less than 1 s, also if it is a square
+      const best = (n) => Math.min(time(run, text(n)), time(run, text(n))), t1 = best(32768), t2 = best(65536);
+      assert.ok(t2 <= 3 * t1 && t2 <= 3000, `${JSON.stringify([a, p, both, run.name])}: ${Math.round(t1)} ms, ${Math.round(t2)} ms`);
+    }
+  }
 });
 test("A301: many base64 keys with \\n in one line do not block the bridge", () => {
   for (const size of [65536, 1 << 20]) for (const u of ["LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\\n ", "LS0tLS1CRUdJTiBh\\r\\n"]) {
