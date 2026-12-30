@@ -1407,7 +1407,9 @@ export async function runNative(sup, { home, tickMs = 1000, watchdog = true } = 
  *  does not reach it) that enforces the native route's limits even when the
  *  supervisor cannot: supervisor gone (SIGKILL, crash) -> tear down now; past
  *  expiresAt (+5 s grace) -> tear down; heartbeat stale for 30 s while the
- *  supervisor is alive (wedged) -> tear down. It exits as soon as the state is no
+ *  supervisor is alive (wedged) -> tear down. When it cannot tell if the supervisor or
+ *  the host is still that process, it keeps the lock and asks again for unsureMs. Then
+ *  the time limit wins: a pid that never stopped being alive is stopped. It exits as soon as the state is no
  *  longer armed or belongs to another arming. */
 export function spawnWatchdog(home, env = process.env) {
   const id = crypto.randomBytes(8).toString("hex");
@@ -1417,16 +1419,16 @@ export function spawnWatchdog(home, env = process.env) {
   w.unref();
   return w.pid;
 }
-export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30e3, graceMs = 5e3, staleMs = TEARDOWN_STALE_MS } = {}) {
+export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30e3, graceMs = 5e3, unsureMs = 30e3, staleMs = TEARDOWN_STALE_MS } = {}) {
   const beat = path.join(stateDir(home), "heartbeat");
   const supIdent = procIdentity(supPid); // so a reused supervisor pid is never killed
-  let last = Date.now();
+  let last = Date.now(), unsure = 0;
   for (;;) {
     await sleep(pollMs);
     const now = Date.now(); const slept = now - last > pollMs + 5000; last = now; // the machine slept: so did the supervisor
     const st = readState(home);
     if (!st?.armed || st.watchdogId !== id) return 0;
-    let alive = pidAlive(supPid);
+    const alive = pidAlive(supPid);
     let hb = 0; try { hb = Number(fs.readFileSync(beat, "utf8")) || 0; } catch { /* no beat yet */ }
     const reason = !alive ? "supervisor gone" : now >= Date.parse(st.expiresAt) + graceMs ? "ttl"
       : (!slept && hb && now - hb > wedgeMs) ? "supervisor wedged" : null;
@@ -1437,12 +1439,16 @@ export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30
     const claim = teardownClaim(home, "watchdog", { staleMs });
     if (!claim) continue;
     try {
-      if (alive && !(supIdent && procIdentity(supPid) === supIdent)) alive = false; // that pid is someone else now
+      const lk = readJsonFile(lockFile(home));
+      const sup = lockHolder({ pid: supPid, ident: supIdent ?? (lk?.pid === supPid ? lk.ident : null) });
+      const child = lockHolder({ pid: st.childPid, ident: st.childIdent });
+      if (sup === "unknown" || child === "unknown") { unsure ||= now; if (now - unsure < unsureMs) continue; }
       // Stop the supervisor FIRST: it must not start a teardown of its own while this one runs.
-      if (alive) { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } }
+      if (sup !== "gone") { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } }
+      if (child !== "gone") killTree(st.childPid, { detached: true });
       orphanCleanup(home, () => {}, { reason: `watchdog: ${reason}` }); // re-entrant: this process holds the marker
       try { new Audit(path.join(stateDir(home), "audit.log")).write("kill", { reason: `watchdog: ${reason}` }); } catch { /* best effort */ }
-      const lk = readJsonFile(lockFile(home)); if (lk && lk.pid === supPid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
+      if (readJsonFile(lockFile(home))?.pid === supPid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
     } finally { claim.release(); }
     return 0;
   }

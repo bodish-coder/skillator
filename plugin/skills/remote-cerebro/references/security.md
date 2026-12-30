@@ -439,7 +439,11 @@ The TTL of a native route is enforced by two processes:
    (wedged; not counted across a laptop sleep): tear down. Teardown is the
    orphan cleanup above (identity-checked kill, codex `requirements.toml`
    restored, `disable-remote-control` / `agy remote-control stop` for the
-   daemon routes), then the supervisor is killed and the lock removed. It exits as
+   daemon routes); the supervisor is killed before it and the lock removed after it. If the
+   start time of the supervisor or the host cannot be read, the watchdog keeps the lock and
+   asks again for 30 s. Then the time limit wins: it stops a pid that is still alive without
+   the identity check, because that pid was alive each time it asked. In that case only, a pid
+   that was reused in the last moment can be hit. It exits as
    soon as the state is no longer armed or belongs to a newer arming.
 
 Selftested end to end with the supervisor in its own process (SEC6-SEC9): killed

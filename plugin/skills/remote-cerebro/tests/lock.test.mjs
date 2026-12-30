@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { stateDir } from "../hooks/cerebro-core.mjs";
+import { procIdentity, stateDir } from "../hooks/cerebro-core.mjs";
 
 const BRIDGE = new URL("../hooks/cerebro-bridge.mjs", import.meta.url).href, DEAD = 2 ** 22 + 777;
 // The real query runs too long and is stopped, after 0.2 s and not after 15 s. slow: "all", "others" (not for its own pid) or "none".
@@ -65,4 +65,30 @@ test("A306: a takeover that was so slow that another arming got the mutex does n
   fs.writeFileSync(path.join(stateDir(home), "state.json"), JSON.stringify({ armed: true, route: "agy-session", bin: { file: process.execPath, pre: ["-e", swap] } }));
   const arm = child(t, home, "none", ARM); await next(arm); arm.send("go");
   assert.match(await next(arm), /^refused:lock could not take the lock/); assert.equal(fs.readFileSync(f, "utf8"), raw); assert.ok(fs.existsSync(mutex));
+});
+// A311: the watchdog at the time limit, when the query gives no answer.
+const WATCH = `process.send("ready"); process.once("message", async (o) => { const t = Date.now(); await br.runWatchdog(home, "w", o.sup, { pollMs: 50, graceMs: 0, unsureMs: o.unsureMs }); process.send({ ms: Date.now() - t }); });`;
+const idle = (t) => { const p = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); t.after(() => p.kill()); return p; };
+const over = (p) => p.exitCode !== null || p.signalCode !== null;
+/** A supervisor that hangs after its time limit, and its host. ident: what the arming recorded. */
+async function hung(t, slow, unsureMs, ident = procIdentity) {
+  const sup = idle(t), host = idle(t), [home, lock] = mkHome(t, { pid: sup.pid, ident: ident(sup.pid), kind: "native", host: "cursor" });
+  const state = path.join(stateDir(home), "state.json");
+  fs.writeFileSync(state, JSON.stringify({ armed: true, kind: "native", host: "cursor", route: "cursor-worker", pid: sup.pid, childPid: host.pid, childIdent: ident(host.pid), watchdogId: "w", expiresAt: new Date(Date.now() - 1000).toISOString() }));
+  const w = child(t, home, slow, WATCH); await next(w); w.send({ sup: sup.pid, unsureMs });
+  return { sup, host, lock, w, armed: () => JSON.parse(fs.readFileSync(state, "utf8")).armed };
+}
+test("A311: a watchdog that cannot identify the supervisor keeps the lock and the state while it tries again", { timeout: 60000 }, async (t) => {
+  const h = await hung(t, "others", 1e6); await new Promise((ok) => setTimeout(ok, 3000));
+  assert.deepEqual([over(h.sup), over(h.host), fs.existsSync(h.lock), h.armed()], [false, false, true, true]);
+});
+test("A311: no answer to the end: the supervisor and the host are stopped before the lock goes", { timeout: 60000 }, async (t) => {
+  const h = await hung(t, "others", 1500), { ms } = await next(h.w); await new Promise((ok) => setTimeout(ok, 500));
+  assert.deepEqual([over(h.sup), over(h.host), fs.existsSync(h.lock), h.armed()], [true, true, false, false]); assert.ok(ms >= 1500, `${ms}`);
+});
+test("A311: with an answer: the known supervisor is stopped at once, and a host pid that is another process now is left alone", { timeout: 60000 }, async (t) => {
+  const h = await hung(t, "none", 1e6); await next(h.w); await new Promise((ok) => setTimeout(ok, 500));
+  assert.deepEqual([over(h.sup), over(h.host), fs.existsSync(h.lock), h.armed()], [true, true, false, false]);
+  const o = await hung(t, "none", 1e6, () => "another"); await next(o.w); await new Promise((ok) => setTimeout(ok, 500));
+  assert.deepEqual([over(o.sup), over(o.host), fs.existsSync(o.lock)], [true, false, false]); // the watchdog identified its supervisor itself, at its start
 });
