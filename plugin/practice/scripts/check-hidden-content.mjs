@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // F289: scan skill markdown for hidden or smuggled text (HTML comments, invisible characters, concealed elements).
-// It does not find: text in the colour of its background or moved off the page, a class or a <style> block that
-// hides, a closed <details>, or a link line that no one uses, such as [//]: # (text).
+// It reads only our own skill files, and it is not a parser of HTML or CSS. It does not find:
+// - other CSS that hides: a small opacity such as 0.01, a colour like the background, a place off the page,
+//   a class, a <style> block, a CSS escape or comment;
+// - a tag or a style that is written with HTML entities or backslash escapes;
+// - a closed <details>, <template>, <script>, <!DOCTYPE ..> or <? .. ?>, or a link line that no one uses: [//]: # (text);
+// - a comment in a code fence that a list or an HTML block ends early.
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,16 +16,41 @@ const DEFAULT_SKILLS = 'plugin/skills';
 const HIDDEN_STYLE = String.raw`(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:font-size|opacity)\s*:\s*0(?!\.?\d*[1-9]))`;
 
 export const RULES = [
-  // Without an end, a comment at the start of a line hides all that follows.
-  { id: 'html-comment', re: /<!--[\s\S]*?-->|^[ \t>*+\-\d.)]*<!--[\s\S]*/m, message: 'HTML comment' },
-  // Soft hyphen, zero-width characters and joiners, text-direction marks, byte order mark, tag characters.
-  { id: 'invisible-character', re: /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/u, message: 'invisible character' },
+  // Closed or not. Code shows its comments to the reader, so it does not count.
+  { id: 'html-comment', re: /<!--/, message: 'HTML comment', outsideCode: true },
+  // The one exception is a single U+FE0F after an emoji.
+  { id: 'invisible-character', re: /(?<!\p{Extended_Pictographic})\uFE0F|(?!\uFE0F)[\p{Default_Ignorable_Code_Point}\p{Cf}]/u, message: 'invisible character' },
   {
     id: 'hidden-element',
-    re: new RegExp(String.raw`<[a-z][\w-]*(?=\s)[^>]*?\s(?:hidden(?=[\s=>/])|style\s*=\s*(?:"[^">]*?|'[^'>]*?)?${HIDDEN_STYLE})`, 'i'),
+    // First an attribute of any tag, with quoted values read whole; then the older, wider form for span and div.
+    re: new RegExp(String.raw`<[a-z][\w:-]*(?=[\s/])(?:"[^"]*"|'[^']*'|[^"'>])*?(?<=[\s/"'])(?:hidden(?=[\s=>/]|$)|style\s*=\s*(?:"[^"]*?|'[^']*?|[^\s"'>]*?)${HIDDEN_STYLE})`
+      + String.raw`|<(?:span|div)\b[^>]*\b(?:hidden|style\s*=\s*["'][^"']*${HIDDEN_STYLE})`, 'i'),
     message: 'concealed HTML element',
   },
 ];
+
+const blank = text => text.replace(/[^\n]/g, ' ');
+
+/** Blanks the code spans. */
+const blankSpans = text => text.replace(/\\[^\n]|(?<!`)(`+)(?!`)([^]*?[^`])\1(?!`)|`+/g, (all, ticks) => ticks ? blank(all) : all);
+
+/** The same text, at the same places, with the code blanked. When it is not clear that a text is code, it stays. */
+function withoutCode(text) {
+  let fence;
+  const lines = text.split('\n').map(line => {
+    const mark = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line.replace(/\r$/, ''));
+    if (!fence) {
+      if (mark) fence = { ticks: mark[2], top: !mark[1] };
+      return line;
+    }
+    if (mark && mark[2].startsWith(fence.ticks) && !mark[3].trim()) { fence = undefined; return line; }
+    return fence.top ? blank(line) : line;   // a fence with spaces before it can be in a list, which can end it
+  });
+  // A span can start on an earlier line of its paragraph, or a heading can end it, so both readings must agree.
+  const each = lines.map(blankSpans).join('\n');
+  const whole = lines.join('\n').split(/(\n[ \t\r]*\n)/).map(blankSpans).join('');
+  return lines.join('\n').replace(/<!--/g, (all, at) => each.startsWith(all, at) || whole.startsWith(all, at) ? all : blank(all));
+}
 
 export function listSkillMarkdown({ root = repo, skillsDir = DEFAULT_SKILLS } = {}) {
   const skillsRoot = resolve(root, skillsDir);
@@ -53,15 +82,16 @@ function lineNumberAt(text, index) {
 export function scanText(text, rules = RULES) {
   const findings = [];
   for (const rule of rules) {
+    const read = rule.outsideCode ? withoutCode(text) : text;
     const flags = rule.re.flags.includes('g') ? rule.re.flags : `${rule.re.flags}g`;
     const re = new RegExp(rule.re.source, flags);
-    let match = re.exec(text);
+    let match = re.exec(read);
     while (match) {
       const line = lineNumberAt(text, match.index);
-      const sample = match[0].replace(/\s+/g, ' ').trim().slice(0, 120);
+      const sample = text.slice(match.index, match.index + Math.max(match[0].length, 120)).replace(/\s+/g, ' ').trim().slice(0, 120);
       findings.push({ id: rule.id, line, message: rule.message, sample });
       if (match.index === re.lastIndex) re.lastIndex++;
-      match = re.exec(text);
+      match = re.exec(read);
     }
   }
   return findings;

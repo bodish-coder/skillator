@@ -104,6 +104,26 @@ test('F289: hidden scan finds each form of hidden text, and leaves visible text 
   for (const text of ['<svg aria-hidden="true">x</svg>', 'the hidden file <name>', 'write `<!--` first', '<p style="opacity:0.5; font-size:0.9em">x</p>', 'a <b>bold</b> word', 'é 👩']) assert.equal(ids(text), '', text);
 });
 
+test('F289: hidden scan finds every character that no reader sees, and one emoji mark is allowed', () => {
+  const ids = text => scanText(text).map(finding => finding.id).join();
+  for (const code of [0x34F, 0x61C, 0x115F, 0x17B4, 0x180B, 0x2065, 0x206A, 0x3164, 0xFE00, 0xFE0E, 0xFFA0, 0xFFF9, 0x1D173, 0xE0100, 0xE0FFF]) assert.equal(ids(`a${String.fromCodePoint(code)}b`), 'invisible-character', code.toString(16));
+  assert.equal(ids('the \u2694\uFE0F mark'), '');
+  for (const text of ['a\uFE0F', '\u2694\uFE0F\uFE0F', '\u{1F468}\u200D\u{1F4BB}']) assert.equal(ids(text), 'invisible-character', JSON.stringify(text));
+});
+
+test('F289: hidden scan flags each comment outside code, whatever stands before it', () => {
+  const lines = text => scanText(text).map(finding => `${finding.id} ${finding.line}`).join();
+  for (const text of ['word <!-- open', 'word <!-- x --> word', '| a | <!-- x', '\\`<!-- x -->\\`', '``<!-- x -->`', '`a` <!-- x --> `b`']) assert.equal(lines(text), 'html-comment 1', text);
+  for (const [text, line] of [['`a\nb` <!-- x --> `c`', 2], ['a `\n<!-- x -->\n` b', 2], ['# a ` b\nc ` d ` <!-- x --> `', 2], ['```\ncode\n```\n<!-- x', 4], ['````\n```\n````\n<!-- x', 4], ['```a`b\n<!-- x', 2], ['- a\n  ```\n<!-- x -->\n', 3]]) assert.equal(lines(text), `html-comment ${line}`, text);
+  for (const text of ['write `<!--` first', '``a ` <!-- x --> b``', '```\n<!-- x -->\n```\n', '~~~html\n```\n<!-- x -->\n~~~\n', '```\n<!-- a fence without an end is code']) assert.equal(lines(text), '', text);
+});
+
+test('F289: hidden scan finds a hidden element in each way to write its attributes', () => {
+  for (const text of ['<span style="a>b;display:none">x</span>', '<p title="a > b" hidden>x</p>', "<p title='>' style='display:none'>x</p>", '<span title="x"hidden>x</span>', '<p title="x"style="display:none">x</p>', '<span/hidden>x</span>', '<p/style="display:none">x</p>',
+    "<span title=it's hidden>x</span>", '<p style=color:red;display:none>x</p>', '<p hidden']) assert.deepEqual(scanText(text).map(finding => finding.id), ['hidden-element'], text);
+  for (const text of ['<p title="the hidden file">x</p>', '<p data-hidden="1">x</p>', 'cat <token.txt` is hidden', '<p title="style=display:none">x</p>']) assert.deepEqual(scanText(text), [], text);
+});
+
 test('F289: hidden scan reads the reference files and folders of a skill', () => {
   const root = mkdtempSync(join(tmpdir(), 'skill-hidden-'));
   mkdirSync(join(root, 'plugin/skills/demo/references/deep'), { recursive: true });
@@ -120,6 +140,13 @@ test('hidden scan walks fixture skills tree', () => {
   assert.equal(violations.length, 1);
   assert.equal(listSkillMarkdown({ root }).length, 1);
   assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /hidden instruction/);
+});
+
+test('F289: the CI job runs the size, layout and hidden-content commands on both systems', () => {
+  const job = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  for (const name of ['skill-size', 'skill-layout', 'hidden-content']) assert.match(job, new RegExp(`^ +run:(?: >\\s+| )node plugin/practice/scripts/check-${name}\\.mjs\\b`, 'm'));
+  assert.match(job, /ubuntu-latest/);
+  assert.match(job, /windows-latest/);
 });
 
 test('F289 F290: the size and hidden-content commands exit 1 on a violation, and the size limit is exact', () => {
