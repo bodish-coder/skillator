@@ -1263,7 +1263,8 @@ export function pidAlive(pid) {
 const identCmd = (pid) => IS_WIN
   ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `[System.Diagnostics.Process]::GetProcessById(${Number(pid)}).StartTime.ToUniversalTime().Ticks`]]
   : ["ps", ["-o", "lstart=", "-p", String(Number(pid))]];
-const identOf = (out) => { const s = String(out || "").trim(); return s ? `${IS_WIN ? "win" : "ps"}:${s}` : null; };
+/** Windows gives a number. Another text (a warning of a profile) is no answer, so not another process. */
+const identOf = (out) => { const s = String(out || "").trim(); return (IS_WIN ? /^\d+$/.test(s) : s) ? `${IS_WIN ? "win" : "ps"}:${s}` : null; };
 function linuxIdent(pid) {
   const st = fs.readFileSync(`/proc/${Number(pid)}/stat`, "utf8");
   const f = st.slice(st.lastIndexOf(")") + 2).split(" "); // field 3 (state) is f[0]; field 22 (starttime) is f[19]

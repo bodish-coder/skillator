@@ -1446,7 +1446,7 @@ export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30
     let hb = 0; try { hb = Number(fs.readFileSync(beat, "utf8")) || 0; } catch { /* no beat yet */ }
     const reason = !alive ? "supervisor gone" : now >= Date.parse(st.expiresAt) + graceMs ? "ttl"
       : (!slept && hb && now - hb > wedgeMs) ? "supervisor wedged" : null;
-    if (!reason) continue;
+    if (!reason) { unsure = 0; why = null; continue; } // it can recover
     // The supervisor's own teardown in progress (marker held, beat fresh) is left to
     // finish, however long its CLI calls take: one owner, never two. A marker that
     // goes stale (the supervisor wedged or died mid-teardown) is taken over.
