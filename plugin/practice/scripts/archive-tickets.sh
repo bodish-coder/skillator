@@ -24,6 +24,9 @@
 # Nothing is deleted: every moved line is written to the archive, appended to
 # the archive's section of the same name. Runs check-tickets.sh before and
 # after. Write it during a drain (tickets-zordon), then commit both files.
+#
+# Limit (A307): an editor does not take the board lock. Each file is compared with the text that was
+# read immediately before it is replaced; a save between those two commands is not seen.
 set -e
 
 prog=archive-tickets.sh
@@ -43,7 +46,7 @@ closed_since() {
     echo "@@WORK $_now"
     cat "$_board"
     git -C "$_top" log --format='%H %ct' -- "$_rel" | while read -r h ct; do
-      echo "@@COMMIT $ct"
+      printf '\n@@COMMIT %s\n' "$ct"                # a text without a final newline ends here too
       git -C "$_top" show "$h:$_rel" 2>/dev/null || true
     done
   } | awk '
@@ -228,7 +231,7 @@ run() {
     return 0
   fi
 
-  has=0; [ -f "$archive" ] && has=1
+  has=0; [ -f "$archive" ] && { has=1; cp "$archive" "$tw/archive.was"; }
   merge_archive "$tw/out.move" "${archive}" "$has" > "$tw/archive.new"
   b0=$(wc -l < "$board" | tr -d ' ')
   a0=0; [ "$has" = 1 ] && a0=$(wc -l < "$archive" | tr -d ' ')
@@ -237,13 +240,15 @@ run() {
   # Archive first: a crash between the two writes leaves an ID in both files,
   # which check-tickets.sh reports as a duplicate - never a lost ticket.
   # A307: a signal waits for both; a board that is refused takes the archive back.
-  if [ "$has" = 1 ]; then cp "$archive" "$tw/archive.was"; cp -p "$archive" "$archive.tmp.$$"; fi
+  [ "$has" = 0 ] || cp -p "$archive" "$archive.tmp.$$"
   cp -p "$board" "$board.tmp.$$"                    # keeps the mode
   cat "$tw/archive.new" > "$archive.tmp.$$"
   cat "$tw/out.keep" > "$board.tmp.$$"
   board_held "$board" ||
     die "another program took the board lock or changed $board meanwhile; nothing was written, run it again"
   trap '' HUP INT TERM
+  if [ "$has" = 1 ]; then cmp -s "$tw/archive.was" "$archive"; else [ ! -e "$archive" ]; fi ||
+    die "another program changed $archive meanwhile; nothing was written, run it again"
   mv -f "$archive.tmp.$$" "$archive" || die "cannot replace $archive"
   if ! ( board_put "$board.tmp.$$" "$board" ); then
     cmp -s "$archive" "$tw/archive.new" || die "$archive was changed too - compare it with the board by hand"

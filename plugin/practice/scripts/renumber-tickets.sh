@@ -8,6 +8,8 @@
 #                                             # TICKETS.md is take: both
 #   sh renumber-tickets.sh [--dry-run] [board]   # default: <top>/TICKETS.md
 #   git commit                                # the merge commit carries it
+#   sh renumber-tickets.sh --merged <merge commit>   # that merge is published already: the
+#                                             # changes are staged for a new commit
 #   sh renumber-tickets.sh --selftest
 #
 # Collision: an ID on a source ticket line that the merge base does not have
@@ -43,7 +45,11 @@
 #     pre-merge-commit is not used: git has not written MERGE_HEAD yet there.
 # Not covered: `git pull --rebase` and cherry-pick (no MERGE_HEAD) and
 # --no-verify; a clone that never ran --install - check-tickets.sh fails on
-# the duplicate there, and renumber-tickets.sh is the fix.
+# the duplicate there, and renumber-tickets.sh is the fix. A fast-forward onto
+# such a merge only gets a warning with the --merged command: it is published.
+# Limit (A307): an editor does not take the board lock. Each file is compared with
+# the text that was read immediately before it is written; a save between those two
+# commands is not seen. SIGKILL between two files leaves the later ones as they were.
 set -e
 prog=renumber-tickets.sh
 die() { echo "$prog: $1" >&2; exit "${2:-1}"; }
@@ -104,13 +110,13 @@ hold_board() {
   else board_lock "$1.lock"; fi
 }
 
-# renumber <dry> <board> [made]: made=1 is the post-merge hook - the merge
-# commit is HEAD already, so the destination is HEAD^1 and the source HEAD^2.
+# renumber <dry> <board> [made]: made=<commit> is a merge that exists already (HEAD in the
+# post-merge hook), so the destination is its first parent and the source its second.
 renumber() {
   dry=$1 board=$2 made=${3:-0}
   top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a git repo"
   cd "$top"
-  if [ "$made" = 1 ]; then D=$(git rev-parse HEAD^1) S=$(git rev-parse HEAD^2)
+  if [ "$made" != 0 ]; then D=$(git rev-parse -q --verify "$made^1") && S=$(git rev-parse -q --verify "$made^2") || die "'$made' is not a merge commit" 2
   else
     git rev-parse -q --verify MERGE_HEAD >/dev/null ||
       die "no merge in progress - run between 'git merge --no-commit <source>' and its commit"
@@ -190,28 +196,40 @@ renumber() {
 
   # Rewrite source-added lines in every text file the source added or changed.
   # A307: all texts are made first, then the board is written first: refused, nothing is written.
+  # Another file that changed since is read and made again.
+  rewrite() {                                       # <n> <path>
+    : > "$t/rows.$1"; cp "$2" "$t/in.$1"
+    awk -v mapf="$t/map" -v addf="$t/add.$1" -v rowsf="$t/rows.$1" -v board="$isb" \
+      "$REWRITE" "$t/map" "$t/add.$1" "$t/in.$1" > "$t/out.$1"
+  }
   : > "$t/w.board"; : > "$t/w.rest"; n=0
   git diff --numstat --no-renames "$M" "$S" | while IFS=$(printf '\t') read -r a b p; do
     [ "$a" = - ] && continue                        # binary
     [ -f "$p" ] || continue                         # deleted in the merge
     git show "$S:$p" > "$t/s" 2>/dev/null || continue
     { git show "$M:$p" 2>/dev/null; git show "$D:$p" 2>/dev/null; } > "$t/old" || true
-    awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/s" > "$t/add"
-    : > "$t/rows"; isb=0; { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; } && isb=1
-    awk -v mapf="$t/map" -v addf="$t/add" -v rowsf="$t/rows" -v board="$isb" \
-      "$REWRITE" "$t/map" "$t/add" "$p" > "$t/out"
-    if [ -s "$t/rows" ]; then
-      n=$((n + 1)); mv "$t/out" "$t/out.$n"; mv "$t/rows" "$t/rows.$n"
-      if [ "$p" = "$rel" ]; then echo "$n $p" >> "$t/w.board"; else echo "$n $p" >> "$t/w.rest"; fi
+    n=$((n + 1)); isb=0; { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; } && isb=1
+    awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/s" > "$t/add.$n"
+    rewrite "$n" "$p"
+    if [ -s "$t/rows.$n" ]; then
+      if [ "$p" = "$rel" ]; then echo "$n $isb $p" >> "$t/w.board"; else echo "$n $isb $p" >> "$t/w.rest"; fi
     fi
   done
   board_held "$board" || die "$REFUSED"
+  trap '' HUP INT TERM                              # a signal waits for all files: the next run sees only the board
   cat "$t/w.board" "$t/w.rest" > "$t/w"
-  while read -r n p; do
+  while read -r n isb p; do
     if [ "$p" = "$rel" ]; then
       cp -p "$p" "$p.tmp.$$"; cat "$t/out.$n" > "$p.tmp.$$"
       board_put "$p.tmp.$$" "$p"
-    else cat "$t/out.$n" > "$p"; fi                 # keeps mode and line endings
+    else
+      i=0
+      until cmp -s "$t/in.$n" "$p"; do
+        i=$((i + 1)); [ "$i" -le 5 ] || { echo "$prog: $p changes all the time; it was not written" >&2; continue 2; }
+        rewrite "$n" "$p"
+      done
+      cat "$t/out.$n" > "$p"                        # keeps mode and line endings
+    fi
     git add -- "$p"
     sed "s#^#renumbered: $p:#" "$t/rows.$n"
   done < "$t/w"
@@ -281,13 +299,13 @@ hook() {
   [ -f TICKETS.md ] || return 0
   if [ "$kind" = post-merge ]; then
     [ "$squash" = 1 ] && return 0
+    # A307: a fast-forward ONTO a merge commit is another clone's merge, not ours to fold; board-fresh
+    # makes one while its caller holds the board lock. So only name the duplicate and the repair.
+    case $(git log -g -1 --format=%gs HEAD 2>/dev/null) in *Fast-forward) warn_duplicates; return 0 ;; esac
     git rev-parse -q --verify HEAD^2 >/dev/null || return 0        # fast-forward
     git rev-parse -q --verify HEAD^3 >/dev/null && return 0        # octopus: by hand
     [ "$(git rev-parse HEAD^1)" = "$(git rev-parse -q --verify ORIG_HEAD)" ] || return 0
-    # A307: a fast-forward ONTO a merge commit is another clone's merge, not ours to fold; board-fresh
-    # makes one while its caller holds the board lock.
-    case $(git log -g -1 --format=%gs HEAD 2>/dev/null) in *Fast-forward) return 0 ;; esac
-    d=HEAD^1 src=HEAD^2 made=1
+    d=HEAD^1 src=HEAD^2 made=HEAD
   else
     git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
     [ -z "$(git diff --name-only --diff-filter=U)" ] || return 0   # git refuses the commit anyway
@@ -304,11 +322,11 @@ hook() {
   { echo "== $(date '+%Y-%m-%d %H:%M:%S') $kind: $(git rev-parse --short "$src") into $(git rev-parse --short "$d")"
     echo "$out"; } >> "$log"
   if [ "$rc" != 0 ]; then
-    case "$made$out" in 1*"nothing was written"*|1*" is locked by "*)
+    case "$made$out" in HEAD*"nothing was written"*|HEAD*" is locked by "*)
       echo "$prog: the merge is committed with the colliding IDs in it - run: sh '$here/$prog' --hook post-merge (log: $log)" >&2
       exit 1 ;;
     esac
-    if [ "$made" = 1 ]; then
+    if [ "$made" != 0 ]; then
       echo "$prog: merge committed with the renumbering staged but not folded in - fix the lines above, then git add them and git commit --amend --no-edit (log: $log)" >&2
     else
       echo "$prog: commit stopped - fix the lines above, git add them, commit again (log: $log)" >&2
@@ -317,9 +335,23 @@ hook() {
   fi
 }
 
+# warn_duplicates: after a fast-forward. The merge that brought them is the oldest one whose board has them.
+warn_duplicates() {
+  dups() { ids | sort | uniq -d | paste -sd' ' -; }
+  d=$(cat TICKETS.md TICKETS-archive.md 2>/dev/null | dups)
+  [ -n "$d" ] || return 0
+  echo "$prog: WARNING: TICKETS.md has the same ID on two tickets: $d (merged in a clone without this guard)" >&2
+  for c in $(git rev-list --merges --reverse ORIG_HEAD..HEAD); do
+    [ -n "$({ git show "$c:TICKETS.md"; git show "$c:TICKETS-archive.md"; } 2>/dev/null | dups)" ] || continue
+    echo "$prog: run: sh '$here/$prog' --merged $(git rev-parse --short "$c") && git commit -m 'renumber duplicate ticket IDs'" >&2
+    return 0
+  done
+  echo "$prog: no merge of this pull made it: give one of the two a new number by hand, sh '$here/next-id.sh' <letter>" >&2
+}
+
 # fold <made>: put what renumber staged into the merge commit just made (post-merge only).
 fold() {
-  [ "$1" = 1 ] && [ -s "$t/coll" ] || return 0
+  [ "$1" != 0 ] && [ -s "$t/coll" ] || return 0
   old=$(git rev-parse HEAD)
   new=$({ git cat-file commit HEAD | sed '1,/^$/d'
           printf '\nTicket IDs renumbered (renumber-tickets.sh):\n'
@@ -573,8 +605,9 @@ case ${1:-} in
   --selftest) selftest ;;
   --dry-run) renumber 1 "${2:-}" ;;
   --install) install ;;
+  --merged) [ -n "${2:-}" ] || die "--merged wants a merge commit" 2; renumber 0 "" "$2" ;;
   --hook) shift; hook "$@" ;;
   --merge-driver) shift; merge_driver "$@" ;;
-  -*) die "usage: $prog [--dry-run] [board] | --install | --hook <hook-name> [args] | --merge-driver %O %A %B | --selftest" 2 ;;
+  -*) die "usage: $prog [--dry-run] [board] | --merged <merge commit> | --install | --hook <hook-name> [args] | --merge-driver %O %A %B | --selftest" 2 ;;
   *) renumber 0 "${1:-}" ;;
 esac

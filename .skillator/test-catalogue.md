@@ -79,7 +79,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/practice/scripts/baseline-harness.sh` `plugin/practice/baselines/fixture-tickets-monorepo.sh` `plugin/practice/baselines/transcripts/a117-fixture.sh` | `sh plugin/practice/scripts/baseline-harness.sh selftest` | The harness and fixtures for skill runs without and with a skill | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/probe-commands.sh` | `sh plugin/practice/scripts/probe-commands.sh` | Lists which hosts have our command files. It has no pass or fail: exit 0 always | yes | pass 2026-12-27: it ran, and it has no pass or fail of its own | - |
 | `plugin/practice/tests/archive-tickets-a205.test.mjs` | `node --test plugin/practice/tests/archive-tickets-a205.test.mjs` | The archive keeps parent and child tickets together | yes | pass 2026-12-27: 4 tests | - |
-| `plugin/practice/tests/board-writers-a307.test.mjs` | `node --test plugin/practice/tests/board-writers-a307.test.mjs` | The archive, renumber, title and publish tools hold the board lock and lose no change of another program | yes | pass 2026-12-30: 13 tests, about 8 minutes on a busy computer | A307 |
+| `plugin/practice/tests/board-writers-a307.test.mjs` | `node --test plugin/practice/tests/board-writers-a307.test.mjs` | The archive, renumber, title and publish tools hold the board lock and lose no change of another program | yes | pass 2026-12-31: 24 tests in two lanes at the same time (see the head of the file), 8 minutes | A307 |
 | `plugin/practice/tests/gemini-pending.test.mjs` | `node --test plugin/practice/tests/gemini-pending.test.mjs` | The Gemini form of skillator-pending | yes | pass 2026-12-27: 1 tests | - |
 
 ## Ops board

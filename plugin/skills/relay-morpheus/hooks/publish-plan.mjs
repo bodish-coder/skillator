@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // F284: Auto-commit and push planned run files + TICKETS.md with ticket-style
 // union merge and colliding run-ID / ticket-ID renumbering (`(was RUN-<old>)`).
-import { existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+// A307: limit - an editor does not take the board lock, so a save between our last comparison and the
+// rename after it (or between git's own check and its write) is not seen: a few milliseconds.
+import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { replaceBoard, withLock } from '../../queue-jarvis/scripts/board-lock.mjs';
+import { lockHeld, replaceBoard, withLock } from '../../queue-jarvis/scripts/board-lock.mjs';
 
 function die(msg, code = 1) {
   throw Object.assign(new Error(msg), { exit: code });   // A307: never process.exit, the board lock must be given back
@@ -24,8 +26,8 @@ function parseArgs(argv) {
   return out;
 }
 
-function git(cwd, args, { allowFail = false } = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+function git(cwd, args, { allowFail = false, input } = {}) {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', input });
   const stdout = (r.stdout || '').replace(/\r\n/g, '\n');
   const stderr = (r.stderr || '').replace(/\r\n/g, '\n');
   if (r.status !== 0 && !allowFail) {
@@ -37,7 +39,10 @@ function git(cwd, args, { allowFail = false } = {}) {
 // A307: the one way TICKETS.md is written here - under the board lock, and only over the bytes that were read.
 function putBoard(path, text, was) {
   try { replaceBoard(path, text, statSync(path).mode & 0o777, was); }
-  catch (error) { die(`TICKETS.md was not written (${error.message}) - the sync stopped half way: see git status, then finish or abort it by hand`); }
+  catch (error) { boardLost(`TICKETS.md was not written (${error.message.replace(' Nothing was written; run it again.', '')})`); }
+}
+function boardLost(why) {
+  throw Object.assign(new Error(`${why}; nothing was merged or pushed, run it again`), { why });
 }
 
 function repoRootOf(startDir) {
@@ -84,6 +89,31 @@ function listRunFilesInRef(root, ref) {
 function blobHash(root, ref, rel) {
   const r = git(root, ['rev-parse', '-q', '--verify', `${ref}:${rel}`], { allowFail: true });
   return r.status === 0 ? r.stdout.trim() : null;
+}
+
+// A307: the board as git wrote it for the open merge: the index has it, or AUTO_MERGE in a conflict (git 2.34 and later).
+function mergedBoard(root) {
+  const [mode, oid, stage] = git(root, ['ls-files', '-s', '--', 'TICKETS.md']).stdout.split(/\s+/);
+  return { mode, oid: stage === '0' ? oid : blobHash(root, 'AUTO_MERGE', 'TICKETS.md') };
+}
+
+// A307: git merge --abort overwrites an unmerged board without a look, but refuses a resolved one that
+// differs from the index. So the index gets the text that may go; any other text is saved to a file first.
+function undoMerge(root, why, runRel) {
+  const board = join(root, 'TICKETS.md'), copy = `TICKETS.md.other-${process.pid}`;
+  const back = `put the other program's change from ${copy} back into TICKETS.md, delete ${copy}, and run again with --run ${runRel}`;
+  let { mode, oid } = mergedBoard(root), saved = false;
+  for (let i = 0; i < 3 && lockHeld(); i++) {
+    if (oid) git(root, ['update-index', '-q', '--cacheinfo', `${mode},${oid},TICKETS.md`, '--refresh'], { allowFail: true });
+    if ((oid || !existsSync(board)) && git(root, ['merge', '--abort'], { allowFail: true }).status === 0) {
+      return saved ? `${why}. The merge was undone and nothing was pushed. The board as it was is saved in ${copy} : ${back}` : why;
+    }
+    if (!existsSync(board)) break;
+    copyFileSync(board, join(root, copy));
+    saved = true;
+    oid = git(root, ['hash-object', '-w', '--path=TICKETS.md', '--stdin'], { input: readFileSync(join(root, copy)) }).stdout.trim();
+  }
+  return `${why}. The merge is still open and nothing was pushed. Wait until no other program holds TICKETS.md.lock, then run: cp TICKETS.md ${copy} && git add TICKETS.md && git merge --abort ; then ${back}`;
 }
 
 function rewriteRunMarkdown(text, oldNum, oldTag, newTag) {
@@ -163,6 +193,12 @@ function resolveTicketsUnion(root) {
 
   const board = join(root, 'TICKETS.md');
   const was = existsSync(board) ? readFileSync(board) : null;
+  if (was) {
+    const { oid } = mergedBoard(root);
+    if (!oid) boardLost('git gives no AUTO_MERGE to compare TICKETS.md with (git 2.34 or later is necessary)');
+    const isGits = how => git(root, ['hash-object', how, '--stdin'], { allowFail: true, input: was }).stdout.trim() === oid;
+    if (!isGits('--path=TICKETS.md') && !isGits('--no-filters')) boardLost('another program changed TICKETS.md during the merge');
+  }
   const tmp = mkdtempSync(join(tmpdir(), 'relay-pub-'));
   try {
     const o = git(root, ['show', ':1:TICKETS.md'], { allowFail: true }).stdout;
@@ -367,7 +403,6 @@ function main() {
 
         // Detect colliding locally-added runs and renumber them BEFORE merging so
         // both same-slug and different-slug collisions resolve with zero loss.
-        const runRenames = [];
         for (const lr of localRuns) {
           if (baseRelSet.has(lr.rel)) continue;
           const rr = remoteByNum.get(lr.num);
@@ -383,28 +418,26 @@ function main() {
           const hasWf = existsSync(join(root, oldWf));
           const newWf = newRel.replace(/\.md$/i, '.workflow.js');
 
+          // A307: the board first and one commit for each run: a refused board leaves nothing half done
+          if (baseRef) {
+            const reTag = new RegExp(`\\bRUN-0*${lr.num}\\b`, 'g');
+            rewriteLocalAddedLines(root, baseRef, remoteRef, 'TICKETS.md', reTag, newTag);
+          }
+
           git(root, ['mv', '--', lr.rel, newRel]);
           const mdText = readFileSync(join(root, newRel), 'utf8').replace(/\r\n/g, '\n');
           writeFileSync(join(root, newRel), rewriteRunMarkdown(mdText, lr.num, lr.tag, newTag), 'utf8');
           git(root, ['add', '--', newRel]);
 
-          const moved = [newRel];
           if (hasWf) {
             git(root, ['mv', '--', oldWf, newWf]);
             const wfText = readFileSync(join(root, newWf), 'utf8').replace(/\r\n/g, '\n');
             writeFileSync(join(root, newWf), rewriteWorkflowJs(wfText, lr.num, newTag), 'utf8');
             git(root, ['add', '--', newWf]);
-            moved.push(newWf);
           }
 
-          if (baseRef) {
-            const reTag = new RegExp(`\\bRUN-0*${lr.num}\\b`, 'g');
-            if (rewriteLocalAddedLines(root, baseRef, remoteRef, 'TICKETS.md', reTag, newTag)) {
-              moved.push('TICKETS.md');
-            }
-          }
-
-          runRenames.push({ oldTag: lr.tag, newTag, oldRel: lr.rel, newRel, newWf: hasWf ? newWf : '' });
+          git(root, ['commit', '-q', '-m', `plan: renumber ${newTag} (was ${lr.tag})`]);
+          process.stdout.write(`map: ${lr.tag} -> ${newTag}\n`);
           if (lr.rel === runRel) {
             runRel = newRel;
             wfRel = hasWf ? newWf : '';
@@ -412,33 +445,31 @@ function main() {
           }
         }
 
-        if (runRenames.length) {
-          const summary = runRenames.map(x => `${x.newTag} (was ${x.oldTag})`).join(', ');
-          git(root, ['commit', '-q', '-m', `plan: renumber ${summary}`]);
-          for (const r of runRenames) {
-            process.stdout.write(`map: ${r.oldTag} -> ${r.newTag}\n`);
-          }
-        }
-
         // Merge remote into local (keeping remote's IDs as receiving branch).
         const localBeforeMerge = git(root, ['rev-parse', 'HEAD']).stdout.trim();
         const mr = git(root, ['merge', '--no-ff', '--no-commit', remoteRef], { allowFail: true });
-        if (mr.status !== 0) {
-          const okTickets = resolveTicketsUnion(root);
-          const stillUnmerged = git(root, ['diff', '--name-only', '--diff-filter=U']).stdout
-            .split('\n').map(s => s.trim()).filter(Boolean);
-          if (!okTickets || stillUnmerged.length > 0) {
-            git(root, ['merge', '--abort'], { allowFail: true });
-            die(`merge conflict with ${remote}/${branch} in: ${stillUnmerged.join(', ') || 'TICKETS.md'} - resolve manually`);
+        let refused = '';
+        try {
+          if (mr.status !== 0) {
+            const okTickets = resolveTicketsUnion(root);
+            const stillUnmerged = git(root, ['diff', '--name-only', '--diff-filter=U']).stdout
+              .split('\n').map(s => s.trim()).filter(Boolean);
+            if (!okTickets || stillUnmerged.length > 0) {
+              refused = `merge conflict with ${remote}/${branch} in: ${stillUnmerged.join(', ') || 'TICKETS.md'} - resolve manually`;
+            }
           }
-        }
 
-        if (baseRef) {
-          const ticketMaps = renumberCollidingTickets(root, baseRef, remoteRef, localBeforeMerge, runRel, wfRel);
-          for (const [oldT, newT] of ticketMaps) {
-            process.stdout.write(`map: ${oldT} -> ${newT}\n`);
+          if (!refused && baseRef) {
+            const ticketMaps = renumberCollidingTickets(root, baseRef, remoteRef, localBeforeMerge, runRel, wfRel);
+            for (const [oldT, newT] of ticketMaps) {
+              process.stdout.write(`map: ${oldT} -> ${newT}\n`);
+            }
           }
+        } catch (error) {
+          if (!error.why) throw error;
+          refused = error.why;
         }
+        if (refused) die(undoMerge(root, refused, runRel));
 
         const mergeMsg = `merge: sync ${info.tag} with ${remote}/${branch}`;
         const mc = git(root, ['commit', '-q', '-m', mergeMsg], { allowFail: true });
