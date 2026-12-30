@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -41,7 +42,14 @@ if (!inside) test(name, t => {
 })
 else test(name, async t => {
   assert.deepEqual(Object.keys(networkInterfaces()).sort(), ['bqa0', 'lo'], 'this is not the private namespace')
+  // Packets of any kind on bqa0, and UDP on all interfaces: a name query to a resolver on this computer goes over lo.
   const sent = () => Number(/bqa0:(.*)/.exec(readFileSync('/proc/net/dev', 'utf8'))[1].trim().split(/\s+/)[9])
+    + Number(/^Udp: \d.*$/m.exec(readFileSync('/proc/net/snmp', 'utf8'))[0].split(' ')[4])
+    + Number(/^Udp6OutDatagrams\s+(\d+)/m.exec(readFileSync('/proc/net/snmp6', 'utf8'))?.[1] ?? 0)
+  const query = createSocket('udp4'), none = sent()
+  await new Promise((resolve, reject) => query.send('x', 53, '127.0.0.1', error => error ? reject(error) : resolve()))
+  query.close()
+  assert.ok(sent() > none, 'the control: a query over lo is not counted')
   const joined = () => readFileSync('/proc/net/igmp', 'utf8').includes('FB0000E0')   // 224.0.0.251, multicast DNS
   const html = `<p id="own"></p><p id="seen"></p><script>(async () => {
 const one = new RTCPeerConnection(), two = new RTCPeerConnection(), seen = []
