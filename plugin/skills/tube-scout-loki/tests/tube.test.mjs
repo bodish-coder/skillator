@@ -191,6 +191,7 @@ test('A290: a date that makes no sense leaves its video in the list, and out of 
 });
 
 test('command line: --in, --channels, --limit and --top reach the search', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });   // trends leaves out old videos, and main() reads the clock
   const cli = (output, ...argv) => {
     const lines = [], { run, calls } = stub(fixture(output));
     const log = t.mock.method(console, 'log', (s) => lines.push(s));
