@@ -350,6 +350,7 @@ test('A291: after /clear the messages, the orchestrator, the hold decision, the 
   const INBOX = '/r/.git/skillator/team-inbox.jsonl', ORCH = '/r/.git/skillator/shift-cortana/orchestrate.json'
   const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n',
     [ROOT + '/skills/tickets-zordon/scripts/pending.sh']: '#!/bin/sh\n', [ROOT + '/skills/relay-morpheus/hooks/relay-morpheus.sh']: '#!/bin/sh\n', [TEAM_JS]: '',
+    '/h/.claude/CLAUDE.md.skillator-hidden': '# mine\n',
     [INBOX]: '{"id":"m1","ts":"2026-12-26T10:00:00Z","from":"@asha","text":"hello"}\n{"id":"m2","ts":"2026-12-26T11:00:00Z","from":"@asha","text":"still there?"}\n',
     '/r/.git/skillator/team-inbox.read': 'm1\n', [ORCH]: '{"lead":"cc-a"}' }, { SKILLATOR_ASCII: '1' })
   w.answer = a => (a.includes('--machine') ? ran(DISK_RED) : a.includes('watchdog hold') ? ran('', 1, 'boom') : a.includes('chain decide') ? ran('HOLD 5h\n')
@@ -361,7 +362,7 @@ test('A291: after /clear the messages, the orchestrator, the hold decision, the 
   expect(before.msgRead).toBe('m1')
   expect(before.orch).toMatchObject({ lead: 'cc-a' })
   expect(before.decision).toBe('HOLD 5h')
-  expect((before.notes as string[]).map(n => n.slice(0, 22)).sort()).toEqual(['■ watchdog hold not set'.slice(0, 22), '▲ 1 stale lock, not deleted:'.slice(0, 22)].sort())
+  expect((before.notes as string[]).map(n => n.slice(0, 22)).sort()).toEqual(['■ watchdog hold not set'.slice(0, 22), '▲ 1 stale lock, not deleted:'.slice(0, 22), '▲ ~/.claude/CLAUDE.md is hidden'.slice(0, 22)].sort())
   expect(before.ascii).toBe(true)
   await clock.advance(121_000)
   const pulls = count(w.runs, 'pull --auto')
@@ -447,6 +448,20 @@ test('A291: a Teams setup form open at a /clear does not come back by itself', W
   clear(w)
   await clock.advance(121_000)
   expect(w.last.setup ?? null).toBe(null)
+  // A290: an answer that comes between the /clear and the next poll does not bring it back either
+  const g = gate()
+  w.answer = a => (a.endsWith('graph show') ? g.wait.then(() => ran(GRAPH)) : undefined)
+  await ui.press({ key: 'tab:priorities' })
+  await clock.settle()
+  const pressed = ui.press({ key: 'key:setup' })
+  await clock.settle()
+  expect(w.last.setup).toMatchObject({ rev: expect.any(Number) })
+  clear(w)
+  delete w.last.setup
+  g.open()
+  await pressed
+  await clock.settle()
+  expect(w.last.setup ?? null).toBe(null)
   await ui.unmount()
 })
 
@@ -473,6 +488,12 @@ test('A276: a quick prompt is said sent only once it entered, and a dropped one 
     await ui.press({ key })                          // it can be pressed again, and enters
     await clock.settle()
     expect(w.toasts.at(-1)).toBe(`✓ Sent to session: ${label}`)
+    w.submitGate = Promise.reject(new Error('host gone'))   // A290: a refused one names the prompt too
+    w.submitGate.catch(() => {})
+    await ui.press({ key })
+    await clock.settle()
+    expect(w.toasts.at(-1)).toStartWith(`✗ Not sent: ${label} - `)
+    w.submitGate = null
   }
   await ui.unmount()
 })

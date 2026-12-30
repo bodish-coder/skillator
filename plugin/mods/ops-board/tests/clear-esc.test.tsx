@@ -200,3 +200,14 @@ test('A302: a form opened while the session check looks for one keeps its Esc', 
   expect(w.escCloses).toBe(true)
   await pane.unmount()
 })
+
+test('A290: Esc cancels Teams setup and the next Esc leaves the board open; /ops over the open form keeps its Esc', WITH, async ($, on) => {
+  const [w, , pane] = await start($, on)
+  for (const key of FORMS['Teams setup']!) await pane.press({ key })
+  await $.command.run({ command: 'ops', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
+  expect(w.escCloses).toBe(true)
+  await esc($, w)
+  expect(w.closes).toBe(0)
+  expect(w.escCloses).toBe(false)
+  await pane.unmount()
+})

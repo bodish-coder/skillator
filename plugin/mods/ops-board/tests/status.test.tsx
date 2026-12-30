@@ -354,7 +354,12 @@ for (const surface of SURFACES) {
       const asked = pane.press({ key: 'decide:questions' })
       while (!submits.length) await clock.settle()
       await $.command.run({ command: 'close', args: 'ops-board', ...RUN })
-      if (reopened) await pane.press({ key: 'key:decide' })
+      if (reopened) {
+        await pane.press({ key: 'key:decide' })
+        await pane.press({ key: 'decide:questions' })            // A290: ignored while the first waits, and says so
+        expect(w.toasts.at(-1)).toBe('ops board: still working - one moment')
+        expect(submits).toHaveLength(1)
+      }
       const opens = w.opens.length
       release(); await asked; await clock.settle()
       expect(w.toasts.at(-1)!.startsWith(why ? `■ Not sent: ${why} - ` : '✓ Sent to session: ')).toBe(true)

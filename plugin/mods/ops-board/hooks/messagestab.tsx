@@ -584,7 +584,7 @@ export async function refreshArm($: EngineInterface) { await runArm($, 'team-arm
 export async function readArm($: EngineInterface) { return read($, armA) }
 
 async function bump($: EngineInterface, patch: Partial<SetupView> = {}) {
-  await update($, setupA, x => ({ rev: (x?.rev ?? 0) + 1, field: x?.field ?? 'token', result: x?.result ?? null, confirmClear: x?.confirmClear ?? false, ...patch }))
+  await update($, setupA, x => x && { ...x, rev: x.rev + 1, ...patch })   // a form that /clear took does not come back
 }
 
 export async function openSetup($: EngineInterface) {
@@ -607,8 +607,9 @@ export async function isSetupUp($: EngineInterface): Promise<boolean> {
   return (await read($, setupA)) !== null
 }
 
-export async function closeSetup($: EngineInterface) {
-  if (login.confirm && draft) { await cancelLogin($); return }
+// false: only the sign-in question went, the form is still up.
+export async function closeSetup($: EngineInterface): Promise<boolean> {
+  if (login.confirm && draft) { await cancelLogin($); return false }
   generation++
   login = freshLogin()
   if (signin.busy) void runCall($, 'team-graph-cancel', [])   // F240: its --wait sees the code gone and ends
@@ -619,6 +620,7 @@ export async function closeSetup($: EngineInterface) {
   touched = false
   check = NO_CHECK
   await update($, setupA, () => null)
+  return true
 }
 
 async function saveSetup($: EngineInterface) {

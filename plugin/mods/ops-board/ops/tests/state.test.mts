@@ -750,6 +750,39 @@ test('A280 reconcile on a slow computer: c says it is checking, a second c start
   assert.equal(reduce(no, key('c')).effects.length, 1)                   // after a refusal c works again
 })
 
+test('A290 reconcile: opened late, an a meant for assign writes nothing; one Reconcile at a time; only "stays" rows open no box', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const c = reduce(s0, key('c'))
+  t.mock.timers.setTime(1_060_000)
+  const open = settle(c.effects[0]!.then(ok(PROPOSALS))(c.state)).state
+  const early = reduce(open, key('a'))
+  assert.deepEqual([early.effects, early.state.reconcile], [[], open.reconcile])
+  assert.match(early.state.toast ?? '', /opened just now - nothing written/)
+  t.mock.timers.setTime(1_062_000)
+  const go = reduce(early.state, key('a'))
+  assert.equal(go.effects.length, 3)
+  assert.deepEqual(reduce(go.state, key('c')).effects, [])                 // its writes still run
+  let x = go.state
+  for (const e of go.effects.slice(0, 2)) x = settle((e as { then: (y: unknown) => (z: State) => State }).then(ok('done'))({ ...x, toast: 'another toast' })).state
+  assert.equal(x.toast?.split('\n').length, 3)                             // both results, over a toast between them
+  assert.equal(reduce(x, key('c')).effects.length, 1)
+  const stays = settle(c.effects[0]!.then(ok("B9 [!] -> [!]  evidence unclear: x\n"))({ ...c.state, tab: 'health' })).state
+  assert.deepEqual([stays.reconcile, stays.toast], [null, 'reconcile - nothing to change\nB9 stays - evidence unclear: x'])
+})
+
+test('A290: with mine on, Down in who starts from my own handle; two spellings of one handle are one entry', () => {
+  const s = reduce({ ...onBoard(initial(80, 24, 0), parseBoard('- [ ] F1 — a\n', 'T', 1, 1), [team[0]!, { handle: '@Asha', emails: ['b@x'] }, team[1]!, { handle: '@zoe', emails: ['z@x'] }], '@vidul'), open: ALL }, key('f')).state
+  const who = { ...reduce(s, key('right')).state, filter: { ...s.filter, mine: true } }
+  assert.equal(reduce(who, key('down')).state.filter.who, '@zoe')
+  assert.equal(reduce(who, key('up')).state.filter.who, '@asha')
+})
+
+test('A290: an app named twice or with an invisible letter is one app; a title with U+2028 is still a ticket', () => {
+  const b = parseBoard('- [ ] F1 — a [app: web, web]\n- [ ] F2 — b\u2028c [app: we\u034fb\ufe0f, \u3164, \u2800]\n', 'T', 1, 1)
+  assert.deepEqual(b.tickets.map(t => [t.id, t.title, t.apps]), [['F1', 'a', ['web']], ['F2', 'b c', ['web']]])
+  assert.match(b.tickets[1]!.line, /b\u2028c/)                            // ticket-meta compares the row as the file has it
+})
+
 test('F81 reconcile: a accepts all - each row its subcommand, the toast says each, then the board is read', () => {
   const r0 = reduce(s0, key('c'))
   const s = settle(r0.effects[0]!.then(ok(PROPOSALS))(r0.state)).state

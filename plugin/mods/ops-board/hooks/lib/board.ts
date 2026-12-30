@@ -119,13 +119,13 @@ const TICKET = /^([ \t]*)- \[([ ~cb%v^!?>x-])\][ \t]+([A-Z]{1,3}[0-9]+[a-z]?)(?:
 // Anchored on the id, so `F3—re-run the GREEN` keeps "re-run the GREEN".
 const ID_DASH = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]*(?:\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\)[ \t]*)?(?:—|–|-)[ \t]*/
 const HIST_ALIAS = /^[A-Z]{1,3}[0-9]+[a-z]?[ \t]+(\(was[ \t]+[A-Z]{1,3}[0-9]+[a-z]?\))/
-// A288: no control or invisible character - the host refuses a filter entry with one, and `all` must not come twice
-const handles = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+// A288: no control or invisible character - the host refuses a filter entry with one, and `all` must not come twice; each name once
+const handles = (s: string) => [...new Set(s.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/gu, '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean))]
 // The values of the app and who filters, for the pane and the terminal board. `all` comes first and is every
 // ticket, also when an app has that name. A277: each value once - the host refuses a list naming one twice.
 export const filterChoices = (tickets: readonly Ticket[], team: readonly { handle: string }[]) => ({
   app: [...new Set(['all', ...tickets.flatMap(t => t.apps).sort()])],
-  who: [...new Set(['all', ...team.map(p => p.handle)])],
+  who: ['all', ...team.map(p => p.handle)].filter((h, i, l) => l.findIndex(x => x.toLowerCase() === h.toLowerCase()) === i),   // tickets match in any case
 })
 // B52: a line's tag area - the trailing run of known [key: value] tags, (..) notes and the (@sid..) trailer,
 // **Done ..** / **Cancelled ..** stamps, bare @handles and a "Plan: S<n>" pointer, each standing alone
@@ -157,14 +157,15 @@ export function parseBoard(text: string, path: string, mtimeMs: number, size: nu
   const tickets: Ticket[] = []
   const stack: Ticket[] = []
   let section = ''
-  // B49: a lone CR left inside a row is part of the row, not a line end
-  for (const raw of text.split(/\r?\n/).map(l => l.replace(/\r/g, ''))) {
+  // B49: a lone CR left inside a row is part of the row, not a line end; U+2028 and U+2029 too
+  for (const own of text.split(/\r?\n/).map(l => l.replace(/\r/g, ''))) {
+    const raw = own.replace(/[\u2028\u2029]/g, ' ')
     const h = /^#{1,6}\s+(.*?)\s*$/.exec(raw)
     if (h) { section = h[1]!; stack.length = 0; continue }
     const m = TICKET.exec(raw)
     if (!m) continue
     const indent = m[1]!.length
-    const line = raw.slice(indent + 5).replace(/^[ \t]+/, '')   // text after "- [b] "
+    const line = own.slice(indent + 5).replace(/^[ \t]+/, '')   // text after "- [b] ", as in the file: ticket-meta compares it
     const al = m[4] ?? null
     let body = m[5]!
     let session: string | null = null

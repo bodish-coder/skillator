@@ -565,7 +565,11 @@ export async function handoffConflict($: EngineInterface): Promise<void> {
     // A282: run as a command - the host refuses a slash prompt, so this handoff never arrived (B48's rule)
     await $.command.run({ command: 'skillator:merge-smith', args: plan.prompt.replace(/^\S+ /, '') })
     say($, '✓ Sent conflict resolution handoff to /skillator:merge-smith')
-  } catch (e) { say($, `■ merge-smith handoff not sent: ${errText(e)} - run in the CLI: ${plan.prompt}`, { timeoutMs: 10000 }) }
+  } catch (e) {
+    conflictPlan ??= a                      // still to solve: abort and retry stay on the tab
+    await update($, explorerA, y => ({ ...y }))
+    say($, `■ merge-smith handoff not sent: ${errText(e)} - run in the CLI: ${plan.prompt}`, { timeoutMs: 10000 })
+  }
 }
 
 export async function abortConflict($: EngineInterface): Promise<void> {

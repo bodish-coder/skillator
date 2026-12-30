@@ -200,6 +200,7 @@ async function pollOnce($: EngineInterface, force: boolean) {
     await forgetMessages($)
     await restoreJob($)                        // A295: and without the running Build job
     asciiDue = true
+    void restoreClaudeMd($, 'report').then(add => addNotes($, add, isHiddenNote)).catch(() => {})
     if (escCloses) {                           // A302: and without the form, whose Esc still closes the pane
       escDue = true
       escCloses = false
@@ -663,7 +664,7 @@ async function freeEsc($: EngineInterface) {
 // closeOnEscape is set anew by every ui.open: while a form is up it stays, so Esc is
 // still the form's Cancel after a re-open.
 async function openPane($: EngineInterface, asked: boolean) {
-  const esc = await isEscTaken($) ? { closeOnEscape: true as const } : {}
+  const esc = await isEscTaken($) || await isSetupUp($) ? { closeOnEscape: true as const } : {}
   const r = await $.ui.open(asked ? { id: PANE_ID, title: PANE_TITLE, focus: true, ...esc } : { id: PANE_ID, title: PANE_TITLE, ...esc })
   await update($, narrowA, () => !r.isPlaced)
   if (r.isPlaced && ['dashboard', 'runs'].includes(await read($, tabA))) void pollGitActivity($).catch(() => {})
@@ -880,8 +881,9 @@ export const register: Register = on => {
     if (e.id === PANE_ID && e.origin.kind === 'unload') escCloses = escDue = false   // A302: the board is gone
     // F66: the Teams setup form up - Esc is its Cancel (an unload just drops it)
     if (e.id === PANE_ID && (await isSetupUp($))) {
-      await closeSetup($)
+      const gone = await closeSetup($)
       if (e.origin.kind === 'unload') return next(e)
+      if (gone) await $.ui.open({ id: PANE_ID, title: PANE_TITLE })   // Esc is the board's own again
       return { value: undefined }
     }
     // F79: the Run tab's confirm / rename form up - Esc is its Cancel

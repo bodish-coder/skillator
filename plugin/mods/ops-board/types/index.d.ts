@@ -104,7 +104,14 @@ export type PersonDraft = { handle: string; name: string; emails: string; result
 // F81: one line of `ticket-meta reconcile` (to === from: kept, evidence unclear) and the
 // form in the pane: the proposals and the ids picked to apply.
 export type Proposal = { id: string; from: Box; to: Box; why: string }
-export type Reconcile = { rows: Proposal[]; picked: string[] }
+export type Reconcile = { rows: Proposal[]; picked: string[]; at?: number }   // at: opened late, then
+// F306b: .skillator's orchestrate.json as read, repeated from hooks/lib/orch.ts: this contract has no import.
+export type OrchParsed = {
+  pool: { kind: 'tickets'; ids: string[] } | { kind: 'run'; id: string } | null
+  lead: string | null; leadBy: string | null; fallback: { pin: string; to: string; reason: string } | null
+  seen: Record<string, { cli: string; profile: string; h7: number | null; h5: number | null; at: string | null }>
+  assigned: Record<string, string>
+}
 // F53: the Agents and Workflows tabs. Every field is one the engine reports (design F53, findings 1-5).
 // The engine's AgentStatus (claude-code d.ts 566), repeated: this contract must be self-contained (no import).
 export type AgentStatus = 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed'
@@ -294,7 +301,7 @@ declare module 'claude-code' {
       diagnose: Diagnose | null         // F99: the Diagnose view up in the Workflows tab
       relay: string | null   // F48 band: "RUN-0012 2/4", the first relay run not all done
       release: boolean       // F206: a release commit not yet on the upstream - the quick rows add push
-      shift: import('../hooks/lib/shift').ShiftView | null   // F279: shift-cortana's arm as read (the band's line)
+      shift: { state: 'off' | 'armed' | 'expired'; by: string | null; at: string | null; expires: string | null } | null   // F279: shift-cortana's arm as read (the band's line)
       teamView: TeamView | null; person: PersonDraft | null
       statusFlight: number | null
       status: StatusDraft | null
@@ -308,7 +315,7 @@ declare module 'claude-code' {
       graphCfg: GraphView | null   // F240: what graph show last said
       peers: PeersView | null      // F276: the read-only Peers section; null = no peers/ dir
       peersHandover: string | null   // F279: the Peers tab's hand-over confirm - the live peer's code, or null
-      orch: import('../hooks/lib/orch').OrchParsed | null   // F306b: the parsed orchestrate.json; null = no pool / no file
+      orch: OrchParsed | null   // F306b: the parsed orchestrate.json; null = no pool / no file
       // F79: the Run tab - .skillator/run.json as read, the confirm / rename form, the one job (its output's tail)
       runFile: RunFile | null; runForm: RunForm | null; runJob: Job | null
       explorer: Explorer     // F75: what the Explorer tab draws, no more (B4)

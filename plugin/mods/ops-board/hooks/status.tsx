@@ -53,7 +53,7 @@ async function claim($: EngineInterface): Promise<StatusDraft | null> {
   let acquired = false
   const token = ++generation
   await update($, flightA, x => { acquired = x === null; return acquired ? token : x })
-  if (!acquired) return null
+  if (!acquired) { say($, 'ops board: still working - one moment'); return null }
   let claimed: StatusDraft | null = null
   await update($, statusA, x => {
     claimed = null // update may retry its callback after a version conflict

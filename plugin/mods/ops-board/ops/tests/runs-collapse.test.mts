@@ -613,7 +613,10 @@ test('F273: with the auto-fetch question open only its own buttons say yes', () 
   assert.equal(reduce(reduce(s, key('g')).state, key('7')).state.runPickerOpen, false, 'nor does the picker, by way of Help')
   // it does not follow the user to another tab, where a click on a row would answer it
   no(point(ask, { kind: 'tab', tab: 'tickets' }), 'tab')
-  assert.equal(point(ask, auto).state.gitActivity.autoFetch, true)
+  no(point(ask, auto), 'A290: a second click on the button closes the question')
+  const yes = screen(ask, P).hits.find(h => h.action.kind === 'git-auto-yes')!
+  assert.equal(point(ask, yes.action).state.gitActivity.autoFetch, true)
+  no(point(s, yes.action), 'no question, no answer')
 })
 test('F273: a click on an Explorer row never confirms an open git action', () => {
   const s = runsState(120, 40)
@@ -743,8 +746,8 @@ test('F273: Enter does not answer the auto-fetch question, and a git button clos
     assert.deepEqual([r.state.gitAutoAsk, r.state.gitActivity.autoFetch, r.effects], [true, false, []], k)
   }
   assert.equal(reduce(s, key('y')).state.gitActivity.autoFetch, true)
-  const others = screen(s, P).hits.map(h => h.action).filter(a => a.kind.startsWith('git-') && a.kind !== 'git-auto')
-  assert.ok(['git-open', 'git-refresh', 'git-action'].every(k => others.some(a => a.kind === k)), JSON.stringify(others))
+  const others = screen(s, P).hits.map(h => h.action).filter(a => a.kind.startsWith('git-') && a.kind !== 'git-auto-yes')
+  assert.ok(['git-open', 'git-refresh', 'git-action', 'git-auto'].every(k => others.some(a => a.kind === k)), JSON.stringify(others))
   for (const a of others) {
     const r = point(s, a).state
     assert.equal(r.gitAutoAsk, false, JSON.stringify(a))
@@ -877,6 +880,11 @@ test('F273: a finished run opened again, or r on it, reads its file again; a pol
   await b.press('r')
   assert.match(b.text(), / s1 F1 third/)
   assert.match(b.text(), /RUN-0011 not read again/)
+  b.w.files = { 'RUN-0011': one('fourth') }            // A290: a good read takes the message away
+  await b.press('r')
+  assert.match(b.text(), / s1 F1 fourth/)
+  await b.poll()
+  assert.doesNotMatch(b.text(), /not read again/)
 })
 test('F273: a 0/0 run is read when it is opened, without a poll', async () => {
   const b = await board('RUN-0006  nostages  0/0 done\n', { 'RUN-0006': '# Resuming x.md\n' })

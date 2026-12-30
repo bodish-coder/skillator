@@ -10,9 +10,11 @@ const tmpDirs: string[] = []
 const mkTmp = (prefix: string): string => { const d = mkdtempSync(prefix); tmpDirs.push(d); return d }
 // A279: a poll's child process can hold its folder for a moment after the app quits; rmSync does not retry EBUSY there
 after(async () => {
+  const held: unknown[] = []   // one held folder does not leave the later ones
   for (const d of tmpDirs) for (let left = 50; ; left--) {
-    try { rmSync(d, { recursive: true, force: true }); break } catch (e) { if (!left) throw e; await new Promise(r => setTimeout(r, 200)) }
+    try { rmSync(d, { recursive: true, force: true }); break } catch (e) { if (!left) { held.push(e); break } await new Promise(r => setTimeout(r, 200)) }
   }
+  if (held.length) throw new AggregateError(held, held.length + ' test folders not removed')
 })
 
 // The launchers end to end: `--once` draws one frame through ops.sh / ops.ps1, against
@@ -386,7 +388,7 @@ test('A290 terminal input: a key that is read after the wait does not join Esc, 
 test('live: Setup login confirmation cancels without launching or saving at 60 columns', async () => {
   const s = fixtureSkills()
   const child = spawn(process.execPath, ['--import', FAKE_TTY, '--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'),
-    '--cols', '60', '--rows', '40', '--no-color', '--ascii', '--tab', 'setup', '--skills', s.dir], { cwd: fixtureRepo() })
+    '--cols', '60', '--rows', '40', '--no-color', '--ascii', '--tab', 'setup', '--skills', s.dir], { cwd: fixtureRepo(), env: { ...process.env, HOME: s.dir, USERPROFILE: s.dir } })
   let out = '', err = '', stage = 0
   child.stderr.setEncoding('utf8').on('data', (d: string) => { err += d })
   child.stdout.setEncoding('utf8').on('data', (d: string) => {

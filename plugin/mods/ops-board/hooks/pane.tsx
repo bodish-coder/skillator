@@ -19,7 +19,7 @@ import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
 import { hostingProfileName, sessionRow } from './lib/healthlines'
-import { DiagnoseView, EngageConfirm, hasReadKey, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
+import { closeRunPicker, DiagnoseView, EngageConfirm, hasReadKey, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
@@ -343,7 +343,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Button key="key:team" plain hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>{tint(Text, 'team')}</Button>
       <Button key="key:reconcile" plain hotkey="c" onPress={() => { void once($, 'reconcile', 'Checking the board against its evidence…', () => clearForm($).then(() => openReconcile($))) }}>{tint(Text, 'reconcile')}</Button>
       <Button key="key:intake" plain hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>{tint(Text, 'intake')}</Button>
-      <Button key="key:questions" plain hotkey="u" onPress={() => sendQuick($, decideQuestionsPrompt())}>{tint(Text, 'ask')}</Button>
+      <Button key="key:questions" plain hotkey="u" onPress={() => sendQuick($, decideQuestionsPrompt(), ASK_MCQ[0])}>{tint(Text, 'ask')}</Button>
       <Button key="key:status" plain hotkey="s" onPress={() => { void openStatus($, m.ticket, els.canType, 'status') }}>{tint(Text, 'status')}</Button>
       <Button key="key:help" plain hotkey="h" onPress={() => { void openStatus($, m.ticket, els.canType, 'help') }}>{tint(Text, 'help')}</Button>
       {/* F78: register.tsx takes this press (ui.press) - the forced poll lives there */}
@@ -628,6 +628,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     if (id !== 'tickets') void clearForm($).catch(() => {})
     if (was === 'dashboard' && id !== 'dashboard') await closeRecentList($).catch(() => false)   // B56: the list never outlives its tab
     if (id === 'tickets' && was !== 'tickets') await collapseTickets($).catch(() => {})   // F202
+    if (id !== 'runs') await closeRunPicker($).catch(() => {})
     if (was === 'peers' && id !== 'peers') await clearHandover($).catch(() => {})   // F279: the hand-over confirm never outlives its tab
     await update($, tabA, () => id)
     if (id === 'runs' || (id === 'dashboard' && was !== 'dashboard')) {

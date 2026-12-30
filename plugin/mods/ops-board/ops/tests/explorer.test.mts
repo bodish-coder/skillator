@@ -15,9 +15,9 @@ import {
   abortConflictArgs, ACTION_ARGS, auditOutgoing, beginActionRun, boundOutput, buildConflictResolutionPlan,
   canRunSwitch, canShutdownExplorer, changeArgs, commitLines, COUNT_ARGS, detectUnwanted, draftCommitMessage, EMPTY, explorerLines,
   findUntrackedSwitchBlockers, finishActionRun, formatGitFailure, INCOMING_ARGS, isActionRunning, LOG_ARGS,
-  LS_ARGS, MAX_DIFF_BYTES, moveSel, NO_GIT, observeGitActivity, OUT_TAIL_MAX, parseStatus, pickBranch, planAction, reviewStagedCommit,
+  LS_ARGS, MAX_DIFF_BYTES, moveSel, NO_GIT, observeGitActivity, OUT_TAIL_MAX, parseFiles, parseStatus, pickBranch, planAction, reviewStagedCommit,
   reviewStagedCommitAsync, reviewSyncChanges, stageArgs, stagedSignature, STATUS_ARGS, summarizeIncoming,
-  selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withIncoming, withLockTodo, withLog, withUpstream, withWorktree,
+  selectedOf, unstageArgs, UPSTREAM_ARGS, verifyCommitPreconditions, withChanges, withFiles, withIncoming, withLockTodo, withLog, withUpstream, withWorktree,
 } from '../../hooks/lib/explorer'
 import {
   abortExplorerConflict, backgroundFetchStep, editExplorerCommitMessage, executeExplorerAction, explorerBody, openCommitView, pickExplorerBranch, planExplorerAction, pollGitActivity,
@@ -1199,6 +1199,8 @@ test('A303: an abort does not run beside a stage, and no stage starts beside an 
   assert.equal(refused.state.explorer.action, plan)
   const abort = abortExplorerConflict({ ...s, explorer: { ...s.explorer, action: plan } })
   assert.deepEqual(gits(abort.effects).map(e => e.args), [['merge', '--abort']])
+  assert.doesNotMatch(frame({ ...abort.state, cols: 100, rows: 30 }, { color: false, ascii: false }).join('\n'), /\ba abort\b/)   // A290: it is under way
+  assert.match(reduce(abort.state, { name: 'y' }).state.toast ?? '', /git merge --abort is still running/)
   assert.equal(isActionRunning(abort.state.explorer.action), true)       // so a press on a row or a second abort waits
   const pressed = point(abort.state, { kind: 'row', area: 'explorer', id: 'xw:a.txt' })
   assert.deepEqual(gits(pressed.effects), [])
@@ -1263,4 +1265,15 @@ test('A195: a refusal is drawn above a list longer than the screen, wherever the
     assert.match(rows[0]!.map(g => g.text).join(''), /f01\.txt: git stage failed/)
     assert.ok(rows.some(r => r.some(g => g.inverse)), at + ' is in view')
   }
+})
+
+test('A290: two files in the tree that look the same are two rows, both drawn clean', () => {
+  const x = withFiles({ ...initial(80, 24, 0).explorer.x, open: ['xs:files'] }, parseFiles('a\x01b.txt\0ab.txt\0z.txt\0'))
+  assert.equal(new Set(x.tree.map(r => r.path)).size, 3)
+  const drawn = explorerLines({ ...x, selected: null }, 80).map(l => l.segs.map(s => s.text).join('')).filter(l => /b\.txt/.test(l))
+  assert.deepEqual(drawn.map(l => l.trim()), ['ab.txt', 'ab.txt'])
+  const seen: (string | null)[] = []
+  for (let selected: string | null = null, i = 0; i < 3; i++) { selected = moveSel({ ...x, selected }, 1); seen.push(selected) }
+  assert.equal(new Set(seen).size, 3)
+  assert.equal(seen.at(-1), 'xf:z.txt')
 })

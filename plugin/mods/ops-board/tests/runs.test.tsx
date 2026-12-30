@@ -96,6 +96,7 @@ type World = {
   queue: ProcessRunResult
   runs: (readonly string[])[]
   submits: string[]; drop?: string
+  toastsAtRun?: number                    // A290: how many toasts there were when the command ran
   toasts: string[]
   inFlight: number; maxInFlight: number   // resume calls running at once
   resume: Record<string, string>          // F85: a run's resume text, over the CHAIN_* ones
@@ -203,7 +204,7 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
   })
   on('prompt.submit', ($, e) => { w.submits.push(e.text); return w.drop !== undefined ? { drop: w.drop } : { text: e.text } })
   // F85: a slash command goes through command.run, the way a person's /command does
-  on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); return { text: 'ok' } })
+  on('command.run', { command: 'skillator:gauntlet-run' }, ($, e) => { w.submits.push(`/${e.command} ${e.args}`); w.toastsAtRun = w.toasts.length; return { text: 'ok' } })
   // B60: no bare 'gauntlet-run' here - the host registers plugin commands only as skillator:<name>, so Start Run must call that
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
   on('ui.focus', { plugin: '*' }, () => ({}))            // F275: focusing a run aims the key row
@@ -551,6 +552,8 @@ for (const surface of SURFACES) {
     expect(await ui.find({ key: 'tab:runs' })).toBeUndefined()   // drawn in place of the tab
     await ui.press({ key: 'engage:go' })
     expect(w.submits).toEqual(['/skillator:gauntlet-run RUN-0020'])
+    await clock.settle()
+    expect(w.toasts.findIndex(x => x.includes('RUN-0020 engaged'))).toBeGreaterThanOrEqual(w.toastsAtRun!)   // A290: not said before it ran
     expect(w.runs.filter(a => a[2] === 'queue-run')).toEqual([])
     expect(await text('run:RUN-0020')).toBe('▾ ● RUN-0020  marathon  1/3 done')   // the tab back, the run still open
     await ui.unmount()
@@ -1499,6 +1502,12 @@ test('F283: Workflows fallback runs:picker-btn works on mobile surface (no Selec
   await ui.press({ key: 'runs:picker-btn' })
   await clock.settle()
   expect(await ui.find({ key: 'runs:pick:__new__' })).not.toBeUndefined()
+  await ui.press({ key: 'tab:tickets' })                 // A290: another tab closes the list
+  await ui.press({ key: 'tab:runs' })
+  await clock.settle()
+  expect(await ui.find({ key: 'runs:pick:__new__' })).toBeUndefined()
+  await ui.press({ key: 'runs:picker-btn' })
+  await clock.settle()
   await ui.press({ key: 'runs:pick:RUN-0014' })
   await clock.settle()
   expect((await ui.find({ key: 'runs:keys' }))?.text).toContain('RUN-0014 ›')

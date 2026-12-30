@@ -75,7 +75,7 @@ export function sendQuick($: EngineInterface, word: string, label = word) {
   void once($, 'send:' + word, `Sending: ${label}`, () => $.prompt.submit({ text: word }).then(
     // A276: it answers once the prompt entered, or with why it was dropped (Esc over a running turn)
     r => { say($, r.drop === undefined ? `✓ Sent to session: ${label}` : `✗ Not sent: ${label} - ${r.drop}`, { timeoutMs: 8000 }) },
-    err => { say($, `✗ ${String(err)}`, { timeoutMs: 8000 }) },
+    err => { say($, `✗ Not sent: ${label} - ${String(err)}`, { timeoutMs: 8000 }) },
   ))
 }
 

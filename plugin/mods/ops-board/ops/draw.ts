@@ -11,6 +11,7 @@ import { clean, NARROW_COLUMNS } from '../hooks/lib/bandlines'
 import { shiftText } from '../hooks/lib/shift'
 import { cells, cut, prefix } from '../hooks/lib/cells'
 import { isSettled, noStagesText } from '../hooks/lib/runs'
+import { isActionRunning } from '../hooks/lib/explorer'
 import { sessionLines, sessionRow } from '../hooks/lib/healthlines'
 import type { Model } from '../hooks/lib/ticketsmodel'
 import type { Box, Level, Machine, RunView, Stage, Ticket, Usage, Window } from '../types'
@@ -318,7 +319,7 @@ function keysOf(s: State, m: Model): Seg[][] {
   }
   if (s.explorer.action) {
     const a = s.explorer.action
-    return a.conflictAi && a.result ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
+    return a.conflictAi && a.result && !isActionRunning(a) ? [h('m merge-smith', 'm'), h('a abort', 'a'), h('esc close', 'escape')]
       : [...(a.args?.length ? [h('y run', 'y')] : [[dim('click a branch')]]), h('n/esc cancel', 'escape')]
   }
   if (s.tab === 'runs') {

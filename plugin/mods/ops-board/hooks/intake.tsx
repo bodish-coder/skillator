@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { IntakeView as View } from '../types'
-import { closeForm } from './assign'
+import { closeForm, isFormUp } from './assign'
 import { warningsIn } from './lib/calls'
 import { runCall } from './lib/host'
 import { cleanIntakeText, draftEdit, firstDraft, intakeDetails, intakeImportArgs, newIntakePaths } from './lib/intake'
@@ -16,6 +16,8 @@ export async function openIntake($: EngineInterface) {
   if (r.code !== 0) { say($, r.err.trim() || 'Could not read the intake queue'); return }
   let draft: Draft | undefined
   try { draft = firstDraft(r.out) } catch { say($, 'Could not read the intake queue'); return }
+  // A290: a form that opened while the list was read (a late Reconcile answer) is not covered
+  if (await isFormUp($)) { say($, 'ops board: intake not opened over another form - press i again'); return }
   await update($, intakeA, () => draft ? { draft } : { paths: newIntakePaths() })
   await $.ui.open({ id: 'ops-board', title: 'ops board', closeOnEscape: true })
 }

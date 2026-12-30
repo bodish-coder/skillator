@@ -1052,9 +1052,9 @@ export function pickBranch(a: Action, name: string): Action {
   return { ...a, args, pick: null, warn }
 }
 
-// A154: names and subjects clean()ed as they are parsed, so what explorerLines() measures
-// and cuts is what is drawn.
-export const parseFiles = (out: string) => out.split('\0').map(s => clean(s.replace(/^\n+/, ''))).filter(Boolean)
+// A154: subjects clean()ed as they are parsed, so what explorerLines() measures and cuts is what
+// is drawn. A290: a file name is cleaned where it is drawn - its row is known by the real path.
+export const parseFiles = (out: string) => out.split('\0').map(s => s.replace(/^\n+/, '')).filter(Boolean)
 
 export function parseLog(out: string): Commit[] {
   const cs: Commit[] = []
@@ -1334,8 +1334,8 @@ export function explorerLines(x: Explorer, cols: number, team: readonly Member[]
     else if (!x.files) out.push({ key: 'xtree:none', item: null, segs: [{ text: '  no tracked files', dim: true }] })
     for (const r of x.tree) {
       const lead = '  ' + '  '.repeat(r.depth)
-      if (r.dir) line('xd:' + r.path, lead, [{ text: cut(`${x.open.includes('xd:' + r.path) ? '▾' : '▸'} ${r.name}/ (${r.count})`, cols - lead.length - 1), color: 'suggestion', bold: true }])
-      else line('xf:' + r.path, lead + '  ', [{ text: cut(r.name, cols - lead.length - 3) }])
+      if (r.dir) line('xd:' + r.path, lead, [{ text: cut(`${x.open.includes('xd:' + r.path) ? '▾' : '▸'} ${clean(r.name)}/ (${r.count})`, cols - lead.length - 1), color: 'suggestion', bold: true }])
+      else line('xf:' + r.path, lead + '  ', [{ text: cut(clean(r.name), cols - lead.length - 3) }])
     }
     if (x.treeMore) out.push({ key: 'xtree:more', item: null, segs: [{ text: `  … ${x.treeMore} more rows - close a folder`, dim: true }] })
   }

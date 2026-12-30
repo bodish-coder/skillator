@@ -463,6 +463,7 @@ export function makeEngine(o: EngineOpts): Engine {
     }
     if (stopped) return
     showRuns(r.out, nextLifecycles)
+    if (state.runs.some(x => state.toast === keptText(x.id) && !unread.has(x.id))) state = { ...state, toast: null }   // read again since
     draw()
     // F273: a finished run opened after this poll chose its reads
     for (const x of state.runs) if (isSettled(x) && !x.read && state.openRunIds.includes(x.id)) await readOpenedRun(x.id)

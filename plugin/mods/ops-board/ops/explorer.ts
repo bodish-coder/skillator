@@ -386,9 +386,11 @@ export function quitBoard(s: State): Step {
   return { state: { ...s, toast: `${NOT_CLOSED} ${n} stage/unstage still to finish - again closes it now` }, effects: [] }
 }
 
+// A303: an abort is named as such, not as the merge it ends
+const runningName = (a: Action) => (a.args.at(-1) === '--abort' ? a.args.join(' ') : a.kind)
 const STAGES_RUN = '■ stage/unstage is still running - one moment'
 function pressRow(s: State, row: string): Step {
-  if (isActionRunning(s.explorer.action)) return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
+  if (isActionRunning(s.explorer.action)) return { state: { ...s, toast: `■ git ${runningName(s.explorer.action!)} is still running` }, effects: [] }
   const queue = s.explorer.staging ?? [], presses = (s.explorer.presses ?? 0) + 1
   const staging = stagePress(s.explorer.x, row, queue, presses)
   if (staging === queue) return { state: s, effects: [] }
@@ -434,7 +436,7 @@ export function planExplorerAction(
   opts?: { delegate?: ExplorerAiDelegate | null; diff?: string; instructions?: string; marker?: Marker }
 ): State {
   if (isActionRunning(s.explorer.action)) {
-    const msg = `■ git ${s.explorer.action!.kind} is still running`
+    const msg = `■ git ${runningName(s.explorer.action!)} is still running`
     return { ...s, toast: msg, explorer: { ...s.explorer, x: withActionNotice(s.explorer.x, msg) } }
   }
   const x = { ...s.explorer.x, ...(opts?.marker ?? markerOf(s)) }
@@ -595,8 +597,8 @@ export function abortExplorerConflict(s: State): Step {
   const plan = s.explorer.action
   // A303: never beside a stage; while it runs the confirm counts as running, so no press starts one
   if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
-  const held: State = plan ? { ...s, explorer: { ...s.explorer, action: { ...plan, runState: { status: 'running', startedAt: s.now } } } } : s
   const args = abortConflictArgs(plan?.kind ?? 'merge')
+  const held: State = plan ? { ...s, explorer: { ...s.explorer, action: { ...plan, args, runState: { status: 'running', startedAt: s.now } } } } : s
   const then: Then = r => cur => {
     if (r.code !== 0) {
       const msg = why(args[0] ?? 'abort', r)
@@ -672,7 +674,7 @@ function readInProgress(i: number, done: (marker: string | null) => (s: State) =
 // branches, the push target and outgoing log, the staged diff), then the plan or its refusal.
 function openActionByKey(s: State, kind: ActionKind): Step {
   if (isActionRunning(s.explorer.action)) {
-    return { state: { ...s, toast: `■ git ${s.explorer.action!.kind} is still running` }, effects: [] }
+    return { state: { ...s, toast: `■ git ${runningName(s.explorer.action!)} is still running` }, effects: [] }
   }
   if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
   const marker = markerOf(s)   // at the key press: the marker can move while git is read
@@ -728,7 +730,7 @@ export function explorerConfirmKey(s: State, k: Key): Step | null {
   if (!activeAction) return null
   const x = s.explorer.x
   if (isActionRunning(activeAction)) {
-    return { state: { ...s, toast: `■ git ${activeAction.kind} is still running` }, effects: [] }
+    return { state: { ...s, toast: `■ git ${runningName(activeAction)} is still running` }, effects: [] }
   }
   if (k.name === 'escape' || k.name === 'n') {
     return { state: { ...s, explorer: { ...s.explorer, action: null } }, effects: [] }
@@ -811,7 +813,7 @@ export function actionConfirmSegs(a: Action): Seg[][] {
   rows.push([
     { text: `git ${a.kind}?${statusTag}`, color: 'suggestion', bold: true },
     { text: '  ' },
-    ...(a.conflictAi && a.result
+    ...(a.conflictAi && a.result && !isActionRunning(a)
       ? [btn('[m /skillator:merge-smith]', 'm'), sep, btn('[a abort]', 'a'), sep, btn('[esc close]', 'escape')]
       : isActionRunning(a) ? []
         : [...(a.args?.length && !a.runState ? [btn('[y run]', 'y'), sep] : []), btn('[n/esc cancel]', 'escape')]),
@@ -896,7 +898,7 @@ export function commitBlock(s: State, sel: string): { key: string; segs: Seg[] }
     out.push({
       key: 'git:auto:yn',
       segs: [
-        { text: '[Enable auto-fetch]', color: 'suggestion', action: { kind: 'git-auto' } },
+        { text: '[Enable auto-fetch]', color: 'suggestion', action: { kind: 'git-auto-yes' } },
         { text: ' ' },
         { text: '[Cancel]', color: 'suggestion', action: { kind: 'key', key: { name: 'n' } } },
       ],

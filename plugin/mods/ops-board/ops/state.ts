@@ -17,7 +17,7 @@ import { ASK_MCQ, quickWords, RELEASE_ARGS, releaseReady } from '../hooks/lib/da
 import { INSIGHT_OPEN, insightClosedOnly, insightFilter, insightLinks, nextTesterView, RECENT_WINDOWS, recentlyClosed, ticketInsights } from '../hooks/lib/insights'
 import type { TesterView } from '../hooks/lib/insights'
 export { decideQuestionsPrompt, holoTicketCmd }
-import { appliedHead, reconcileReady, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
+import { appliedHead, JUST_OPENED, LATE_MS, reconcileReady, appliedLine, applyOf, benchTesters, buildModel, canApply, closeArgs, HEAD, headKey, isHead, isUserHead, liveTesters, parseReconcile, rawTicketId, toggleGroup, toggleUserSection } from '../hooks/lib/ticketsmodel'
 import type { UserSection } from '../hooks/lib/ticketsmodel'
 import { assignRefusal, canCompleteDocumentation, DOCUMENTATION_FILTER, filterChoices, isDocumentationId, PRIORITIES, STATE_NAME, printedBox, priorityFilterOptions, prioritySelectors, ticketById } from '../hooks/lib/board'
 import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions, sameRule, toggleValue } from '../hooks/lib/rules'
@@ -126,6 +126,7 @@ export type PointerAction =
   | { kind: 'git-refresh' }
   | { kind: 'git-action'; action: ActionKind }
   | { kind: 'git-auto' }
+  | { kind: 'git-auto-yes' }                         // the question's own answer, never the toggle
   | { kind: 'force-resume' }
   | { kind: 'run-picker-toggle' }
   | { kind: 'run-picker-pick'; id: string }
@@ -136,7 +137,7 @@ export const pointerModal = (s: State) => !!(s.setup || s.person || s.dialog || 
 export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'key') return reduce(s, a.key)
   // F273: any other button closes the auto-fetch question, so a later y does not answer it
-  if (s.gitAutoAsk && a.kind !== 'git-auto' && a.kind !== 'row') s = { ...s, gitAutoAsk: false }
+  if (s.gitAutoAsk && a.kind !== 'git-auto' && a.kind !== 'git-auto-yes' && a.kind !== 'row') s = { ...s, gitAutoAsk: false }
   const same = { state: s, effects: [] }
   if (a.kind === 'run-picker-toggle') return toggleRunPicker(s)
   if (a.kind === 'run-picker-pick') return pickRunFromPicker(s, a.id)
@@ -195,7 +196,8 @@ export function point(s: State, a: PointerAction): Step {
   if (a.kind === 'git-seen') return markGitSeen(s)
   if (a.kind === 'git-refresh') return pollGitActivity(s)
   if (a.kind === 'git-action') return openGitAction(s, a.action)
-  if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : s.gitAutoAsk ? setAutoFetch(s, true) : { state: { ...s, gitAutoAsk: true, runPickerOpen: false }, effects: [] }
+  if (a.kind === 'git-auto') return s.gitActivity.autoFetch ? setAutoFetch(s, false) : { state: { ...s, gitAutoAsk: !s.gitAutoAsk, runPickerOpen: false }, effects: [] }
+  if (a.kind === 'git-auto-yes') return s.gitAutoAsk ? setAutoFetch(s, true) : same
   if (a.kind === 'force-resume') return forceResume(s)
   if (a.kind === 'person-field') return s.person ? { state: { ...s, personField: a.field }, effects: [] } : same
   if (a.kind === 'setup-field') {
@@ -998,18 +1000,19 @@ export function reconcileLines(s: State): string[] {
 
 // A280: the answer can take two minutes on a slow computer. It opens only over the plain
 // Tickets tab: there `a` means accept all, and the owner may be typing somewhere else.
-const elsewhere = (s: State): boolean => s.tab !== 'tickets' || s.showTeam || !!(s.help || s.setup || s.person || s.dialog || s.decide
-  || s.intake || s.teamConfirm || s.engage || s.startRun || s.filterField || s.priorityEdit || s.autoPriority || s.ruleEdit || s.rulesPreview)
+const elsewhere = (s: State): boolean => s.tab !== 'tickets' || s.showTeam || !!s.help || pointerModal(s)
 
 function openReconcile(s: State): Step {
   if (s.reconcileBusy) return { state: toast(s, 'ops board: still working - one moment'), effects: [] }
+  const asked = Date.now()
   const then: Then = r => y => {
     const x = { ...y, reconcileBusy: false }
     if (r.code !== 0) return toast(x, `✗ ticket-meta reconcile refused: ${why(r, 'ticket-meta')}`)
     const rows = parseReconcile(r.out)
     if (!rows.length) return toast(x, 'reconcile - every [!] [ ] [~] row matches its evidence')
+    if (!rows.some(canApply)) return toast(x, ['reconcile - nothing to change', ...rows.map(p => `${p.id} stays - ${p.why}`)].join('\n'))
     if (elsewhere(x)) return toast(x, reconcileReady(rows.filter(canApply).length))
-    return { ...x, reconcile: { rows, picked: [], index: Math.max(0, rows.findIndex(canApply)) } }
+    return { ...x, reconcile: { rows, picked: [], index: rows.findIndex(canApply), ...(Date.now() - asked > LATE_MS ? { at: Date.now() } : {}) } }
   }
   return { state: { ...toast(s, 'Checking the board against its evidence…'), reconcileBusy: true }, effects: [run('meta-reconcile', [], then)] }
 }
@@ -1020,14 +1023,17 @@ function applyReconcile(s: State, all: boolean): Step {
   const v = s.reconcile!
   const todo = v.rows.filter(p => canApply(p) && (all || v.picked.includes(p.id)))
   if (!todo.length) return { state: toast(s, 'nothing picked - space picks a row, a accepts all'), effects: [] }
+  const lines: string[] = []   // kept here, not in the toast: another toast can come between two writes
+  let left = todo.length
   const effects: Effect[] = todo.map(p => {
     const { call, args } = applyOf(p)
-    return run(call, args, r => x => {
-      const lines = [...(x.toast ?? '').split('\n').slice(1), appliedLine(p, r.code === 0 ? null : why(r, 'ticket-meta')), ...warningsIn(r.out)]
-      return toast(x, [appliedHead(lines.filter(l => l.startsWith('✓')).length, todo.length), ...lines].join('\n'))
+    return run(call, args, r => {
+      lines.push(appliedLine(p, r.code === 0 ? null : why(r, 'ticket-meta')), ...warningsIn(r.out))
+      const reconcileBusy = --left > 0
+      return x => toast({ ...x, reconcileBusy }, [appliedHead(lines.filter(l => l.startsWith('✓')).length, todo.length), ...lines].join('\n'))
     })
   })
-  return { state: { ...s, reconcile: null, toast: `reconcile: applying ${todo.length}` }, effects: [...effects, { kind: 'poll', what: 'board' }] }
+  return { state: { ...s, reconcile: null, reconcileBusy: true, toast: `reconcile: applying ${todo.length}` }, effects: [...effects, { kind: 'poll', what: 'board' }] }
 }
 
 function reconcileKey(s: State, k: Key): Step {
@@ -1038,7 +1044,7 @@ function reconcileKey(s: State, k: Key): Step {
     case 'up': case 'k': return set({ ...v, index: Math.max(0, v.index - 1) })
     case 'down': case 'j': return set({ ...v, index: Math.min(v.rows.length - 1, v.index + 1) })
     case 'space': return p && canApply(p) ? set({ ...v, picked: v.picked.includes(p.id) ? v.picked.filter(i => i !== p.id) : [...v.picked, p.id] }) : set(v)
-    case 'a': return applyReconcile(s, true)
+    case 'a': return v.at !== undefined && Date.now() - v.at < LATE_MS ? { state: toast(s, JUST_OPENED), effects: [] } : applyReconcile(s, true)
     case 'return': case 'enter': return applyReconcile(s, false)
     case 'escape': case 'n': return { state: { ...s, reconcile: null }, effects: [] }
     default: return set(v)
@@ -1063,7 +1069,8 @@ function filterKey(s: State, k: Key): Step {
     if (field === 'documentation') return set({ ...f, only: f.only === DOCUMENTATION_FILTER ? null : DOCUMENTATION_FILTER })
     if (field === 'mine') return set({ ...f, mine: !f.mine, who: null })
     const values = filterChoices(s.board?.tickets ?? [], s.team)[field]
-    const cur = values.indexOf(f[field] ?? 'all')
+    const own = field === 'who' && f.mine ? values.find(h => h.toLowerCase() === s.me?.toLowerCase()) : undefined
+    const cur = values.indexOf(f[field] ?? own ?? 'all')
     const next = values[Math.min(Math.max(0, cur + by), values.length - 1)]!
     const v = next === 'all' ? null : next
     return set(field === 'app' ? { ...f, app: v } : { ...f, who: v, mine: false })

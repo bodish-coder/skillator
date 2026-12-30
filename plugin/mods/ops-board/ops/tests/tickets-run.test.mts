@@ -48,6 +48,9 @@ test('F282: ticketRunMap maps planned and active runs, ignores finished runs', (
   assert.equal(map.get('F281')?.label, 'RUN-0056 (planned)')
   assert.equal(map.get('F279')?.label, 'RUN-0055 (2/4)')
   assert.equal(map.has('F283'), false)
+  // A290: a landed stage of an old run does not claim the ticket another run has in flight
+  const old: RunView = { ...RUNS[1]!, id: 'RUN-0012', done: 1, stages: [{ ...RUNS[1]!.stages[0]!, state: 'x' }] }
+  assert.equal(ticketRunMap([old, RUNS[1]!]).get('F279')?.id, 'RUN-0055')
 })
 
 test('F282: rowText shows short title + run across 40, 54, and 96 cols', () => {

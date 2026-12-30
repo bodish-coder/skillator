@@ -85,7 +85,7 @@ const PEEK: Plugin = {
     on('command.run', { command: 'peek' }, async ($) => ({ text: JSON.stringify((await $.state.get({ plugin: 'ops-board', key: 'reconcile' })).value ?? null) }))
   },
 }
-const WITH = { plugins: [PEEK] }
+const WITH = { plugins: [PEEK], timeoutMs: 60_000 }
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 120 } }
 const form = async ($: Engine) => JSON.parse((await $.command.run({ command: 'peek', args: '', ...RUN })).text ?? 'null') as unknown
 
@@ -275,6 +275,39 @@ test('A280 a late reconcile answer never opens over another tab or form: a toast
     if (away === 'tab:health') await pane.press({ key: 'tab:tickets' })
     if (away === 'key:team') await pane.press({ key: 'team:back' })
   }
+  await pane.unmount()
+})
+
+test('A290 a Reconcile box that opens late takes no Accept all at once; a late one never covers, nor is covered by, intake', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': BOARD })
+  let open = () => {}
+  const held = new Promise<void>(r => { open = r })
+  w.answer = argv => argv[2] === 'reconcile' ? held.then(() => ran(PROPOSALS)) : argv[2] === 'intake' ? ran('[]') : ran('')
+  const pane = await start($, clock, 'terminal')
+  const press = pane.press({ key: 'key:reconcile' })
+  await clock.advance(60_000)
+  open()
+  await press
+  await clock.settle()
+  await pane.press({ key: 'reconcile:all' })
+  expect(w.toasts.at(-1)).toContain('opened just now - nothing written')
+  expect(w.runs.some(a => a[2] === 'start')).toBe(false)
+  await clock.advance(1500)
+  await pane.press({ key: 'reconcile:all' })
+  await clock.settle()
+  expect(w.runs.some(a => a[2] === 'start')).toBe(true)
+  let list = () => {}
+  const listed = new Promise<void>(r => { list = r })
+  w.answer = argv => argv[2] === 'reconcile' ? ran(PROPOSALS) : listed.then(() => ran('[]'))
+  const intake = pane.press({ key: 'key:intake' })
+  await clock.settle()
+  await pane.press({ key: 'key:reconcile' })
+  list()
+  await intake
+  await clock.settle()
+  expect(w.toasts.at(-1)).toContain('intake not opened over another form')
+  expect(await form($)).not.toBeNull()
+  expect(await pane.find({ key: 'reconcile:all' })).toBeDefined()
   await pane.unmount()
 })
 

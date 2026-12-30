@@ -104,6 +104,7 @@ export function ticketRunMap(runs: readonly RunView[] | null | undefined): Map<s
     const label = r.planned ? `${r.id} (planned)` : `${r.id} (${r.done}/${r.total})`
     const info: TicketRun = { id: r.id, label, shortLabel: r.id, status, color }
     for (const st of r.stages) {
+      if (st.state === 'x') continue   // landed: another run can have the ticket in flight now
       for (const rawId of stageTickets(st)) {
         const key = rawId.toUpperCase()
         if (!out.has(key)) out.set(key, info)
@@ -512,6 +513,9 @@ export const applyOf = (p: Proposal): { call: Call; args: string[] } =>
 export const appliedLine = (p: Proposal, err: string | null) => err === null ? `✓ ${p.id} now ${STATE_NAME[p.to]}` : `✗ ${p.id} refused: ${err}`
 // A280: the answer came when the owner had gone on to another tab or form
 export const reconcileReady = (n: number) => `reconcile: ${n} ticket${n === 1 ? '' : 's'} to change - press c on Tickets to see them`
+// A290: a box that opens late can take an `a` meant for assign: then Accept all waits this long
+export const LATE_MS = 1000
+export const JUST_OPENED = 'reconcile opened just now - nothing written, press a again to accept all'
 export const appliedHead = (ok: number, n: number) => `${ok === n ? '✓' : '✗'} reconcile: ${ok} of ${n} applied`
 
 // The first line of the window that keeps `item` (a ticket's row and its chips, or a

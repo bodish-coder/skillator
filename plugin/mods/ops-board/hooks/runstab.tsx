@@ -140,12 +140,16 @@ export async function pollRuns($: EngineInterface): Promise<void> {
 export async function isEngageUp($: EngineInterface): Promise<boolean> {
   return (await read($, tabA)) === 'runs' && ((await read($, engageA)) !== null || (await read($, diagnoseA)) !== null || (await read($, startRunA)) !== null)
 }
+// Another tab: the open run list goes with this one.
+export async function closeRunPicker($: EngineInterface) {
+  if (await read($, runsPickerOpenA)) await update($, runsPickerOpenA, () => false)
+}
 // /ops to another tab and an unload: the confirm just goes.
 export async function dropEngage($: EngineInterface) {
   if ((await read($, engageA)) !== null) await update($, engageA, () => null)
   if ((await read($, diagnoseA)) !== null) await update($, diagnoseA, () => null)   // F99
   if ((await read($, startRunA)) !== null) await update($, startRunA, () => null)   // A196
-  if (await read($, runsPickerOpenA)) await update($, runsPickerOpenA, () => false)
+  await closeRunPicker($)
 }
 // Cancel, Esc and done: the tab back, Esc the pane's own again.
 export async function closeEngage($: EngineInterface) {
@@ -183,9 +187,8 @@ export async function engageGo($: EngineInterface): Promise<void> {
   if (!e.queue) {
     // a slash command is run as one, never submitted as a prompt (the host refuses that)
     const [command, ...args] = e.text.slice(1).split(' ')
-    say($, `✓ ${g.id} engaged: ${e.text}`)
     void $.command.run({ command: command!, args: args.join(' ') })
-      .catch(err => { say($, `■ ${g.id} not engaged: ${e.text} - ${err instanceof Error ? err.message : String(err)}`) })
+      .then(() => { say($, `✓ ${g.id} engaged: ${e.text}`) }, err => { say($, `■ ${g.id} not engaged: ${e.text} - ${err instanceof Error ? err.message : String(err)}`) })
     return
   }
   const r = await runCall($, 'relay-queue-add', [g.id])

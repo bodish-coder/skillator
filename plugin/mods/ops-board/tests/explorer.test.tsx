@@ -777,6 +777,7 @@ test('F103 a failed command shows git\'s message; a merge conflict says the merg
   await ui.press({ key: 'key:merge' }); await clock.settle(); await ui.press({ key: 'xb:feature/x' }); await clock.settle()
   await ui.press({ key: 'xa:go' }); await clock.settle(); await ui.press({ key: 'xa:merge_smith' }); await clock.settle()
   expect(w.toasts.at(-1)).toMatch(/^■ merge-smith handoff not sent: .+ - run in the CLI: \/skillator:merge-smith Resolve/)
+  expect(await ui.find({ key: 'xa:abort' })).toBeDefined()          // A290: still to solve
   w.actionResult = ran('', 1, 'fatal: Not possible to fast-forward, aborting.\n')
   await go(ui, clock, 'key:pull')
   expect(w.toasts.at(-1)).toBe('■ git pull --ff-only --no-rebase failed: fatal: Not possible to fast-forward, aborting.')
