@@ -615,7 +615,7 @@ export class AcpAdapter extends ProcAdapter {
       const cut = kind === "edit" && !command ? EDIT_TEXT : undefined;
       // Texts for a person: beside a command or a path, or in a search. cursor-agent sends a command as a title in backticks, with the reason in the content;
       // gemini sends a search with a title only. The kind can be wrong: a title in backticks is a command in each kind, and all other fields stay hard.
-      const ticks = !!title && /^\s*`[^]*[^\s`][^]*`\s*$/.test(title), search = kind === "search" && !command, beside = command || (!execute && paths.length);
+      const bare = title ? title.trim() : "", ticks = bare.length > 1 && bare.startsWith("`") && bare.endsWith("`") && /[^\s`]/.test(bare), search = kind === "search" && !command, beside = command || (!execute && paths.length);
       const soft = [(command || (!ticks && (beside || search))) && "title", beside && "rawInput.description", search && "rawInput.pattern",
         ...(execute && (command || ticks) && Array.isArray(tc.content) ? tc.content.map((_, i) => `content[${i}].content.text`) : [])].filter(Boolean);
       const detail = [execute && !command ? "The request has no command field: check the rest of this text." : null,

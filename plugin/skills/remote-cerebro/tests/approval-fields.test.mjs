@@ -306,6 +306,11 @@ test("A312: a kind that is wrong cannot hide a command or a path", async () => {
   await no(grep("x", { rawInput: { command: bad } }), "search command"); await no(grep("x", { rawInput: { args: [bad] } }), "search args"); await no(grep("x", { rawInput: { cmd: bad } }), "search field"); await no(grep("x", { rawInput: { path: SECRET } }), "search path"); await no(grep("x", { content: say(bad) }), "search content");
   await no(tool({ title: "srv: tool", kind: "other", content: say(bad) }), "other");
 });
+test("A312: a very long title is read in a short time", async () => {
+  const start = performance.now();
+  for (const title of ["`" + "a".repeat(100000), "`" + " ".repeat(100000), "` ".repeat(50000)]) assert.equal((await cursor.ask(ACP, tool({ title, kind: "search", content: [] }))).text, undefined);
+  const ms = performance.now() - start; assert.ok(ms < 5000, `${Math.round(ms)} ms`);
+});
 test("A312: a message id that is no string and no finite number is a line that cannot be read", async () => {
   const deep = "[".repeat(20000) + "]".repeat(20000), said = [];
   for (const [h, lines] of [[cursor, (id) => [`{"id":${id},"method":"foo"}`, `{"id":${id},"method":"${ACP}","params":{"toolCall":{"title":"x"}}}`]], [codex, (id) => [`{"id":${id},"method":"foo"}`]], [pi, (id) => ["confirm", "input", "select"].map((m) => `{"type":"extension_ui_request","id":${id},"method":"${m}","title":"x"}`)]]) {
