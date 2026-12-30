@@ -161,11 +161,8 @@ export function offsetFile(home, channel) {
 }
 const LEGACY_OFFSET = (home) => path.join(stateDir(home), "offset"); // one file for every channel, before per-channel offsets
 
-/** The first line of an approval that hides something, if a hidden part can change where the command goes. This rule reads no URL and has no exemption,
- *  so a new form of a URL cannot pass it: the text for the phone is not the original, and the original has an "@" or a way to write one (U+FF20 and
- *  U+FE6B become "@" in a host; 40, 64 and 100 are its number in hex, decimal and octal). */
-export const HIDDEN_WARNING = "WARNING: a part of this command is hidden and can change the address that it calls. Deny it if you cannot check it at the desk.";
-const AT_LIKE = /[@\uFF20\uFE6B]|40|64|100|commat|commercial|FF20|FE6B|EF.{0,8}B[C9]|65312|65131|357/i;
+/** The first line of each approval whose text is not the original. The rule reads no command and has no exemption, so no form of one can pass it. */
+export const HIDDEN_WARNING = "WARNING: a part of this command is hidden. It can change what the command does or which address it calls. Check it at the desk before you approve.";
 
 /** Auth, pairing, nonce-bound approvals, rate limit and the dead-man, for one
  *  arming. Everything inbound goes through handle(); nothing else reads updates. */
@@ -330,7 +327,7 @@ export class Session {
       this.send("A request is too long to check for secrets, so you cannot approve it here. See the desk.", "notice").catch(() => {});
       return "unavailable";
     }
-    if (text !== original && AT_LIKE.test(original)) text = `${HIDDEN_WARNING}\n${text}`;
+    if (text !== original) text = `${HIDDEN_WARNING}\n${text}`;
     this.audit.write("ask", { dir: "out", body: text });
     this.mirror(`[REMOTE] -> ask: ${this.#body(text, "approval")}`);
     return new Promise(async (resolve) => {
