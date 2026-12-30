@@ -879,7 +879,7 @@ export async function run() {
   await t("SEC9", "native dead-man: a wedged supervisor (alive, never ticks) is torn down at TTL by the watchdog", async () => {
     const n = await nativeHost("cursor", 4000, true);
     try {
-      const s = await settle(n, 15000);
+      const s = await settle(n, 45000); // measured: 15 to 19 s on a busy Windows computer, where a process query takes seconds
       assert(!pidAlive(n.child), "worker alive past TTL while the supervisor was wedged"); assert(s && !s.armed && /watchdog/.test(s.reason || ""), `state ${JSON.stringify(s && { armed: s.armed, reason: s.reason })}`);
     } finally { reap(n); }
   });
