@@ -74,10 +74,12 @@ async function awaitWorkerReady(child, timeoutMs) {
   child.stdout.on('data', chunk => { buffer += chunk })
   while (Date.now() < deadline) {
     if (exitError) throw exitError
-    const line = buffer.split('\n')[0]
-    if (line) {
-      const ready = JSON.parse(line)
+    const end = buffer.indexOf('\n')
+    if (end !== -1) {
+      let ready
+      try { ready = JSON.parse(buffer.slice(0, end)) } catch { /* the message of this error shows a part of the line */ }
       if (ready?.wsEndpoint) return ready
+      throw new Error('Remote browser worker gave no valid answer')
     }
     await delay(10)
   }
@@ -219,8 +221,17 @@ export async function defaultSpawnWorker({ sessionTtlMs, allowedOrigin, workerMo
   child.stdin.end(JSON.stringify({ sessionTtlMs, allowedOrigin }))
   child.stdout.setEncoding('utf8')
   child.stdout.resume()
+  // The end of what the worker and its browser say, for the operator when the start fails.
+  let said = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', chunk => {
+    said += chunk
+    if (said.length > 2000) said = said.slice(-2000).replace(/^\S*/, '')   // half an address would not be hidden below
+  })
+  child.stderr.unref()   // the browser has this pipe too, and can live longer than the worker
   const ready = await awaitWorkerReady(child, 20_000).catch(async error => {
     await close()
+    process.emitWarning(`Remote browser worker did not start: ${error.message}\n${said.trim()}`.replace(/ws:\/\/\S+/g, 'ws://[hidden]'))
     throw error
   })
   return {

@@ -467,12 +467,84 @@ test('F256: CDP clients work, and only with the address of their own session', a
       const answer = new Promise(resolve => socket.once('data', resolve))
       socket.write(header)
       assert.equal((await answer).readUInt16BE(2), 1009)
-      const bad = await cdpClient(t, one.wsEndpoint)
-      bad.socket.send('{')
-      assert.equal((await bad.closed).code, 1007)
+      for (const text of ['{', '"x"', '5', 'null', '[]']) {
+        const bad = await cdpClient(t, one.wsEndpoint)
+        bad.socket.send(text)
+        const end = await Promise.race([bad.closed, delay(10_000, { code: 'none in 10 seconds' }, { ref: false })])
+        assert.equal(end.code, 1007, text)
+      }
       assert.ok((await other.call('Browser.getVersion')).product)
     })
+
+    await t.test('a client that does not read loses its connection, but one large backlog is permitted', async t => {
+      const other = await cdpClient(t, one.wsEndpoint)
+      const { targetId } = await other.call('Target.createTarget', { url: 'about:blank' })
+      const { sessionId } = await other.call('Target.attachToTarget', { targetId, flatten: true })
+      const size = 40_000_000
+      const evaluate = expression => JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression }, sessionId })
+      for (const [count, stays] of [[2, true], [9, false]]) {
+        const { socket } = await handshake(one.wsEndpoint)
+        t.after(() => socket.destroy())
+        socket.on('error', () => {})
+        const text = Buffer.from(evaluate(`'x'.repeat(${size})`))
+        const header = Buffer.from([0x81, 0xfe, 0, 0, 0, 0, 0, 0])   // a masked text, with a mask of zeros
+        header.writeUInt16BE(text.length, 2)
+        for (let i = 0; i < count; i++) socket.write(Buffer.concat([header, text]))
+        // This call goes through the same page, so its answer comes after those of the client that does not read.
+        await delay(1000)
+        assert.equal((await other.call('Runtime.evaluate', { expression: '1' }, sessionId)).result.value, 1)
+        let received = 0
+        let ended = false
+        socket.once('close', () => { ended = true })
+        socket.on('data', chunk => { received += chunk.length })
+        for (let i = 0; i < 300 && !ended && received < count * size; i++) await delay(100)
+        assert.equal(ended, !stays, `${count} answers, ${received} bytes received`)
+        assert.equal(received >= count * size, stays)
+        socket.destroy()
+      }
+      await other.call('Target.closeTarget', { targetId })
+    })
   })
+})
+
+test('F256: the worker of a limited session makes no connection of its own', async t => {
+  await ownTemp(t)
+  const dir = await mkdtemp(join(tmpdir(), 'wrapper-'))
+  const server = createServer((_incoming, response) => response.end('reached'))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const { port } = server.address()
+  const workerModule = join(dir, 'worker.mjs')
+  const result = join(dir, 'result.json')
+  await writeFile(workerModule, `import dns from 'node:dns'
+import { renameSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+await import(${JSON.stringify(new URL('./worker.mjs', import.meta.url).href)})
+const ways = {
+  get: () => new Promise((resolve, reject) => http.get('http://127.0.0.1:${port}', resolve).on('error', reject)),
+  connect: () => new Promise((resolve, reject) => { const socket = net.connect(${port}, '127.0.0.1', resolve).on('error', reject) }),
+  fetch: () => fetch('http://127.0.0.1:${port}'),
+  lookup: () => dns.promises.lookup('127.0.0.1'),
+}
+const seen = {}
+for (const [name, way] of Object.entries(ways)) {
+  try { await way(); seen[name] = 'works' } catch (error) { seen[name] = (error.cause ?? error).message }
+}
+writeFileSync(${JSON.stringify(result + '.part')}, JSON.stringify(seen))
+renameSync(${JSON.stringify(result + '.part')}, ${JSON.stringify(result)})
+`)
+  for (const [allowedOrigin, expected] of [[undefined, 'works'], ['http://127.0.0.1:9', 'This session is limited to one origin']]) {
+    await rm(result, { force: true })
+    const worker = await defaultSpawnWorker({ sessionTtlMs: 120_000, allowedOrigin, workerModule })
+    try {
+      let seen
+      for (let i = 0; i < 300 && !seen; i++) { await delay(100); seen = await readFile(result, 'utf8').then(JSON.parse, () => undefined) }
+      assert.deepEqual(seen, { get: expected, connect: expected, fetch: expected, lookup: expected })
+    } finally {
+      await worker.close()
+    }
+  }
 })
 
 test('F256: expiry closes a CDP connection that is open', async t => {

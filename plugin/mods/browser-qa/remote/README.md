@@ -59,7 +59,8 @@ the same allowlisted environment as `runtime/sandbox.mjs`. It speaks CDP to
 Chromium through a pipe, so there is no debugging port, and no `/json` address that
 shows the secret path to other local programs. Its WebSocket refuses a request with an `Origin`
 header (each web page sends one), a `Host` other than `127.0.0.1` or
-`localhost`, another path, and a message of more than 100 MiB. The service
+`localhost`, another path, and a message of more than 100 MiB. It ends the connection of a
+client that leaves more than 200 MiB of answers unread. The service
 listens on `127.0.0.1`. With a `listenHost` outside loopback it refuses a service
 token of less than 32 random bytes; make one with
 `node -p "crypto.randomBytes(32).toString('base64url')"`. The service has no TLS: do
@@ -84,6 +85,9 @@ moment can miss it; the next start after that removes it.) That service removes 
 `session-owner.json` in it names a service process of this computer that has
 ended; it leaves all other folders alone. A container that starts again is, for
 this proof, another computer: give it a temporary folder that does not outlive it.
+
+When a worker does not start, the client gets only a general error. The reason, the
+last part of what the worker and Chromium wrote, is in a process warning of the service.
 
 Tests:
 

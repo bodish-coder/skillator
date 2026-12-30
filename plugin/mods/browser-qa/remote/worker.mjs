@@ -28,6 +28,8 @@ const { sessionTtlMs = 30_000, allowedOrigin } = await readConfig()
 // for the browser process to go, and Windows can take minutes for that.
 const close = () => process.exit()
 
+const maxMessage = 100 * 1024 * 1024   // the limit of Chromium's own debugging port
+
 const expiry = setTimeout(close, sessionTtlMs)
 expiry.unref()
 
@@ -54,7 +56,7 @@ async function launch() {
   const { executable, browserArguments } = await chromium._prepareToLaunch({ headless: true, chromiumSandbox: true, args: await limitArgs() }, false)
   const windows = process.platform === 'win32'
   const browser = spawn(executable, browserArguments, {
-    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'],
     detached: !windows,   // the leader of its own group, so that its children end with it
     env: sandboxEnv(process.env),
     windowsHide: true,
@@ -65,7 +67,7 @@ async function launch() {
     else try { process.kill(-browser.pid, 'SIGKILL') } catch { /* it has ended */ }
   })
   // The browser has gone: it crashed, or a client closed it.
-  browser.once('error', close)
+  browser.once('error', error => { console.error(error.message); close() })
   browser.once('exit', close)
   browser.stdio[4].once('close', close)
   for (const pipe of [browser.stdio[3], browser.stdio[4]]) pipe.on('error', close)
@@ -87,6 +89,12 @@ function connectPipe([, , , input, output]) {
     send({ method, params }, ({ result, error }) => error ? reject(new Error(error.message)) : resolve(result))
   })
 
+  // A client that does not read must not fill the memory. A close frame would wait behind the rest, so this ends the connection at once.
+  function deliver(socket, message) {
+    if (socket.bufferedAmount > 2 * maxMessage) socket.terminate()
+    else socket.send(JSON.stringify(message))
+  }
+
   function receive(message) {
     if (message.id) {
       answers.get(message.id)?.(message)
@@ -98,7 +106,7 @@ function connectPipe([, , , input, output]) {
     if (message.method === 'Target.attachedToTarget') clients.set(message.params.sessionId, client)
     if (message.method === 'Target.detachedFromTarget') clients.delete(message.params.sessionId)
     if (message.sessionId === client.root) delete message.sessionId
-    client.socket.send(JSON.stringify(message))
+    deliver(client.socket, message)
   }
 
   let parts = []
@@ -120,9 +128,10 @@ function connectPipe([, , , input, output]) {
     socket.on('message', async data => {
       try {
         const message = JSON.parse(data)
+        if (!message || typeof message !== 'object' || Array.isArray(message)) throw new TypeError('no object')
         const root = await attached
         send({ ...message, sessionId: message.sessionId ?? root }, answer => {
-          socket.send(JSON.stringify({ ...answer, id: message.id, sessionId: message.sessionId }))
+          deliver(socket, { ...answer, id: message.id, sessionId: message.sessionId })
         })
       } catch {
         socket.close(1007)
@@ -150,7 +159,7 @@ try {
     host: '127.0.0.1',
     port: 0,
     path,
-    maxPayload: 100 * 1024 * 1024,   // the limit of Chromium's own debugging port
+    maxPayload: maxMessage,
     // Web pages always send an Origin, CDP clients do not. The Host stops a name that an attacker points at 127.0.0.1.
     verifyClient: ({ req }) => req.headers.origin === undefined && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host),
   })
