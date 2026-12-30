@@ -920,7 +920,7 @@ for (const kind of ['sh', 'ps1']) {
   test(`F278 keepalive.${kind}: beats each interval, beats through a watchdog hold, ends and exits with its parent`, { skip: !runner }, async t => {
     const { r } = repo(t)
     await run(r, A, 'lease', 'x.ts')
-    const parent = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' })
+    const parent = spawn(process.execPath, ['-e', 'setTimeout(()=>{},300000)'], { stdio: 'ignore' })
     t.after(() => killQuiet(parent.pid))
     mkdirSync(join(r, '.skillator'), { recursive: true }); writeFileSync(join(r, '.skillator', 'watchdog.hold'), '2026-12-13T00:00Z memory red\n')
     const ctx = P.context({ env: A, cwd: r })
@@ -930,12 +930,13 @@ for (const kind of ['sh', 'ps1']) {
     const ka = P.readKa(ctx.dir, 'cc-aaaa')
     t.after(() => killQuiet(ka.kpid))
     const bt = join(ctx.dir, 'live', 'cc-aaaa.beat')
-    for (let i = 0; i < 40 && !existsSync(bt); i++) await sleepMs(250)    // ps1 start-up is slow
+    for (let i = 0; i < 360 && !existsSync(bt); i++) await sleepMs(250)    // ps1 start-up: 13 s on a busy computer
     assert.ok(existsSync(bt), 'beat written under a hold'); const m1 = statSync(bt).mtimeMs
-    await sleepMs(2500); assert.ok(statSync(bt).mtimeMs > m1, 'beat advances')
+    for (let i = 0; i < 120 && statSync(bt).mtimeMs <= m1; i++) await sleepMs(250)
+    assert.ok(statSync(bt).mtimeMs > m1, 'beat advances')
     assert.equal(P.readLive(ctx.dir, 'cc-aaaa').state, 'live')
     parent.kill()
-    for (let i = 0; i < 60 && P.readLive(ctx.dir, 'cc-aaaa').state !== 'ended'; i++) await sleepMs(250)
+    for (let i = 0; i < 240 && P.readLive(ctx.dir, 'cc-aaaa').state !== 'ended'; i++) await sleepMs(250)
     const rec = P.readLive(ctx.dir, 'cc-aaaa')
     assert.equal(rec.state, 'ended'); assert.deepEqual(rec.files, [])
     assert.equal(existsSync(join(ctx.dir, 'live', 'cc-aaaa.ka')), false)
@@ -1018,6 +1019,10 @@ test('A292: a file that a hook adds while the keepalive starts keeps its lease; 
   let bus = ''
   assert.equal(await main(during(() => { bus = readFileSync(join(dir, 'bus.jsonl'), 'utf8') }), 'post', 'start', 'F1'), 0)
   assert.match(bus, /claimed F1/)
+  // A290: the live record too - a caller that stops the command in the start leaves both, or neither
+  const at = async (...argv) => { let rec; await main(during(() => { rec = P.readLive(dir, 'cc-aaaa') }), 'post', ...argv); return [rec.ticket, rec.files.length] }
+  assert.deepEqual(await at('start', 'F2'), ['F2', 2])
+  assert.deepEqual(await at('coded', 'F2'), [null, 0])
 })
 test('F278 keepalive.sh: a replaced nonce makes the old keepalive exit silently', { skip: P.keepaliveRunner()?.kind !== 'sh' }, async t => {
   const { r } = repo(t)

@@ -1028,9 +1028,9 @@ export async function main(argv, { env = process.env, stdin = '', stdout = s => 
           rec = { to: '@' + f, kind: 'handoff', ticket: id, text: `${id} taken over by @${ctx.code} from @${f}` }; patch = { ticket: id }
         } else if (what === 'coded') { rec = { to: '*', kind: 'release', ticket: id, text: `${id} coded - released` }; patch = { ticket: null, files: [] } }
         else throw new UsageError('post <start|takeover|coded> <ID>')
-        const sent = post(rec)       // first: a caller with a time limit can stop us during the keepalive start
-        ensureKeepalive(ctx, deps)
+        const sent = post(rec)       // both first: a caller with a time limit can stop us during the keepalive start
         beat(ctx, patch)
+        ensureKeepalive(ctx, deps)
         stdout(`sent ${sent}\n`); return 0
       }
     }
