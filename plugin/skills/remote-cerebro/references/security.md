@@ -176,7 +176,10 @@ disabled sandbox.
   (`https://x:80$IFS@y`), the marker is
   `[redacted:url-password,THE-HOST-IS-NOT-CLEAR]`: deny such a request if you do
   not know the host. Only letters, digits, `_ . + : -`, one `%XX` and a token of a known
-  form (`sk-...`, `ghp_...`) give no warning, so a harmless password can give one too. The bot token and every env secret are also matched in
+  form (`sk-...`, `ghp_...`) give no warning, so a harmless password can give one too. Each
+  other marker in a URL gets the same warning if no clear host is visible before it
+  (`https://token=[redacted:assigned-secret,THE-HOST-IS-NOT-CLEAR],@y`). An address
+  without `://`, or a URL with a line break in it, can miss it. The bot token and every env secret are also matched in
   their JSON-escaped, URL-encoded (`%3A`, lower-case hex, `+` for space) and
   base64 / base64url spellings (all three byte alignments inside a longer base64
   run). Token prefixes (`ghp_`, `glpat-`, `npm_`, `AIza`, `sk_live_` ...) match even

@@ -537,6 +537,19 @@ const URL_NO_USER = new RegExp(URL_CREDS.source.replace("@]+:", "@]*:"), URL_CRE
  *  Clear is only text that sh, PowerShell and cmd do not change (one %XX: two can be a %NAME% of cmd), and the marker of a token whose pattern takes only such text. */
 const TOKEN_MARK = /\[redacted:(?:(?:stripe|openai|google-api|aws)-key|(?:github|gitlab|npm|huggingface|slack)-token|jwt)\]/g;
 const urlMark = (all, head, p) => (/^\[redacted:url-password(?:,THE-HOST-IS-NOT-CLEAR)?\]$/.test(p) ? all : `${head}[redacted:url-password${/^[\w.+:-]*(?:%[\da-f]{2}[\w.+:-]*)?$/i.test(p.replace(TOKEN_MARK, "")) ? "" : ",THE-HOST-IS-NOT-CLEAR"}]@`);
+/** The last step for each text, so that no rule can come after it: a marker that can hide the end of a host, because no clear host and "/" are visible
+ *  before it, says so. Behind a space only if an "@" follows ("https://a.b, token: x" is text). A marker at the start of a line belongs to the line before too. */
+const HOST_PART = /:\/\/|\[redacted:[^\]\r\n]{1,200}\]/g;
+const HOST_SAFE = new RegExp(String.raw`^(?:${TOKEN_MARK.source}|\[redacted:(?:url-password|[^\]]*,THE-HOST-IS-NOT-CLEAR)\])$`);
+const HOST_CLEAR = /:\/\/(?:[\w.+-]*(?::(?:\[redacted:url-password[^\]]{0,30}\])?)?@)?[\w.-]+(?::\d+)?[/?#]/y;
+const markHosts = (s) => (!s.includes("://") ? s : s.replace(/[^\n]+(?:(?=\n\W{0,200}?\[redacted:)\n[^\n]*)*/g, (line) => {
+  const at = line.lastIndexOf("@"); let open = false, space = false, pos = 0;
+  return line.replace(HOST_PART, (m, i) => {
+    space ||= /\s/.test(line.slice(pos, m.endsWith(" until its end]") ? i - 1 : i).replace(/(?<=[:=][ \t]{0,9})\r?\n\W*$/, "")); pos = i + m.length;
+    if (m === "://") { HOST_CLEAR.lastIndex = i; open = !HOST_CLEAR.test(line); space = false; return m; }
+    return !open || HOST_SAFE.test(m) || (space && at < i) ? m : `${m.slice(0, -1)},THE-HOST-IS-NOT-CLEAR]`;
+  });
+}));
 /** Word by word and only up to the last "@": the pattern is slow on a long word without one. */
 const redactUrls = (s, re = URL_CREDS) => (s.includes("@") ? s.replace(/\S+/g, (w) => {
   const i = w.lastIndexOf("@") + 1; return i ? w.slice(0, i).replace(re, urlMark) + w.slice(i) : w;
@@ -832,7 +845,7 @@ function redactAll(text, ctx) {
   s = s.replace(FLAG, "$1$2[redacted:flag-secret]");
   s = redactAssigned(s, ASSIGNED_NAME); // last: the values after these names are hidden now
   for (const [x, label] of literals.lines) if (s.includes(x)) s = s.split(x).join(label);
-  return redactSpaced(redactMore(s));
+  return markHosts(redactSpaced(redactMore(s)));
 }
 
 // redact() sees one event. A secret over several lines can be split over events, so a stream
@@ -973,7 +986,8 @@ export function blockFilter(ctx = {}) {
       inner = next ? [next] : openBlocks(l.slice(open.at + 1)); size = 0;
       if (!open.wait) out = `${l.slice(from, Math.max(from, open.at))} ${notice(open)}`;
     }
-    last = last.slice(-200); if (from) out = SPLIT + out;
+    if (last.length > 200) last = (last.includes("://") ? "://?" : "") + last.slice(-200); // that a URL is open here must stay known
+    if (from) out = markHosts(`${before}\n${SPLIT}${out}`).split("\n").pop(); // the URL can start on the line before
     return out && !drop ? out + eol : "";
   };
   const safe = (line) => { try { return step(line); } catch { open = { kind: "not-checked", max: BLOCK_MAX, end: () => -1 }; inner = []; size = 0; last = ""; return `${NOT_CHECKED}\n`; } }; // a block can start in this line
