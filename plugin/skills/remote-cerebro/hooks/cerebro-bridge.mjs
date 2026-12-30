@@ -455,8 +455,10 @@ export class ProcAdapter extends EventEmitter {
         return this.emit("status", `[non-json] ${redact(l, ctx).slice(0, 120)}`);
       }
       // One strange message (a path that is an object) must not end the bridge.
-      try { this.onMsg(m); } catch (e) {
+      const known = m?.id == null || typeof m.id === "string" || Number.isFinite(m.id); // another id cannot go back in an answer
+      try { if (!known) throw new TypeError("id"); this.onMsg(m); } catch (e) {
         this.emit("status", `refused: cerebro cannot read a message of ${this.host} (${e?.name})`);
+        if (!known) return;
         if (m?.type === "extension_ui_request") this.write({ type: "extension_ui_response", id: m.id, cancelled: true });
         else if (m?.id != null && m.method) this.respondError(m.id, "cerebro cannot read this request");
       }
@@ -544,13 +546,14 @@ export class PiRpcAdapter extends ProcAdapter {
     else if (m.type === "extension_ui_request") {
       const strings = requestStrings(m), dialog = (o, respond) => this.emit("request", { kind: "dialog", strings: strings && [], ...o }, respond); // null: too many levels, and then JSON.stringify can end the process
       const flat = (x) => (typeof x === "string" ? x : strings ? JSON.stringify(x) : "?");
+      const quote = (x) => (strings ? JSON.stringify(x) : "?"); // an answer with a line break stays on its line
       const more = (...used) => requestLines(m, { used: ["type", "method", ...used], ids: ["id"] });
       if (m.method === "confirm") dialog({ title: flat(m.title), detail: [flat(m.message), ...more("title", "message")].filter(Boolean).join("\n") }, (d) => this.write({ type: "extension_ui_response", id: m.id, confirmed: d === "allow" }));
       else if (m.method === "select") {
         const opts = Array.isArray(m.options) ? m.options : [], yes = opts.filter((o) => typeof o === "string" && /^(allow|yes|approve)\b/i.test(o)), once = yes.filter((o) => /\bonce\b/i.test(o));
         const allowOpt = yes.length === 1 ? yes[0] : once.length === 1 ? once[0] : null;
-        const refuse = !strings || allowOpt != null ? null : yes.length ? `more than one answer allows it, and the phone cannot choose: ${yes.map(flat).join(" / ")}` : `no answer starts with allow, yes or approve: ${opts.map(flat).join(" / ")}`;
-        dialog({ title: flat(m.title), refuse, detail: [opts.map(flat).join(" / "), `Allow once answers: ${allowOpt}`, ...more("title", "options")].filter(Boolean).join("\n") }, (d) => this.write(d === "allow" && allowOpt != null ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
+        const refuse = !strings || allowOpt != null ? null : yes.length ? `more than one answer allows it, and the phone cannot choose: ${yes.map(quote).join(" / ")}` : `no answer starts with allow, yes or approve: ${opts.map(quote).join(" / ")}`;
+        dialog({ title: flat(m.title), refuse, detail: [opts.map(quote).join(" / "), `Allow once answers: ${quote(allowOpt)}`, ...more("title", "options")].filter(Boolean).join("\n") }, (d) => this.write(d === "allow" && allowOpt != null ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
       } else if (m.method === "input" || m.method === "editor") { this.write({ type: "extension_ui_response", id: m.id, cancelled: true }); this.emit("status", `pi asked for free text (${m.title}); not supported from the phone, cancelled`); }
       else if (m.method === "notify") this.emit("status", `pi: ${m.message}`);
     }
@@ -565,8 +568,8 @@ function acpAnswers(options) {
   const allow = yes.length === 1 && own(yes[0]) ? yes[0] : null, deny = no.length === 1 && own(no[0]) ? no[0] : null;
   const refuse = allow ? null : !yes.length ? "the host gives no answer that allows one time" : yes.length > 1 ? `the host gives more than one answer to choose from, and the phone cannot choose: ${yes.map(name).join(" / ")}`
     : yes[0].optionId ? "two answers of the host have the same id" : "the answer that allows one time has no id";
-  const line = (o) => [`answer: ${name(o)} (${typeof o.kind === "string" ? o.kind : "no kind"}, ${typeof o.optionId === "string" ? o.optionId : "no id"})`,
-    ...requestLines(o, { used: ["name", "kind", "optionId"].filter((k) => typeof o[k] === "string") })];
+  const line = (o) => [`answer: ${name(o)} (${typeof o.kind !== "string" ? "no kind" : /^\w+$/.test(o.kind) ? o.kind : JSON.stringify(o.kind)}, ${typeof o.optionId === "string" ? JSON.stringify(o.optionId) : "no id"})`,
+    ...requestLines(o, { used: ["name", "kind", "optionId"].filter((k) => typeof o[k] === "string") }).map((l) => l.replace(/[\r\n]/g, (c) => (c === "\n" ? "\\n" : "\\r")))];
   return { allow, deny, refuse, get lines() { return [...all.flatMap(line), `Allow once answers: ${allow && name(allow)}`, `Deny answers: ${deny ? name(deny) : "none of them"}`]; } };
 }
 const SAYS_NOTHING = "the request does not say what it runs or calls";
@@ -610,8 +613,11 @@ export class AcpAdapter extends ProcAdapter {
       const input = typeof ri === "object" ? Object.keys(ri).some((k) => !execute || k !== "cwd") : true;
       const says = command || named || input || tc.content?.length || (!execute && locations.length);
       const cut = kind === "edit" && !command ? EDIT_TEXT : undefined;
-      // Beside a command or a path these texts are for a person. Without one, they say what happens.
-      const soft = command || (!execute && paths.length) ? ["title", "rawInput.description", ...(kind === "search" && !command ? ["rawInput.pattern"] : [])] : [];
+      // Texts for a person: beside a command or a path, or in a search. cursor-agent sends a command as a title in backticks, with the reason in the content;
+      // gemini sends a search with a title only. The kind can be wrong: a title in backticks is a command in each kind, and all other fields stay hard.
+      const ticks = !!title && /^\s*`[^]*[^\s`][^]*`\s*$/.test(title), search = kind === "search" && !command, beside = command || (!execute && paths.length);
+      const soft = [(command || (!ticks && (beside || search))) && "title", beside && "rawInput.description", search && "rawInput.pattern",
+        ...(execute && (command || ticks) && Array.isArray(tc.content) ? tc.content.map((_, i) => `content[${i}].content.text`) : [])].filter(Boolean);
       const detail = [execute && !command ? "The request has no command field: check the rest of this text." : null,
         ...requestLines(tc, { used: title ? ["title"] : [], ids: ["toolCallId", ...(tc.status === "pending" ? ["status"] : [])], cut }), // apart from the rest: both can have a field with the same name
         ...requestLines(rest, { used: ["options"], ids: rest.sessionId === this.sessionId ? ["sessionId"] : [] }), ...answers.lines].filter(Boolean).join("\n");

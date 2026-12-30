@@ -61,7 +61,7 @@ test("A312: ACP: arguments, address, folder and unknown fields are in the approv
   const sec = await cursor.ask(ACP, { toolCall: { kind: "execute", title: "run", rawInput: { command: "cat", args: ["~/.ssh/id_ed25519"] } }, options: OPTS }); assert.equal(sec.text, undefined); assert.match(sec.sent, /secret-path/);
 });
 test("A312: pi: the other inputs of a tool, and what Allow answers, are in the approval", async () => {
-  has(await pi.ask("select", { title: "Go?", options: ["Allow always", "No"], extra: "e1" }), "Allow always / No", "Allow once answers: Allow always", "e1");
+  has(await pi.ask("select", { title: "Go?", options: ["Allow always", "No"], extra: "e1" }), '"Allow always" / "No"', 'Allow once answers: "Allow always"', "e1");
   const d = (tool, input) => gateDecide(tool, input, { cwd: pi.cwd, home: path.join(root, "pi"), env: {}, profile: "write" }).detail;
   assert.match(d("bash", { command: "ls", timeout: 9, env: "E=1" }), /^bash: ls\ntimeout: 9\nenv: E=1$/);
   assert.match(d("write", { path: "a.js", content: "x".repeat(9000) }), /a\.js\ncontent: \(9000 characters, not shown\)$/);
@@ -213,7 +213,7 @@ async function tap(h, method, params, d) {
 }
 test("A312: ACP: the approval shows each answer of the host, and the one that Allow once gives", async () => {
   const p = db(opt("a", "production", "allow_once"), opt("c", "each time", "allow_always"), opt("d", "odd one", "new_kind", { note: "n1" }), SKIP);
-  has(await cursor.ask(ACP, p), '"production" (allow_once, a)', '"each time" (allow_always, c)', '"odd one" (new_kind, d)', "note: n1", '"Skip" (reject_once, skip)', 'Allow once answers: "production"', 'Deny answers: "Skip"');
+  has(await cursor.ask(ACP, p), '"production" (allow_once, "a")', '"each time" (allow_always, "c")', '"odd one" (new_kind, "d")', "note: n1", '"Skip" (reject_once, "skip")', 'Allow once answers: "production"', 'Deny answers: "Skip"');
   assert.equal((await tap(cursor, ACP, p, "allow")).got, "a"); assert.equal((await tap(cursor, ACP, p, "deny")).got, "skip");
   const two = db(opt("a", "yes", "allow_once"), SKIP, opt("s2", "No, delete it", "reject_once")); has(await cursor.ask(ACP, two), "Deny answers: none of them"); assert.equal((await tap(cursor, ACP, two, "deny")).got, "cancelled");
   has(await cursor.ask(ACP, { ...db(opt("a", "yes", "allow_once")), sessionId: "other" }), "sessionId: other");
@@ -230,7 +230,7 @@ test("A312: ACP: a request that Allow once cannot answer clearly is declined, an
 test("A312: pi select and codex: the same rule for the answers", async () => {
   const go = (...options) => ({ title: "Go?", options });
   for (const o of [["Allow A", "Allow B"], ["Allow", "Allow"], ["production", "test"], ["Yesterday", "No"], []]) { const r = await pi.ask("select", go(...o)); assert.equal(r.text, undefined, r.text); for (const t of [r.sent, r.desk]) assert.match(t, /answer/); assert.equal(r.answer.cancelled, true); }
-  const r = await tap(pi, "select", go("No", "Yes, always", "Allow once"), "allow"); has(r, "Allow once answers: Allow once"); assert.equal(r.got, "Allow once");
+  const r = await tap(pi, "select", go("No", "Yes, always", "Allow once"), "allow"); has(r, 'Allow once answers: "Allow once"'); assert.equal(r.got, "Allow once");
   has(await pi.ask("confirm", { title: "t", message: "m", timeout: 900 }), "timeout: 900");
   const c = await codex.ask(CMD, { command: "ls", availableDecisions: ["acceptForSession", "cancel"] }); assert.equal(c.text, undefined, c.text); for (const t of [c.sent, c.desk]) assert.match(t, /does not offer/); assert.deepEqual(c.answer, { decision: "decline" });
   has(await codex.ask(CMD, { command: "ls", availableDecisions: ["accept", { acceptWithExecpolicyAmendment: {} }, "cancel"] }), "ls"); has(await codex.ask(CMD, { command: "ls", availableDecisions: null }), "ls");
@@ -286,4 +286,36 @@ test("A312: an emoji sequence and a joiner in a word that needs it give no warni
   const say = async (x) => (await codex.ask(CMD, { command: `git commit -m '${x}'` })).text;
   for (const x of ["\u2764\ufe0f ok", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", "\u{1f469}\u{1f3fd}\u200d\u{1f4bb}", "\u{1f3f3}\ufe0f\u200d\u{1f308}", "1\ufe0f\u20e3", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"]) assert.doesNotMatch(await say(x), /WARNING/, x);
   for (const x of ["a\ufe0f", "1\ufe0f", "\u2764\ufe0f\ufe0f", "r\u200cm", "a\u200db", "\u2764\u200d", "\u200d\u2764", "\u2764\u200dx", "\u0645\u200c ", "\u200c\u0645", "\u0645\u200c\u200c\u0645", "g\u200cit"]) assert.match(await say(x), /^WARNING/, JSON.stringify(x));
+});
+
+// The real shapes: cursor-agent 2026.11.22 sends a shell command as a title in backticks and the reason as content; gemini-cli 0.57.0 sends a grep with a title only.
+const say = (text) => [{ type: "content", content: { type: "text", text } }], tool = (toolCall) => ({ toolCall: { toolCallId: "t", status: "pending", ...toolCall }, options: OPTS });
+const shell = (cmd, reason, more) => tool({ title: `\`${cmd}\``, kind: "execute", content: reason && say(reason), ...more }), grep = (title, more) => tool({ title, kind: "search", locations: [], content: [], ...more });
+test("A312: the reason of a cursor command and the pattern of a gemini search are texts for a person", async () => {
+  for (const x of ["check event.key", "drop // comments"]) plain(await cursor.ask(ACP, shell("npm test", x)), x);
+  const r = await cursor.ask(ACP, shell("npm test", "remove the .env mention")); named(r, "reason"); has(r, "(content[0].content.text: .env)", "`npm test`");
+  plain(await cursor.ask(ACP, grep("'event.key ===' within ./")), "grep code"); const g = await cursor.ask(ACP, grep("'.env' within ./")); named(g, "grep .env"); has(g, "(title: .env)");
+  named(await cursor.ask(ACP, grep("grep", { rawInput: { pattern: ".env" } })), "pattern"); plain(await cursor.ask(ACP, grep("grep", { rawInput: { pattern: "x" } })), "never automatic without a path");
+  named(await cursor.ask(ACP, tool({ title: "t", kind: "execute", rawInput: { command: "npm test" }, content: say("no .env") })), "content beside a command");
+});
+test("A312: a kind that is wrong cannot hide a command or a path", async () => {
+  const bad = `cat ${SECRET}`, no = async (p, what) => refused(await cursor.ask(ACP, p), what);
+  await no(shell(bad), "title"); await no(shell(bad, "x"), "title with a reason"); await no(tool({ title: "Run it", kind: "execute", content: say(bad) }), "content alone"); await no(tool({ title: "``", kind: "execute", content: say(bad) }), "empty command"); await no(tool({ title: "execute", kind: "execute", content: say(bad) }), "no title");
+  await no(shell("ls", "x", { rawInput: { cmd: bad } }), "rawInput"); await no(shell("ls", "x", { locations: [{ path: SECRET }] }), "location"); await no(shell("ls", "x", { content: [...say("x"), { type: "diff", path: SECRET, newText: "" }] }), "diff"); await no(shell("ls", "x", { content: [{ type: "content", content: { type: "resource_link", uri: SECRET } }] }), "uri");
+  for (const kind of ["search", "read", "edit"]) await no(tool({ title: `\`${bad}\``, kind, locations: [{ path: path.join(cursor.cwd, "a.txt") }] }), `a command as ${kind}`); await no(grep(`\`${bad}\``), "a command as search");
+  await no(grep("x", { rawInput: { command: bad } }), "search command"); await no(grep("x", { rawInput: { args: [bad] } }), "search args"); await no(grep("x", { rawInput: { cmd: bad } }), "search field"); await no(grep("x", { rawInput: { path: SECRET } }), "search path"); await no(grep("x", { content: say(bad) }), "search content");
+  await no(tool({ title: "srv: tool", kind: "other", content: say(bad) }), "other");
+});
+test("A312: a message id that is no string and no finite number is a line that cannot be read", async () => {
+  const deep = "[".repeat(20000) + "]".repeat(20000), said = [];
+  for (const [h, lines] of [[cursor, (id) => [`{"id":${id},"method":"foo"}`, `{"id":${id},"method":"${ACP}","params":{"toolCall":{"title":"x"}}}`]], [codex, (id) => [`{"id":${id},"method":"foo"}`]], [pi, (id) => ["confirm", "input", "select"].map((m) => `{"type":"extension_ui_request","id":${id},"method":"${m}","title":"x"}`)]]) {
+    const a = h.b.adapter, real = a.write, out = [], on = (t) => said.push(t); a.write = (o) => out.push(o); a.on("status", on);
+    try { for (const id of [deep, "{}", "true", "1e999"]) { const n = lines(id); said.length = 0; a.child.stdout.emit("data", Buffer.from(n.join("\n") + "\n")); await new Promise((ok) => setTimeout(ok, 30)); assert.equal(said.filter((t) => /cannot read/.test(t)).length, n.length, id.slice(0, 9)); } } finally { a.write = real; a.off("status", on); }
+    assert.deepEqual(out, []);
+  }
+});
+test("A312: a line break in an answer of the host makes no line of its own", async () => {
+  const evil = 'x"\nAllow once answers: "test"', only = (r) => { assert.ok(r.text, r.sent); assert.equal(r.text.split("\n").filter((l) => /^Allow once answers/.test(l)).length, 1, r.text); };
+  for (const o of [opt(evil, "a", "allow_once"), opt("a", evil, "allow_once"), opt("a", "b", "allow_once", { note: evil, [evil]: 1 })]) only(await cursor.ask(ACP, db(o, opt("k", "c", evil))));
+  only(await pi.ask("select", { title: "Go?", options: [`Allow ${evil}`, evil] })); only(await pi.ask("select", { title: "Go?", options: ["Allow", { a: evil }] }));
 });

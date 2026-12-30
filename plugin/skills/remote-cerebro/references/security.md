@@ -149,13 +149,15 @@ codex-cli 0.180.0 and the ACP schema in cursor-agent 2026.11.22):
   `availableDecisions` has no `accept` is declined.
 - **The secret check reads each text of a codex or ACP request as the host sent it,** never the text for the phone.
   A secret path in a text that can decide what happens is refused: the command, the arguments, the parsed commands, the paths,
-  the folder, unknown fields, the names of all fields, and a title without a command or a path beside it. In a text that only
+  the folder, unknown fields, the names of all fields, the content of an ACP request, and a title that is a command (in
+  backticks, as cursor-agent sends it) or has no command or path beside it. In a text that only
   a person reads it gives a question with a line that names the word, never an automatic allow: a title or a description
-  beside a command or a path, the reason of codex, a search pattern, the texts of an edit (these by the names in the text only,
+  beside a command or a path, the reason of codex, the content text of an ACP command (the reason of cursor-agent), the title and
+  the `pattern` of a search, also without a path (gemini sends only the title; without a path it is never allowed automatically), the texts of an edit (these by the names in the text only,
   without a look at the disk). In these texts `event.key`, `x.key ===` and `//` are code and do not count; a key file with such a
   name (`e.key`) does not count there either. A refusal names the field and the word, but not a word that the redaction hides.
 - **A request with more than 20 levels is refused.** So is one with over 8192 characters of text (without the texts of an
-  edit), of command or of paths, or over 200 paths, before the check looks at the disk, and a line of the host that cerebro cannot read.
+  edit), of command or of paths, or over 200 paths, before the check looks at the disk, and a line of the host that cerebro cannot read, also one whose id is no text and no finite number.
 - **A request that does not say what it runs or calls is declined,** and the phone and the desk
   hear why: codex without a command, a network host or a parsed command; ACP without a command,
   an input, a content or a title that is more than its kind. An ACP execute with a title only is
