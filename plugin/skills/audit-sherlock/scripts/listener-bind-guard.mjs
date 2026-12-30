@@ -13,13 +13,14 @@ export function isLoopbackHost(host) {
   return false;
 }
 
-/** Decoded byte length of a base64 secret (teams HMAC tokens). Plain strings count as UTF-8 bytes. */
+/** Decoded byte length of a hex, base64 or base64url secret. Plain strings count as UTF-8 bytes. */
 export function secretByteLength(secret) {
   if (secret == null || secret === '') return 0;
   const s = String(secret);
+  if (/^(?:[0-9a-f]{2})+$/i.test(s)) return s.length / 2;
   try {
     const b = Buffer.from(s, 'base64');
-    if (b.length && /^[A-Za-z0-9+/]+=*$/.test(s.replace(/\s/g, ''))) return b.length;
+    if (b.length && /^[A-Za-z0-9+/_-]+=*$/.test(s.replace(/\s/g, ''))) return b.length;
   } catch {
     /* fall through */
   }
@@ -61,13 +62,16 @@ function selftest() {
     }
   }
   assertListenAllowed({ host: '192.168.1.1', token: tok32 });
-  for (const token of [undefined, '', Buffer.alloc(31, 1).toString('base64'), 'x-'.repeat(15) + 'x']) {
+  for (const token of [undefined, '', Buffer.alloc(31, 1).toString('base64'), 'x-'.repeat(15) + 'x',
+    Buffer.alloc(24, 0xfb).toString('base64url'), Buffer.alloc(31, 0xfb).toString('base64url'), Buffer.alloc(24, 0xfb).toString('hex')]) {
     for (const host of ['0.0.0.0', '::', '192.168.1.1', '']) {
       let refused = false;
       try { assertListenAllowed({ host, token }); } catch { refused = true; }
       if (!refused) { console.error(`selftest fail: ${host} allowed with ${token}`); process.exit(1); }
     }
   }
+  for (const encoding of ['base64', 'base64url', 'hex']) assertListenAllowed({ host: '0.0.0.0', token: Buffer.alloc(32, 0xfb).toString(encoding) });
+  assertListenAllowed({ host: '0.0.0.0', token: 'plain text with spaces, 32 bytes' });
   console.log('selftest ok: listener-bind-guard');
 }
 

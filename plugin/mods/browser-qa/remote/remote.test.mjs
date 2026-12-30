@@ -317,5 +317,6 @@ test('F256: a plain CDP client can use the address of a session', async t => {
 test('F304: a service outside loopback needs a token of at least 32 bytes', async () => {
   const start = authToken => createRemoteBrowserService({ authToken, listenHost: '192.0.2.1' }).listen(0)
   await assert.rejects(async () => start('x-'.repeat(15) + 'x'), /32 bytes/)
-  await assert.rejects(async () => start('x-'.repeat(16)), /EADDRNOTAVAIL/, 'the control: a long token gets as far as the address')
+  await assert.rejects(async () => start(Buffer.alloc(24, 0xfb).toString('base64url')), /32 bytes/, '24 random bytes in 32 characters')
+  await assert.rejects(async () => start(Buffer.alloc(32, 0xfb).toString('base64url')), /EADDRNOTAVAIL/, 'the control: a long token gets as far as the address')
 })

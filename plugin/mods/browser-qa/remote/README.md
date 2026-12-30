@@ -40,8 +40,11 @@ write to. A web page cannot
 open `file://` addresses. The `wsEndpoint` holds a secret path and needs no other token.
 
 Workers launch Playwright `chromium.launchServer` with Chromium sandbox on and
-the same allowlisted environment as `runtime/sandbox.mjs`. Do not expose this
-service beyond loopback without an external TLS terminator and identity layer.
+the same allowlisted environment as `runtime/sandbox.mjs`. The service
+listens on `127.0.0.1`. With a `listenHost` outside loopback it refuses a service
+token of less than 32 random bytes; make one with
+`node -p "crypto.randomBytes(32).toString('base64url')"`. The service has no TLS: do
+not expose it beyond loopback without an external TLS terminator and identity layer.
 
 ## What stays after a session
 

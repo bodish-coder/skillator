@@ -12,7 +12,7 @@ Re-expressed from obscura CDP/MCP bind rules (Apache-2.0, pattern only — not a
 ## Non-loopback opt-in
 
 If a listener binds outside loopback, it **must** require a bearer or HMAC secret of **at
-least 32 decoded bytes** before `listen()`. Exit with a clear error if the secret is
+least 32 decoded bytes** before `listen()`. Hex, base64 and base64url count decoded; other text counts as UTF-8. Exit with a clear error if the secret is
 missing or too short.
 
 Implementation: `import { assertListenAllowed } from '../scripts/listener-bind-guard.mjs'`.
@@ -23,6 +23,7 @@ Implementation: `import { assertListenAllowed } from '../scripts/listener-bind-g
 |---|---|---|
 | `teams-uhura` `team.mjs` | `127.0.0.1` | `assertListenAllowed` + HMAC on every request |
 | `remote-cerebro` attach IPC | named pipe / Unix socket | exempt (not a TCP bind to the LAN) |
+| `browser-qa` `remote/service.mjs` | `127.0.0.1` | `assertListenAllowed` + bearer on every request |
 | ops-board | no HTTP listener | n/a |
 
 ## Audit grep

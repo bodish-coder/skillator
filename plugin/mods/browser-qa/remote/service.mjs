@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual, promisify } from 'node:util'
+import { assertListenAllowed } from '../../../skills/audit-sherlock/scripts/listener-bind-guard.mjs'
 import { createArtifactDir, sandboxEnv } from '../runtime/sandbox.mjs'
 
 const defaultWorker = join(dirname(fileURLToPath(import.meta.url)), 'worker.mjs')
@@ -247,6 +248,7 @@ export function createRemoteBrowserService({
   if (typeof authToken !== 'string' || authToken.length < 16) {
     throw new TypeError('authToken must be a string of at least 16 characters')
   }
+  assertListenAllowed({ host: listenHost, token: authToken })
   boundedInteger(sessionTtlMs, 'sessionTtlMs', 3_600_000)
 
   /** @type {Map<string, { sessionToken: string, expiresAt: number, worker: Awaited<ReturnType<typeof defaultSpawnWorker>>, timer: NodeJS.Timeout }>} */
