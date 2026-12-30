@@ -84,7 +84,7 @@ document.querySelector('#own').textContent = await (await fetch('/own')).text()
     try {
       const { cdp } = await (await fetch(`${base}/v1/sessions`, { method: 'POST', headers: { authorization: `Bearer ${authToken}` }, body: JSON.stringify({ allowedOrigin }) })).json()
       const { wsEndpoint } = await (await fetch(cdp.url, { headers: { authorization: `Bearer ${cdp.token}` } })).json()
-      const page = await (await chromium.connect(wsEndpoint)).newPage()
+      const page = await (await chromium.connectOverCDP(wsEndpoint)).newPage()
       await page.goto(origin)
       await use(selector => page.locator(selector).innerText())
     } finally { await service.close() }

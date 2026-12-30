@@ -41,13 +41,17 @@ It copies the script into the clone's common git dir and wires a `tickets` merge
 driver for `TICKETS.md` and `TICKETS-archive.md` (two branches that both appended
 merge as the union, not a conflict; two edits of one ticket stay a conflict) plus
 `post-merge` and `pre-commit` hooks. From then on a plain `git pull` or `git merge`
-that brings in an ID the receiving branch already has ends correct with no manual
-step: the incoming ticket takes the next free number (archive included) with
+that makes a merge and brings in an ID the receiving branch already has ends
+correct with no manual step: the incoming ticket takes the next free number (archive included) with
 ` (was F2)`, its sub-parts move with it, references are rewritten only in files
 the incoming side changed, and the change lands **in the merge commit**, its
 `map:` lines appended to the message and to `.git/skillator/renumber.log`. If
 `core.hooksPath` points outside the clone it installs the driver only and says so
-— never write into a shared hooks dir. `git pull --rebase` and cherry-pick are
+— never write into a shared hooks dir. One pull does need a step: a fast-forward onto
+a merge that a clone without the guard made and pushed. That merge is published, so
+the hook does not rewrite it: it prints a `WARNING` with the duplicate IDs and the
+command that repairs them (`renumber-tickets.sh --merged <merge>`, then a commit).
+Run it, then push. `git pull --rebase` and cherry-pick are
 not covered; `merge-smith` runs the same script itself. On a diverged branch a
 bare `git pull` stops before merging unless `pull.rebase` is set, so pull with
 `--no-rebase` (or `git config pull.rebase false`) for the guard to run.

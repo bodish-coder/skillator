@@ -364,11 +364,46 @@ test('A299: a request that can miss its limit is refused, and the answer names t
   }
 })
 
+test('F256: the operator, not the client, gets the reason of a failed start, without the secret path', async t => {
+  const { base, root } = await folders(t)
+  const seen = warnings(t)
+  const answer = { status: 500, payload: { error: 'Remote browser service failed' } }
+
+  const reason = "console.error('x'.repeat(100_000) + ' the reason ws://127.0.0.1:9/secret-path')"
+  const workerModule = await standIn(base, { before: `${reason}; process.exit(1)` })
+  const { create } = await start(t, { workerModule })
+  assert.deepEqual(await create(), answer)
+  assert.ok(await until(() => seen.length, 5000), 'no warning')
+  assert.match(seen[0], /did not start.*exited \(1\)[^]*the reason/)
+  assert.ok(seen[0].length < 5000)
+  assert.doesNotMatch(seen[0], /secret-path/)
+
+  // An address that the length limit cuts in two has no ws:// any more.
+  await standIn(base, { before: "console.error('ws://127.0.0.1:9/' + 'secret-path'.repeat(10) + ' ' + 'y'.repeat(1950)); process.exit(1)" })
+  assert.deepEqual(await create(), answer)
+  assert.ok(await until(() => seen.length > 1, 5000), 'no warning for the long text')
+  assert.match(seen[1], /yyy/)
+  assert.doesNotMatch(seen[1], /secret|path/)
+
+  await writeFile(workerModule, `process.stdout.write('{"wsEndpoint":"ws://127.0.0.1:9/secret-path"x\\n'); setInterval(() => {}, 1000); process.once('disconnect', () => process.exit())`)
+  assert.deepEqual(await create(), answer)
+  assert.ok(await until(() => seen.length > 2, 5000), 'no warning for a broken answer')
+  assert.doesNotMatch(seen[2], /secret|path/)
+
+  // The real worker, on a computer without the browser.
+  setEnv(t, { PLAYWRIGHT_BROWSERS_PATH: join(base, 'no-browsers') })
+  const real = await start(t)
+  assert.deepEqual(await real.create(), answer)
+  assert.ok(await until(() => seen.length > 3, 5000), 'no warning of the real worker')
+  assert.match(seen[3], /Executable doesn't exist/)
+  assert.deepEqual(await readdir(root), [])
+})
+
 test('A299: a worker ends when its browser has gone', async t => {
   const { root } = await folders(t)
   const { create, workers } = await start(t)
   assert.equal((await create()).status, 201)
-  const browser = await chromium.connect(workers[0].wsEndpoint)
+  const browser = await chromium.connectOverCDP(workers[0].wsEndpoint)
   const cdp = await browser.newBrowserCDPSession()
   await cdp.send('Browser.close').catch(() => {})
   // Windows can take minutes to let an ended browser go, and until then Playwright does not see the end.

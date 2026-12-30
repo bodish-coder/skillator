@@ -13,14 +13,16 @@ export function replaceBoard(path, contents, mode, was) {
       if (process.platform !== 'win32') fchmodSync(fd, mode);
     } finally { closeSync(fd); }
     // A305: a run that slept past the lock's limit has lost it (the rule: relay-morpheus LOCK_BOARD_S)
-    let holder = '';
-    try { if (held) holder = readFileSync(held.lock, 'utf8'); } catch { /* A290: the breaker is done already */ }
-    if ((held && holder !== held.owner) || !was.equals(readFileSync(path))) throw new Error(`Another program took the lock or changed ${basename(path)} meanwhile. Nothing was written; run it again.`);
+    if ((held && !lockHeld()) || !was.equals(readFileSync(path))) throw new Error(`Another program took the lock or changed ${basename(path)} meanwhile. Nothing was written; run it again.`);
     renameSync(temp, path);
   } catch (error) { unlinkSync(temp); throw error; }
 }
 
 let held;   // the lock withLock holds, and our name in it
+export function lockHeld() {
+  try { return !!held && readFileSync(held.lock, 'utf8') === held.owner; }
+  catch { return false; }   // A290: the breaker is done already
+}
 export function withLock(path, busy, action) {
   const lock = `${path}.lock`;
   let fd;
@@ -30,7 +32,7 @@ export function withLock(path, busy, action) {
     // A307: our caller holds the lock (publish-plan's commit runs the priority hook): work under it
     let owner = '';
     try { owner = readFileSync(lock, 'utf8'); } catch { /* gone again: busy */ }
-    if (!owner || owner.trim() !== process.env.BOARD_LOCK_ME) throw new Error(busy);
+    if (!owner.trim() || owner.trim() !== process.env.BOARD_LOCK_ME) throw new Error(busy);
     held = { lock, owner };
     try { return action(); }
     finally { held = undefined; }
