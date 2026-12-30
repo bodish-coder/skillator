@@ -96,9 +96,9 @@ extension loaded in the child (SEC1), not a hand-set mode.
 
 | Tool | Rule |
 |---|---|
-| `read` `grep` `find` `ls` | device or UNC spelling: block. Secret: block. Resolved path outside the folder: ask. `grep` over a folder holding secret files, or one too big or too deep (over 3000 entries or 8 levels) to prove clean: ask, saying so. A `grep` glob aimed at a secret name: block. Otherwise allow. |
+| `read` `grep` `find` `ls` | device or UNC spelling: block. Secret: block. Resolved path outside the folder: ask. `grep` over a folder holding secret files, or one too big or too deep (over 3000 entries or 8 levels) to prove clean: ask, saying so. A `grep` glob aimed at a secret name: block. A `grep` pattern that names a secret path: ask, naming the word. Otherwise allow. |
 | `bash` | a literal secret path in the command: block. Otherwise ask, showing the command. |
-| `edit` `write` | secret target: block. Otherwise ask, showing the path. |
+| `edit` `write` | secret target: block. Otherwise ask, showing the path, and the word if the new or old text names a secret path. |
 | anything else | block (extension, MCP or custom tool) |
 
 Profile `read` (the default) launches pi with `--tools read,grep,find,ls`, so
@@ -112,7 +112,7 @@ tool. The bridge then auto-allows a read request only when every path is inside
 the folder and not secret.
 
 **ACP and codex-app approvals** (bridge `requestPolicy`): any secret, device or
-UNC path in the request, or a secret literal in its command: deny, logged
+UNC path in the request, or a secret literal in a text that can decide what happens (see below): deny, logged
 `refused:secret-path` / `refused:unnormalizable-path`, the phone told. A search
 (gemini `grep_search`, cursor search) inside the folder is auto-allowed only when
 the folder provably holds no secret file; otherwise it asks, like pi's `grep`.
@@ -133,27 +133,43 @@ are denied without reaching the phone. Everything else goes to the phone.
 **What an approval shows** (codex, ACP and pi; the fields are from the protocol types of
 codex-cli 0.180.0 and the ACP schema in cursor-agent 2026.11.22):
 - **Each field of the request, with its name and value,** also a field that cerebro does not
-  know. The exceptions are named in the text: ids, times and offers for later requests, in the
-  line `not shown (they do not change what runs)`; and the old or new text of an edit over 300
-  characters (`(9000 characters, not shown)`). Such a text is known by its field name
+  know. The exceptions are named in the text. The line `not shown (they do not decide what happens)` has
+  ids and times (ACP: the tool call id, the id of its own session, the status `pending`; codex: the ids of the thread,
+  the turn, the approval, and of the item if the text shows its command or files; pi: the id of the question) and, for a codex command, the
+  offers for later requests. An old or new text of an edit over 300 characters shows its size only
+  (`(9000 characters, not shown)`). Such a text is known by its field name
   (`oldText`, `newText`, `old_string`, `new_string`, `rawInput.content`, `content` of pi, a codex
   diff), and in ACP only if the request has the kind `edit` and no command. A field that is null is left out.
-- **The secret check reads each text of a codex or ACP request as the host sent it,** never the text for the phone:
-  the command, the arguments, the parsed commands, the title, the reason, unknown fields and the names of all fields.
-  Only the edit texts above are not read. So a title or a reason that only names a secret path is refused too. A
-  request with more than 20 levels is refused. So is one with over 8192 characters of text, of command or of paths,
-  or over 200 paths, before the check looks at the disk.
+- **The answers of the host.** An answer can decide what happens: cursor-agent sends its own questions as a
+  permission request, with one answer for each choice. So the text shows each ACP answer (name, kind, id) and
+  which one "Allow once" and "Deny" give. "Allow once" gives the only `allow_once`, never an `allow_always`. With
+  no `allow_once`, more than one, or an id that is missing or used two times, the request is declined and the phone and
+  the desk hear why. With more than one `reject_once`, "Deny" gives none of them (`cancelled`). A pi select is the same:
+  one answer that starts with allow, yes or approve, or the only one of these with "once" in it. A codex command whose
+  `availableDecisions` has no `accept` is declined.
+- **The secret check reads each text of a codex or ACP request as the host sent it,** never the text for the phone.
+  A secret path in a text that can decide what happens is refused: the command, the arguments, the parsed commands, the paths,
+  the folder, unknown fields, the names of all fields, and a title without a command or a path beside it. In a text that only
+  a person reads it gives a question with a line that names the word, never an automatic allow: a title or a description
+  beside a command or a path, the reason of codex, a search pattern, the texts of an edit (these by the names in the text only,
+  without a look at the disk). In these texts `event.key`, `x.key ===` and `//` are code and do not count; a key file with such a
+  name (`e.key`) does not count there either. A refusal names the field and the word, but not a word that the redaction hides.
+- **A request with more than 20 levels is refused.** So is one with over 8192 characters of text (without the texts of an
+  edit), of command or of paths, or over 200 paths, before the check looks at the disk, and a line of the host that cerebro cannot read.
 - **A request that does not say what it runs or calls is declined,** and the phone and the desk
   hear why: codex without a command, a network host or a parsed command; ACP without a command,
   an input, a content or a title that is more than its kind. An ACP execute with a title only is
   shown, and the text says that it has no command field.
 - **What a screen does not show is a code** (`<U+202E>`): control, format, direction, private and
   unassigned characters, and each blank other than the normal one. More than two blank lines in
-  sequence, or 100 blanks, are cut to a note. Such a text has its own warning, and so has a text that is not shown.
+  sequence, or 100 blanks, are cut to a note. Such a text has its own warning,
+  and so has a text that is not shown. Without a code and a warning: U+FE0F and U+200D in an emoji sequence, and U+200C
+  between two letters of a script other than Latin, Greek and Cyrillic.
 - **A warning is the first and the last line.** A text over 4096 characters, the warnings
   included, gives no approval: the request is refused and the phone gets a notice.
 - Not covered: a character that looks like another one (a Cyrillic `a`); a value with a line
-  break can look like the next field; a request that says less than the host does (codex can
+  break can look like the next field; a request that says less than the host does (an ACP request can
+  leave out what an earlier message about the same tool call said; codex can
   leave the input out of a `writeStdin` request, and the text says so only in general); a read
   that is allowed without a question because each path that cerebro knows is inside the folder.
 

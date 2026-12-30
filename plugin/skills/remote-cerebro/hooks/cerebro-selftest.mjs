@@ -1207,8 +1207,8 @@ export async function run() {
     await check("pi", "select", (a) => a.onMsg({ type: "extension_ui_request", id: 1, method: "select", title: cmd, options: ["Allow", "No"] }));
     await check("pi", "attach", (a) => a.emit("request", { kind: "dialog", title: "cerebro: allow once?", detail: `bash: ${cmd}`, askId: "x" }, () => {}), { mode: "attach", bin: { file: NODE, pre: [STUB("stub-native.mjs"), "pi"] } });
     for (const host of ["gemini", "cursor"]) {
-      await check(host, "tool title", (a) => a.onMsg({ id: 900, method: "session/request_permission", params: { toolCall: { kind: "other", title: cmd }, options: [] } }));
-      await check(host, "command", (a) => a.onMsg({ id: 900, method: "session/request_permission", params: { toolCall: { kind: "execute", title: "run", rawInput: { command: cmd } }, options: [] } }));
+      await check(host, "tool title", (a) => a.onMsg({ id: 900, method: "session/request_permission", params: { toolCall: { kind: "other", title: cmd }, options: [{ optionId: "a", name: "Allow", kind: "allow_once" }] } }));
+      await check(host, "command", (a) => a.onMsg({ id: 900, method: "session/request_permission", params: { toolCall: { kind: "execute", title: "run", rawInput: { command: cmd } }, options: [{ optionId: "a", name: "Allow", kind: "allow_once" }] } }));
     }
     const p = { threadId: "t1", turnId: "u1", itemId: "i1" };
     await check("codex", "command", (a) => a.onMsg({ id: 900, method: "item/commandExecution/requestApproval", params: { ...p, command: cmd } }));
