@@ -139,9 +139,10 @@ codex-cli 0.180.0 and the ACP schema in cursor-agent 2026.11.22):
   (`oldText`, `newText`, `old_string`, `new_string`, `rawInput.content`, `content` of pi, a codex
   diff), and in ACP only if the request has the kind `edit` and no command. A field that is null is left out.
 - **The secret check reads each text of a codex or ACP request as the host sent it,** never the text for the phone:
-  the command, the arguments, the parsed commands, the title, the reason and unknown fields.
+  the command, the arguments, the parsed commands, the title, the reason, unknown fields and the names of all fields.
   Only the edit texts above are not read. So a title or a reason that only names a secret path is refused too. A
-  request with more than 20 levels is refused.
+  request with more than 20 levels is refused. So is one with over 8192 characters of text, of command or of paths,
+  or over 200 paths, before the check looks at the disk.
 - **A request that does not say what it runs or calls is declined,** and the phone and the desk
   hear why: codex without a command, a network host or a parsed command; ACP without a command,
   an input, a content or a title that is more than its kind. An ACP execute with a title only is

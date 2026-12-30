@@ -537,11 +537,12 @@ export class PiRpcAdapter extends ProcAdapter {
     else if (m.type === "response" && m.success === false) this.emit("status", `pi: ${m.command} failed: ${m.error || ""}`);
     else if (m.type === "tool_execution_start") this.emit("status", `tool: ${m.toolName}`);
     else if (m.type === "extension_ui_request") {
+      const flat = (x) => (typeof x === "string" ? x : JSON.stringify(x));
       const more = (...used) => requestLines(m, { used: ["type", "method", ...used], ids: ["id", "timeout"] });
-      if (m.method === "confirm") this.emit("request", { kind: "dialog", title: m.title, detail: [m.message, ...more("title", "message")].filter(Boolean).join("\n") }, (d) => this.write({ type: "extension_ui_response", id: m.id, confirmed: d === "allow" }));
+      if (m.method === "confirm") this.emit("request", { kind: "dialog", title: m.title, detail: [flat(m.message), ...more("title", "message")].filter(Boolean).join("\n") }, (d) => this.write({ type: "extension_ui_response", id: m.id, confirmed: d === "allow" }));
       else if (m.method === "select") {
         const allowOpt = (m.options || []).find((o) => /^(allow|yes|approve)/i.test(String(o)));
-        this.emit("request", { kind: "dialog", title: m.title, detail: [(m.options || []).join(" / "), allowOpt ? `Allow once answers: ${allowOpt}` : "", ...more("title", "options")].filter(Boolean).join("\n") }, (d) => this.write(d === "allow" && allowOpt ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
+        this.emit("request", { kind: "dialog", title: m.title, detail: [(m.options || []).map(flat).join(" / "), allowOpt ? `Allow once answers: ${allowOpt}` : "", ...more("title", "options")].filter(Boolean).join("\n") }, (d) => this.write(d === "allow" && allowOpt ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
       } else if (m.method === "input" || m.method === "editor") { this.write({ type: "extension_ui_response", id: m.id, cancelled: true }); this.emit("status", `pi asked for free text (${m.title}); not supported from the phone, cancelled`); }
       else if (m.method === "notify") this.emit("status", `pi: ${m.message}`);
     }
@@ -586,10 +587,11 @@ export class AcpAdapter extends ProcAdapter {
       const input = typeof ri === "object" ? Object.keys(ri).some((k) => !execute || k !== "cwd") : true;
       const says = command || named || input || tc.content?.length || (!execute && locations.length);
       const cut = kind === "edit" && !command ? EDIT_TEXT : undefined;
+      const inner = requestStrings(tc, { cut }), outer = requestStrings(rest); // apart: both can have a field with the same name
       const detail = [execute && !command ? "The request has no command field: check the rest of this text." : null,
         ...requestLines(tc, { used: title ? ["title"] : [], ids: ["toolCallId", "status"], cut }),
         ...requestLines(rest, { ids: ["sessionId", "options"] })].filter(Boolean).join("\n");
-      this.emit("request", { kind, title: title || String(kind), detail, paths, command, strings: requestStrings({ ...tc, rest }, { cut }), refuse: says ? null : SAYS_NOTHING }, (d) => {
+      this.emit("request", { kind, title: title || String(kind), detail, paths, command, strings: inner && outer && [...inner, ...outer], refuse: says ? null : SAYS_NOTHING }, (d) => {
         const opt = opts.find((o) => o.kind === (d === "allow" ? "allow_once" : "reject_once")); // never allow_always
         this.respond(m.id, opt ? { outcome: { outcome: "selected", optionId: opt.optionId } } : { outcome: { outcome: "cancelled" } });
       });
@@ -604,7 +606,7 @@ const CODEX_IDS = ["threadId", "turnId", "itemId", "startedAtMs", "approvalId", 
 /** codex app-server over stdio (v2 protocol, no "jsonrpc" field). */
 export class CodexAppAdapter extends ProcAdapter {
   async start() {
-    this.files = {};
+    this.files = Object.create(null);
     this.spawnChild(hostSpawn("codex", { profile: this.profile }));
     await this.request("initialize", { clientInfo: { name: "remote-cerebro", title: "remote-cerebro", version: VERSION } }, false);
     this.notify("initialized", undefined, false);
@@ -641,7 +643,7 @@ export class CodexAppAdapter extends ProcAdapter {
     if (this.busy && !this.turnId) { this.active.held.push(text); this.emit("status", "held until the turn starts, then steered in"); return; }
     if (this.busy) { this.#steer(this.active, text); return; }
     const turn = { threadId: this.threadId, id: null, held: [], messages: [], abortPending: false };
-    this.active = turn; this.busy = true; this.acc = ""; this.last = null; this.turnId = null; this.files = {};
+    this.active = turn; this.busy = true; this.acc = ""; this.last = null; this.turnId = null; this.files = Object.create(null);
     this.request("turn/start", { threadId: turn.threadId, input }, false).then((r) => {
       if (this.active !== turn) return;
       if (!r?.turn?.id) throw new Error("missing turn ID");
@@ -712,11 +714,13 @@ export class CodexAppAdapter extends ProcAdapter {
       // grantRoot asks for writes under that root for the rest of the session: it is
       // shown, and checked as a grant (denied if it is, or holds, a secret root).
       const changes = this.files[p.itemId] || [], files = changes.flatMap((c) => [c?.path, c?.kind?.move_path]).filter(Boolean); const root = typeof p.grantRoot === "string" && p.grantRoot ? [p.grantRoot] : [];
+      const said = requestStrings(changes, { cut: /^\[\d+\]\.diff$/ });
       if (p.grantRoot != null && !root.length) return this.respond(m.id, yesNo("deny"), false);
-      const detail = [...changes.map((c) => `${c?.kind?.type || "change"}: ${c?.path || "?"}${c?.kind?.move_path ? ` -> ${c.kind.move_path}` : ""}\ntext of the change: ${diffText(c?.diff)}`),
+      const detail = [...changes.map((c) => [`${(typeof c?.kind === "string" ? c.kind : c?.kind?.type) || "change"}: ${c?.path || "?"}${c?.kind?.move_path ? ` -> ${c.kind.move_path}` : ""}`,
+          ...requestLines(c, { used: ["path", "kind", "diff"] }), ...(typeof c?.kind === "string" ? [] : requestLines(c?.kind, { used: ["type", "move_path"] })), `text of the change: ${diffText(c?.diff)}`].join("\n")),
         files.length ? null : "The request does not name the files. Deny it if you cannot check them.",
         ...root.map((r) => `AND write access to everything under ${r} for the rest of the session`), reason, ...rest(["grantRoot"])].filter(Boolean).join("\n");
-      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, strings, paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
+      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, strings: strings && said && [...strings, ...said], paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
     } else if (m.method === "item/permissions/requestApproval") {
       const g = renderGrant(p.permissions);
       if (!g) { this.emit("status", "codex asked for a permission grant cerebro cannot read in full; declined"); return this.respond(m.id, { permissions: {} }, false); }
@@ -1199,7 +1203,8 @@ export class Bridge {
     const s = this.session;
     let d;
     // No approval can show it, and the secret check looks at each path on the disk: a long text would stop the loop that reads /kill.
-    if (req.strings?.join("").length > 2 * TEXT_MAX) return respond(tooLong(s, "for one message"));
+    const paths = [...new Set([...(req.paths || []), ...(req.grantPaths || [])].map(String))];
+    if (paths.length > 200 || [req.strings, paths, [req.command]].some((l) => l?.join("").length > 2 * TEXT_MAX)) return respond(tooLong(s, "for one message"));
     if (req.refuse) d = { action: "deny", reason: req.refuse };
     else if (req.kind === "dialog") d = { action: "ask" }; // the pi gate already applied the policy
     else d = requestPolicy(req, { cwd: this.cwd, home: this.home, env: this.env, profile: this.profile, roots: this.roots });

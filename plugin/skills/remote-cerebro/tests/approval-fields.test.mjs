@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Bridge, CUT_WARNING, HIDDEN_WARNING, SIGNS_WARNING, Session, writeState } from "../hooks/cerebro-bridge.mjs";
-import { Audit, gateDecide, secretRoots, stateDir } from "../hooks/cerebro-core.mjs";
+import { Audit, gateDecide, requestPolicy, secretRoots, stateDir } from "../hooks/cerebro-core.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cerebro-fields-")), open = [];
 test.after(() => { for (const b of open) { b.session.disarmed = "test"; b.adapter.kill(); } fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -123,7 +123,7 @@ test("A312: random requests: each string of the request is in the approval, or t
 });
 
 const SECRET = "~/.ssh/id_ed25519", WS = [" ", "\t", "\n", "\r\n", "\u00a0", "\u3000"];
-const refused = (r, what) => { assert.equal(r.text, undefined, `${what} is on the phone:\n${r.text}`); assert.match(r.sent, /secret-path/, what); };
+const refused = (r, what) => { assert.equal(r.text, undefined, `${what} is on the phone:\n${r.text}`); assert.match(r.sent, /secret-path/, `${what}: ${r.sent}`); };
 test("A312: the secret check reads the raw command, not the text for the phone", async () => {
   for (const w of WS) for (const p of [SECRET, ".env"]) {
     refused(await codex.ask(CMD, { command: `cat${w}${p}` }), JSON.stringify(["codex", w, p]));
@@ -155,13 +155,46 @@ test("A312: a request with too many levels is refused", async () => {
 });
 test("A312: random requests: a secret path in any text gets the same answer as in the command", async () => {
   let seed = 5; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, pick = (a) => a[rnd(a.length)];
-  const KEYS = ["cmd", "args", "cwd", "url", "reason", "script", "stdin", "env", "input", "description", "content", "newText", "x"];
-  const nest = (v) => { for (let d = rnd(4); d--;) v = rnd(3) ? { [pick(KEYS)]: v } : ["a", v]; return v; };
+  const KEYS = ["cmd", "args", "cwd", "url", "reason", "script", "stdin", "env", "input", "description", "content", "newText", "x",
+    "rest", "strings", "paths", "grantPaths", "cut", "detail", "refuse", "command", "toolCall", "used", "__proto__", "constructor"]; // the second line: names that the bridge uses itself
+  const nest = (v) => { for (let d = rnd(4); d--;) v = rnd(3) ? own(pick(KEYS), v) : ["a", v]; return v; };
+  const own = (k, v) => JSON.parse(`{${JSON.stringify(k)}:${JSON.stringify(v)}}`); // as from the wire: also for __proto__
   for (let i = 0; i < 400; i++) {
     const bad = `${pick(["", "cat", "x y", "-f"])}${pick(WS)}${pick([SECRET, ".env", "~/.aws/credentials", "id_rsa"])}`, kind = pick(["execute", "other", "fetch"]), key = pick(KEYS), what = JSON.stringify([bad, kind, key]);
     refused(await codex.ask(CMD, { command: bad }), what);
-    refused(await codex.ask(CMD, { command: "ls", [key]: nest(bad) }), what);
-    refused(await cursor.ask(ACP, { toolCall: { kind, title: "do it", ...(rnd(2) ? { rawInput: { [key]: nest(bad) } } : { ["z" + key]: nest(bad) }) }, options: [] }), what);
+    const at = rnd(3) ? own(key, nest(bad)) : own(key, nest(own(bad, pick(["v", 1, null, {}, []])))); // as a value or as a key
+    refused(await codex.ask(CMD, { command: "ls", extra: at }), what);
+    if (key !== "command") refused(await codex.ask(CMD, { command: "ls", ...at }), what);
+    refused(await cursor.ask(ACP, { toolCall: { kind, title: "do it", rawInput: at }, options: [] }), what);
+    refused(await cursor.ask(ACP, { toolCall: { kind, title: "do it", ...at }, options: [] }), what);
+    if (key !== "toolCall") refused(await cursor.ask(ACP, { toolCall: { kind, title: "do it", rest: "x" }, ...at, options: [] }), what);
     refused(await cursor.ask(ACP, { toolCall: { kind, title: bad }, options: [] }), what);
   }
+});
+test("A312: two parts of a request with the same name are both read, and an edit text outside the tool call is read too", async () => {
+  const edit = { kind: "edit", title: "write a.js", rawInput: { content: "x" } };
+  refused(await cursor.ask(ACP, { toolCall: { ...edit, rest: `cat ${SECRET}` }, rest: "x", options: [] }), "rest in the tool call");
+  refused(await cursor.ask(ACP, { toolCall: edit, rawInput: { content: `cat ${SECRET}` }, options: [] }), "rawInput outside");
+  refused(await cursor.ask(ACP, { toolCall: edit, newText: `cat ${SECRET}`, options: [] }), "newText outside");
+  let deep = "x"; for (let i = 0; i < 40; i++) deep = { a: deep };
+  assert.match((await cursor.ask(ACP, { toolCall: edit, other: deep, options: [] })).sent, /levels/);
+});
+test("A312: the policy reads the command also next to the other texts", () => {
+  const ctx = { cwd: codex.cwd, home: path.join(root, "codex"), env: {}, profile: "write" };
+  assert.equal(requestPolicy({ kind: "command", command: `cat ${SECRET}`, strings: ["x"] }, ctx).reason, "secret-path");
+});
+test("A312: many or long paths are refused before the policy looks at the disk", async () => {
+  const long = Array.from({ length: 3000 }, (_, i) => ({ path: `d${i}/f` })), t = Date.now();
+  assert.match((await cursor.ask(ACP, { toolCall: { kind: "read", title: "read", locations: long }, options: [] })).sent, /too long/);
+  codex.b.adapter.files.i1 = long.map((c) => ({ ...c, diff: "" })); assert.match((await codex.ask(EDIT, {})).sent, /too long/);
+  for (const one of [{ paths: Array(5000).fill(0).map((_, i) => "" + i) }, { grantPaths: ["x/".repeat(9000)] }, { command: "a/b ".repeat(9000) }]) {
+    let said; codex.b.adapter.emit("request", { kind: "command", title: "t", detail: "d", strings: ["x"], ...one }, (d) => { said = d; }); assert.equal(said, "unavailable", JSON.stringify(one).slice(0, 60));
+  }
+  assert.ok(Date.now() - t < 3000, `${Date.now() - t} ms`);
+});
+test("A312: codex edit: each field of a change is shown and read, and a strange item id is no error", async () => {
+  codex.b.adapter.files.i1 = [{ path: "a.js", kind: "add", diff: "+x", mode: "0777" }, { path: "b.js", kind: { type: "add", more: "k1" }, diff: "" }]; has(await codex.ask(EDIT, {}), "add: a.js", "mode: 0777", "more: k1");
+  codex.b.adapter.files.i1 = [{ path: "a.js", kind: { type: "add" }, diff: "+x", from: `cat ${SECRET}` }]; refused(await codex.ask(EDIT, {}), "a field of a change");
+  codex.b.adapter.prompt = () => {}; has(await codex.ask(EDIT, { itemId: "constructor" }), "does not name the files");
+  has(await pi.ask("confirm", { title: "allow?", message: { run: "it" } }), '"run":"it"'); has(await pi.ask("select", { title: "Go?", options: ["Allow", { run: "it" }] }), "it");
 });

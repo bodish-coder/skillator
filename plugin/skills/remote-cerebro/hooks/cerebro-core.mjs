@@ -258,7 +258,7 @@ export function commandSecretHit(command, ctx) {
   const w = SECRET_WORDS.exec(cmd);
   if (w) return w[2];
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
-  for (const tok of cmd.split(/[\s"'`|;&<>()=,]+/)) {
+  for (const tok of new Set(cmd.split(/[\s"'`|;&<>()=,]+/))) {
     if (!tok || !/[\\/~$%.@]/.test(tok)) continue;
     if (/^-/.test(tok) || /^[a-z][a-z0-9+.-]+:\/\//i.test(tok) && !/^file:/i.test(tok)) continue;
     const c = classifyPath(tok, { ...ctx, roots });
@@ -303,14 +303,15 @@ const PI_EDIT_TEXT = /(?:^|\.)(?:oldText|newText)$|^content$/;
 const argText = (list) => list.map((x) => (/[\s"']|^$/.test(x) ? JSON.stringify(x) : x)).join(" ");
 const keyText = (k) => (/^[\w$-]+$/.test(k) ? k : JSON.stringify(k));
 const TOO_DEEP = Symbol("too many levels");
-/** Each value of a request as [name, raw value]; a list of texts is one value. The text for the phone and the secret check both come from here, so they cannot differ. */
-function leaves(v, name, depth = 0) {
+/** Each value of a request as [name, raw value]; a list of texts is one value. The text for the phone and the secret check both come from here, so they cannot differ. keys gets each raw name. */
+function leaves(v, name, keys, depth = 0) {
   if (v == null) return [];
   if (typeof v !== "object" || (Array.isArray(v) && v.length && v.every((x) => typeof x === "string"))) return [[name, v]];
   if (depth > 20) return [[name, TOO_DEEP]];
   const all = Object.entries(v);
   if (!all.length) return [[name, Array.isArray(v) ? "[]" : "{}"]];
-  return all.flatMap(([k, x]) => leaves(x, Array.isArray(v) ? `${name}[${k}]` : name ? `${name}.${keyText(k)}` : keyText(k), depth + 1));
+  if (!Array.isArray(v)) for (const [k] of all) keys?.push(k);
+  return all.flatMap(([k, x]) => leaves(x, Array.isArray(v) ? `${name}[${k}]` : name ? `${name}.${keyText(k)}` : keyText(k), keys, depth + 1));
 }
 const isCut = (cut, name, v) => !!cut && typeof v === "string" && cut.test(name);
 /** Each field of a request as lines. used: names that the caller shows in another way. ids: names that
@@ -322,10 +323,10 @@ export function requestLines(request, { used = [], ids = [], cut } = {}) {
   const left = entries.filter(([k, v]) => ids.includes(k) && v != null).map(([k]) => k);
   return left.length ? [...lines, `not shown (they do not change what runs): ${left.join(", ")}`] : lines;
 }
-/** Each text of a request as the host sent it, for the policy: never the text for the phone. null: too many levels to read. */
+/** Each text and each name in a request as the host sent it, for the policy: never the text for the phone. null: too many levels to read. */
 export function requestStrings(request, { cut } = {}) {
-  const all = leaves(request, "").filter(([name, v]) => !isCut(cut, name, v)).map(([, v]) => v);
-  return all.includes(TOO_DEEP) ? null : all.flat().filter((v) => typeof v === "string");
+  const keys = [], all = leaves(request, "", keys).filter(([name, v]) => !isCut(cut, name, v)).map(([, v]) => v);
+  return all.includes(TOO_DEEP) ? null : [...all.flat().filter((v) => typeof v === "string"), ...keys];
 }
 /** The text of a change that codex names in an earlier message. */
 export const diffText = (diff) => (typeof diff === "string" ? cutText(diff) : "(not in the request)");
@@ -385,10 +386,10 @@ export function requestPolicy(req, ctx) {
     const inner = roots.find((r) => [g.abs, ...g.reals].some((x) => isUnder(r, x)));
     if (inner) return { action: "deny", reason: "grant-contains-secret", detail: `${g.abs} holds ${inner}` };
   }
-  // strings: each raw text of the request, the command too. Any of them can say what runs, not only the command.
+  // strings: each raw text and name of the request. Any of them can say what runs, not only the command.
   if (req.strings === null) return { action: "deny", reason: "the request has too many levels to read" };
   const prose = !req.command && !["execute", "command"].includes(req.kind);
-  const said = commandSecretHit((req.strings || [req.command]).filter(Boolean).join("\n"), { ...c2, prose });
+  const said = commandSecretHit([req.command, ...(req.strings || [])].filter(Boolean).join("\n"), { ...c2, prose });
   if (said) return { action: "deny", reason: "secret-path", detail: said };
   // A request that carries a command runs that command, whatever kind the host put on
   // it (ACP kinds are agent-supplied hints): it is treated as execute, never auto-allowed.
