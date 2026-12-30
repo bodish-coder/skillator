@@ -497,3 +497,28 @@ test('A276: a quick prompt is said sent only once it entered, and a dropped one 
   }
   await ui.unmount()
 })
+
+test('A276: each quick word of the Dashboard and of the band is said sent only when it entered', WITH, async ($, on) => {
+  const [w, clock] = world(on, { '/r/TICKETS.md': '# Tickets\n\n- [ ] F1 — one\n' })
+  await start($, clock)
+  const pane = await mount($)
+  await pane.press({ key: 'tab:dashboard' })
+  await clock.settle()
+  const band = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'AbovePrompt',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 139, scroll: { offset: 0, bodyRows: 12 }, view: {} }, viewport: { columns: 144, rows: 40 } })
+  for (const [ui, prefix] of [[pane, 'quick:'], [band, 'band-quick:']] as const) for (const word of ['next', 'continue', 'resume', 'status', 'ask']) {
+    for (const drop of ['the prompt was removed from the queue', null]) {
+      const g = gate()
+      w.submitGate = g.wait; w.drop = drop; w.toasts.length = 0; w.submits.length = 0
+      await ui.press({ key: prefix + word })
+      await clock.settle()
+      expect([prefix + word, count(w.toasts, 'Sent to session'), w.submits.length]).toEqual([prefix + word, 0, 1])
+      g.open()
+      await clock.settle()
+      expect(w.toasts.at(-1)).toBe(drop ? `✗ Not sent: ${word} - ${drop}` : `✓ Sent to session: ${word}`)
+    }
+  }
+  w.submitGate = null
+  await band.unmount()
+  await pane.unmount()
+})

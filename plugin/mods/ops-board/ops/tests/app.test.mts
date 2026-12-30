@@ -1,7 +1,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -192,6 +192,21 @@ test('--help prints the usage and the launcher line, exit 0', () => {
   assert.match(r.stdout, /Ctrl\+minus/)
 })
 
+test('B62: Workflows lists the newest runs of this repo with the real list script, and no timeout note', { skip: !hasSh }, () => {
+  const repo = resolve(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ops, encoding: 'utf8' }).trim(), '..')
+  const runs = readdirSync(join(repo, '.skillator')).filter(f => /^run-\d+.*\.md$/.test(f)).sort().slice(-8)
+  assert.ok(runs.length > 0)
+  const t = fixtureRepo()     // eight runs in a small repo: git starts for each run, and all of them take minutes (list.test.mjs has 60)
+  for (const f of runs) copyFileSync(join(repo, '.skillator', f), join(t, '.skillator', f))
+  const s = fixtureSkills()   // facts from fixtures; only the run list comes from the real script
+  const real = join(ops, '../../../skills/relay-morpheus/hooks/relay-morpheus.sh').replace(/\\/g, '/')
+  writeFileSync(join(s.dir, 'relay-morpheus/hooks/relay-morpheus.sh'), `case "$*" in list*) exec sh '${real}' list ;; *) exit 1 ;; esac\n`)
+  const r = launch('sh', t, ['--skills', s.dir, '--once', '--cols', '100', '--rows', '40', '--no-color', '--tab', 'workflows'])
+  assert.equal(r.code, 0, r.err)
+  assert.ok(r.out.includes(`Runs (${runs.length})`), r.out)
+  assert.doesNotMatch(r.out, /list failed|list timed out/)
+})
+
 // F102: the font size of the installed Windows Terminal profile, in a temporary LOCALAPPDATA
 const FRAG = 'Microsoft/Windows Terminal/Fragments/skillator/ops.json'
 for (const [kind] of launchers) {
@@ -223,6 +238,12 @@ for (const [kind] of launchers) {
     assert.equal(JSON.parse(read()).profiles[0].font.size, 14)
   })
 }
+test('F93: the README names the Build tab, its two words, and the agents in Workflows', () => {
+  const intro = readFileSync(join(ops, '..', 'README.md'), 'utf8').replace(/\s+/g, ' ').split(' ## ')[0]!
+  assert.match(intro, /Workflows also lists the session's agents; `build` is the Build tab's word, `run` an alias/)
+  assert.doesNotMatch(intro, /\bAgents tab|\bRun tab/)
+})
+
 test('F102: ops --help and the README say how to zoom and that the in-session pane has the font of its terminal', () => {
   const help = spawnSync(process.execPath, ['--import', pathToFileURL(join(ops, 'loader.mjs')).href, join(ops, 'app.ts'), '--help'], { encoding: 'utf8' }).stdout
   const readme = readFileSync(join(ops, '..', 'README.md'), 'utf8')

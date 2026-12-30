@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { frame } from '../draw'
-import { initial, onMachine } from '../state'
+import { initial, onMachine, onUsage, reduce } from '../state'
 import type { State } from '../state'
 import { ownProfile } from '../status'
 import { makeEngine } from '../engine'
@@ -72,4 +72,33 @@ test('B32: Health with a toast at 80x24 marks the rows it leaves out and keeps t
 test('B32: the Health footer names p as the on-demand status read', () => {
   const s: State = { ...initial(80, 24, 0), tab: 'health' }
   assert.match(frame(s, { color: false, ascii: false, plain: true }).join('\n'), /p re-read status/)
+})
+
+// The agy profile of a person who also has other CLIs: its rows stand after theirs in the table.
+const agyState = (cols: number, rows: number): State => {
+  const s = onUsage(initial(cols, rows, 0), 'src=agy 5h=5.0 7d=20.0 ctx=- max=20.0\n', 0).state
+  return { ...onMachine({ ...s, tab: 'health' }, MACHINE, 0).state, profiles: PROFILES }
+}
+for (const cols of [80, 120]) {
+  test(`B32: Health in agy fills each row and shows the per-model table at ${cols} columns`, () => {
+    const f = frame(agyState(cols, 50), { color: false, ascii: false, plain: true })
+    for (const line of f) assert.ok([...line].length <= cols, line)
+    const text = f.join('\n')
+    for (const row of [/5-hour +.*5%/, /7-day +.*20%/, /Memory +4\.7 GB/, /Disk C: +84 GB/, /Hold +none/, /Stale locks +none/, /claude +13% +94%/, /Opus/, /Fable/, /agy +5% +20%/, /Gemini +- +20%/]) assert.match(text, row)
+    assert.doesNotMatch(text, /not read yet|reading every|p reads every|\+\d+ more/)
+  })
+  test(`B32: Health in agy shows the quota rows of agy itself at ${cols} columns and 24 rows`, () => {
+    const text = frame(agyState(cols, 24), { color: false, ascii: false, plain: true }).join('\n')
+    assert.match(text, /agy +5% +20%/, text)
+    assert.match(text, /Gemini +- +20%/, text)
+  })
+}
+
+test('B32: p on Health reads the status again', () => {
+  const s = agyState(80, 24)
+  const step = reduce(s, { name: 'p', sequence: 'p' })
+  assert.deepEqual(step.effects.map(e => [e.kind, (e as { refresh?: boolean }).refresh]), [['status', true]])
+  const then = (step.effects[0] as { then: (r: unknown) => (s: State) => State | { state: State } }).then
+  const after = then({ code: 0, out: 'profile  5h used  7d used\nagy      6%       21%\n', err: '', argv: [] })(step.state)
+  assert.match(('state' in after ? after.state : after).profiles ?? '', /agy +6% +21%/)
 })

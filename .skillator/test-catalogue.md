@@ -22,7 +22,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/tests/ownership-parity.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/tests/ownership-parity.ps1` | Installer: both ports agree on which files they own | yes | pass 2026-12-27 | - |
 | `plugin/hooks/self-update.sh` | `sh plugin/hooks/self-update.sh selftest` | Plugin self-update hook with a stub claude (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/hooks/self-update.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/hooks/self-update.ps1 selftest` | Plugin self-update hook with a stub claude (PowerShell port) | yes | pass 2026-12-27 | - |
-| `plugin/commands/gauntlet-plan.test.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/commands/gauntlet-plan.test.ps1` | The gauntlet-plan command text on all hosts | yes | pass 2026-12-27 | - |
+| `plugin/commands/gauntlet-plan.test.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/commands/gauntlet-plan.test.ps1` | The gauntlet-plan command text on all hosts | yes | pass 2026-12-31 | - |
 
 ## Practice scripts
 
@@ -86,8 +86,8 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `plugin/mods/ops-board/ops/package.json` `plugin/mods/ops-board/ops/tests/**` `plugin/mods/ops-board/pi/tests/**` `plugin/mods/ops-board/antigravity/tests/**` | `npm --prefix plugin/mods/ops-board/ops test` | The standalone board, and the Pi and Antigravity hosts: state, drawing, keys, mouse, sessions, messages | yes | fail 2026-12-27: 670 of 673 passed while a Rust build used the computer. The other three have time limits in PowerShell, 2 in `quota-tail.test.mts` and 1 in `quota-profile.test.mts`, and passed when their files ran alone | B50 B51 F57 F102 F227 F237 F239 F245 |
-| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | fail 2026-12-30: on a busy computer 97 and then 90 of 825 tests went past the 5-second limit. All 825 passed in a copy with a limit of 120 seconds | B72 F102 F227 F237 F245 F273 |
+| `plugin/mods/ops-board/ops/package.json` `plugin/mods/ops-board/ops/tests/**` `plugin/mods/ops-board/pi/tests/**` `plugin/mods/ops-board/antigravity/tests/**` | `npm --prefix plugin/mods/ops-board/ops test` | The standalone board, and the Pi and Antigravity hosts: state, drawing, keys, mouse, sessions, messages | yes | fail 2026-12-31: B32, one new test of `b32.test.mts` is red until the repair: at 80x24 the profile table hides the quota rows of agy itself. In a clone without the new tests 768 of 783 passed on a busy computer, and the 15 others passed when their files ran alone | B32 B44 B50 B51 B62 F57 F93 F102 F174 F227 F237 F239 F245 F250 |
+| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | fail 2026-12-31: F115, two new tests of `alphabet.test.tsx` are red until the repair: actions on Workflows and Health have no letter. In a copy with a limit of 120 seconds the other 830 of 832 tests passed. At the 5-second limit, before the new tests, 107 of 825 went past it on a busy computer | A276 B62 B72 F93 F102 F115 F174 F227 F237 F245 F250 F273 |
 
 ## Browsers
 
@@ -118,7 +118,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/queue-jarvis/scripts/queue.test.mjs` | `node --test plugin/skills/queue-jarvis/scripts/queue.test.mjs` | The queue: order, rules, gaps, assignments, and each selector alone | yes | pass 2026-12-27: 53 tests | F200 |
 | `plugin/skills/relay-morpheus/hooks/relay-morpheus.sh` | `sh plugin/skills/relay-morpheus/hooks/relay-morpheus.sh selftest` | The run file and each relay command (shell port) | yes | pass 2026-12-27 | B71 |
 | `plugin/skills/relay-morpheus/hooks/relay-morpheus.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/relay-morpheus/hooks/relay-morpheus.ps1 selftest` | The run file and each relay command (PowerShell port) | yes | pass 2026-12-27 | - |
-| `plugin/skills/relay-morpheus/tests/*` | `node --test "plugin/skills/relay-morpheus/tests/*.test.mjs"` | Relay dispatch, leases, gates, reviews, plans and follow-up runs | yes | pass 2026-12-27 | A184 |
+| `plugin/skills/relay-morpheus/tests/*` | `node --test "plugin/skills/relay-morpheus/tests/*.test.mjs"` | Relay dispatch, leases, gates, reviews, plans and follow-up runs | yes | pass 2026-12-31: 47 tests | A184 B62 F213 |
 | `plugin/skills/peers-uhura/scripts/peers.sh` | `sh plugin/skills/peers-uhura/scripts/peers.sh selftest` | The peer bus tests, then the shell launcher | yes | pass 2026-12-27 | F276 |
 | `plugin/skills/peers-uhura/scripts/peers.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/peers-uhura/scripts/peers.ps1 selftest` | The peer bus tests, then the PowerShell launcher | yes | pass 2026-12-27 | F276 |
 | `plugin/skills/peers-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/peers-uhura/scripts/*.test.mjs"` | The peer bus: leases, messages, trust, hooks and the full scenario for each host | yes | pass 2026-12-27: 95 tests, about 4 minutes | F276 |
@@ -134,7 +134,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `plugin/skills/teams-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/teams-uhura/scripts/*.test.mjs"` | The Teams listener, signatures, inbox and Graph sign-in, on local stubs | yes | pass 2026-12-30: 138 tests. On a busy computer the sign-out test of `graph.test.mjs` failed one time, and it passed when its file ran alone | A260 B64 F245 |
+| `plugin/skills/teams-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/teams-uhura/scripts/*.test.mjs"` | The Teams listener, signatures, inbox and Graph sign-in, on local stubs | yes | pass 2026-12-31: 138 tests. The sign-out test of `graph.test.mjs` is not stable: it accepts one order of two waiting writers, and 3 of 25 runs had the other one | A260 B64 F245 F250 |
 | `plugin/skills/teams-uhura/scripts/team.mjs` | `node plugin/skills/teams-uhura/scripts/team.mjs selftest` | The Teams listener, end to end on this computer | yes | pass 2026-12-27: 132 tests | - |
 | `plugin/skills/teams-uhura/scripts/setup.sh` | `sh plugin/skills/teams-uhura/scripts/setup.sh --selftest` | The Teams setup with each command stubbed (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/teams-uhura/scripts/setup.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/teams-uhura/scripts/setup.ps1 --selftest` | The Teams setup with each command stubbed (PowerShell port) | yes | pass 2026-12-27 | - |
@@ -225,6 +225,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/research-palantir/scripts/claim-support-check.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/research-palantir/scripts/claim-support-check.ps1 --selftest` | The same (PowerShell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/skills/research-palantir/tests/**` | `node --test "plugin/skills/research-palantir/tests/*.test.mjs"` | Each claim has a source that supports it, on its fixture; and the transcript reader | yes | pass 2026-12-27: 15 tests | - |
 | `plugin/skills/launch-hermes/scripts/check-ai-crawlers.test.mjs` | `node --test plugin/skills/launch-hermes/scripts/check-ai-crawlers.test.mjs` | The check of `llms.txt` and `robots.txt` | yes | pass 2026-12-27: 2 tests | - |
+| `plugin/skills/launch-hermes/tests/*` | `node --test plugin/skills/launch-hermes/tests/skill.test.mjs` | The rules of launch-hermes for captures, targets and publishing, each in its own step, and the places that list the skill | yes | pass 2026-12-31: 4 tests | F209 |
 | `plugin/skills/tube-scout-loki/tests/**` | `node --test "plugin/skills/tube-scout-loki/tests/*.test.mjs"` | YouTube search and trends, on saved pages | yes | pass 2026-12-31: 17 tests | - |
 | `plugin/skills/tube-write-loki/tests/**` | `node --test "plugin/skills/tube-write-loki/tests/*.test.mjs"` | The title check | yes | pass 2026-12-27: 12 tests | - |
 | `plugin/skills/tube-cut-loki/tests/**` | `node --test "plugin/skills/tube-cut-loki/tests/*.test.mjs"` | Cuts, chapters and Shorts from a transcript | yes | pass 2026-12-27: 27 tests | - |

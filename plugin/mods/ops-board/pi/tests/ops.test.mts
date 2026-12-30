@@ -109,6 +109,10 @@ test('view: the frame at pi\'s width and the terminal\'s rows, each line within 
   view.handleInput('8')
   assert.equal(engine.state.tab, 'runs')
   assert.match(view.render(70).map(strip).join('\n'), /8 Workflows/)
+  view.handleInput('6')                               // F93: the tab says Build, and no tab says Run or Agents
+  assert.equal(engine.state.tab, 'run')
+  assert.match(view.render(100).map(strip).join('\n'), /6 Build/)
+  assert.doesNotMatch(view.render(100).map(strip).slice(0, 2).join('\n'), /\bRun\b|Agents/)
   view.handleInput('3')
   assert.match(view.render(70).map(strip).join('\n'), /Usage .*from watch-cortana/)
   view.handleInput('2')                               // B44: back on Tickets every group is collapsed, the selection at the top
