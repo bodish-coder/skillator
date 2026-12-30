@@ -4,6 +4,9 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
 
 ## The promise
 
+- Write down every promise of the row before you choose programs, and put a fault in for each one. In the
+  trial, three tickets passed because the list came from the tests that were there: nobody asked for the
+  promises "fail at high", "below the first group" and "finds hidden text in a reference file".
 - "Done when" can name another document, such as a design or a mock. Read it, and make one item for
   each line that promises something. `ready` cannot see these lines, so say which document you used.
 - A mock is a promise that a machine can check: what is open at the start, what one press does.
@@ -13,6 +16,14 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
   incomplete. Do not call it a person item. Example: a container test where Docker is not allowed.
 - Read the product code before you list the cases. For a stream, a process or a socket, write down each
   event and ask what happens when two of them change places.
+
+## The cases
+
+- A case that was tried and failed is `fail: `, never `open: `. In the trial, a page wrote a command that the
+  script refused. It was listed as an open case, and the ticket passed.
+- `open: ` is for a case that nobody tried. Ask then: is the promise still true when this case fails? If not,
+  write `open-central: `, and the ticket needs a person.
+- `n/a: ` is for a case that cannot occur. "Nobody tested it" is `open: `.
 
 ## The fault
 

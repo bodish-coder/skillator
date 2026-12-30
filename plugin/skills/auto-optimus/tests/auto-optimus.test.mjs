@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,8 +68,9 @@ const machine = extra => ({ text: 'it adds', from: 'it adds', kind: 'machine', r
   evidence: '3 pass', fault: 'removed the limit, it failed', control: 'the same copy without the fault: 3 pass', choice: 'reuse: it fits', cases, ...extra });
 const person = { text: 'looks right', from: 'it adds', kind: 'person' };
 const board = `- [%] F1 — One. Done when: it adds. [app: web] (built, not proved)\n- [%] F2 — Two. Done when: it adds. [app: web, api] [verified: OWNER 2026-12-01]\n- [c] F3 — Three.\n- [%] B4 — Four. Done when: it adds. [app: api] [verified: PASS 2026-12-01]\n- [x] F5 — Five.\n`;
-const programs = path => path === 'test/a.test.mjs';
-const decide = (items, { setting = 'auto', id = 'F1', noLive = 'not-possible', rows = board, background, replaced } = {}) => readyList([{ id, noLive, items, background, replaced }], rows, setting, programs)[0];
+const programs = path => path === 'test/a.test.mjs' ? 'pass' : undefined;
+const decide = (items, { setting = 'auto', id = 'F1', noLive = 'not-possible', rows = board, background, replaced, program = programs, ...other } = {}) => readyList([{ id, noLive, items, background, replaced, ...other }], rows, setting, program)[0];
+const promised = (promise, tags = '[app: web]') => ({ rows: `- [%] F1 — One. Done when: ${promise} ${tags}\n` });
 
 test('a proved ticket follows the setting', () => {
   const auto = decide([machine()]);
@@ -115,6 +116,48 @@ test('a case that nobody tested is told to a person, and auto does not close the
   assert.match(row.why.join(), /not tested: it adds: order, data after the exit/);
 });
 
+test('a case has a known name and one exact form, and an open case that is central needs a person', () => {
+  for (const value of ['Open: two at once', 'OPEN: x', ' open: x', 'open:x', 'open - x', 'Pass: x', 'N/A: x', 'not tested', 7, null]) {
+    const row = decide([machine({ cases: { ...cases, empty: value } })]);
+    assert.deepEqual([row.status, row.close], ['incomplete', 'no'], String(value));
+  }
+  for (const value of ['pass: x', 'open: x', 'Open: two at the same time was not tested']) {
+    const row = decide([machine({ cases: { ...cases, concurrent: value } })]);
+    assert.deepEqual([row.status, row.close], ['incomplete', 'no'], value);
+    assert.match(row.why.join(), /unknown case concurrent/);
+  }
+  for (const other of [{ items: [machine({ open: 'two at once' })] }, { cases: { empty: 'open: x' } }]) assert.match(decide([machine()], other).why.join(), /unknown field (?:open|cases)/);
+  for (const cases2 of [{ ...cases, repeated: 'open-central: two at once' }, { ...cases, 'original-bug': 'open: the steps were not done' }]) {
+    const row = decide([machine({ cases: cases2 })]);
+    assert.deepEqual([row.status, row.close, row.command], ['person', 'no', undefined]);
+    assert.match(row.why.join(), /it adds: (?:repeated, two at once|original-bug, the steps)/);
+  }
+});
+
+test('evidence shows a clean pass, or the ticket does not close by itself', () => {
+  for (const evidence of ['not run', '0 pass, 5 fail', 'done', 'it works']) assert.equal(decide([machine({ evidence })]).status, 'incomplete', evidence);
+  for (const extra of [{ evidence: '3 pass, 1 fail' }, { evidence: '3 pass, 2 skipped' }, { evidence: '3 pass, but the case was not run' }, { evidence: '3 pass; it needs the owner' }, { control: 'not run' }, { control: '1 failed' }, { fault: 'not tried' },
+    { cases: { ...cases, empty: 'n/a: nobody tested it' } }, { cases: { ...cases, empty: 'pass: not run' } }]) assert.deepEqual([decide([machine(extra)]).status, decide([machine(extra)]).close], ['ready', 'confirm'], JSON.stringify(extra).slice(0, 60));
+  for (const evidence of ['2026-12-27: 6 pass, 0 fail, 0 skipped', '12 of 12 passed', 'exit 0']) assert.equal(decide([machine({ evidence })]).close, 'auto', evidence);
+});
+
+test('a last result that is not a pass, or a row that tells of a failure or of work left, needs a person', () => {
+  for (const last of ['fail', 'not run']) assert.deepEqual([decide([machine()], { program: () => last }).status, decide([machine()], { program: () => last }).close], ['ready', 'confirm'], last);
+  for (const tags of ['[verified: FAIL 2026-12-29]', '[verified: maybe]', '[verified: PASS 2026-12-29] (testing: FAIL a.test.mjs; expected 0; actual 5)', '(testing: a.test.mjs FAIL)', '(verified FAIL 2026-12-01: one)',
+    '[progress: 2 of 5 - left: login, mail]', '[progress: tests green; left commit]', '[progress: half]', '[progress: left: nothing much, only login]', '[live-tester: @c]', '[bench-tester: @c]', '[depends-on: F2]']) {
+    const row = decide([machine()], promised('it adds.', tags));
+    assert.deepEqual([row.status, row.close], ['ready', 'confirm'], tags);
+  }
+  for (const tags of ['[verified: PASS 2026-12-29]', '[progress: done: all - left: nothing]', '(testing: a.test.mjs, 3 pass)']) assert.equal(decide([machine()], promised('it adds.', tags)).close, 'auto', tags);
+});
+
+test('a quote is one whole part of the promise, or the ticket does not close by itself', () => {
+  const quote = (promise, ...parts) => decide(parts.map(from => machine({ text: 'x', from })), promised(promise));
+  for (const [promise, ...parts] of [['the total is zero', ...'thetoalisz r'.replace(' ', '')], ['the total is zero', 'the total', 'is zero'], ['the total is zero', 'the tot', 'al is zero'], ['the colour is not known', 'the colour is not known'], ['TBD', 'TBD'], ['.', '.'],
+    ['it adds, and login works', 'it adds, and login works'], ['it adds; login works', 'it adds; login works']]) assert.notEqual(quote(promise, ...parts).close, 'auto', parts.join('|'));
+  for (const [promise, ...parts] of [['it adds, and login works.', 'it adds', 'login works.'], ['it adds (login works) or mail is sent', 'it adds', 'login works', 'mail is sent'], ['It adds. Login works.', 'It adds.', 'Login works.']]) assert.equal(quote(promise, ...parts).close, 'auto', parts.join('|'));
+});
+
 test('a part that a newer ticket replaced is told to a person, and is not a pass', () => {
   const rows = '- [%] F1 — One. Done when: it adds; the total is blue. [app: web]\n';
   const row = decide([machine()], { rows, replaced: [{ from: 'the total is blue', by: 'F232' }] });
@@ -153,7 +196,8 @@ test('Done when ends at the tags and notes of the row, not at a bracket in its t
     assert.equal(doneWhen(`- [%] F1 — One. ${form}${promise}${end}`), promise, form + end);
   }
   assert.equal(doneWhen('- [%] F1 — One. Done when: the bar updates (live refresh every 5 s) [app: cli]'), 'the bar updates (live refresh every 5 s)');
-  for (const none of ['- [%] F1 — One. **Done 2026-12-01: x** [app: cli]', '- [%] F1 — One. [app: cli] (Code Done: x)']) assert.equal(doneWhen(none), '', none);
+  for (const none of ['- [%] F1 — Undo. The box must not look done when the total is zero [app: cli]', '- [%] F1 — The bar. It is not done when: x [app: cli]', '- [%] F1 — Set is done = true in the store [app: cli]', '- [%] F1 — One. done when pressed, it beeps [app: cli]',
+    '- [%] F1 — One. **Done 2026-12-01: x** [app: cli]', '- [%] F1 — One. [app: cli] (Code Done: x)']) assert.equal(doneWhen(none), '', none);
 });
 
 test('no Done when, or a word that asks for a person, is never closed without a person', () => {
@@ -248,9 +292,11 @@ test('it refuses a row that hides something', () => {
 
 const full = setting => repo({ ...base, 'TICKETS.md': board, '.skillator/test-catalogue.md': head + good, ...(setting ? { [settingFile]: setting } : {}) });
 const results = join(tmp, 'results.json');
+const later = seconds => { const at = new Date(Date.now() + seconds * 1000); utimesSync(results, at, at); };   // when the results were written
 
 test('ready prints the close list only with auto, and every command only reads', () => {
   writeFileSync(results, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine()] }, { id: 'F2', noLive: 'not-possible', items: [machine()] }, { id: 'B4', items: [person] }]));
+  later(60);
   for (const [setting, close, confirm] of [['close: auto', 1, 1], ['close: confirm', 0, 2], ['close: maybe', 0, 2], [undefined, 0, 2]]) {
     const root = full(setting);
     const state = () => spawnSync('git', ['-C', root, 'status', '--porcelain', '-uall'], { encoding: 'utf8' }).stdout + readFileSync(join(root, 'TICKETS.md'), 'utf8');
@@ -263,6 +309,32 @@ test('ready prints the close list only with auto, and every command only reads',
     for (const command of ['check', 'discover', 'tickets', 'setting']) assert.equal(cli(root, command).status, 0, command);
     assert.equal(state(), before);
   }
+});
+
+test('a yes does not count for results that are older than it', () => {
+  writeFileSync(results, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine()] }]));
+  const root = full('close: auto');
+  for (const [seconds, close] of [[-60, 0], [60, 1]]) {
+    later(seconds);
+    const { stdout } = cli(root, 'ready', results);
+    assert.match(stdout, new RegExp(`Close now: ${close}\\n`), String(seconds));
+    assert.equal(/^close: confirm \(these results are older than the yes/.test(stdout), !close);
+  }
+  const at = new Date();
+  for (const file of [results, join(root, settingFile)]) utimesSync(file, at, at);
+  assert.match(cli(root, 'ready', results).stdout, /Close now: 0\n/, 'the same moment');
+  const asked = full();
+  writeFileSync(results, readFileSync(results));
+  cli(asked, 'setting', 'auto');
+  assert.match(cli(asked, 'ready', results).stdout, /Close now: 0\n/, 'the run that asked');
+});
+
+test('ready closes nothing when the last result of the program is a failure', () => {
+  writeFileSync(results, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine()] }]));
+  later(60);
+  const run = (...last) => cli(repo({ ...base, 'TICKETS.md': board, [settingFile]: 'close: auto', '.skillator/test-catalogue.md': head + last.map(text => row('`test/a.test.mjs`', '`node --test test/a.test.mjs`', `Totals | yes | ${text} | -`)).join('') }), 'ready', results).stdout;
+  assert.match(run('pass 2026-12-27'), /Close now: 1\n/);
+  for (const last of [['fail 2026-12-30: total is 5'], ['not run: slow'], ['pass 2026-12-27', 'fail 2026-12-30: x']]) assert.match(run(...last), /Close now: 0\n[^]*Ready to confirm by a person: 1\n[^]*last result/, last.join());
 });
 
 test('ready says to ask the user only when a ticket is proved and no valid setting exists', () => {
@@ -278,7 +350,7 @@ test('ready says to ask the user only when a ticket is proved and no valid setti
 
 test('ready closes nothing when the catalogue has a problem or the program is gone', () => {
   const run = files => { const root = repo({ ...base, 'TICKETS.md': board, [settingFile]: 'close: auto', ...files }); return cli(root, 'ready', results).stdout; };
-  const write = extra => writeFileSync(results, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine(extra)] }]));
+  const write = extra => writeFileSync(results, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine(extra)] }])) || later(60);
   write();
   assert.match(run({ '.skillator/test-catalogue.md': head + good }), /Close now: 1\n/);
   const bad = head + good + row('`test/old.test.mjs`', '`node --test test/old.test.mjs`');

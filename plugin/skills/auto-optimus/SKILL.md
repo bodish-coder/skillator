@@ -66,7 +66,8 @@ when there is no catalogue or it reports a problem. Run each safe program that h
 result yet. Write only a result that you saw.
 
 **3. Split each ticket.** Run `tickets`. Turn every part of "Done when" into one item.
-Do not drop, join or weaken a part. Put the exact words of that part in `from`; `ready`
+Do not drop, join or weaken a part. Write down every promise of the row, also those outside
+"Done when", before you look at a program: a list made from the tests that exist misses the others. Put the exact words of that part in `from`; `ready`
 refuses a ticket with words that no item quotes. Text that promises nothing goes in the
 `background` list of the ticket, and a person then confirms it. No "Done when": use what the
 ticket promises, and say so. Read [references/proof.md](references/proof.md) now: it has the rules for
@@ -110,7 +111,7 @@ left in a temporary folder. Connect it to the normal test run, or propose a gate
 
 **6. Prove that it can fail**, also when it is an old test. Make a copy of the current code and run
 the test there: this control must pass. Then put in one fault at a time. Undo each part of the fix by
-itself, and look for a fault that the fix brought in. The test must fail for the reason in the ticket.
+itself, put at least one fault in for each promise, and look for a fault that the fix brought in. The test must fail for the reason in the ticket.
 If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
@@ -133,8 +134,18 @@ Add the new or changed program to the catalogue now; `ready` accepts only progra
 ```
 
 `noLive` is why no live test follows: `system-test` (one is planned) or `not-possible`.
-Each case starts with `pass: `, `fail: `, `n/a: ` or `open: ` and the reason. `n/a` means that the case
-cannot occur. When it can occur and nobody tested it, write `open: `; a person then sees it.
+Each of the ten cases starts with one of these words, in exactly this form, and then the reason:
+
+| Word | Means |
+|---|---|
+| `pass: ` | A test did it |
+| `fail: ` | It was tried and it failed, also when it is small or another ticket caused it. Never write `open: ` for this |
+| `n/a: ` | It cannot occur |
+| `open: ` | It can occur and nobody tested it. A person sees it, and the ticket does not close by itself |
+| `open-central: ` | The same, and the promise is not true without it. The ticket then needs a person. An open `original-bug` always counts as central |
+
+`evidence` has the count of the run that you saw: `6 pass, 0 fail`, `12 of 12 passed` or `exit 0`.
+`ready` refuses an unknown field or case name.
 A promise that a newer ticket replaced goes in `"replaced": [{ "from": "exact words", "by": "F232" }]`.
 Do not change a true answer to make `ready` accept it. "Incomplete" means more work.
 
@@ -190,6 +201,16 @@ now on?" The first and default option is "Confirm each one"; the other is "Close
 "Get them to done" and a yes to a list of tickets are not a yes to this question. The user can
 change the setting later: when they ask for it, run `setting` with their choice.
 
-`auto` never closes a ticket with a person item, a failed item, missing evidence, no "Done
-when", a word such as "owner" or "live" in a check, or an earlier `[verified: OWNER ..]`
-result, and closes nothing while `check` reports a problem.
+`auto` closes a ticket only when nothing is in doubt. `ready` prints each doubt, and the ticket then
+waits for a person:
+
+- a person item, an open case, `background`, `replaced`, or no "Done when" label;
+- a `from` that is not one whole part of the promise, or that holds two parts;
+- a program whose last result in the catalogue is not a pass, or evidence that tells of a failure
+  or of something that was not run;
+- a word such as "owner", "live" or "looks" in a check;
+- on the row: a verdict other than PASS, a note with FAIL, a `[progress: ..]` that does not end with
+  `left: nothing`, a live or bench tester, or a ticket that it depends on;
+- a results file that is not newer than the setting file: a yes does not count for the run that
+  asked for it. Never write or copy a results file again to make it newer;
+- any problem in `check`.
