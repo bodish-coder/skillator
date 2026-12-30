@@ -57,7 +57,8 @@ gets 410. On a loaded Windows computer an ended browser can hold its files for
 minutes. After two minutes the wait stops, the service emits a process warning,
 and it tries again every two minutes while its process lives. If the process ends
 first, or was killed, the folder stays until the next service starts on this
-computer with the same temporary folder. That service removes a folder only if the file
+computer with the same temporary folder. (A service that starts in the same
+moment can miss it; the next start after that removes it.) That service removes a folder only if the file
 `session-owner.json` in it names a service process of this computer that has
 ended; it leaves all other folders alone. A container that starts again is, for
 this proof, another computer: give it a temporary folder that does not outlive it.

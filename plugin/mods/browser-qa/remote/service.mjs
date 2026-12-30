@@ -177,9 +177,10 @@ async function cleanUp(dir, closedItself, waitMs, retryMs = waitMs) {
 }
 
 // A service that was killed, or that ended before its last try, leaves folders for the next one.
-async function removeEndedSessions() {
+async function removeEndedSessions(isStopping) {
   const root = tmpdir()
   for (const name of await readdir(root).catch(() => [])) {
+    if (isStopping()) return   // the next service does the rest
     const dir = join(root, name)
     if (name.startsWith('skillator-bqa-') && await isEndedSession(dir)) await cleanUp(dir, false, 0, cleanUpWaitMs)
   }
@@ -191,7 +192,12 @@ const cleanUpWaitMs = 120_000
 export async function defaultSpawnWorker({ sessionTtlMs, allowedOrigin, workerModule = defaultWorker, cleanUpMs = cleanUpWaitMs }) {
   // The browser profile and all other temporary files of the session go in this folder.
   const dir = await createArtifactDir()
-  await writeFile(join(dir, ownerFile), JSON.stringify(await owner()))
+  try {
+    await writeFile(join(dir, ownerFile), JSON.stringify(await owner()))
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})   // without the proof no later service removes it
+    throw error
+  }
   const child = spawn(process.execPath, [workerModule], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     env: { ...sandboxEnv(process.env), TEMP: dir, TMP: dir, TMPDIR: dir },
@@ -375,7 +381,7 @@ export function createRemoteBrowserService({
     get activeSessions() { return sessions.size },
     async listen(port = 0) {
       stopping = false
-      void removeEndedSessions()
+      void removeEndedSessions(() => stopping)
       http = createServer(handle)
       await once(http.listen(port, listenHost), 'listening')
       const address = http.address()

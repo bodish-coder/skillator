@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
-import { createRequire } from 'node:module'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -206,6 +206,45 @@ process.once('message', () => service.close().then(() => process.exit()))
   lives.child.send('close')
   await new Promise(resolve => lives.child.once('exit', resolve))
   assert.ok(!existsSync(join(root, lives.name)))
+})
+
+test('A290: close() stops the removal of old folders between two of them', async t => {
+  const { base, root } = await folders(t)
+  setEnv(t, { SystemRoot: join(base, 'nothing') })   // the process query fails at once: a fast removal, also on Windows
+  const seen = warnings(t)
+  const owner = { app: 'skillator-remote-browser', host: hostname(), space: windows ? '' : readlinkSync('/proc/self/ns/pid'), pid: 2 ** 22 + 1 }
+  const old = async count => {
+    for (let i = 0; i < count; i++) {
+      const dir = join(root, `skillator-bqa-old${i}`)
+      await mkdir(dir)
+      await writeFile(join(dir, 'session-owner.json'), JSON.stringify(owner))
+    }
+  }
+  const service = createRemoteBrowserService({ authToken, sessionTtlMs: 120_000 })
+  await old(3)
+  await service.listen(0)
+  assert.ok(await until(async () => !(await readdir(root)).length), 'the control: a service that stays removes them all')
+  await service.close()
+  await old(100)
+  await service.listen(0)
+  await service.close()
+  await delay(200)   // the folder in work
+  const left = (await readdir(root)).length
+  assert.ok(left > 0)
+  await delay(1000)
+  assert.equal((await readdir(root)).length, left)
+  assert.ok(seen.every(text => /process query/.test(text)), seen.join())
+})
+
+test('A290: a session whose owner file cannot be written leaves no folder', async t => {
+  const { base, root } = await folders(t)
+  const workerModule = await standIn(base)
+  const real = fsPromises.writeFile
+  later(t, () => { fsPromises.writeFile = real; syncBuiltinESMExports() })
+  fsPromises.writeFile = async () => { throw new Error('disk full') }
+  syncBuiltinESMExports()
+  await assert.rejects(defaultSpawnWorker({ sessionTtlMs: 120_000, workerModule }), /disk full/)
+  assert.deepEqual(await readdir(root), [])
 })
 
 test('A299: after a killed worker, only the browser of that session ends', async t => {
