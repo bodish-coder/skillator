@@ -796,7 +796,7 @@ test('F310: Dashboard HEALTH shows this session id under HEALTH at 40 and 100', 
   }
 })
 
-const QUICK = ['next', 'continue', 'resume', 'go', 'status']
+const QUICK = ['next', 'continue', 'resume', 'status']
 test('F206: the Dashboard quick row sends each word to the session exactly as typed', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   const submits: string[] = []
@@ -806,6 +806,8 @@ test('F206: the Dashboard quick row sends each word to the session exactly as ty
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const ui = await mountPane($, 'terminal')
+  const drawn = (await ui.findAll({ type: 'Button' })).filter(b => /^quick:/.test(String(b.key)))
+  expect(drawn.map(b => [b.text, b.props.hotkey])).toEqual([['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['status', 's'], ['ask', 'a']])   // F329: no go
   for (const word of QUICK) await ui.press({ key: 'quick:' + word })
   expect(submits).toEqual(QUICK)
   await ui.unmount()
@@ -821,6 +823,8 @@ test('F206: push joins the Dashboard quick row, hotkey p, only when a release co
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const ui = await mountPane($, 'terminal')
+  const drawn = (await ui.findAll({ type: 'Button' })).map(b => b.key).filter(k => /^quick:/.test(String(k)))
+  expect(drawn.slice(-2)).toEqual(['quick:ask', 'quick:push'])   // F329
   const push = await ui.find({ key: 'quick:push' })
   expect(push?.text).toBe('push')
   expect(push?.props.hotkey).toBe('p')
@@ -1959,8 +1963,8 @@ test('F283: Tickets command bar is pinned above long list across 40/60/80/120 co
   }
 })
 
-// F313: `ask MCQ` on the Dashboard quick row - the Tickets `ask` text, a short toast
-test('F313: ask MCQ sends the open-questions prompt from the Dashboard, hotkey a, one owner per key', WITH, async ($, on) => {
+// F313: `ask` on the Dashboard quick row - the Tickets `ask` text, a short toast
+test('F313: ask sends the open-questions prompt from the Dashboard, hotkey a, one owner per key', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD })
   const submits: string[] = [], toasts: string[] = []
   on('prompt.submit', ($, e) => { submits.push(e.text); return { text: e.text } })
@@ -1969,15 +1973,15 @@ test('F313: ask MCQ sends the open-questions prompt from the Dashboard, hotkey a
   await $.command.run({ command: 'ops', args: 'dashboard', ...RUN })
   await clock.settle()
   const ui = await mountPane($, 'terminal')
-  const ask = await ui.find({ key: 'dash:ask' })
-  expect(ask?.text).toBe('ask MCQ')
+  const ask = await ui.find({ key: 'quick:ask' })
+  expect(ask?.text).toBe('ask')
   expect(ask?.props.hotkey).toBe('a')
   const keys = (await ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(Boolean)
   expect(new Set(keys).size).toBe(keys.length)
-  await ui.press({ key: 'dash:ask' })
+  await ui.press({ key: 'quick:ask' })
   await clock.settle()
   expect(submits).toEqual([decideQuestionsPrompt()])
-  expect(toasts.at(-1)).toBe('✓ Sent to session: ask MCQ')
+  expect(toasts.at(-1)).toBe('✓ Sent to session: ask')
   await ui.unmount()
 })
 

@@ -1,4 +1,5 @@
 import { test, expect, mock } from 'claude-code/testing'
+import { decideQuestionsPrompt } from '../hooks/lib/calls'
 import type { On, ProcessRunResult } from 'claude-code'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import { bandLines, bandSegs, countsOf, statusText } from '../hooks/band'
@@ -715,22 +716,27 @@ test('F206: the band has the quick row; each press sends its word; push only whe
   let ui = await mountBand($, 'terminal')
   const row = (await ui.find({ key: 'quick' }))!
   expect(row).toBeTruthy()
-  const words = ['next', 'continue', 'resume', 'go', 'status']
+  const words = ['next', 'continue', 'resume', 'status']
   for (const word of words) {
     const b = await ui.find({ key: 'band-quick:' + word })
     expect(b?.text).toBe(word)
     expect(b?.props.hotkey).toBeUndefined()
   }
   expect(await ui.find({ key: 'band-quick:push' })).toBeFalsy()
-  for (const word of words) await ui.press({ key: 'band-quick:' + word })
+  // F329: ask stands after status; a press asks the open questions in the session
+  const labels = async () => (await ui.findAll({ type: 'Button' })).filter(b => /^band-quick:/.test(String(b.key))).map(b => b.text)
+  expect(await labels()).toEqual([...words, 'ask'])
+  expect((await ui.find({ key: 'band-quick:ask' }))?.props.hotkey).toBeUndefined()
+  for (const word of [...words, 'ask']) await ui.press({ key: 'band-quick:' + word })
   await clock.settle()
-  expect(submits).toEqual(words)
+  expect(submits).toEqual([...words, decideQuestionsPrompt()])
+  expect(w.toasts.at(-1)).toBe('✓ Sent to session: ask')
   await ui.unmount()
 
   w.release = 'release: skillator 9.9.9\n'
   await clock.advance(60_000)
   ui = await mountBand($, 'terminal')
-  expect((await ui.find({ key: 'band-quick:push' }))?.text).toBe('push')
+  expect(await labels()).toEqual([...words, 'ask', 'push'])
   await ui.press({ key: 'band-quick:push' })
   await clock.settle()
   expect(submits.at(-1)).toBe('push')

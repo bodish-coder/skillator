@@ -66,8 +66,8 @@ if (process.argv[2] === 'codex-capture-child') {
 } else {
   test('Dashboard copies until a managed session is explicitly selected, then sends messages to the selected session', async () => {
     const f = fixture(), e = f.engine
-    await press(e, 'g')
-    assert.deepEqual(f.copied, ['go'])
+    await press(e, 'n')
+    assert.deepEqual(f.copied, ['next'])
     await press(e, 'j')
     await press(e, 'n')
     await press(e, 'n')
@@ -80,9 +80,9 @@ if (process.argv[2] === 'codex-capture-child') {
     assert.match(e.state.toast ?? '', /Accepted by Codex 2/)
     assert.match(screen(e.state, paint).lines.join('\n'), /Fixture Codex response/)
     await press(e, 'escape')
-    await press(e, 'g')
-    assert.deepEqual(f.sent, [['a1', 'Handle ticket F42'], ['a1', 'go']])
-    assert.deepEqual(f.copied, ['go'])
+    await press(e, 'n')
+    assert.deepEqual(f.sent, [['a1', 'Handle ticket F42'], ['a1', 'next']])
+    assert.deepEqual(f.copied, ['next'])
     e.stop()
     const finalState = e.state
     f.notify()

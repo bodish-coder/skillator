@@ -33,7 +33,7 @@ import { ACTION_KEYS, ActionConfirm, ConflictBanner, enterExplorer, ExplorerTab,
 import { commitLines, selectedOf } from './lib/explorer'
 import { enterHelp, HelpTab } from './helptab'
 import { LogTab, once, readLog, say } from './logtab'
-import { ASK_MCQ, DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickWords } from './lib/dashboard'
+import { DASHBOARD_WIDE, dashboardPanels, fitParts, gitSummary, pluginVersions, quickText, quickWords } from './lib/dashboard'
 import { sendQuick } from './band'
 import { dayText, failNote, hueOf, INSIGHT_OPEN, insightClosedOnly, insightCols, insightLinkable, insightFilter, insightGridCell, insightGridLabel, insightGridLayout, insightGridRow, insightLabel, insightText, insightWidth, isoDay, nextTesterView, RECENT_WINDOWS, recentlyClosed, recentNote, recentTitle, sinceNote, TESTER_HINT, TESTER_VIEW, ticketInsights } from './lib/insights'
 import type { InsightGrid, InsightRow, Insights, TesterView } from './lib/insights'
@@ -343,7 +343,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Button key="key:team" plain hotkey="t" onPress={() => { void update($, teamViewA, () => ({ selected: null, confirm: false })) }}>{tint(Text, 'team')}</Button>
       <Button key="key:reconcile" plain hotkey="c" onPress={() => { void once($, 'reconcile', 'Checking the board against its evidence…', () => clearForm($).then(() => openReconcile($))) }}>{tint(Text, 'reconcile')}</Button>
       <Button key="key:intake" plain hotkey="i" onPress={() => { void clearForm($).then(() => openIntake($)) }}>{tint(Text, 'intake')}</Button>
-      <Button key="key:questions" plain hotkey="u" onPress={() => sendQuick($, decideQuestionsPrompt(), ASK_MCQ[0])}>{tint(Text, 'ask')}</Button>
+      <Button key="key:questions" plain hotkey="u" onPress={() => sendQuick($, decideQuestionsPrompt(), 'ask')}>{tint(Text, 'ask')}</Button>
       <Button key="key:status" plain hotkey="s" onPress={() => { void openStatus($, m.ticket, els.canType, 'status') }}>{tint(Text, 'status')}</Button>
       <Button key="key:help" plain hotkey="h" onPress={() => { void openStatus($, m.ticket, els.canType, 'help') }}>{tint(Text, 'help')}</Button>
       {/* F78: register.tsx takes this press (ui.press) - the forced poll lives there */}
@@ -750,9 +750,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const quick = (
       <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
         {quickWords(await read($, releaseA)).map(([word, hotkey]) => (
-          <Button key={'quick:' + word} plain hotkey={hotkey} onPress={() => sendQuick($, word)}>{tint(Text, word)}</Button>
+          <Button key={'quick:' + word} plain hotkey={hotkey} onPress={() => sendQuick($, quickText(word), word)}>{tint(Text, word)}</Button>
         ))}
-        <Button key="dash:ask" plain hotkey={ASK_MCQ[1]} onPress={() => sendQuick($, decideQuestionsPrompt(), ASK_MCQ[0])}>{tint(Text, ASK_MCQ[0])}</Button>
         {/* F277: register.tsx answers dash:force by key; not a quick word - it sends no text */}
         <Button key="dash:force" plain onPress={() => {}}>{tint(Text, 'Force resume')}</Button>
       </Box>

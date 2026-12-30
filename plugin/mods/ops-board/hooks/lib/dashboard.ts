@@ -7,7 +7,7 @@ import type { HealthView } from './healthlines'
 import { cut } from './cells'
 import { runStatus, statusColor } from './runlines'
 import { workflowStatus } from './agents'
-import { norm, up } from './calls'
+import { decideQuestionsPrompt, norm, up } from './calls'
 
 type DashboardView = {
   health: HealthView
@@ -75,9 +75,9 @@ export function gitSummary(a: GitActivity, x: Explorer) {
   }
 }
 // F206: the words the owner types most, with their Dashboard hotkeys (free on that tab in pane and TUI)
-export const QUICK_WORDS = [['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['go', 'g'], ['status', 's']] as const
-// F313: beside them on the Dashboard only; it sends decideQuestionsPrompt(), the Tickets tab's `ask` text
-export const ASK_MCQ = ['ask MCQ', 'a'] as const
+export const QUICK_WORDS = [['next', 'n'], ['continue', 'c'], ['resume', 'u'], ['status', 's'], ['ask', 'a']] as const
+// F313, F329: each word is sent as it stands, but `ask` sends the Tickets tab's `ask` text
+export const quickText = (word: string) => word === 'ask' ? decideQuestionsPrompt() : word
 // F206: `push` joins them when a release is ready - HEAD is ahead of its upstream and is a release
 // commit (`release: ..`, as the release flow writes it). One read-only git call: it prints HEAD's subject
 // only when HEAD is not yet on the upstream; no upstream (exit 128) or a failed read is not ready.

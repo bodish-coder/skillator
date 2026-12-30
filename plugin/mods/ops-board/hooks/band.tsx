@@ -5,7 +5,7 @@ import type { BandInput, Seg } from './lib/bandlines'
 import { gitBin, runCall } from './lib/host'
 import { readShift, shiftKey, shiftOffToast, shiftToast } from './lib/shift'
 import { pendingHandoffOf } from './lib/inbox'
-import { quickWords } from './lib/dashboard'
+import { quickText, quickWords } from './lib/dashboard'
 import { once, say } from './logtab'
 import { tint } from './paint'
 export { bandLines, bandSegs, countsOf, NARROW_COLUMNS, statusText } from './lib/bandlines'
@@ -124,7 +124,7 @@ export async function renderBand($: EngineInterface, e: RenderInput<'AbovePrompt
   const quick = (
     <Box key="quick" flexDirection="row" flexWrap="wrap" gap={1}>
       {quickWords(await read($, releaseA)).map(([word]) => (
-        <Button key={'band-quick:' + word} plain onPress={() => sendQuick($, word)}>{tint(Text, word)}</Button>
+        <Button key={'band-quick:' + word} plain onPress={() => sendQuick($, quickText(word), word)}>{tint(Text, word)}</Button>
       ))}
     </Box>
   )

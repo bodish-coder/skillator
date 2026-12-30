@@ -182,13 +182,17 @@ test('F310: Dashboard HEALTH and Health tab show this session id at 40/60/80/100
 })
 
 test('F206: Dashboard quick row copies each word and its badges fit 40 columns', () => {
-  const quick = [['n', 'next'], ['c', 'continue'], ['u', 'resume'], ['g', 'go'], ['s', 'status']] as const
+  const quick = [['n', 'next'], ['c', 'continue'], ['u', 'resume'], ['s', 'status']] as const
   const d: State = { ...withRuns, tab: 'dashboard', cols: 40, rows: 18 }
   for (const [k, word] of quick) {
     const step = reduce(d, { name: k })
     assert.deepEqual(step.effects.map(e => e.kind === 'copy' ? e.text : e.kind), [word], `${k} copies ${word}`)
   }
+  const g = reduce(d, { name: 'g' })                    // F329: no go
+  assert.deepEqual([g.effects, g.state.tab], [[], 'dashboard'])
   const sc = screen(d, P)
+  assert.match(sc.lines.join('\n').replace(/\s+/g, ' '), /\[s status\][^[]*\[a ask\]/)
+  assert.doesNotMatch(sc.lines.join('\n'), /\[g |MCQ/)
   for (const [k, word] of quick) {
     const hit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === k)
     assert.ok(hit, `${k} badge is clickable at 40 columns`)
@@ -197,14 +201,14 @@ test('F206: Dashboard quick row copies each word and its badges fit 40 columns',
   sc.lines.forEach(l => assert.ok(cells(l) <= 40, `overflow: "${l}"`))
 })
 
-test('F313: a on the Dashboard copies the ask MCQ prompt - overview, insights and recent list alike', () => {
+test('F313: a on the Dashboard copies the ask prompt - overview, insights and recent list alike', () => {
   const d: State = { ...withRuns, tab: 'dashboard', cols: 40, rows: 18 }
   for (const s of [d, { ...d, dashInsights: true }, { ...d, recent: { days: 7, sel: 0 } }] as State[]) {
     const [e, ...rest] = reduce(s, { name: 'a' }).effects as any[]
     assert.deepEqual([e.kind, e.text, rest.length], ['copy', decideQuestionsPrompt(), 0])
-    assert.equal((e.then({ code: 0, out: '', err: '', argv: [] })(s) as State).toast, '✓ Copied: ask MCQ')
+    assert.equal((e.then({ code: 0, out: '', err: '', argv: [] })(s) as State).toast, '✓ Copied: ask')
   }
-  for (const [cols, badge] of [[40, '[a MCQ]'], [60, '[a ask MCQ]']] as const) {
+  for (const [cols, badge] of [[40, '[a ask]'], [60, '[a ask]']] as const) {
     const sc = screen({ ...d, cols }, P)
     const hit = sc.hits.find(h => h.action.kind === 'key' && (h.action as any).key.name === 'a')
     assert.ok(hit, `a badge is clickable at ${cols} columns`)

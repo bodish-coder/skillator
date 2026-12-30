@@ -472,7 +472,7 @@ test('A276: a quick prompt is said sent only once it entered, and a dropped one 
   const ui = await mount($)
   await ui.press({ key: 'tab:dashboard' })
   await clock.settle()
-  for (const [key, label] of [['quick:continue', 'continue'], ['dash:ask', 'ask MCQ']] as const) {
+  for (const [key, label] of [['quick:continue', 'continue'], ['quick:ask', 'ask']] as const) {
     const g = gate()
     w.submitGate = g.wait
     w.drop = 'the prompt was removed from the queue'
