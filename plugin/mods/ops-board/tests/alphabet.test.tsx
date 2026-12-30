@@ -215,3 +215,20 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await focus($,'ticket'); await inactive(ui); await ui.press({key:'run:cancel'})
   await ui.unmount()
 })
+
+// F115: a list holds one letter for its focused row and tabs keep their own keys; every other button is an
+// action of the page and needs a letter. "by state" and "by priority" are what g cycles through (F271).
+const ROW = /^(tab|head|row|run|entry|xs|xb|insight|panel|help:skill|help:command|log|notice|rule|member|sect|git:view|filter):/
+const GROUPING = ['key:group-state', 'key:group-priority']
+for (const page of ['tickets', 'runs', 'health', 'messages', 'explorer', 'run']) test(`F115: every action on the page ${page} has a letter of its own`, WITH, async ($, on) => {
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true }); await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} } })
+  await ui.press({ key: 'tab:' + page }); await clock.settle()
+  const actions = (await ui.findAll({ type: 'Button' })).filter(b => !ROW.test(b.key ?? '') && !GROUPING.includes(b.key ?? ''))
+  expect(actions.length).toBeGreaterThan(0)
+  expect(actions.filter(b => !b.props.hotkey).map(b => b.key)).toEqual([])
+  expect(new Set(actions.map(b => b.props.hotkey)).size).toBe(actions.length)
+  await ui.unmount()
+})
