@@ -104,3 +104,20 @@ test('hidden scan walks fixture skills tree', () => {
   assert.equal(listSkillMarkdown({ root }).length, 1);
   assert.match(readFileSync(join(skill, 'SKILL.md'), 'utf8'), /hidden instruction/);
 });
+
+test('F289 F290: the size and hidden-content commands exit 1 on a violation, and the size limit is exact', () => {
+  const skills = mkdtempSync(join(tmpdir(), 'skill-gates-'));
+  mkdirSync(join(skills, 'demo'));
+  const run = (script, text) => {
+    writeFileSync(join(skills, 'demo/SKILL.md'), text, 'utf8');
+    return spawnSync(process.execPath, [fileURLToPath(new URL(script, import.meta.url)), '--skills-dir', skills], { encoding: 'utf8' });
+  };
+  assert.equal(run('./check-skill-size.mjs', 'x'.repeat(20_000)).status, 0);
+  const large = run('./check-skill-size.mjs', `${'x'.repeat(19_998)}\u20ac`);   // 19,999 characters, 20,001 bytes
+  assert.equal(large.status, 1);
+  assert.match(large.stderr, /OVERSIZE .*demo\/SKILL\.md: 20001 bytes/);
+  assert.equal(run('./check-hidden-content.mjs', '# visible\n').status, 0);
+  const hidden = run('./check-hidden-content.mjs', '# visible\n<!-- hidden instruction -->\n');
+  assert.equal(hidden.status, 1);
+  assert.match(hidden.stderr, /HIDDEN .*demo\/SKILL\.md:2 \[html-comment\]/);
+});

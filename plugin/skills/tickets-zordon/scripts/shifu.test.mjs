@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { combine, configureApps, listApps, parseSequence, report, runApp, selectTickets, sequence, snapshot, storeResult } from './shifu.mjs';
 import registerShifuCompletion, { shifuSuggestions } from './shifu-pi.mjs';
@@ -253,4 +254,32 @@ test('F228: the report shows per-step results and refuses an unknown step', t =>
   assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'bite', result: 'PASS' }] }] }), /Invalid report row/);
   assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'tests', result: 'FAIL' }] }] }), /Invalid report row/);
   assert.throws(() => report(repo, { results: [{ id: 'F190', verdict: 'PASS', evidence: 'x', steps: [{ step: 'evidence', result: 'OWNER' }] }] }), /Invalid report row/);
+});
+
+test('F228: the first-run text of grayskull shows the default sequence, and the file it writes is that default', () => {
+  const arming = readFileSync(new URL('../../grayskull-power/references/arming.md', import.meta.url), 'utf8');
+  const section = arming.slice(arming.indexOf('**`.skillator/verify.md`**')).split(/\n(?=\*\*`|## )/)[0].replace(/\s+/g, ' ');
+  const defaults = parseSequence().steps;
+  const names = ['pre-check', 'done list', 'gates', 'tests', '/code-review', 'code-vader', 'evidence check', 'record'];
+  defaults.forEach((step, i) => {
+    const shown = new RegExp(`(?:: |, )${i} ${names[i]}([^,;]*)`).exec(section.slice(section.indexOf('shifu.mjs sequence')));
+    assert.ok(shown, `step ${i} ${names[i]}`);
+    if (['tests', 'code-review', 'code-vader'].includes(step.step)) assert.match(shown[1], new RegExp(`\\(${step.on ? 'on' : 'off'}\\)`), step.step);
+  });
+  assert.match(section, /Per project only, never global/);
+  assert.match(section, /asked once, on the first invoke where it is missing/);
+  const keep = /Keep writes `\.skillator\/verify\.md` with (.*?)\. Change opens/.exec(section)[1];
+  const file = [...keep.matchAll(/`([^`]+)`/g)].map(match => match[1]).join('\n');
+  assert.equal(file.split('\n').length, 5);
+  assert.deepEqual(parseSequence(file), parseSequence());
+});
+
+test('F228: a verify.md in the home folder is not read', t => {
+  const repo = project(t), home = project(t);
+  mkdirSync(join(home, '.skillator'));
+  writeFileSync(join(home, '.skillator', 'verify.md'), 'mode: stop-first\n');
+  const script = fileURLToPath(new URL('./shifu.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [script, 'sequence'], { cwd: repo, encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual([JSON.parse(run.stdout).source, JSON.parse(run.stdout).mode], ['default', 'run-all']);
 });

@@ -66,7 +66,11 @@ export function whyTest(file, read) {
 
 export function discover(repo, files = repoFiles(repo)) {
   const read = file => readFileSync(join(repo, file), 'utf8');
-  return files.map(path => ({ path, why: whyTest(path, read) })).filter(row => row.why);
+  return files.flatMap(path => {
+    // Another program can remove a file after git listed it.
+    try { const why = whyTest(path, read); return why ? [{ path, why }] : []; }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  });
 }
 
 // ---- catalogue

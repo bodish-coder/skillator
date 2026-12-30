@@ -78,3 +78,17 @@ test('F288: every plugin skill ships evals and the benchmark loop passes', () =>
     assert.ok(report.benchmark.total > 0, `${name} benchmark empty`);
   }
 });
+
+test('F288: the loop goes red on a wrong trigger, on a benchmark that the skill does not win, and on a missing file', () => {
+  const bundle = (expectLoad, baseline, withSkill) => ({ skillName: 'demo-skill', description: '',
+    triggers: { cases: [{ id: 'a', user: 'use demo-skill', expectLoad }] },
+    benchmarks: { tasks: [{ id: 't', scenario: 's', expect: { baseline: { pass: baseline }, withSkill: { pass: withSkill } } }] } });
+  assert.equal(runTriggerEval(bundle(true)).ok, true);
+  assert.equal(runTriggerEval(bundle(false)).ok, false);
+  assert.equal(runBenchmarkEval(bundle(true, false, true)).ok, true);
+  for (const [baseline, withSkill, winner] of [[true, true, 'tie'], [false, false, 'tie'], [true, false, 'baseline']]) {
+    const report = runBenchmarkEval(bundle(true, baseline, withSkill));
+    assert.deepEqual([report.ok, report.runs[0].comparator.winner], [false, winner]);
+  }
+  assert.throws(() => loadEvalBundle(join(SKILL_ROOT, 'tests')), /missing .*triggers\.json/);
+});

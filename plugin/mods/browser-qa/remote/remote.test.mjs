@@ -292,3 +292,30 @@ test('A299: a limit that is not one loopback origin is refused before a worker s
     assert.deepEqual(seen, ['http://127.0.0.1:1'])
   })
 })
+
+// F256 promises CDP access for Playwright and Puppeteer. Puppeteer sends this request first, on the same address.
+test('F256: a plain CDP client can use the address of a session', async t => {
+  await ownTemp(t)
+  await withService({ sessionTtlMs: 120_000 }, async service => {
+    const created = await request(service.url(), '/v1/sessions', { method: 'POST', token: serviceToken })
+    assert.equal(created.status, 201)
+    const { payload } = await request(service.url(), `/v1/sessions/${created.payload.id}/cdp`, { token: created.payload.cdp.token })
+    const socket = new WebSocket(payload.wsEndpoint)
+    t.after(() => socket.close())
+    const answer = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no answer to Browser.getVersion in 15 seconds')), 15_000)
+      const end = (settle, value) => { clearTimeout(timer); settle(value) }
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }))
+      socket.onmessage = ({ data }) => { const message = JSON.parse(data); if (message.id === 1) end(resolve, message) }
+      socket.onclose = ({ code, reason }) => end(reject, new Error(`the address closed the CDP client: ${code} ${reason}`))
+    })
+    assert.match(String(answer.result?.product), /Chrome\//, JSON.stringify(answer).slice(0, 300))
+  })
+})
+
+// 192.0.2.1 is a documentation address: no computer has it, so nothing opens to the network when the rule is missing.
+test('F304: a service outside loopback needs a token of at least 32 bytes', async () => {
+  const start = authToken => createRemoteBrowserService({ authToken, listenHost: '192.0.2.1' }).listen(0)
+  await assert.rejects(async () => start('x-'.repeat(15) + 'x'), /32 bytes/)
+  await assert.rejects(async () => start('x-'.repeat(16)), /EADDRNOTAVAIL/, 'the control: a long token gets as far as the address')
+})

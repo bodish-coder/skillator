@@ -61,6 +61,13 @@ function selftest() {
     }
   }
   assertListenAllowed({ host: '192.168.1.1', token: tok32 });
+  for (const token of [undefined, '', Buffer.alloc(31, 1).toString('base64'), 'x-'.repeat(15) + 'x']) {
+    for (const host of ['0.0.0.0', '::', '192.168.1.1', '']) {
+      let refused = false;
+      try { assertListenAllowed({ host, token }); } catch { refused = true; }
+      if (!refused) { console.error(`selftest fail: ${host} allowed with ${token}`); process.exit(1); }
+    }
+  }
   console.log('selftest ok: listener-bind-guard');
 }
 

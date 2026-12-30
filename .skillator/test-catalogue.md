@@ -87,7 +87,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
 | `plugin/mods/ops-board/ops/package.json` `plugin/mods/ops-board/ops/tests/**` `plugin/mods/ops-board/pi/tests/**` `plugin/mods/ops-board/antigravity/tests/**` | `npm --prefix plugin/mods/ops-board/ops test` | The standalone board, and the Pi and Antigravity hosts: state, drawing, keys, mouse, sessions, messages | yes | fail 2026-12-27: 670 of 673 passed while a Rust build used the computer. The other three have time limits in PowerShell, 2 in `quota-tail.test.mts` and 1 in `quota-profile.test.mts`, and passed when their files ran alone | B50 B51 F57 F102 F227 F237 F239 F245 |
-| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | pass 2026-12-27: 762 tests, 116 seconds | B72 F102 F227 F237 F245 F273 |
+| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | fail 2026-12-30: on a busy computer 97 and then 90 of 825 tests went past the 5-second limit. All 825 passed in a copy with a limit of 120 seconds | B72 F102 F227 F237 F245 F273 |
 
 ## Browsers
 

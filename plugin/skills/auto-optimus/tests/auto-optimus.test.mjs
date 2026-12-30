@@ -212,6 +212,10 @@ test('it leaves out product code and documents, and an exclusion needs a reason'
   assert.match(problems(`${head}${good}\n| Not a test program | Reason |\n|---|---|\n| \`src/check-in.mjs\` |  |\n`, files).join(), /give a reason/);
 });
 
+test('a file that goes away after the file list was made does not stop the search', () => {
+  assert.deepEqual(discover(repo(base), ['gone.mjs', ...Object.keys(base)]).map(row => row.path), ['test/a.test.mjs']);
+});
+
 test('it finds an entry whose file or command target is gone', () => {
   assert.match(problems(head + good + row('`test/old.test.mjs`', '`node --test test/a.test.mjs`')).join(), /test\/old\.test\.mjs is gone/);
   assert.match(problems(head + row('`test/a.test.mjs`', '`node tools/run.mjs test/a.test.mjs`')).join(), /needs tools\/run\.mjs, which is gone/);

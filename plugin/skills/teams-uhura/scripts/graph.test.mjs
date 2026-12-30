@@ -876,6 +876,15 @@ test('A260 2: a continuation left at the channel top stores a marker, and the ne
   assert.deepEqual(n2.calls.map(c => c.url), [BASE])
 })
 
+test('A260 2: a part with links and the top marker reads the top for its own since, not for the newest it had seen', async () => {
+  const r = repo(), e = env()
+  const ago = days => new Date(Date.now() - days * 86_400_000).toISOString()
+  putCursor(r, { channel: CHANNEL, resume: { queue: [P(9)], top: true, since: ago(10), newest: ago(1) } })
+  const n = fakeFetch({ [P(9)]: [() => json({ value: [] })], [BASE]: [() => json({ value: [msg('T5', ago(5))] })] })
+  assert.equal((await pull(r, e, n)).pulled, 1)
+  assert.deepEqual(n.calls.map(c => c.url), [P(9), BASE])
+})
+
 test('A260 3: a write landing while the pull holds the lock (a listener past its wait) is not doubled', async () => {
   const r = repo(), e = env()
   const box = join(r, '.git', 'skillator')

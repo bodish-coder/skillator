@@ -415,3 +415,11 @@ test('F150: design-arwen and build-jarvis SKILL.md each link references/handoff.
     assert.match(skill, /\]\(references\/handoff\.md\)/, `${root} SKILL.md must link references/handoff.md`);
   }
 });
+
+test('F304: the driver list names obscura as detect only, with its guards', () => {
+  const drivers = readFileSync(join(ARWEN_ROOT, 'references', 'verify.md'), 'utf8').split(/^## /m).find(part => part.startsWith('Pick your driver'));
+  const rows = drivers.split(/\n(?=\d+\. )/).slice(1).map(row => row.replace(/\s+/g, ' ')).filter(row => /^\d+\. \*\*`obscura`/.test(row));
+  assert.equal(rows.length, 1);
+  for (const rule of [/^\d+\. \*\*`obscura`\*\* \(detect only, optional\) — when `obscura` is already on PATH/, /never `--stealth`, `--proxy`, or UA spoofing/,
+    /loopback or user-owned hosts only/, /this skill never installs obscura/, /screenshots \*\*never\*\* satisfy the visual ship gate/]) assert.match(rows[0], rule);
+});
