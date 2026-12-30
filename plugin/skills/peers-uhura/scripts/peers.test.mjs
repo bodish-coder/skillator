@@ -857,6 +857,36 @@ test('F278 fix: the keepalive is spawned outside the bus lock, after its nonce i
   assert.equal(P.ensureKeepalive(ctx, fakeKa({ alive: pid => pid !== 4242, spawnKa: () => 0 })), 'none')
   assert.equal(P.readKa(ctx.dir, 'cc-aaaa'), null)                // a failed spawn drops the reservation
 })
+test('A310: after a failed start no launcher is started for the pause; the first command after it starts one', async t => {
+  const { r } = repo(t)
+  const at = (s, env = A) => ({ ...P.context({ env, cwd: r }), now: T0 + s * 1000 }), T0 = Date.now(), end = P.KA_PAUSE_S
+  const pause = join(liveDir(r), 'cc-aaaa.pause'), bad = fakeKa(), good = fakeKa()
+  bad.spawnKa = o => { bad.calls.push(o); return 0 }
+  assert.equal(P.ensureKeepalive(at(0), bad), 'none')
+  assert.equal(P.ensureKeepalive(at(1), bad), 'paused'); assert.equal(P.ensureKeepalive(at(end - 1), good), 'paused')
+  assert.equal(bad.calls.length + good.calls.length, 1)
+  assert.equal(P.ensureKeepalive(at(end), bad), 'none')            // the first after the pause tries, and pauses again
+  assert.equal(P.ensureKeepalive(at(end + 1), good), 'paused')
+  assert.equal(P.ensureKeepalive(at(end - 60), good), 'started')    // the clock was set back: no pause
+  assert.equal(existsSync(pause), false)                          // gone after a start
+})
+test('A310: a new host process ignores the pause; a caller stopped during the start leaves one; end removes it; a broken file is none', async t => {
+  const { r } = repo(t)
+  const ctx = P.context({ env: A, cwd: r }), pause = join(liveDir(r), 'cc-aaaa.pause')
+  const other = fakeKa({ anchor: () => ({ prefix: 'cc', pid: 778, start: '-', name: 'claude.exe' }) })
+  P.ensureKeepalive(ctx, fakeKa({ spawnKa: () => 0 }))
+  assert.equal(P.ensureKeepalive(ctx, other), 'started')
+  await run(r, A, 'end')
+  let during
+  P.ensureKeepalive(ctx, fakeKa({ spawnKa: () => { during = readFileSync(pause, 'utf8'); return 0 } }))
+  assert.match(during, /^777 /)
+  assert.equal(existsSync(pause), true)
+  await run(r, A, 'end')
+  assert.equal(existsSync(pause), false)
+  await run(r, A, 'beat')
+  writeFileSync(pause, 'x\n')
+  assert.equal(P.ensureKeepalive(ctx, fakeKa()), 'started')
+})
 // A write-blocked peers dir (a Codex workspace-write sandbox): every write under it fails EACCES.
 // Windows ignores a read-only dir and a deny ACE did not hold here, so node's fs is patched instead.
 async function writeBlocked(dir, fn) {
