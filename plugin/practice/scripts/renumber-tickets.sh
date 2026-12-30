@@ -231,7 +231,7 @@ renumber() {
       cat "$t/out.$n" > "$p"                        # keeps mode and line endings
     fi
     git add -- "$p"
-    sed "s#^#renumbered: $p:#" "$t/rows.$n"
+    P="$p" awk '{print "renumbered: " ENVIRON["P"] ":" $0}' "$t/rows.$n"   # the name is data: sed would run it
   done < "$t/w"
 
   # Every old ID still standing on a line HEAD does not have is a miss.

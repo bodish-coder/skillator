@@ -386,6 +386,9 @@ function main() {
       const isAnc = git(root, ['merge-base', '--is-ancestor', remoteRef, 'HEAD'], { allowFail: true }).status === 0;
       // A307: git writes the board in the merge and we write it around it, so one lock covers it all
       if (!isAnc) withLock(join(root, 'TICKETS.md'), 'TICKETS.md is locked by another board edit; nothing was merged or pushed. Run it again after it finishes.', () => {
+        // what somebody else staged would go into our commits, and git refuses to merge over it
+        const staged = git(root, ['diff', '--cached', '--name-only']).stdout.trim().split('\n').filter(Boolean);
+        if (staged.length) die(`other files are staged: ${staged.join(', ')}. Nothing was merged or pushed. Commit or unstage them, then run again with --run ${runRel}`);
         const baseRes = git(root, ['merge-base', 'HEAD', remoteRef], { allowFail: true });
         const baseRef = baseRes.status === 0 ? baseRes.stdout.trim() : '';
         const baseRuns = baseRef ? listRunFilesInRef(root, baseRef) : [];

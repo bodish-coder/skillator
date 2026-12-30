@@ -207,6 +207,20 @@ test('renumber-tickets: a signal after the board is written waits for the other 
   clean(f);
 });
 
+test('renumber-tickets: a file name is data, not a sed program', t => {
+  const f = mergeFixture(t), name = '#;w ran;#.md';
+  f.git('switch', '-q', 'feat');
+  writeFileSync(f.file(name), 'F2 is theirs\n');
+  f.git('add', '-A'); f.git('commit', '-qm', 'a name from a branch');
+  f.git('switch', '-q', 'main');
+  f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+  const r = f.run('sh', [script('renumber-tickets.sh')]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes(`renumbered: ${name}:1`), r.stdout);
+  assert.deepEqual(readdirSync(f.cwd).filter(n => n.startsWith('ran')), []);
+  moved(f);
+});
+
 test('renumber-tickets: a held lock stops a colliding merge commit and nothing else; a caller that holds it is no deadlock', t => {
   const f = mergeFixture(t), lock = f.file('TICKETS.md.lock');
   assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
@@ -378,6 +392,26 @@ test('publish-plan: a change made while it renumbers a run leaves nothing half d
   const again = f.run(process.execPath, args);
   assert.equal(again.status, 0, again.stderr);
   for (const row of [/B77/, /planned in RUN-0002/, /F5 - remote five/]) assert.match(pushed(f), row);
+});
+for (const collides of [true, false]) test(`publish-plan: a file that somebody else staged is never committed or pushed (${collides ? 'a run is renumbered' : 'merge only'})`, t => {
+  const { f, args, merging } = publishFixture(t);
+  if (collides) {
+    f.git('switch', '-q', 'remote');
+    writeFileSync(f.file('.skillator/run-0001-y.md'), '# RUN-0001 - y\n');
+    f.git('add', '.skillator/run-0001-y.md'); f.git('commit', '-qm', 'remote run'); f.git('push', '-q', 'origin', 'remote:main');
+    f.git('switch', '-q', 'main');
+  }
+  writeFileSync(f.file('private.txt'), 'private\n');
+  f.git('add', 'private.txt');
+  const r = f.run(process.execPath, args);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /private\.txt/);
+  assert.equal(f.git('log', '--all', '--format=%h', '--', 'private.txt'), '');
+  assert.deepEqual([f.git('diff', '--cached', '--name-only'), merging()], ['private.txt', false]);
+  f.git('restore', '--staged', 'private.txt');
+  const again = f.run(process.execPath, args);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(pushed(f), /F5 - remote five/);
 });
 test('publish-plan: a board with CRLF from autocrlf is no change of another program', t => {
   const { f, args } = publishFixture(t);
