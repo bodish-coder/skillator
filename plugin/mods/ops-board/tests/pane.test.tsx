@@ -1706,6 +1706,8 @@ test('F237: the pane draws the Testers grid, its cells open Tickets filtered to 
   const ui = await mountPane($, 'terminal', { ...PANE, bodyColumns: 150 })
   await ui.press({ key: 'insight:testers:view' })   // F243: these counts are the Total view's
   expect(await ui.find({ type: 'Text', text: 'Testers' })).toBeDefined()
+  // the Testers grid is below Open + closed
+  expect((await ui.findAll({ type: 'Box' })).map(b => String(b.key)).filter(k => ['insight:grid', 'insight:testers:viewline', 'insight:testers'].includes(k))).toEqual(['insight:grid', 'insight:testers:viewline', 'insight:testers'])
   expect(await ui.find({ type: 'Text', text: 'verified since ' + dayText(isoDay(PANE_NOW, 2), true) })).toBeDefined()
   expect((await ui.find({ key: 'insight:testers:head' }))?.text).toMatch(/Assigned +Coded +Pass +Owner +Fail +Bnc +Live +BnP +BnF +Live pass +Live fail +Total │ Closed +Last 7d$/)   // F241: Assigned first; F243: the live columns
   expect((await ui.find({ key: 'insight:testers:tester:@ben' }))?.text).toMatch(/^@ben +2 +1 +· +· +1 +· +· +·( +·){3} +2 │ +1 +1$/)
