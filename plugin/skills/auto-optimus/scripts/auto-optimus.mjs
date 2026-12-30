@@ -183,12 +183,12 @@ const text = value => typeof value === 'string' && value.trim() !== '';
 const choice = /^(reuse|extend|repair|create): \S/;
 const caseResult = /^(?:pass|fail|n\/a|open|open-central): \S/;
 const ticketFields = ['id', 'noLive', 'items', 'background', 'replaced'];
-const itemFields = ['text', 'from', 'kind', 'result', 'program', 'command', 'evidence', 'fault', 'control', 'choice', 'cases'];
-const cleanRun = /\b[1-9]\d*(?: of \d+)? (?:tests? )?pass(?:ed)?\b|\bexit 0\b/i;
-// Words that say that a check did not run, or did not pass. They can also occur in a good result, so they only ask for a person.
-const notDone = /\b(?:not (?:yet|run|tested|checked|tried|done|sure|known|proved|finished)|(?:did|could|can) ?not (?:run|test|check)|nobody|no one|untested|unverified|skip\w*|todo|tbd|unknown|maybe|probably|assum\w+)\b/i;
-const notPassed = value => /\b(?:fail\w*|errors?|crash\w*|timed out|time-?outs?)\b/i.test(value) || [...value.matchAll(/\b(\d+) of (\d+)\b/g)].some(([, part, whole]) => part !== whole);
-const noZeros = value => value.replace(/\b(?:0|no) (?:fail\w*|skip\w*|todo|errors?)\b/gi, '');
+const itemFields = ['text', 'from', 'kind', 'result', 'program', 'command', 'evidence', 'fault', 'control', 'choice', 'cases', 'run', 'controlRun', 'faultRun'];
+/** The only reasons of a case that cannot occur which need no person. Another reason is a judgement. */
+export const naReasons = { normal: [], empty: ['no input'], boundary: ['no limit'], invalid: ['no input'], error: ['no outside call'], repeated: ['no state'], order: ['no events'],
+  permissions: ['no permission involved'], platform: ['one platform'], 'original-bug': ['not a bug ticket'] };
+// Text never permits a close. These words only add a doubt, when the text says something else than the numbers.
+const doubtWords = /\b(?:not|never|nobody|no one|none|nothing|n\/a|later|untested|unverified|skip\w*|cancel\w*|todo|tbd|maybe|probably|fail\w*|red|green|crash\w*|0 pass\w*|exit (?:code )?[1-9]\d*)\b/i;
 // Words that say a person or a real thing must decide. A machine item that has one is never closed without a person.
 const personWords = /\b(?:owner|person|human|by hand|by eye|live|real|phone|device|looks?|feels?|beautiful|nice|pretty|taste)\b/i;
 
@@ -227,7 +227,6 @@ function gaps(item, program) {
   const missing = [];
   if (!program(item.program)) missing.push('a program that is in the catalogue and in the repo');
   for (const key of ['command', 'evidence', 'fault', 'control']) if (!text(item[key])) missing.push(key);
-  if (text(item.evidence) && item.result === 'pass' && !cleanRun.test(item.evidence)) missing.push('evidence with the count of a true run, such as "6 pass, 0 fail" or "exit 0"');
   if (!choice.test(item.choice ?? '')) missing.push('choice');
   if (!['pass', 'fail'].includes(item.result)) missing.push('result pass or fail');
   for (const field of Object.keys(item)) if (!itemFields.includes(field)) missing.push(`a known field: unknown field ${field}`);
@@ -238,33 +237,43 @@ function gaps(item, program) {
   return missing;
 }
 
-/** What in one proved machine item is not clear enough to close a ticket without a person. */
-function doubts(item, program, promise) {
+/** The numbers of one run, or nothing when they are not four whole numbers. */
+const runOf = run => run && typeof run === 'object' && Object.keys(run).sort().join() === 'exit,fail,pass,skipped' && Object.values(run).every(n => Number.isSafeInteger(n) && n >= 0) ? run : undefined;
+const cleanRun = run => runOf(run) && run.exit === 0 && run.pass >= 1 && run.fail === 0 && run.skipped === 0;
+
+/** What in one proved machine item does not permit to close a ticket without a person. */
+function doubts(item, id, promise, program, source) {
   const why = [];
-  const said = (name, value, words) => { if (words.test(value)) why.push(`${name} says that something was not done: ${value}`); };
+  for (const name of ['run', 'controlRun']) if (!cleanRun(item[name])) why.push(`${name} is not a clean run with exit 0, pass 1 or more, fail 0 and skipped 0: ${JSON.stringify(item[name])}`);
+  if (!(runOf(item.faultRun) && (item.faultRun.exit > 0 || item.faultRun.fail > 0))) why.push(`faultRun does not show a failure: ${JSON.stringify(item.faultRun)}`);
   if (program(item.program) !== 'pass') why.push(`the last result of ${item.program} in the catalogue is not a pass`);
-  for (const name of ['evidence', 'control']) { const value = noZeros(item[name]); said(name, value, notDone); if (notPassed(value)) why.push(`${name} tells of a failure: ${item[name]}`); }
-  said('fault', item.fault, notDone);
-  for (const type of caseTypes) if (/^(?:pass|n\/a): /.test(item.cases[type])) said(`case ${type}`, item.cases[type], notDone);
+  for (const type of caseTypes) {
+    const [, word, reason] = /^(pass|n\/a): (.*)$/s.exec(item.cases[type]) ?? [];
+    if (word === 'pass') {
+      const test = /^"([^"]*)"$/.exec(reason)?.[1] ?? '';
+      if (test.trim().length < 8 || !source(item.program).includes(test)) why.push(`case ${type} does not quote the name of a test in ${item.program}: ${reason}`);
+    } else if (word === 'n/a' && (!naReasons[type].includes(reason) || (type === 'original-bug' && /^B\d/.test(id)))) why.push(`a person must judge why case ${type} does not apply: ${reason}`);
+  }
+  for (const name of ['evidence', 'control', 'fault']) if (doubtWords.test(item[name].replace(/\b0 (?:fail\w*|skip\w*|cancel\w*|todo)\b/gi, ''))) why.push(`read the ${name}: ${item[name]}`);
   if (promise && !wholePart(promise, item.from)) why.push(`the quote is not one whole part of Done when: ${item.from}`);
   if (personWords.test(`${item.text} ${item.from ?? ''} ${item.evidence}`)) why.push(`can need a person: ${item.text}`);
   return why;
 }
 
-/** What the tags and notes of the board row say against closing it. */
-function rowDoubts(line) {
-  const why = [];
-  const verified = [...line.matchAll(/\[verified:\s*([^\]]*)\]/gi)].map(match => match[1]);
-  if (verified.some(value => /^OWNER\b/i.test(value))) why.push('an earlier check said that the owner must look');
-  if (verified.some(value => !/^(?:PASS|OWNER)\b/i.test(value)) || /\((?:testing:|verified )[^()]*\bFAIL/i.test(line)) why.push('the row tells of an earlier failure');
-  for (const [, value] of line.matchAll(/\[progress:\s*([^\]]*)\]/gi)) if (!/\bleft: (?:nothing|none)\.?\s*$/i.test(value)) why.push(`the progress note does not say "left: nothing": ${value}`);
-  if (/\[(?:live-tester|bench-tester|depends-on):/i.test(line)) why.push('the row names a live or bench tester, or a ticket that it depends on');
-  return why;
+// The only tags and notes of a row that say nothing against closing it. The one note is the session that holds the ticket.
+const quietTags = /\[(?:(?:app|src|priority|priority-rule|owner|tester|by|session|working|work-history): [^[\]]*|verified: PASS \d{4}-\d\d-\d\d|progress: (?:[^[\]]* )?left: nothing)\]|\(@[\w.-]+(?::[\w.-]*)*\)/g;
+
+/** The first tag or note of the row that can say something against closing it. */
+function rowDoubt(line, promise) {
+  const end = line.indexOf(promise) + promise.length;
+  const left = line.slice(end).replace(quietTags, '').trim();
+  // In the text before the tags, brackets are normal; only the form of a tag or a note counts.
+  return left || /[[(][a-z][a-z -]*:[^\])]*[\])]?/i.exec(line.slice(0, end).replace(quietTags, ''))?.[0];
 }
 
 /** Decide one ticket. `close` is "auto" only when no rule asks for a person.
- * `program` gives the last result of a catalogue program (pass, fail or not run), and nothing for another file. */
-export function judge(ticket, rows, setting, program) {
+ * `program` gives the last result of a catalogue program (pass, fail or not run), and nothing for another file. `source` gives its text. */
+export function judge(ticket, rows, setting, program, source) {
   const { id, items, noLive, background = [], replaced = [] } = ticket;
   const answer = (status, why = []) => ({ id, status, why, close: 'no' });
   if (rows.length !== 1) return answer('incomplete', ['it is not one [%] ticket on the board']);
@@ -295,21 +304,21 @@ export function judge(ticket, rows, setting, program) {
     .map(([type, value]) => `${item.text}: ${type}, ${value.replace(/^\S+ /, '')}`));
   const person = items.filter(item => item.kind === 'person');
   if (person.length || central.length) return answer('person', [...person.map(item => item.text), ...central, ...why]);
-  why.push(...rowDoubts(rows[0].line));
-  if (promise && notDone.test(promise)) why.push(`the Done when is not clear: ${promise}`);
+  const tag = promise && rowDoubt(rows[0].line, promise);
+  if (tag) why.push(`the row has a tag or a note that a person must read: ${tag}`);
   if (!promise) why.push('the ticket has no Done when: compare the items with the ticket');
   for (const part of background) why.push(`left out as background: ${part}`);
-  for (const item of items) why.push(...doubts(item, program, promise));
+  for (const item of items) why.push(...doubts(item, id, promise, program, source));
   return { id, status: 'ready', why, close: setting === 'auto' && !why.length ? 'auto' : 'confirm', command: `tested ${id} pass --no-live ${noLive}` };
 }
 
-export function readyList(tickets, board, setting, program) {
+export function readyList(tickets, board, setting, program, source = () => '') {
   if (!Array.isArray(tickets) || !tickets.length) throw new Error('The results file is a list of tickets: [{"id", "noLive", "items": [..]}]');
   const ids = tickets.map(ticket => ticket?.id);
   const bad = ids.find((id, i) => !/^[A-Z]{1,3}\d+[a-z]?$/.test(id ?? '') || ids.indexOf(id) !== i);
   if (bad !== undefined || ids.includes(undefined)) throw new Error(`Bad or repeated ticket ID: ${bad}`);
   const testing = selectTickets(board, 'analyse', ids).tickets.filter(row => row.state === 'Testing');
-  return tickets.map(ticket => judge(ticket, testing.filter(row => row.id === ticket.id), setting, program));
+  return tickets.map(ticket => judge(ticket, testing.filter(row => row.id === ticket.id), setting, program, source));
 }
 
 // ---- output
@@ -330,7 +339,7 @@ function printReady(repo, file) {
     return last.find(result => result !== 'pass') ?? last[0];
   };
   const tickets = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const results = readyList(tickets, readFileSync(join(repo, 'TICKETS.md'), 'utf8'), close, program);
+  const results = readyList(tickets, readFileSync(join(repo, 'TICKETS.md'), 'utf8'), close, program, path => readFileSync(join(repo, path), 'utf8'));
   console.log(`close: ${close} (${note})`);
   const section = (title, rows, show) => {
     console.log(`\n${title}: ${rows.length}`);

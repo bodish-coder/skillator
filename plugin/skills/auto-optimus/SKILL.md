@@ -124,12 +124,13 @@ Add the new or changed program to the catalogue now; `ready` accepts only progra
   { "text": "a discount over 100 gives 0", "from": "a discount over 100 % makes the total 0",
     "kind": "machine", "result": "pass",
     "program": "test/cart.test.mjs", "command": "node --test test/cart.test.mjs",
-    "evidence": "2026-12-27: 6 pass, 0 fail", "fault": "removed the limit: 'over 100' failed, -50 is not 0",
-    "control": "the same copy without the fault: 6 pass",
+    "evidence": "2026-12-27: 6 pass, 0 fail", "run": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
+    "control": "the same copy with the limit: 6 pass", "controlRun": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
+    "fault": "removed the limit: 150 gave -50", "faultRun": { "exit": 1, "pass": 5, "fail": 1, "skipped": 0 },
     "choice": "extend: the file tests total() but not the limit",
-    "cases": { "normal": "pass: 10 percent", "empty": "pass: no prices gives 0", "boundary": "pass: 100 and 101",
-      "invalid": "n/a: the caller checks the type", "error": "n/a: no I/O", "repeated": "n/a: pure function", "order": "n/a: no events",
-      "permissions": "n/a: no user or file", "platform": "n/a: no system call", "original-bug": "pass: 150 gave -50" } },
+    "cases": { "normal": "pass: \"takes 10 percent off\"", "empty": "pass: \"no prices gives 0\"", "boundary": "pass: \"100 and 101 percent\"",
+      "invalid": "n/a: the caller checks the type", "error": "n/a: no outside call", "repeated": "n/a: no state", "order": "n/a: no events",
+      "permissions": "n/a: no permission involved", "platform": "n/a: one platform", "original-bug": "n/a: not a bug ticket" } },
   { "text": "the message looks right on a phone", "from": "the message looks right on a phone", "kind": "person" } ] }]
 ```
 
@@ -144,7 +145,22 @@ Each of the ten cases starts with one of these words, in exactly this form, and 
 | `open: ` | It can occur and nobody tested it. A person sees it, and the ticket does not close by itself |
 | `open-central: ` | The same, and the promise is not true without it. The ticket then needs a person. An open `original-bug` always counts as central |
 
-`evidence` has the count of the run that you saw: `6 pass, 0 fail`, `12 of 12 passed` or `exit 0`.
+`run`, `controlRun` and `faultRun` are the numbers that you saw for the current code, the control and the
+fault. Copy them from the output; never fill in a number that the program did not give. Count cancelled
+and todo tests as skipped. For a `pass`, quote the name of the test exactly as the program file has it.
+These reasons for `n/a` need no person; another reason can be right, but a person must judge it:
+
+| Case | Reason |
+|---|---|
+| `empty`, `invalid` | `no input` |
+| `boundary` | `no limit` |
+| `error` | `no outside call` |
+| `repeated` | `no state` |
+| `order` | `no events` |
+| `permissions` | `no permission involved` |
+| `platform` | `one platform` |
+| `original-bug` | `not a bug ticket`, but never for a `B` ticket |
+
 `ready` refuses an unknown field or case name.
 A promise that a newer ticket replaced goes in `"replaced": [{ "from": "exact words", "by": "F232" }]`.
 Do not change a true answer to make `ready` accept it. "Incomplete" means more work.
@@ -201,16 +217,18 @@ now on?" The first and default option is "Confirm each one"; the other is "Close
 "Get them to done" and a yes to a list of tickets are not a yes to this question. The user can
 change the setting later: when they ask for it, run `setting` with their choice.
 
-`auto` closes a ticket only when nothing is in doubt. `ready` prints each doubt, and the ticket then
-waits for a person:
+`auto` closes a ticket only on facts that a program can check. Text never permits it; text can only add
+a doubt. All of this must be true, or the ticket waits for a person, and `ready` prints why:
 
-- a person item, an open case, `background`, `replaced`, or no "Done when" label;
-- a `from` that is not one whole part of the promise, or that holds two parts;
-- a program whose last result in the catalogue is not a pass, or evidence that tells of a failure
-  or of something that was not run;
-- a word such as "owner", "live" or "looks" in a check;
-- on the row: a verdict other than PASS, a note with FAIL, a `[progress: ..]` that does not end with
-  `left: nothing`, a live or bench tester, or a ticket that it depends on;
-- a results file that is not newer than the setting file: a yes does not count for the run that
-  asked for it. Never write or copy a results file again to make it newer;
-- any problem in `check`.
+- `run` and `controlRun` have exit 0, 1 pass or more, 0 fail and 0 skipped. `faultRun` has another exit
+  or a fail. All are whole numbers;
+- each case is a `pass` with the name of a test in the program, or an `n/a` with a reason from the table;
+- there is a "Done when" label. Each `from` is one whole part of it, and nothing is `background` or `replaced`;
+- the last result of each program in the catalogue is a pass, and `check` has no problem;
+- the row has only these tags: `app`, `src`, `priority`, `priority-rule`, `owner`, `tester`, `by`, `session`,
+  `working`, `work-history`, `verified: PASS <date>` and a `progress` that ends with `left: nothing`. The only
+  note is the session that holds the ticket;
+- the results file is newer than the setting file: a yes does not count for the run that asked for it.
+  Never write or copy a results file again to make it newer.
+
+A word such as "owner", "live" or "looks" in a check, or "not run" in the evidence, also sends it to a person.

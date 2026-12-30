@@ -23,7 +23,9 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
   script refused. It was listed as an open case, and the ticket passed.
 - `open: ` is for a case that nobody tried. Ask then: is the promise still true when this case fails? If not,
   write `open-central: `, and the ticket needs a person.
-- `n/a: ` is for a case that cannot occur. "Nobody tested it" is `open: `.
+- `n/a: ` is for a case that cannot occur. "Nobody tested it" and "no time" are `open: `.
+- The numbers of the three runs decide, not the sentence beside them. "Removed the box, stayed green" is a
+  fault that nobody caught: `faultRun` then has exit 0, and the test proves nothing.
 
 ## The fault
 
