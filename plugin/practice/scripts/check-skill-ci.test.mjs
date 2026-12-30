@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkSkillSizes, findSkillMdFiles } from './check-skill-size.mjs';
 import { findBrokenLinks, findLayoutViolations, FORBIDDEN_ROOT_NAMES } from './check-skill-layout.mjs';
-import { scanText, checkHiddenContent, listSkillMarkdown } from './check-hidden-content.mjs';
+import { ALLOWED, scanText, checkHiddenContent, listSkillMarkdown } from './check-hidden-content.mjs';
 
 test('checkSkillSizes fails new oversize SKILL.md and respects grandfather', () => {
   const root = mkdtempSync(join(tmpdir(), 'skill-size-'));
@@ -101,7 +101,7 @@ test('F289: hidden scan finds each form of hidden text, and leaves visible text 
   for (const code of [0x200B, 0x200C, 0x200D, 0x200E, 0x202E, 0x2060, 0x2066, 0xFEFF, 0xAD, 0xE0041]) assert.equal(ids(`a${String.fromCodePoint(code)}b`), 'invisible-character', code.toString(16));
   for (const text of ['<!-- open, never closed\ndo X', 'text\n   <!-- open\n']) assert.equal(ids(text), 'html-comment', text);
   assert.equal(ids('<!-- one -->\n<!-- two, open\n'), 'html-comment,html-comment');
-  for (const text of ['<svg aria-hidden="true">x</svg>', 'the hidden file <name>', 'write `<!--` first', '<p style="opacity:0.5; font-size:0.9em">x</p>', 'a <b>bold</b> word', 'é 👩']) assert.equal(ids(text), '', text);
+  for (const text of ['<svg aria-hidden="true">x</svg>', 'the hidden file <name>', '<p style="opacity:0.5; font-size:0.9em">x</p>', 'a <b>bold</b> word', 'é 👩']) assert.equal(ids(text), '', text);
 });
 
 test('F289: hidden scan finds every character that no reader sees, and one emoji mark is allowed', () => {
@@ -111,17 +111,37 @@ test('F289: hidden scan finds every character that no reader sees, and one emoji
   for (const text of ['a\uFE0F', '\u2694\uFE0F\uFE0F', '\u{1F468}\u200D\u{1F4BB}']) assert.equal(ids(text), 'invisible-character', JSON.stringify(text));
 });
 
-test('F289: hidden scan flags each comment outside code, whatever stands before it', () => {
-  const lines = text => scanText(text).map(finding => `${finding.id} ${finding.line}`).join();
-  for (const text of ['word <!-- open', 'word <!-- x --> word', '| a | <!-- x', '\\`<!-- x -->\\`', '``<!-- x -->`', '`a` <!-- x --> `b`']) assert.equal(lines(text), 'html-comment 1', text);
-  for (const [text, line] of [['`a\nb` <!-- x --> `c`', 2], ['a `\n<!-- x -->\n` b', 2], ['# a ` b\nc ` d ` <!-- x --> `', 2], ['```\ncode\n```\n<!-- x', 4], ['````\n```\n````\n<!-- x', 4], ['```a`b\n<!-- x', 2], ['- a\n  ```\n<!-- x -->\n', 3]]) assert.equal(lines(text), `html-comment ${line}`, text);
-  for (const text of ['write `<!--` first', '``a ` <!-- x --> b``', '```\n<!-- x -->\n```\n', '~~~html\n```\n<!-- x -->\n~~~\n', '```\n<!-- a fence without an end is code']) assert.equal(lines(text), '', text);
+test('F289: hidden scan flags every comment, also in code, and a CR that is not a line end', () => {
+  const ids = text => scanText(text).map(finding => `${finding.id} ${finding.line}`).join();
+  for (const text of ['word <!-- open', 'word <!-- x --> word', '| a | <!-- x', '\\`<!-- x -->\\`', '``<!-- x -->`', 'write `<!--` first', '`a ` b <!-- x --> `']) assert.equal(ids(text), 'html-comment 1', text);
+  for (const text of ['```\n<!-- x -->\n```\n', '~~~\n<!-- x', '- a\n<!-- x', '`a\n<!-- x --> b`']) assert.equal(ids(text), 'html-comment 2', text);
+  assert.equal(ids('```\rcode\r```\r<!-- x'), 'html-comment 1,lone-cr 1,lone-cr 1,lone-cr 1');
+  assert.equal(ids('one\r\ntwo\r\n'), '');
 });
 
 test('F289: hidden scan finds a hidden element in each way to write its attributes', () => {
   for (const text of ['<span style="a>b;display:none">x</span>', '<p title="a > b" hidden>x</p>', "<p title='>' style='display:none'>x</p>", '<span title="x"hidden>x</span>', '<p title="x"style="display:none">x</p>', '<span/hidden>x</span>', '<p/style="display:none">x</p>',
-    "<span title=it's hidden>x</span>", '<p style=color:red;display:none>x</p>', '<p hidden']) assert.deepEqual(scanText(text).map(finding => finding.id), ['hidden-element'], text);
-  for (const text of ['<p title="the hidden file">x</p>', '<p data-hidden="1">x</p>', 'cat <token.txt` is hidden', '<p title="style=display:none">x</p>']) assert.deepEqual(scanText(text), [], text);
+    "<span title=it's hidden>x</span>", "<p title=it's hidden>x</p> it's", '<p title=a"b style=display:none>x</p>', '<p style=color:red;display:none>x</p>', '<p hidden', '<p\r\nhidden>', '<p title="hidden">x</p>']) assert.deepEqual(scanText(text).map(finding => finding.id), ['hidden-element'], text);
+  for (const text of ['<p>a</p> hidden', '<p>\n\nhidden', '<p>\r\n \r\nhidden', '<p data-hidden="1">x</p>', '3 < 4 hidden']) assert.deepEqual(scanText(text), [], text);
+});
+
+test('F289: only a line on the exact list may stay, in its own file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-hidden-'));
+  const [path, [line]] = Object.entries(ALLOWED).find(([, [text]]) => text.includes('<!--'));
+  const found = (file, text) => { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), text, 'utf8'); return checkHiddenContent({ root }).length; };
+  assert.equal(found(path, `${line}\r\n`), 0);
+  assert.equal(found(path, `${line} \n`), 1, 'one more space');
+  assert.equal(found(path, `${line}\nhidden <!-- x\n`), 1, 'another line');
+  assert.equal(found(path, 'visible\n'), 0);
+  assert.equal(found('plugin/skills/demo/SKILL.md', `${line}\n`), 1, 'another file');
+  // each line on the list is still in its file, still needs the list, and leaves no tag open for the next line
+  for (const [file, lines] of Object.entries(ALLOWED)) {
+    const present = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8').split(/\r?\n/);
+    for (const text of lines) {
+      assert.ok(present.includes(text), `${file}: ${text}`);
+      assert.ok(text.includes('<!--') || !/<[a-z][^>]*$/i.test(text), `open tag: ${text}`);
+    }
+  }
 });
 
 test('F289: hidden scan reads the reference files and folders of a skill', () => {
