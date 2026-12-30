@@ -10,7 +10,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `.github/workflows/ci.yml` | `gh run list --workflow ci.yml --limit 1` | The CI job on Ubuntu and Windows: skill size, layout, hidden content, `ci-node-test.mjs` and the short validator | no: GitHub starts it on a push to main or a pull request | not run: it runs on GitHub only | - |
+| `.github/workflows/ci.yml` | `gh run list --workflow ci.yml --limit 1` | The CI job on Ubuntu and Windows: skill size, layout, hidden content, `ci-node-test.mjs` and the short validator | no: GitHub starts it on a push to main or a pull request | pass 2026-12-28: run 52344175965, Ubuntu and Windows, commit 2116d7e5 | F289 F290 |
 | `plugin/practice/scripts/ci-node-test.mjs` | `node plugin/practice/scripts/ci-node-test.mjs` | The short list of node tests that CI runs | yes | pass 2026-12-27: 142 tests | - |
 | `plugin/practice/scripts/validate.mjs` | `SKILLATOR_CI=1 node plugin/practice/scripts/validate.mjs` | The short validator set of CI: routing, manifests, board, validator self-test, generated commands | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/validate.mjs` | `node plugin/practice/scripts/validate.mjs` | The full validator: all offline checks, both installer self-tests and the ops board tests | no: too heavy for a quick pass | not run: it takes about 1 hour | - |
@@ -30,7 +30,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 |---|---|---|---|---|---|
 | `plugin/practice/scripts/bump-version.mjs` | `node plugin/practice/scripts/bump-version.mjs check skillator` | The manifests of one product have one version. Use `ops-board` for the other product | yes | pass 2026-12-27: both products | - |
 | `plugin/practice/scripts/bump-version.test.mjs` | `node --test plugin/practice/scripts/bump-version.test.mjs` | Version bump in all manifests | yes | pass 2026-12-27: 3 tests | - |
-| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks | yes | pass 2026-12-27: 7 tests | A293 |
+| `plugin/practice/scripts/check-skill-ci.test.mjs` | `node --test plugin/practice/scripts/check-skill-ci.test.mjs` | The size, layout and hidden-content checks, and that their commands exit 1 on a violation | yes | pass 2026-12-30: 10 tests | A293 F289 |
 | `plugin/practice/scripts/claude-profiles.test.mjs` | `node --test plugin/practice/scripts/claude-profiles.test.mjs` | Plugin update over several Claude profiles | yes | pass 2026-12-27: 7 tests | - |
 | `plugin/practice/scripts/generate-commands.mjs` | `node plugin/practice/scripts/generate-commands.mjs --check` | The committed command files of the hosts are current | yes | pass 2026-12-27: 226 commands | - |
 | `plugin/practice/scripts/generate-commands.test.mjs` | `node --test plugin/practice/scripts/generate-commands.test.mjs` | Command files for the hosts, and that the committed files are current | yes | pass 2026-12-27: 19 tests | - |
@@ -50,7 +50,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/practice/scripts/check-hidden-content.mjs` | `node plugin/practice/scripts/check-hidden-content.mjs` | No hidden text in skills | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/check-hidden-content.sh` | `sh plugin/practice/scripts/check-hidden-content.sh` | No hidden text in skills (shell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/check-hidden-content.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/practice/scripts/check-hidden-content.ps1` | No hidden text in skills (PowerShell launcher) | yes | pass 2026-12-27 | - |
-| `plugin/practice/scripts/check-skill-size.mjs` | `node plugin/practice/scripts/check-skill-size.mjs --grandfather-file plugin/practice/baselines/skill-size-grandfather.json` | Each SKILL.md is under its size limit | yes | pass 2026-12-27 | - |
+| `plugin/practice/scripts/check-skill-size.mjs` | `node plugin/practice/scripts/check-skill-size.mjs --grandfather-file plugin/practice/baselines/skill-size-grandfather.json` | Each SKILL.md is under its size limit | yes | pass 2026-12-30 | F290 |
 | `plugin/practice/scripts/check-skill-size.sh` | `sh plugin/practice/scripts/check-skill-size.sh --grandfather-file plugin/practice/baselines/skill-size-grandfather.json` | The same (shell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/check-skill-size.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/practice/scripts/check-skill-size.ps1 --grandfather-file plugin/practice/baselines/skill-size-grandfather.json` | The same (PowerShell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/check-grayskull-sync.sh` | `sh plugin/practice/scripts/check-grayskull-sync.sh` | `.skillator/grayskull.md` agrees with its template | yes | pass 2026-12-27 | - |
@@ -79,14 +79,15 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/practice/scripts/baseline-harness.sh` `plugin/practice/baselines/fixture-tickets-monorepo.sh` `plugin/practice/baselines/transcripts/a117-fixture.sh` | `sh plugin/practice/scripts/baseline-harness.sh selftest` | The harness and fixtures for skill runs without and with a skill | yes | pass 2026-12-27 | - |
 | `plugin/practice/scripts/probe-commands.sh` | `sh plugin/practice/scripts/probe-commands.sh` | Lists which hosts have our command files. It has no pass or fail: exit 0 always | yes | pass 2026-12-27: it ran, and it has no pass or fail of its own | - |
 | `plugin/practice/tests/archive-tickets-a205.test.mjs` | `node --test plugin/practice/tests/archive-tickets-a205.test.mjs` | The archive keeps parent and child tickets together | yes | pass 2026-12-27: 4 tests | - |
+| `plugin/practice/tests/board-writers-a307.test.mjs` | `node --test plugin/practice/tests/board-writers-a307.test.mjs` | The archive, renumber, title and publish tools hold the board lock and lose no change of another program | yes | pass 2026-12-30: 13 tests, about 8 minutes on a busy computer | A307 |
 | `plugin/practice/tests/gemini-pending.test.mjs` | `node --test plugin/practice/tests/gemini-pending.test.mjs` | The Gemini form of skillator-pending | yes | pass 2026-12-27: 1 tests | - |
 
 ## Ops board
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `plugin/mods/ops-board/ops/package.json` `plugin/mods/ops-board/ops/tests/**` `plugin/mods/ops-board/pi/tests/**` `plugin/mods/ops-board/antigravity/tests/**` | `npm --prefix plugin/mods/ops-board/ops test` | The standalone board, and the Pi and Antigravity hosts: state, drawing, keys, mouse, sessions, messages | yes | fail 2026-12-27: 670 of 673 passed while a Rust build used the computer. The other three have time limits in PowerShell, 2 in `quota-tail.test.mts` and 1 in `quota-profile.test.mts`, and passed when their files ran alone | B51 F57 F102 F227 F245 |
-| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | pass 2026-12-27: 762 tests, 116 seconds | B72 F102 F227 F245 F273 |
+| `plugin/mods/ops-board/ops/package.json` `plugin/mods/ops-board/ops/tests/**` `plugin/mods/ops-board/pi/tests/**` `plugin/mods/ops-board/antigravity/tests/**` | `npm --prefix plugin/mods/ops-board/ops test` | The standalone board, and the Pi and Antigravity hosts: state, drawing, keys, mouse, sessions, messages | yes | fail 2026-12-27: 670 of 673 passed while a Rust build used the computer. The other three have time limits in PowerShell, 2 in `quota-tail.test.mts` and 1 in `quota-profile.test.mts`, and passed when their files ran alone | B50 B51 F57 F102 F227 F237 F239 F245 |
+| `plugin/mods/ops-board/tests/**` `plugin/mods/ops-board/hooks/lib/orch.test.ts` | `claude plugin test plugin/mods/ops-board` | The board pane in Claude Code, on mounted frames | yes | pass 2026-12-27: 762 tests, 116 seconds | B72 F102 F227 F237 F245 F273 |
 
 ## Browsers
 
@@ -98,7 +99,9 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/mods/browser-qa/benchmark/memory.test.mjs` | `node --test plugin/mods/browser-qa/benchmark/memory.test.mjs` | The memory samples never run a `powershell.exe` from the current folder. Windows only | yes | pass 2026-12-27: 1 test | A287 |
 | `plugin/mods/browser-qa/runtime/package.json` `plugin/mods/browser-qa/runtime/runtime.test.mjs` | `npm --prefix plugin/mods/browser-qa/runtime test` | The browser runtime: references, limits, sandbox, no inherited secrets, no other origin or port, no kept download | yes | pass 2026-12-27: 10 tests | F255 |
 | `plugin/mods/browser-qa/worker/job.test.mjs` | `node --test plugin/mods/browser-qa/worker/job.test.mjs` | The browser worker: job checks, origin limits, and the files that its image copies | yes | pass 2026-12-27: 5 tests | - |
-| `plugin/mods/browser-qa/remote/remote.test.mjs` | `node --test plugin/mods/browser-qa/remote/remote.test.mjs` | The remote browser service with a stub worker | yes | pass 2026-12-27: 5 tests | - |
+| `plugin/mods/browser-qa/remote/remote.test.mjs` | `node --test plugin/mods/browser-qa/remote/remote.test.mjs` | The remote browser service: tokens, expiry, clean-up with real browsers, the limit to one origin, a plain CDP client | yes | fail 2026-12-30: 10 of 12 passed. Red until the repair: F256, a plain CDP client gets an error, and F304, a token of 31 characters is enough outside loopback | F256 |
+| `plugin/mods/browser-qa/remote/cleanup.test.mjs` | `node --test plugin/mods/browser-qa/remote/cleanup.test.mjs` | The remote browser service leaves no browser and no folder when a client, a worker or the service ends early | yes | pass 2026-12-30: 13 tests | - |
+| `plugin/mods/browser-qa/runtime/multicast.test.mjs` | `node --test plugin/mods/browser-qa/runtime/multicast.test.mjs` | A page with a limit sends no multicast DNS | yes | not run: it works on Linux only | - |
 
 ## Tickets, runs and sessions
 
@@ -108,7 +111,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/tickets-zordon/scripts/ticket-meta.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/tickets-zordon/scripts/ticket-meta.ps1 selftest` | Each board command on a fixture repo (PowerShell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tickets-zordon/scripts/pending.sh` | `sh plugin/skills/tickets-zordon/scripts/pending.sh --selftest` | The pending report on a fixture repo (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tickets-zordon/scripts/pending.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/tickets-zordon/scripts/pending.ps1 --selftest` | The pending report on a fixture repo (PowerShell port) | yes | pass 2026-12-27 | - |
-| `plugin/skills/tickets-zordon/scripts/*.test.mjs` | `node --test "plugin/skills/tickets-zordon/scripts/*.test.mjs"` | Shifu, the status flow, and the tag and title backfill | yes | pass 2026-12-27: 30 tests | - |
+| `plugin/skills/tickets-zordon/scripts/*.test.mjs` | `node --test "plugin/skills/tickets-zordon/scripts/*.test.mjs"` | Shifu, the verify sequence and its first-run text, the status flow, and the tag and title backfill | yes | pass 2026-12-30: 32 tests | F228 |
 | `plugin/skills/tickets-zordon/tests/**` | `node --test "plugin/skills/tickets-zordon/tests/*.test.mjs"` | Ticket intake from files, app tags, the path map of apps, and titles | yes | pass 2026-12-27: 12 tests | F198 |
 | `plugin/skills/tickets-zordon/board/test.mjs` | `node --test plugin/skills/tickets-zordon/board/test.mjs` | The script of the web board: groups, filters, links | yes | pass 2026-12-27: 11 tests | - |
 | `plugin/skills/tickets-zordon/board/artifact.mjs` | `node plugin/skills/tickets-zordon/board/artifact.mjs --selftest` | The board as one HTML page | yes | pass 2026-12-27 | - |
@@ -131,7 +134,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
-| `plugin/skills/teams-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/teams-uhura/scripts/*.test.mjs"` | The Teams listener, signatures, inbox and Graph sign-in, on local stubs | yes | pass 2026-12-27: 133 tests | B64 F245 |
+| `plugin/skills/teams-uhura/scripts/*.test.mjs` | `node --test "plugin/skills/teams-uhura/scripts/*.test.mjs"` | The Teams listener, signatures, inbox and Graph sign-in, on local stubs | yes | pass 2026-12-30: 138 tests. On a busy computer the sign-out test of `graph.test.mjs` failed one time, and it passed when its file ran alone | A260 B64 F245 |
 | `plugin/skills/teams-uhura/scripts/team.mjs` | `node plugin/skills/teams-uhura/scripts/team.mjs selftest` | The Teams listener, end to end on this computer | yes | pass 2026-12-27: 132 tests | - |
 | `plugin/skills/teams-uhura/scripts/setup.sh` | `sh plugin/skills/teams-uhura/scripts/setup.sh --selftest` | The Teams setup with each command stubbed (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/teams-uhura/scripts/setup.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/teams-uhura/scripts/setup.ps1 --selftest` | The Teams setup with each command stubbed (PowerShell port) | yes | pass 2026-12-27 | - |
@@ -145,7 +148,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | Program | Run | Covers | Safe | Last result | Proved |
 |---|---|---|---|---|---|
 | `plugin/skills/audit-sherlock/scripts/ci-supply-chain-grep.mjs` `plugin/skills/audit-sherlock/scripts/fixtures/**` | `node plugin/skills/audit-sherlock/scripts/ci-supply-chain-grep.mjs --selftest` | Dangerous patterns in CI files, on a bad fixture | yes | pass 2026-12-27 | - |
-| `plugin/skills/audit-sherlock/scripts/listener-bind-guard.mjs` | `node plugin/skills/audit-sherlock/scripts/listener-bind-guard.mjs --selftest` | A listener does not bind to the network without a token | yes | pass 2026-12-27 | - |
+| `plugin/skills/audit-sherlock/scripts/listener-bind-guard.mjs` | `node plugin/skills/audit-sherlock/scripts/listener-bind-guard.mjs --selftest` | A listener does not bind to the network without a token of 32 bytes | yes | pass 2026-12-30 | F304 |
 | `plugin/skills/audit-sherlock/scripts/render-casefile.test.mjs` | `node --test plugin/skills/audit-sherlock/scripts/render-casefile.test.mjs` | The audit report in both formats | yes | pass 2026-12-27: 4 tests | - |
 | `plugin/skills/build-jarvis/hooks/feature-route.sh` | `sh plugin/skills/build-jarvis/hooks/feature-route.sh selftest` | The route hook for features (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/build-jarvis/hooks/feature-route.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/build-jarvis/hooks/feature-route.ps1 selftest` | The route hook for features (PowerShell port) | yes | pass 2026-12-27 | - |
@@ -171,13 +174,13 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/skill-prometheus/scripts/trigger-eval.mjs` | `node plugin/skills/skill-prometheus/scripts/trigger-eval.mjs selftest` | The trigger evaluation runner | yes | pass 2026-12-27: 6 tests | - |
 | `plugin/skills/*/evals/*.json` | `node plugin/skills/skill-prometheus/scripts/trigger-eval.mjs plugin/skills/skill-prometheus` | The trigger cases of one skill, with a stub in place of the model. Name another folder for another skill | yes | pass 2026-12-27: all 54 skill folders, one run each | - |
 | `plugin/skills/skill-prometheus/scripts/trigger-eval.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/skill-prometheus/scripts/trigger-eval.ps1 selftest` | The same runner (PowerShell launcher) | yes | pass 2026-12-27: 6 tests | - |
-| `plugin/skills/skill-prometheus/tests/**` | `node --test "plugin/skills/skill-prometheus/tests/*.test.mjs"` | The trigger evaluation and the connector rules | yes | fail 2026-12-27: F146, SKILL.md has no link to `references/connectors.md` | - |
+| `plugin/skills/skill-prometheus/tests/**` | `node --test "plugin/skills/skill-prometheus/tests/*.test.mjs"` | The trigger evaluation and the connector rules | yes | pass 2026-12-30: 20 tests | F288 |
 | `plugin/skills/skillator-sync/scripts/skillator-sync.sh` | `sh plugin/skills/skillator-sync/scripts/skillator-sync.sh --selftest` | The sweep of all upstream lists, with a stub fetch (shell port) | yes | pass 2026-12-27 | B71 |
 | `plugin/skills/skillator-sync/scripts/skillator-sync.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/skillator-sync/scripts/skillator-sync.ps1 -Selftest` | The sweep of all upstream lists, with a stub fetch (PowerShell port) | yes | pass 2026-12-27 | B71 |
 | `plugin/skills/snap-thanos/scripts/snap.sh` | `sh plugin/skills/snap-thanos/scripts/snap.sh selftest` | The disk clean-up: ratings and guards on a fixture repo (shell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/snap-thanos/scripts/snap.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/snap-thanos/scripts/snap.ps1 selftest` | The disk clean-up: ratings and guards on a fixture repo (PowerShell port) | yes | pass 2026-12-27 | - |
 | `plugin/skills/spec-watson/tests/**` | `node --test "plugin/skills/spec-watson/tests/*.test.mjs"` | A sample spec answers the questions of a new reader | yes | pass 2026-12-27: 12 tests | - |
-| `plugin/skills/auto-optimus/tests/auto-optimus.test.mjs` | `node --test plugin/skills/auto-optimus/tests/auto-optimus.test.mjs` | This catalogue check, the closing setting and the ready list | yes | pass 2026-12-27: 16 tests | - |
+| `plugin/skills/auto-optimus/tests/auto-optimus.test.mjs` | `node --test plugin/skills/auto-optimus/tests/auto-optimus.test.mjs` | This catalogue check, the closing setting and its command, and the ready list | yes | pass 2026-12-30: 27 tests | - |
 | `plugin/skills/tune-reactor/scripts/regression-verdict.mjs` | `node plugin/skills/tune-reactor/scripts/regression-verdict.mjs --selftest` | The verdict on a before and after measure | yes | pass 2026-12-27 | - |
 | `plugin/skills/tune-reactor/scripts/regression-verdict.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/tune-reactor/scripts/regression-verdict.ps1 --selftest` | The same (PowerShell launcher) | yes | pass 2026-12-27 | - |
 | `plugin/skills/tune-reactor/tests/**` | `node --test "plugin/skills/tune-reactor/tests/*.test.mjs"` | The verdict on a before and after measure, on its fixture | yes | pass 2026-12-27: 2 tests | - |
@@ -201,7 +204,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/clone-odo/scripts/tests/example-route.test.mjs` `plugin/skills/clone-odo/tests/*` `plugin/skills/clone-odo/templates/e2e.example.spec.ts` | `node --test plugin/skills/clone-odo/scripts/tests/example-route.test.mjs "plugin/skills/clone-odo/tests/*.test.mjs"` | The example end-to-end template, and the review rules | yes | pass 2026-12-27: 10 tests | - |
 | `plugin/skills/design-arwen/scripts/gamut-safe-contrast.mjs` | `node plugin/skills/design-arwen/scripts/gamut-safe-contrast.mjs selftest` | Contrast of OKLCH colours that a screen can show | yes | pass 2026-12-27 | - |
 | `plugin/skills/design-arwen/scripts/gamut-safe-contrast.ps1` | `powershell -NoProfile -ExecutionPolicy Bypass -File plugin/skills/design-arwen/scripts/gamut-safe-contrast.ps1 selftest` | The same (PowerShell launcher) | yes | pass 2026-12-27 | - |
-| `plugin/skills/design-arwen/tests/*` | `node --test "plugin/skills/design-arwen/tests/*.test.mjs"` | Contrast, the critique and design handoff rules, and the rules taken from impeccable | yes | pass 2026-12-27: 39 tests | A267 |
+| `plugin/skills/design-arwen/tests/*` | `node --test "plugin/skills/design-arwen/tests/*.test.mjs"` | Contrast, the critique and design handoff rules, the rules taken from impeccable, and the obscura row | yes | pass 2026-12-30: 40 tests | A267 F304 |
 | `plugin/skills/holo-r2d2/scripts/holo.mjs` | `node plugin/skills/holo-r2d2/scripts/holo.mjs --selftest` | The run page | yes | pass 2026-12-27 | - |
 | `plugin/skills/holo-r2d2/scripts/architecture-selftest.mjs` | `node plugin/skills/holo-r2d2/scripts/architecture-selftest.mjs --selftest` | The architecture diagram checks | yes | pass 2026-12-27 | - |
 | `plugin/skills/holo-r2d2/scripts/*.test.mjs` `plugin/skills/holo-r2d2/scripts/tests/*` `plugin/skills/holo-r2d2/scripts/fixtures/**` | `node --test "plugin/skills/holo-r2d2/scripts/*.test.mjs" "plugin/skills/holo-r2d2/scripts/tests/*.test.mjs"` | Pages in each format and theme, the decision wizard and saved answers | yes | pass 2026-12-27: 105 tests | - |

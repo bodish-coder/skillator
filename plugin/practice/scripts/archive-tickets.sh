@@ -34,6 +34,7 @@ usage() {
   exit 2
 }
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$here/board-lock.sh"
 
 # Print "<id> <closed-since epoch>" for every ticket closed on the board.
 closed_since() {
@@ -194,15 +195,23 @@ run() {
 
   sh "$here/check-tickets.sh" "$board" >/dev/null || die "check-tickets.sh fails on the board - fix that first"
 
-  w=$(mktemp -d)
-  trap 'rm -rf "$w"' EXIT INT TERM
+  tw=$(mktemp -d)
+  trap 'board_unlock; rm -rf "$tw" "$archive.tmp.$$" "$board.tmp.$$"' EXIT
+  trap 'exit 1' HUP INT TERM
   now=$(date +%s)
   cutoff=$((now - days * 86400))
-  closed_since "$board" "$top" "$rel" "$now" > "$w/since"
-  : > "$w/out.move"; : > "$w/out.keep"
-  split_board "$w/since" "$cutoff" "$w/out" < "$board" > "$w/moved"
+  closed_since "$board" "$top" "$rel" "$now" > "$tw/since"
+  # A307: the walk through git can take minutes, so the lock comes after it; the board that is
+  # split and written back is read under the lock.
+  if [ "$dry" != 1 ]; then
+    board_lock "$board.lock"
+    board_was "$board" || :
+    sh "$here/check-tickets.sh" "$board" >/dev/null || die "check-tickets.sh fails on the board - fix that first"
+  fi
+  : > "$tw/out.move"; : > "$tw/out.keep"
+  split_board "$tw/since" "$cutoff" "$tw/out" < "$board" > "$tw/moved"
 
-  nmoved=$(awk '{n += NF - 1} END {print n + 0}' "$w/moved")
+  nmoved=$(awk '{n += NF - 1} END {print n + 0}' "$tw/moved")
   if [ "$nmoved" = 0 ]; then
     echo "$prog: nothing closed for more than $days days - board unchanged"
     return 0
@@ -211,24 +220,36 @@ run() {
     echo "$prog: --dry-run - would move $nmoved ticket(s) to $(basename -- "$archive"):"
     while read -r _ ids; do
       for id in $ids; do
-        s=$(awk -v id="$id" '$1 == id {print $2}' "$w/since")
+        s=$(awk -v id="$id" '$1 == id {print $2}' "$tw/since")
         d=$(date -d "@$s" +%Y-%m-%d 2>/dev/null || echo "@$s")
         echo "  $id  closed $d"
       done
-    done < "$w/moved"
+    done < "$tw/moved"
     return 0
   fi
 
   has=0; [ -f "$archive" ] && has=1
-  merge_archive "$w/out.move" "${archive}" "$has" > "$w/archive.new"
+  merge_archive "$tw/out.move" "${archive}" "$has" > "$tw/archive.new"
   b0=$(wc -l < "$board" | tr -d ' ')
   a0=0; [ "$has" = 1 ] && a0=$(wc -l < "$archive" | tr -d ' ')
-  mv=$(wc -l < "$w/out.move" | tr -d ' ')
-  sq=$(cat "$w/out.squeezed")
+  mv=$(wc -l < "$tw/out.move" | tr -d ' ')
+  sq=$(cat "$tw/out.squeezed")
   # Archive first: a crash between the two writes leaves an ID in both files,
   # which check-tickets.sh reports as a duplicate - never a lost ticket.
-  cp "$w/archive.new" "$archive"
-  cp "$w/out.keep" "$board"
+  # A307: a signal waits for both; a board that is refused takes the archive back.
+  if [ "$has" = 1 ]; then cp "$archive" "$tw/archive.was"; cp -p "$archive" "$archive.tmp.$$"; fi
+  cp -p "$board" "$board.tmp.$$"                    # keeps the mode
+  cat "$tw/archive.new" > "$archive.tmp.$$"
+  cat "$tw/out.keep" > "$board.tmp.$$"
+  board_held "$board" ||
+    die "another program took the board lock or changed $board meanwhile; nothing was written, run it again"
+  trap '' HUP INT TERM
+  mv -f "$archive.tmp.$$" "$archive" || die "cannot replace $archive"
+  if ! ( board_put "$board.tmp.$$" "$board" ); then
+    cmp -s "$archive" "$tw/archive.new" || die "$archive was changed too - compare it with the board by hand"
+    if [ "$has" = 1 ]; then cp "$tw/archive.was" "$archive"; else rm -f "$archive"; fi
+    exit 1
+  fi
   b1=$(wc -l < "$board" | tr -d ' ')
   a1=$(wc -l < "$archive" | tr -d ' ')
   sh "$here/check-tickets.sh" "$board" >/dev/null || die "check-tickets.sh fails after archiving - inspect $board and $archive"

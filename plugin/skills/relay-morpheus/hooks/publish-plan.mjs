@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // F284: Auto-commit and push planned run files + TICKETS.md with ticket-style
 // union merge and colliding run-ID / ticket-ID renumbering (`(was RUN-<old>)`).
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { replaceBoard, withLock } from '../../queue-jarvis/scripts/board-lock.mjs';
 
 function die(msg, code = 1) {
-  process.stderr.write(`publish-plan.mjs: ${msg}\n`);
-  process.exit(code);
+  throw Object.assign(new Error(msg), { exit: code });   // A307: never process.exit, the board lock must be given back
 }
 
 function parseArgs(argv) {
@@ -32,6 +32,12 @@ function git(cwd, args, { allowFail = false } = {}) {
     die(`git ${args.join(' ')} failed (${r.status}): ${stderr.trim() || stdout.trim()}`);
   }
   return { status: r.status ?? 1, stdout, stderr };
+}
+
+// A307: the one way TICKETS.md is written here - under the board lock, and only over the bytes that were read.
+function putBoard(path, text, was) {
+  try { replaceBoard(path, text, statSync(path).mode & 0o777, was); }
+  catch (error) { die(`TICKETS.md was not written (${error.message}) - the sync stopped half way: see git status, then finish or abort it by hand`); }
 }
 
 function repoRootOf(startDir) {
@@ -122,7 +128,8 @@ function rewriteLocalAddedLines(root, baseRef, remoteRef, relPath, re, replaceme
     const r = git(root, ['show', `${ref}:${relPath}`], { allowFail: true });
     if (r.status === 0) for (const l of r.stdout.split('\n')) oldSet.add(l);
   }
-  const orig = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+  const was = readFileSync(abs);
+  const orig = was.toString('utf8').replace(/\r\n/g, '\n');
   let changed = false;
   const next = orig.split('\n').map(l => {
     if (oldSet.has(l)) return l;
@@ -131,7 +138,7 @@ function rewriteLocalAddedLines(root, baseRef, remoteRef, relPath, re, replaceme
     return upd;
   }).join('\n');
   if (changed) {
-    writeFileSync(abs, next, 'utf8');
+    putBoard(abs, next, was);
     git(root, ['add', '--', relPath]);
   }
   return changed;
@@ -154,6 +161,8 @@ function resolveTicketsUnion(root) {
     .split('\n').map(s => s.trim()).filter(Boolean);
   if (!unmerged.includes('TICKETS.md')) return true;
 
+  const board = join(root, 'TICKETS.md');
+  const was = existsSync(board) ? readFileSync(board) : null;
   const tmp = mkdtempSync(join(tmpdir(), 'relay-pub-'));
   try {
     const o = git(root, ['show', ':1:TICKETS.md'], { allowFail: true }).stdout;
@@ -182,7 +191,8 @@ function resolveTicketsUnion(root) {
     for (const [id, c] of counts) {
       if (c > 1 && baseIds.has(id)) return false;
     }
-    writeFileSync(join(root, 'TICKETS.md'), union, 'utf8');
+    if (!was) return false;
+    putBoard(board, union, was);
     git(root, ['add', '--', 'TICKETS.md']);
     return true;
   } finally {
@@ -196,7 +206,8 @@ function renumberCollidingTickets(root, baseRef, remoteRef, localRef, localRunRe
   const baseText = git(root, ['show', `${baseRef}:TICKETS.md`], { allowFail: true }).stdout;
   const remoteText = git(root, ['show', `${remoteRef}:TICKETS.md`], { allowFail: true }).stdout;
   const localText = git(root, ['show', `${localRef}:TICKETS.md`], { allowFail: true }).stdout;
-  const workText = readFileSync(absBoard, 'utf8').replace(/\r\n/g, '\n');
+  const was = readFileSync(absBoard);
+  const workText = was.toString('utf8').replace(/\r\n/g, '\n');
 
   const baseIds = new Set(ticketIdsFromText(baseText).map(x => x.id));
   const remoteLines = new Map(ticketIdsFromText(remoteText).map(x => [x.id, x.line]));
@@ -257,7 +268,7 @@ function renumberCollidingTickets(root, baseRef, remoteRef, localRef, localRunRe
     return replaceOutsideWas(line, /\b([A-Z]+\d+)([a-z]*)\b/g, (f, p, s) => (map.has(f) ? map.get(f) : map.has(p) ? map.get(p) + s : f));
   }).join('\n');
 
-  writeFileSync(absBoard, nextBoard, 'utf8');
+  putBoard(absBoard, nextBoard, was);
   git(root, ['add', '--', 'TICKETS.md']);
 
   for (const rel of [localRunRel, localWfRel].filter(Boolean)) {
@@ -337,7 +348,8 @@ function main() {
 
     if (hasRemoteBranch) {
       const isAnc = git(root, ['merge-base', '--is-ancestor', remoteRef, 'HEAD'], { allowFail: true }).status === 0;
-      if (!isAnc) {
+      // A307: git writes the board in the merge and we write it around it, so one lock covers it all
+      if (!isAnc) withLock(join(root, 'TICKETS.md'), 'TICKETS.md is locked by another board edit; nothing was merged or pushed. Run it again after it finishes.', () => {
         const baseRes = git(root, ['merge-base', 'HEAD', remoteRef], { allowFail: true });
         const baseRef = baseRes.status === 0 ? baseRes.stdout.trim() : '';
         const baseRuns = baseRef ? listRunFilesInRef(root, baseRef) : [];
@@ -433,7 +445,7 @@ function main() {
         if (mc.status !== 0 && !/nothing to commit/i.test(mc.stdout + mc.stderr)) {
           die(`merge commit failed: ${(mc.stderr || mc.stdout).trim()}`);
         }
-      }
+      });
     }
 
     // 4. Push to remote.
@@ -452,4 +464,8 @@ function main() {
   }
 }
 
-main();
+try { main(); }
+catch (error) {
+  process.stderr.write(`publish-plan.mjs: ${error.message}\n`);
+  process.exitCode = error.exit ?? 1;
+}

@@ -1,0 +1,259 @@
+// A307: the tools that write TICKETS.md beside ticket-meta hold its lock and never write over another
+// program's change: archive-tickets.sh, renumber-tickets.sh, backfill-titles.mjs, publish-plan.mjs.
+// The other program is a stub on PATH (sh) or a preload (node) that writes at the worst moment.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const plugin = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
+const posix = p => p.replaceAll('\\', '/');
+const script = name => posix(join(plugin, 'practice', 'scripts', name));
+const OTHER = '- [ ] B77 - written by another session\n';
+const HOLDER = '4242 ps1\n';
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'a307-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(dir, 'gitconfig'), '[user]\n\tname = t\n\temail = t@example.invalid\n[core]\n\tautocrlf = false\n[init]\n\tdefaultBranch = main\n');
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), HOME: dir, TICKET_META_LOCK_WAIT: '1' };
+  delete env.BOARD_LOCK_ME;
+  const cwd = join(dir, 'r');
+  mkdirSync(cwd);
+  const run = (cmd, args, extra = {}, at = cwd) => spawnSync(cmd, args, { cwd: at, env: { ...env, ...extra }, encoding: 'utf8' });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const file = name => join(cwd, name);
+  const read = name => existsSync(file(name)) ? readFileSync(file(name), 'utf8') : null;
+  // sh <args> with <cmd> stubbed: the real command, then <after>, once, when its arguments match <when>
+  const stubbed = (cmds, when, after, ...args) => {
+    const bin = mkdtempSync(join(dir, 'bin-'));
+    for (const cmd of cmds) writeFileSync(join(bin, cmd), `#!/bin/sh
+PATH=$A307_PATH; export PATH
+${cmd} "$@"; rc=$?
+case "$*" in ${when}) [ -e "\${0%/*}/done" ] || { : > "\${0%/*}/done"; ${after}; } ;; esac
+exit $rc
+`, { mode: 0o755 });
+    return run('sh', ['-c', 'A307_PATH=$PATH; export A307_PATH; PATH="$(cd "$1" && pwd):$PATH"; shift; exec sh "$@"', 'sh', posix(bin), ...args]);
+  };
+  return { dir, cwd, run, git, file, read, stubbed };
+}
+const append = `printf '${OTHER.trim().replace('- ', '%s ')}\\n' - >> TICKETS.md`;
+const steal = `printf '4242 ps1\\n' > TICKETS.md.lock`;
+const clean = f => assert.deepEqual(readdirSync(f.cwd).filter(n => /\.tmp|\.lock$/.test(n)), [], 'a temp file or our lock is left');
+
+test('board-lock.sh is ticket-meta.sh\'s lock, line for line', () => {
+  const lock = readFileSync(script('board-lock.sh'), 'utf8');
+  const code = lock.slice(lock.indexOf('board_lock() {'));
+  assert.ok(readFileSync(join(plugin, 'skills/tickets-zordon/scripts/ticket-meta.sh'), 'utf8').includes(code), 'the two copies differ - change both');
+});
+
+// ---- archive-tickets.sh
+const BOARD = '# TICKETS\n\n## Bugs\n\n- [x] B1 - old done\n- [ ] B2 - open\n';
+const ARCHIVE = '# Archive\n\n## Bugs\n\n- [x] B9 - older\n';
+function archiveFixture(t, hasArchive) {
+  const f = fixture(t);
+  f.git('init', '-q', '-b', 'main');
+  writeFileSync(f.file('TICKETS.md'), BOARD);
+  if (hasArchive) writeFileSync(f.file('TICKETS-archive.md'), ARCHIVE);
+  const old = `@${Math.floor(Date.now() / 1000) - 40 * 86400} +0000`;
+  f.git('add', '-A');
+  assert.equal(f.run('git', ['commit', '-qm', 'old'], { GIT_AUTHOR_DATE: old, GIT_COMMITTER_DATE: old }).status, 0);
+  return f;
+}
+for (const hasArchive of [false, true]) {
+  const was = hasArchive ? ARCHIVE : null, name = hasArchive ? 'with an archive' : 'first archive';
+  test(`archive-tickets: a change between its two writes is kept and the archive goes back (${name})`, t => {
+    const f = archiveFixture(t, hasArchive);
+    const r = f.stubbed(['cp', 'mv'], '*TICKETS-archive.md', append, script('archive-tickets.sh'));
+    assert.equal(f.read('TICKETS.md'), BOARD + OTHER);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /nothing was written, run it again/);
+    assert.equal(f.read('TICKETS-archive.md'), was);
+    clean(f);
+  });
+}
+test('archive-tickets: a lock lost between its two writes takes the archive back', t => {
+  const f = archiveFixture(t, true);
+  const r = f.stubbed(['cp', 'mv'], '*TICKETS-archive.md', steal, script('archive-tickets.sh'));
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual([f.read('TICKETS.md'), f.read('TICKETS-archive.md'), f.read('TICKETS.md.lock')], [BOARD, ARCHIVE, HOLDER]);
+});
+test('archive-tickets: a change while the texts are made writes neither file', t => {
+  const f = archiveFixture(t, true);
+  const r = f.stubbed(['awk'], '*movef=*', append, script('archive-tickets.sh'));
+  assert.equal(f.read('TICKETS.md'), BOARD + OTHER);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.equal(f.read('TICKETS-archive.md'), ARCHIVE);
+  clean(f);
+});
+test('archive-tickets: a change during the walk through git is archived around, not lost; a held lock is refused', t => {
+  const f = archiveFixture(t, false);
+  writeFileSync(f.file('TICKETS.md.lock'), HOLDER);
+  const held = f.run('sh', [script('archive-tickets.sh')]);
+  assert.equal(held.status, 1, held.stdout + held.stderr);
+  assert.match(held.stderr, /is locked by '4242 ps1'/);
+  assert.deepEqual([f.read('TICKETS.md'), f.read('TICKETS-archive.md'), f.read('TICKETS.md.lock')], [BOARD, null, HOLDER]);
+  rmSync(f.file('TICKETS.md.lock'));
+  const r = f.stubbed(['git'], '*" log "*', append, script('archive-tickets.sh'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.read('TICKETS.md'), BOARD.replace('- [x] B1 - old done\n', '') + OTHER);
+  assert.match(f.read('TICKETS-archive.md'), /\] B1 - old done/);
+  clean(f);
+});
+
+// ---- renumber-tickets.sh
+const BASE = '# TICKETS\n\n## Bugs\n\n- [ ] B1 - one\n\n## Features\n\n- [ ] F1 - one\n';
+// main and feat both took F2, on lines git merges by itself
+function mergeFixture(t) {
+  const f = fixture(t);
+  f.git('init', '-q', '-b', 'main');
+  writeFileSync(f.file('TICKETS.md'), BASE);
+  writeFileSync(f.file('a-notes.md'), 'notes\n');   // before TICKETS.md in git's order
+  f.git('add', '-A'); f.git('commit', '-qm', 'base');
+  f.git('switch', '-qc', 'feat');
+  writeFileSync(f.file('TICKETS.md'), BASE.replace('- [ ] B1 - one\n', '- [ ] B1 - one\n- [ ] F2 - theirs\n'));
+  writeFileSync(f.file('a-notes.md'), 'notes\nF2 is theirs\n');
+  f.git('commit', '-qam', 'feat F2');
+  f.git('switch', '-q', 'main');
+  appendFileSync(f.file('TICKETS.md'), '- [ ] F2 - ours\n');
+  f.git('commit', '-qam', 'main F2');
+  return f;
+}
+// a refused run keeps the numbers that it took, so the next one can be higher
+const moved = f => { assert.match(f.read('TICKETS.md'), /F[3-5] \(was F2\) - theirs/); assert.match(f.read('a-notes.md'), /F[3-5] is theirs/); };
+const notMoved = f => { assert.match(f.read('TICKETS.md'), /F2 - theirs/); assert.match(f.read('a-notes.md'), /F2 is theirs/); };
+
+test('renumber-tickets: a change made meanwhile is kept, no file is written; the next run works in the open merge', t => {
+  const f = mergeFixture(t);
+  f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+  for (const [does, lock] of [[append, null], [steal, HOLDER]]) {
+    const before = f.read('TICKETS.md');
+    const r = f.stubbed(['awk'], '*board=1*', does, script('renumber-tickets.sh'));
+    assert.equal(f.read('TICKETS.md'), before + (does === append ? OTHER : ''));
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /nothing was written, run it again/);
+    notMoved(f);
+    assert.equal(f.read('TICKETS.md.lock'), lock);
+    rmSync(f.file('TICKETS.md.lock'), { force: true });
+  }
+  const r = f.run('sh', [script('renumber-tickets.sh')]);
+  assert.equal(r.status, 0, r.stderr);
+  moved(f);
+  clean(f);
+});
+
+test('renumber-tickets: a held lock stops a colliding merge commit and nothing else; a caller that holds it is no deadlock', t => {
+  const f = mergeFixture(t), lock = f.file('TICKETS.md.lock');
+  assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+  writeFileSync(lock, HOLDER);
+  // ticket-meta commits its board edit while it holds the lock: the hook has no merge and takes no lock
+  appendFileSync(f.file('TICKETS.md'), '- [ ] F1a - part\n');
+  f.git('commit', '-qm', 'board: x', '--', 'TICKETS.md');
+  f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+  // ... and in an open merge git refuses that commit before any hook
+  assert.match(f.run('git', ['commit', '-qm', 'board: y', '--', 'TICKETS.md']).stderr, /partial commit during a merge/);
+  const no = f.run('git', ['commit', '-q', '--no-edit']);
+  assert.notEqual(no.status, 0);
+  assert.match(no.stderr, /is locked by '4242 ps1'/);
+  notMoved(f);
+  const yes = f.run('git', ['commit', '-q', '--no-edit'], { BOARD_LOCK_ME: HOLDER.trim() });
+  assert.equal(yes.status, 0, yes.stderr);
+  assert.equal(f.read('TICKETS.md.lock'), HOLDER);
+  moved(f);
+  assert.match(f.git('show', 'HEAD:TICKETS.md'), /F[3-5] \(was F2\)/);
+});
+
+test('renumber-tickets: post-merge refused by a held lock says how to run it again, and that run folds the merge', t => {
+  const f = mergeFixture(t), lock = f.file('TICKETS.md.lock');
+  assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+  writeFileSync(lock, HOLDER);
+  const r = f.run('git', ['merge', '-q', '--no-edit', 'feat']);
+  assert.match(r.stderr, /is locked by '4242 ps1'/);
+  const again = /run: sh '([^']+)' --hook post-merge/.exec(r.stderr);
+  assert.ok(again, r.stderr);
+  notMoved(f);
+  rmSync(lock);
+  assert.equal(f.run('sh', [again[1], '--hook', 'post-merge']).status, 0);
+  moved(f);
+  assert.match(f.git('show', 'HEAD:TICKETS.md'), /F[3-5] \(was F2\)/);
+  assert.match(f.git('log', '-1', '--format=%B'), /^map: F2 -> F[3-5]$/m);
+  assert.equal(f.git('rev-parse', 'HEAD^2'), f.git('rev-parse', 'feat'));
+  assert.equal(f.git('status', '--porcelain'), '');
+});
+
+test('renumber-tickets: a fast-forward onto a merge under a held lock (board-fresh) waits for nothing', t => {
+  const f = mergeFixture(t);
+  f.git('switch', '-qc', 'theirs');
+  f.git('merge', '-q', '--no-edit', 'feat');         // a clone that was never armed: F2 twice
+  f.git('switch', '-q', 'main');
+  assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+  writeFileSync(f.file('TICKETS.md.lock'), HOLDER);
+  const r = f.run('git', ['merge', '-q', '--ff-only', 'theirs']);
+  assert.equal(r.stderr, '');
+  assert.equal(f.git('rev-parse', 'HEAD'), f.git('rev-parse', 'theirs'));
+});
+
+// ---- the node tools
+const preload = (f, body) => {
+  const path = join(f.dir, 'other.mjs');
+  writeFileSync(path, `import fs from 'node:fs'; import cp from 'node:child_process'; import { syncBuiltinESMExports } from 'node:module';
+let done = false; const write = () => { if (!done) { done = true; fs.appendFileSync('TICKETS.md', ${JSON.stringify(OTHER)}); } };
+${body}; syncBuiltinESMExports();`);
+  return ['--import', pathToFileURL(path).href];
+};
+
+test('backfill-titles --apply: a change made meanwhile is kept; a held lock is refused', t => {
+  const f = fixture(t), tool = join(plugin, 'skills/tickets-zordon/scripts/backfill-titles.mjs');
+  const board = '# TICKETS\n\n- [ ] F2 — A very long description without a delimiter that goes on well past sixty characters in total\n';
+  writeFileSync(f.file('TICKETS.md'), board);
+  const other = preload(f, `const read = fs.readFileSync; fs.readFileSync = (p, ...a) => { const r = read(p, ...a); if (String(p).endsWith('TICKETS.md')) write(); return r; }`);
+  const lost = f.run(process.execPath, [...other, tool, '--root', '.', '--apply', '--allow-dirty']);
+  assert.equal(f.read('TICKETS.md'), board + OTHER);
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /Nothing was written; run it again/);
+  assert.doesNotMatch(lost.stdout, /applied/);
+  clean(f);
+  writeFileSync(f.file('TICKETS.md.lock'), HOLDER);
+  const held = f.run(process.execPath, [tool, '--root', '.', '--apply', '--allow-dirty']);
+  assert.equal(held.status, 1, held.stdout);
+  assert.match(held.stderr, /locked by another board edit; nothing was written/);
+  assert.deepEqual([f.read('TICKETS.md'), f.read('TICKETS.md.lock')], [board + OTHER, HOLDER]);
+  rmSync(f.file('TICKETS.md.lock'));
+  assert.equal(f.run(process.execPath, [tool, '--root', '.', '--apply', '--allow-dirty']).status, 0);
+  clean(f);
+});
+
+function publishFixture(t) {
+  const f = mergeFixture(t), tool = join(plugin, 'skills/relay-morpheus/hooks/publish-plan.mjs');
+  // the remote's main appends where ours does, so publish-plan writes the union itself
+  f.git('init', '-q', '--bare', '../o.git');
+  f.git('switch', '-qc', 'remote', 'main~1');
+  appendFileSync(f.file('TICKETS.md'), '- [ ] F5 - remote five\n');
+  f.git('commit', '-qam', 'remote F5');
+  f.git('remote', 'add', 'origin', posix(join(f.dir, 'o.git')));
+  f.git('push', '-q', 'origin', 'remote:main');
+  f.git('switch', '-q', 'main');
+  mkdirSync(f.file('.skillator'));
+  writeFileSync(f.file('.skillator/run-0001-x.md'), '# RUN-0001 - x\n');
+  return { f, args: [tool, '--run', '.skillator/run-0001-x.md'] };
+}
+test('publish-plan: a held lock stops it before the merge', t => {
+  const { f, args } = publishFixture(t), board = f.read('TICKETS.md');
+  writeFileSync(f.file('TICKETS.md.lock'), HOLDER);
+  const held = f.run(process.execPath, args);
+  assert.equal(held.status, 1, held.stdout + held.stderr);
+  assert.match(held.stderr, /TICKETS\.md is locked by another board edit; nothing was merged/);
+  assert.deepEqual([f.read('TICKETS.md'), f.read('TICKETS.md.lock')], [board, HOLDER]);
+});
+test('publish-plan: a change made in its merge is kept, and it says that the sync stopped', t => {
+  const { f, args } = publishFixture(t);
+  const other = preload(f, `const run = cp.spawnSync; cp.spawnSync = (c, a, o) => { const r = run(c, a, o); if (a.includes('--union')) write(); return r; }`);
+  const lost = f.run(process.execPath, [...other, ...args]);
+  assert.match(f.read('TICKETS.md'), /B77 - written by another session/);
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /TICKETS\.md was not written .* the sync stopped half way/);
+  clean(f);
+});

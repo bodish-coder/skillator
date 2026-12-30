@@ -30,7 +30,7 @@
 # Every git merge, not only merge-smith (F26) - tickets-zordon arms it once
 # per clone, nothing committed:
 #   sh renumber-tickets.sh --install      # idempotent; re-run to refresh
-# It copies this script and next-id.sh to <git-common-dir>/skillator/bin and
+# It copies this script, next-id.sh and board-lock.sh to <git-common-dir>/skillator/bin and
 # wires two things there:
 #   - merge driver `tickets` for /TICKETS.md and /TICKETS-archive.md (via
 #     .git/info/attributes + merge.tickets.driver): the plain three-way merge,
@@ -48,7 +48,9 @@ set -e
 prog=renumber-tickets.sh
 die() { echo "$prog: $1" >&2; exit "${2:-1}"; }
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$here/board-lock.sh"
 
+REFUSED="another program took the board lock or changed the board meanwhile; nothing was written, run it again"
 # Ticket IDs on ticket lines (same pattern as check-tickets.sh).
 ids() { sed -n 's/^[[:space:]]*- \[.\][[:space:]]*\([A-Z][A-Z]*[0-9][0-9]*[a-z]*\)[[:space:]].*/\1/p'; }
 # The ticket line carrying ID $1.
@@ -93,6 +95,15 @@ FILENAME == addf { A[$0] = 1; next }
   print
 }'
 
+# hold_board <board>: take the board lock, or use the one our caller holds (A307: publish-plan.mjs
+# commits under it, and that commit runs our hook).
+HELD_BY_CALLER=
+hold_board() {
+  if [ -n "${BOARD_LOCK_ME:-}" ] && [ "$(cat "$1.lock" 2>/dev/null)" = "$BOARD_LOCK_ME" ]; then
+    LOCKF=$1.lock LOCK_ME=$BOARD_LOCK_ME HELD_BY_CALLER=1
+  else board_lock "$1.lock"; fi
+}
+
 # renumber <dry> <board> [made]: made=1 is the post-merge hook - the merge
 # commit is HEAD already, so the destination is HEAD^1 and the source HEAD^2.
 renumber() {
@@ -113,7 +124,8 @@ renumber() {
   rel=$(git ls-files --full-name -- "$board" | head -n 1); [ -n "$rel" ] || rel=$board
 
   M=$(git merge-base "$D" "$S")
-  t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+  t=$(mktemp -d); trap '[ -n "$HELD_BY_CALLER" ] || board_unlock; rm -rf "$t"' EXIT
+  cp "$board" "$t/board"                            # the text every decision below is about
   for c in M D S; do eval "git show \"\$$c:$rel\"" > "$t/$c.board" 2>/dev/null || : > "$t/$c.board"; done
   # F27: the destination's archive owns its IDs too. Not the base's: M.ids means
   # "shared ticket", and an archived ID re-added on the source is a collision.
@@ -126,7 +138,7 @@ renumber() {
   # IDs the working board (and its archive) still holds twice: only these
   # still need moving, which makes a second run a no-op.
   warch=${board%.md}-archive.md
-  { cat "$board"; [ "$warch" != "$board-archive.md" ] && [ -f "$warch" ] && cat "$warch"; } |
+  { cat "$t/board"; [ "$warch" != "$board-archive.md" ] && [ -f "$warch" ] && cat "$warch"; } |
     ids | sort | uniq -d > "$t/W.dups" || :
 
   # Colliding IDs, in source-board order.
@@ -139,6 +151,11 @@ renumber() {
     echo "$id" >> "$t/coll"
   done
   if [ ! -s "$t/coll" ]; then echo "no colliding ticket IDs"; return 0; fi
+  if [ "$dry" != 1 ]; then
+    hold_board "$board"
+    board_was "$t/board" || :
+    board_held "$board" || die "$REFUSED"
+  fi
 
   # Parents (no letter suffix) get new numbers per kind; sub-parts of a shared
   # parent get a new letter; sub-parts of a moved parent move with it.
@@ -161,16 +178,19 @@ renumber() {
       echo "$id $cand" >> "$t/map"; break
     done
   done
-  while read -r old new; do echo "map: $old -> $new"; done < "$t/map"
+  while read -r old new; do echo "map: $old -> $new"; done < "$t/map" > "$t/maps"
   # Sub-parts that ride along with a moved parent, for the log.
   while read -r old new; do
     for sp in $(ids < "$t/S.board" | grep -E "^$old[a-z]+\$" || true); do
       grep -q "^$sp " "$t/map" || echo "map: $sp -> $new${sp#$old} (moves with $old)"
     done
-  done < "$t/map"
+  done < "$t/map" >> "$t/maps"
+  cat "$t/maps"
   [ "$dry" = 1 ] && return 0
 
   # Rewrite source-added lines in every text file the source added or changed.
+  # A307: all texts are made first, then the board is written first: refused, nothing is written.
+  : > "$t/w.board"; : > "$t/w.rest"; n=0
   git diff --numstat --no-renames "$M" "$S" | while IFS=$(printf '\t') read -r a b p; do
     [ "$a" = - ] && continue                        # binary
     [ -f "$p" ] || continue                         # deleted in the merge
@@ -181,11 +201,20 @@ renumber() {
     awk -v mapf="$t/map" -v addf="$t/add" -v rowsf="$t/rows" -v board="$isb" \
       "$REWRITE" "$t/map" "$t/add" "$p" > "$t/out"
     if [ -s "$t/rows" ]; then
-      cat "$t/out" > "$p"                           # keeps mode and line endings
-      git add -- "$p"
-      sed "s#^#renumbered: $p:#" "$t/rows"
+      n=$((n + 1)); mv "$t/out" "$t/out.$n"; mv "$t/rows" "$t/rows.$n"
+      if [ "$p" = "$rel" ]; then echo "$n $p" >> "$t/w.board"; else echo "$n $p" >> "$t/w.rest"; fi
     fi
   done
+  board_held "$board" || die "$REFUSED"
+  cat "$t/w.board" "$t/w.rest" > "$t/w"
+  while read -r n p; do
+    if [ "$p" = "$rel" ]; then
+      cp -p "$p" "$p.tmp.$$"; cat "$t/out.$n" > "$p.tmp.$$"
+      board_put "$p.tmp.$$" "$p"
+    else cat "$t/out.$n" > "$p"; fi                 # keeps mode and line endings
+    git add -- "$p"
+    sed "s#^#renumbered: $p:#" "$t/rows.$n"
+  done < "$t/w"
 
   # Every old ID still standing on a line HEAD does not have is a miss.
   cut -d' ' -f1 "$t/map" > "$t/old.ids"
@@ -255,6 +284,9 @@ hook() {
     git rev-parse -q --verify HEAD^2 >/dev/null || return 0        # fast-forward
     git rev-parse -q --verify HEAD^3 >/dev/null && return 0        # octopus: by hand
     [ "$(git rev-parse HEAD^1)" = "$(git rev-parse -q --verify ORIG_HEAD)" ] || return 0
+    # A307: a fast-forward ONTO a merge commit is another clone's merge, not ours to fold; board-fresh
+    # makes one while its caller holds the board lock.
+    case $(git log -g -1 --format=%gs HEAD 2>/dev/null) in *Fast-forward) return 0 ;; esac
     d=HEAD^1 src=HEAD^2 made=1
   else
     git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
@@ -265,12 +297,17 @@ hook() {
   git diff --quiet "$base" "$src" -- TICKETS.md TICKETS-archive.md && return 0  # incoming left the board alone
   log=$(git rev-parse --path-format=absolute --git-common-dir)/skillator/renumber.log
   mkdir -p "$(dirname -- "$log")"
-  set +e; out=$( (renumber 0 "" "$made") 2>&1 ); rc=$?; set -e
+  # A307: the fold is in the same subshell, so the board lock is held until the commit is made
+  set +e; out=$( (renumber 0 "" "$made" && fold "$made") 2>&1 ); rc=$?; set -e
   [ "$out" = "no colliding ticket IDs" ] && return 0
   echo "$out" >&2
   { echo "== $(date '+%Y-%m-%d %H:%M:%S') $kind: $(git rev-parse --short "$src") into $(git rev-parse --short "$d")"
     echo "$out"; } >> "$log"
   if [ "$rc" != 0 ]; then
+    case "$made$out" in 1*"nothing was written"*|1*" is locked by "*)
+      echo "$prog: the merge is committed with the colliding IDs in it - run: sh '$here/$prog' --hook post-merge (log: $log)" >&2
+      exit 1 ;;
+    esac
     if [ "$made" = 1 ]; then
       echo "$prog: merge committed with the renumbering staged but not folded in - fix the lines above, then git add them and git commit --amend --no-edit (log: $log)" >&2
     else
@@ -278,14 +315,18 @@ hook() {
     fi
     exit 1
   fi
-  [ "$made" = 1 ] || return 0
+}
+
+# fold <made>: put what renumber staged into the merge commit just made (post-merge only).
+fold() {
+  [ "$1" = 1 ] && [ -s "$t/coll" ] || return 0
   old=$(git rev-parse HEAD)
   new=$({ git cat-file commit HEAD | sed '1,/^$/d'
           printf '\nTicket IDs renumbered (renumber-tickets.sh):\n'
-          echo "$out" | grep '^map: '; } |
-        git commit-tree "$(git write-tree)" -p "$(git rev-parse HEAD^1)" -p "$(git rev-parse HEAD^2)")
-  git update-ref -m "renumber-tickets: fold ticket renumbering into merge" HEAD "$new" "$old"
-  echo "$prog: renumbering folded into merge commit $(git rev-parse --short HEAD)" >&2
+          cat "$t/maps"; } |
+        git commit-tree "$(git write-tree)" -p "$(git rev-parse HEAD^1)" -p "$(git rev-parse HEAD^2)") || return 1
+  git update-ref -m "renumber-tickets: fold ticket renumbering into merge" HEAD "$new" "$old" || return 1
+  echo "$prog: renumbering folded into merge commit $(git rev-parse --short HEAD)"
 }
 
 # Arm this clone (idempotent): copy the scripts into the common git dir, set
@@ -296,7 +337,7 @@ install() {
   common=$(git rev-parse --path-format=absolute --git-common-dir)
   bin=$common/skillator/bin
   mkdir -p "$bin"
-  for f in "$prog" next-id.sh; do                  # re-run from bin/: nothing to copy
+  for f in board-lock.sh next-id.sh "$prog"; do   # re-run from bin/: nothing to copy
     if ! [ "$here/$f" -ef "$bin/$f" ]; then cp "$here/$f" "$bin/$f.tmp.$$"; mv -f "$bin/$f.tmp.$$" "$bin/$f"; fi
   done
   git config merge.tickets.name "TICKETS.md: union of appended tickets (skillator)"

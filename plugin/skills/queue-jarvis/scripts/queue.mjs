@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { replaceBoard, withLock } from './board-lock.mjs';
 
 const statuses = { ' ': 'pending', '~': 'in-progress', c: 'coded', '!': 'blocked', '?': 'decide', '%': 'dev', b: 'bench', '^': 'live', v: 'dev', '>': 'deferred', x: 'done', '-': 'cancelled' };
 // F218: no verified status - a legacy [v] row reads as dev; a verdict is the [verified: ..] tag
@@ -160,44 +161,6 @@ function insertTag(body, set) {
   const trailingNote = /(?:[ \t]+\([^()]*\))+[ \t]*$/.exec(body);
   const end = anchor ? anchor.index + anchor[0].length : tags[0]?.index ?? trailingNote?.index ?? body.trimEnd().length;
   return body.slice(0, end) + ' ' + set + body.slice(end);
-}
-
-function replaceBoard(path, contents, mode, was) {
-  const temp = `${path}.${randomUUID()}.tmp`;
-  const fd = openSync(temp, 'wx', mode);
-  try {
-    try {
-      writeFileSync(fd, contents);
-      if (process.platform !== 'win32') fchmodSync(fd, mode);
-    } finally { closeSync(fd); }
-    // A305: a run that slept past the lock's limit has lost it (the rule: relay-morpheus LOCK_BOARD_S)
-    let holder = '';
-    try { if (held) holder = readFileSync(held.lock, 'utf8'); } catch { /* A290: the breaker is done already */ }
-    if ((held && holder !== held.owner) || !was.equals(readFileSync(path))) throw new Error(`Another program took the lock or changed ${basename(path)} meanwhile. Nothing was written; run it again.`);
-    renameSync(temp, path);
-  } catch (error) { unlinkSync(temp); throw error; }
-}
-
-let held;   // the lock withLock holds, and our name in it
-function withLock(path, busy, action) {
-  const lock = `${path}.lock`;
-  let fd;
-  try { fd = openSync(lock, 'wx'); }
-  catch (error) {
-    if (error.code === 'EEXIST') throw new Error(busy);
-    throw error;
-  }
-  const owner = `${process.pid} queue-jarvis ${randomUUID()}\n`;
-  try { writeFileSync(fd, owner); }
-  catch (error) { closeSync(fd); unlinkSync(lock); throw error; }
-  closeSync(fd);
-  held = { lock, owner };
-  try { return action(); }
-  finally {
-    held = undefined;
-    try { if (readFileSync(lock, 'utf8') === owner) unlinkSync(lock); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
 }
 
 // plan(tickets) -> { changes: [{ ticket, level }], rule, selectors, done }

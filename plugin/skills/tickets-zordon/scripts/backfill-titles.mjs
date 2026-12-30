@@ -7,10 +7,11 @@
 //
 // Dry-run by default: prints the preview table and summary, writes nothing.
 // --apply refuses a dirty TICKETS.md unless --allow-dirty is given (exit 2).
-// Exit: 0 ok, 2 refused, 64 usage.
+// Exit: 0 ok, 1 the board is locked or changed meanwhile (nothing written), 2 refused, 64 usage.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { replaceBoard, withLock } from '../../queue-jarvis/scripts/board-lock.mjs';
 
 const USAGE = 'usage: backfill-titles.mjs [--root <repo>] [--max 60] [--apply] [--allow-dirty]';
 const OPEN = [' ', '~', 'c', '%', 'b', '^', '!', '?'];
@@ -147,7 +148,14 @@ function main() {
       process.exit(2);
     }
   }
-  const raw = readFileSync(boardPath, 'utf8');
+  if (!o.apply) return update(boardPath, o);
+  try { withLock(boardPath, 'TICKETS.md is locked by another board edit; nothing was written. Retry after it finishes.', () => update(boardPath, o)); }
+  catch (error) { process.stderr.write(`backfill-titles: ${error.message}\n`); process.exitCode = 1; }
+}
+
+function update(boardPath, o) {
+  const bytes = readFileSync(boardPath);
+  const raw = bytes.toString('utf8');
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const lines = raw.split(/\r?\n/);
   const { rows, alreadyOk } = planTitles(lines, o.max);
@@ -166,7 +174,7 @@ function main() {
   if (!o.apply) return;
   const out = [...lines];
   for (const r of rows) out[r.index] = r.nextLine;
-  writeFileSync(boardPath, out.join(eol), 'utf8');
+  replaceBoard(boardPath, out.join(eol), statSync(boardPath).mode & 0o777, bytes);
   process.stdout.write(`applied: ${rows.length} ticket titles updated in TICKETS.md\n`);
 }
 

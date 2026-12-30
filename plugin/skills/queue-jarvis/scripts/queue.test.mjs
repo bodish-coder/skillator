@@ -135,6 +135,17 @@ const open = fs.openSync; fs.openSync = (p, ...a) => { if (String(p).endsWith('.
   }
 });
 
+test('A307: under the lock of its caller (BOARD_LOCK_ME) a run writes and leaves the lock; any other name is refused', t => {
+  const { cwd, board } = fixture(t), lock = board + '.lock';
+  const auto = me => spawnSync(process.execPath, [script, 'auto', 'start', 'B1'], { cwd, encoding: 'utf8', env: { ...process.env, BOARD_LOCK_ME: me } });
+  writeFileSync(lock, '4242 caller\n');
+  assert.match(auto('4243 caller').stderr, /locked by another board edit/);
+  assert.equal(readFileSync(board, 'utf8'), boardText);
+  assert.equal(auto('4242 caller').status, 0);
+  assert.notEqual(readFileSync(board, 'utf8'), boardText);
+  assert.equal(readFileSync(lock, 'utf8'), '4242 caller\n');
+});
+
 test('apply refuses changed rule, stale board and the existing shared lock', t => {
   const { cwd, board } = fixture(t);
   const { token } = preview(cwd, 'P2', 'app=installer');
