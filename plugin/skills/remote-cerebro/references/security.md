@@ -335,7 +335,11 @@ lock is taken atomically: a new lock is published whole (a hard link of a writte
 temp file), and a stale one is replaced only by the process holding a takeover
 mutex (an exclusive `mkdir`) and only while the lock still holds the exact bytes
 it judged stale, so two near-simultaneous armings cannot both win, nobody deletes
-a lock it did not create, and only one of them runs the orphan cleanup. `cerebro
+a lock it did not create, and only one of them runs the orphan cleanup. If the pid in
+the lock is alive but its start time cannot be read (the query has 15 s) or is not in
+the lock, the arming is refused and says so: it does not take the lock. `cerebro stop`
+frees such a lock: it gives the process 6 s to see the `KILL` file, does not kill it,
+says so, and removes the lock. `cerebro
 stop` removes the lock only if it is still the one it read. Kill:
 Ctrl-C, `cerebro stop`, the `KILL` file, `/kill`, TTL, idle. A crashed child is
 reported and not restarted.

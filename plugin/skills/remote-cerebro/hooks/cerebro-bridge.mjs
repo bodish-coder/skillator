@@ -805,13 +805,15 @@ export function writeState(home, s) { ensureStateDir(home); fs.writeFileSync(sta
 export function readState(home) { return readJsonFile(stateFile(home)); }
 
 const readRaw = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+const madeAt = (d) => { try { return fs.statSync(d).mtimeMs; } catch { return null; } };
 const ageMs = (f) => { try { return Date.now() - fs.statSync(f).mtimeMs; } catch { return Infinity; } };
 /** Take the lock atomically. A new lock is published whole (hard link of a written
  *  temp file; O_EXCL where links are unsupported), so a reader never sees it empty.
  *  A STALE lock is replaced only by the holder of the takeover mutex (an exclusive
  *  mkdir), and only while the lock file still holds the exact bytes judged stale: a
  *  lock somebody else just created is never deleted, and only one arming runs the
- *  orphan cleanup (requirements restore, child kill) for the dead one. */
+ *  orphan cleanup (requirements restore, child kill) for the dead one. A holder that is
+ *  alive but cannot be identified (the query got no answer in time) keeps its lock. */
 export function acquireLock(home, info, { afterStaleRead = null } = {}) {
   ensureStateDir(home);
   const lf = lockFile(home), mutex = lf + ".takeover";
@@ -829,34 +831,40 @@ export function acquireLock(home, info, { afterStaleRead = null } = {}) {
     try { create(); return; } catch (e) { if (e.code !== "EEXIST") throw e; }
     const raw = readRaw(lf); if (raw === null) continue; // removed meanwhile: try again
     let cur = null; try { cur = JSON.parse(raw); } catch { if (ageMs(lf) < 5000) { sleepSync(20); continue; } } // being written by an old-style O_EXCL creator
-    if (lockHolderAlive(cur)) throw new Refused("refused:lock", `already armed (pid ${cur.pid}, ${cur.kind} ${cur.host}); run \`cerebro stop\` first`);
+    const who = lockHolder(cur);
+    if (who === "alive") throw new Refused("refused:lock", `already armed (pid ${cur.pid}, ${cur.kind} ${cur.host}); run \`cerebro stop\` first`);
+    if (who === "unknown") throw new Refused("refused:lock", `cannot tell if pid ${cur.pid} is the cerebro that holds the lock (${cur.kind} ${cur.host}): its start time could not be read, or is not in the lock. The lock is not taken. Try again in a minute; if this stays, run \`cerebro stop\`, which removes the lock`);
     afterStaleRead?.();
     try { fs.mkdirSync(mutex); }
     catch (e) {
       if (e.code !== "EEXIST") throw e;
-      if (ageMs(mutex) > 120e3) { try { fs.rmdirSync(mutex); } catch { /* raced */ } } // its holder died mid-takeover
+      const age = ageMs(mutex); if (age > 120e3 && age < Infinity) { try { fs.rmdirSync(mutex); } catch { /* raced */ } } // its holder died mid-takeover. Infinity: just released, and the next one can hold it now
       sleepSync(20 + crypto.randomInt(30)); continue;
     }
+    const made = madeAt(mutex); // another time later: this takeover was so slow that somebody else has the mutex now
     try {
       if (readRaw(lf) !== raw) continue; // replaced since we judged it: judge again
       if (!orphanCleanup(home)) { sleepSync(200); continue; } // a watchdog is tearing the dead arming down: let it finish
-      if (readRaw(lf) !== raw) continue;
+      if (madeAt(mutex) !== made || readRaw(lf) !== raw) continue;
       fs.unlinkSync(lf);
       try { create(); return; } catch (e) { if (e.code !== "EEXIST") throw e; } // a fresh arming won the gap: judge it
-    } finally { try { fs.rmdirSync(mutex); } catch { /* gone */ } }
+    } finally { if (madeAt(mutex) === made) { try { fs.rmdirSync(mutex); } catch { /* gone */ } } }
   }
-  throw new Refused("refused:lock", "could not take the lock");
+  throw new Refused("refused:lock", "could not take the lock: another cerebro is taking it or is being torn down; try again in two minutes");
 }
 export function releaseLock(home) {
   const cur = readJsonFile(lockFile(home));
   if (!cur || cur.pid === process.pid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
 }
-/** Is the process that holds the lock still THAT process? A lock written before
- *  identities were recorded, or whose pid now names another process, is stale. */
-export function lockHolderAlive(lk) {
-  if (!lk || !pidAlive(lk.pid)) return false;
-  if (lk.pid === process.pid) return true;
-  return !!lk.ident && procIdentity(lk.pid) === lk.ident;
+/** Is the process that holds the lock still THAT process? "gone" (dead, or its pid now
+ *  names another process: the lock is stale), "alive", or "unknown": the pid is alive,
+ *  but its identity cannot be read now or was not recorded. */
+export function lockHolder(lk) {
+  if (!lk || !pidAlive(lk.pid)) return "gone";
+  if (lk.pid === process.pid) return "alive";
+  const now = lk.ident ? procIdentity(lk.pid) : null;
+  if (!now) return pidAlive(lk.pid) ? "unknown" : "gone"; // it can end during the query
+  return now === lk.ident ? "alive" : "gone";
 }
 /** Teardown has ONE owner at a time (the supervisor, its watchdog, `cerebro stop`, a
  *  stale-lock takeover). The owner holds a marker file created O_EXCL and beats it
@@ -881,7 +889,7 @@ export function teardownClaim(home, owner, { staleMs = TEARDOWN_STALE_MS } = {})
     const raw = readRaw(f); if (raw === null) continue; // released meanwhile
     let cur = null; try { cur = JSON.parse(raw); } catch { if (ageMs(f) < 5000) return null; } // being written
     if (cur?.pid === process.pid) return handle(false); // this process already owns it
-    if (cur && ageMs(f) < staleMs && lockHolderAlive(cur)) return null;
+    if (cur && ageMs(f) < staleMs && lockHolder(cur) !== "gone") return null;
     if (readRaw(f) === raw) { try { fs.unlinkSync(f); } catch { /* raced */ } } // dead or stale holder
   }
   return null;
@@ -1520,13 +1528,16 @@ export async function main(argv = process.argv.slice(2), { home = os.homedir() }
       fs.writeFileSync(path.join(dir, "KILL"), new Date().toISOString());
       const lkRaw = readRaw(lockFile(home));
       const lk = readJsonFile(lockFile(home));
-      if (lockHolderAlive(lk)) {
+      const who = lockHolder(lk);
+      if (who !== "gone") {
         // 6 s to see the KILL file; longer while the holder is visibly tearing down
         // (its marker fresh): killing it mid-teardown would leave two owners.
         const tearing = () => { const td = readJsonFile(teardownFile(home)); return td?.pid === lk.pid && ageMs(teardownFile(home)) < TEARDOWN_STALE_MS; };
         for (let i = 0; pidAlive(lk.pid) && (i < 60 || tearing()); i++) await sleep(100);
-        if (pidAlive(lk.pid) && procIdentity(lk.pid) === lk.ident) { killTree(lk.pid); console.log(`killed cerebro pid ${lk.pid}`); }
-      } else if (lk && pidAlive(lk.pid)) console.log(`lock pid ${lk.pid} is not the cerebro that took the lock (pid reused, or no identity recorded); not killed`);
+        const end = lockHolder(lk);
+        if (end === "alive") { killTree(lk.pid); console.log(`killed cerebro pid ${lk.pid}`); }
+        else if (end === "unknown") console.log(`pid ${lk.pid} did not stop, and its start time could not be read or is not in the lock; not killed. If it is a cerebro, end it by hand`);
+      } else if (lk && pidAlive(lk.pid)) console.log(`lock pid ${lk.pid} is not the cerebro that took the lock (pid reused); not killed`);
       orphanCleanup(home, console.log);
       // Only the lock this stop judged: a lock a new arming took meanwhile is not ours to delete.
       if (lkRaw !== null && readRaw(lockFile(home)) === lkRaw) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }

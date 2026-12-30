@@ -1,0 +1,68 @@
+// A306: the lock when the query for the identity of a process gives no answer in time.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { stateDir } from "../hooks/cerebro-core.mjs";
+
+const BRIDGE = new URL("../hooks/cerebro-bridge.mjs", import.meta.url).href, DEAD = 2 ** 22 + 777;
+// The real query runs too long and is stopped, after 0.2 s and not after 15 s. slow: "all", "others" (not for its own pid) or "none".
+const SLOW = `import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; import fs from "node:fs";
+const real = cp.spawnSync, read = fs.readFileSync, slow = process.env.SLOW;
+const hit = (pid) => slow === "all" || (slow === "others" && Number(pid) !== process.pid);
+cp.spawnSync = (cmd, args, o) => { const pid = /^(?:ps|powershell\\.exe)$/.test(cmd) && /(?:GetProcessById\\(|-p )(\\d+)/.exec(args.join(" "))?.[1];
+  return pid && hit(pid) ? real(process.execPath, ["-e", "setTimeout(() => {}, 1e5)"], { ...o, timeout: 200 }) : real(cmd, args, o); };
+fs.readFileSync = (f, ...a) => { const pid = /^\\/proc\\/(\\d+)\\/stat$/.exec(f)?.[1]; if (pid && hit(pid)) throw new Error("no answer"); return read(f, ...a); };
+syncBuiltinESMExports();
+const br = await import(${JSON.stringify(BRIDGE)}), home = process.env.LOCK_HOME;
+`;
+const ARM = `process.on("message", () => { try { br.acquireLock(home, { kind: "bridge", host: "pi" }); process.send("got"); } catch (e) { process.send(e.kind + " " + e.message); } }); process.send("ready");`;
+const STOP = `process.exitCode = await br.main(["stop"], { home });`;
+function child(t, home, slow, code, stdio = ["ignore", "ignore", "inherit", "ipc"]) {
+  const p = spawn(process.execPath, ["--input-type=module", "-e", SLOW + code], { stdio, env: { ...process.env, SLOW: slow, LOCK_HOME: home } });
+  t.after(() => p.kill()); return p;
+}
+const next = (p) => new Promise((ok, no) => { p.once("message", ok); p.once("exit", (c) => no(new Error(`exit ${c}`))); });
+function mkHome(t, lock) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cerebro-lock-")); t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  fs.mkdirSync(stateDir(home), { recursive: true }); const f = path.join(stateDir(home), "lock");
+  fs.writeFileSync(f, JSON.stringify(lock)); return [home, f];
+}
+for (const slow of ["others", "all"]) test(`A306: six armings over one stale lock, no identity for ${slow}: one wins, the others say why`, { timeout: 120000 }, async (t) => {
+  const [home, f] = mkHome(t, { pid: DEAD, kind: "bridge", host: "pi" });
+  const all = Array.from({ length: 6 }, () => child(t, home, slow, ARM)); await Promise.all(all.map(next));
+  const said = Promise.all(all.map(next)); for (const p of all) p.send("go");
+  const outs = await said; // each winner stays alive until here
+  assert.equal(outs.filter((o) => o === "got").length, 1, outs.join("\n"));
+  for (const o of outs) if (o !== "got") assert.match(o, /^refused:lock .*cannot tell.*cerebro stop/);
+  assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).pid, all[outs.indexOf("got")].pid);
+});
+test("A306: a lock whose holder cannot be identified is freed by cerebro stop, which kills nothing", { timeout: 60000 }, async (t) => {
+  const v = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); t.after(() => v.kill());
+  const [home, f] = mkHome(t, { pid: v.pid, ident: "x", kind: "bridge", host: "pi" }), raw = fs.readFileSync(f, "utf8");
+  const arm = child(t, home, "all", ARM); await next(arm); arm.send("go");
+  assert.match(await next(arm), /^refused:lock .*cannot tell.*cerebro stop/); assert.equal(fs.readFileSync(f, "utf8"), raw);
+  const stop = child(t, home, "all", STOP, ["ignore", "pipe", "inherit", "ipc"]); let out = ""; stop.stdout.on("data", (d) => { out += d; });
+  assert.equal(await new Promise((ok) => stop.once("close", ok)), 0);
+  assert.match(out, new RegExp(`pid ${v.pid}\\b.*not killed`)); assert.equal(v.exitCode ?? v.signalCode, null);
+  assert.equal(fs.existsSync(f), false);
+  const again = child(t, home, "none", ARM); await next(again); again.send("go"); assert.equal(await next(again), "got");
+});
+test("A306: cerebro stop lets a live bridge that it cannot identify stop by itself first", { timeout: 60000 }, async (t) => {
+  // As a bridge does: it ends when it sees the KILL file.
+  const [home] = mkHome(t, {});
+  const b = spawn(process.execPath, ["-e", "setInterval(() => { if (require('fs').existsSync(process.argv[1])) process.exit(7); }, 1000)", path.join(stateDir(home), "KILL")], { stdio: "ignore" }); t.after(() => b.kill());
+  fs.writeFileSync(path.join(stateDir(home), "lock"), JSON.stringify({ pid: b.pid, ident: "x", kind: "bridge", host: "pi" }));
+  const stop = child(t, home, "all", STOP); await new Promise((ok) => stop.once("close", ok));
+  assert.equal(b.exitCode, 7);
+});
+test("A306: a takeover that was so slow that another arming got the mutex does not replace the lock", { timeout: 60000 }, async (t) => {
+  const [home, f] = mkHome(t, { pid: DEAD, kind: "bridge", host: "pi" }), raw = fs.readFileSync(f, "utf8"), mutex = `${f}.takeover`;
+  // The cleanup of the dead arming runs this program: meanwhile the mutex goes to somebody else.
+  const swap = `const fs = require("fs"), m = ${JSON.stringify(mutex)}; fs.rmdirSync(m); setTimeout(() => fs.mkdirSync(m), 50);`;
+  fs.writeFileSync(path.join(stateDir(home), "state.json"), JSON.stringify({ armed: true, route: "agy-session", bin: { file: process.execPath, pre: ["-e", swap] } }));
+  const arm = child(t, home, "none", ARM); await next(arm); arm.send("go");
+  assert.match(await next(arm), /^refused:lock could not take the lock/); assert.equal(fs.readFileSync(f, "utf8"), raw); assert.ok(fs.existsSync(mutex));
+});
