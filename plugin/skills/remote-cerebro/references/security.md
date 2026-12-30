@@ -169,10 +169,12 @@ disabled sandbox.
   diff, a `#` comment, a time, a line number, `db password`, `private key`); `--password x` style flags;
   `Authorization: Basic ...`; XML elements named that way, with CDATA, comments
   and child elements; the `<string>` or `<data>` after such a plist `<key>`. Replaced by
-  `[redacted:<kind>]`. If the hidden password of a URL has a character that can end the
-  host (`https://a:b@x?c=@y`: the host is `x`, not `y`), the marker is
+  `[redacted:<kind>]`. If the hidden password of a URL can have a character that ends
+  the host (`https://a:b@x?c=@y`: the host is `x`, not `y`) or that a shell changes
+  (`https://x:80$IFS@y`), the marker is
   `[redacted:url-password,THE-HOST-IS-NOT-CLEAR]`: deny such a request if you do
-  not know the host. The bot token and every env secret are also matched in
+  not know the host. Only letters, digits, `_ . + : -`, one `%XX` and a token of a known
+  form (`sk-...`, `ghp_...`) give no warning, so a harmless password can give one too. The bot token and every env secret are also matched in
   their JSON-escaped, URL-encoded (`%3A`, lower-case hex, `+` for space) and
   base64 / base64url spellings (all three byte alignments inside a longer base64
   run). Token prefixes (`ghp_`, `glpat-`, `npm_`, `AIza`, `sk_live_` ...) match even

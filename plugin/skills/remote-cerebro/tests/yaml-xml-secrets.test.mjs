@@ -308,17 +308,23 @@ test("A301: a URL never shows a wrong host", () => {
   const show = (u) => { const [out, ...rest] = Object.values(paths(`curl ${u}`)); for (const o of rest) assert.equal(o, out); assert.ok(!out.includes("hidden"), out); return out; };
   // The real host can be another one than the text after the last "@".
   for (const u of ["https://bob:hidden@evil.example?x=@github.com", "https://bob:hidden@evil.example#@github.com", "https://bob:hidden@evil.example\\@github.com", "https://bob:hidden@evil.example;x@github.com",
-    "https://bob:hidden@evil.example|x@github.com", "'https://bob:hidden@evil.example'x@github.com", "https://evil.example:443?hidden@github.com", "https://evil.example:80;hidden@github.com", "redis://:hidden@evil.example?@github.com"]) {
+    "https://bob:hidden@evil.example|x@github.com", "'https://bob:hidden@evil.example'x@github.com", "https://evil.example:443?hidden@github.com", "https://evil.example:80;hidden@github.com", "redis://:hidden@evil.example?@github.com",
+    // A shell can change these before the program reads the URL.
+    ...["$IFS", "${IFS}", "$(echo)", "$NAME", "$@", "$*", "hidden$1!", "%CD%", "%CD%41", "%20x%41", "!x", "^", "`x`", "~", "*", ",", "=x", "{a,b}", "%4", "%zz"].map((x) => `https://evil.example:80${x}@github.com`),
+    // The marker of another secret: its text could hold a "/" or a space.
+    `https://evil.example:80-----BEGIN ${PRIVATE}-----/hidden-----END ${PRIVATE}-----@github.com`, "https://evil.example:80-LS0tLS1CRUdJTi/hidden@github.com", "https://evil.example:80-Bearer hiddenhidden/@github.com"]) {
     assert.match(show(u), /NOT-CLEAR/, u);
   }
-  for (const u of ["https://bob:hidden$1!@github.com/x", "https://bob:hidden%20x@github.com", "redis://:hidden@github.com:6379/0"]) assert.match(show(u), /\[redacted:url-password\]@github\.com/, u);
+  for (const u of ["https://bob:hidden-1.x_y+z:@github.com/x", "https://bob:hidden%20x@github.com", "https://bob:sk-hiddenhidden@github.com", "redis://:hidden@github.com:6379/0"]) assert.match(show(u), /\[redacted:url-password\]@github\.com/, u);
+  const ctx = { env: { MY_KEY: "hidden/x y" } }, u = "curl https://evil.example:80hidden/x y@github.com\n";
+  for (const out of [redact(u, ctx), redact(blockFilter(ctx)(u), ctx)]) assert.match(out, /NOT-CLEAR/);
 });
 // Each part of a pattern that can take the same characters as the part next to it makes the time grow with the square of the length.
 // A new pattern needs its start here, and its separators in FILL. "both" repeats the start too.
 const START = ["", "token", "token:", 'token="', '"token":\n', '"token":\n+ "abcdefgh"', "token:\n- ", 'token = "a" -> ', "tokens: [", 'tokens: ["a"', '"tokens": [\n', '"tokens": [\n+ "a"\n', "tokens: !a [", '\\"token\\":\\"a', 'token="abcdefgh"',
   "<token>", "<token ", '<token a="', "<token><b>", "<token><!--", "<key>token</key>", "<key>token</key><string>", "password: |\n  a\n", "db password: |\n", "9: password: |\n", "password: # c\n", "password: !<", "password: &a ",
   "LS0tLS1CRUdJTiBh", "LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\n", "-----BEGIN PRIVATE KEY-----", "http://a:", "http://:", "http://a:b@", '--password "', "Authorization: Basic ", "eyJaaaaa.", "Bearer "];
-const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token"];
+const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token", "%41"];
 test("A301: the time grows with the length and not with its square", () => {
   const time = (run, x) => { const t0 = performance.now(); run(x); return performance.now() - t0; };
   const whole = (x) => redact(x), lines = (x) => { const g = blockFilter(); for (const l of x.split(/(?<=\n)/)) g(l); };

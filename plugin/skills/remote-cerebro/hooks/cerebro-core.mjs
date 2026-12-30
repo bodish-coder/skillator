@@ -531,8 +531,10 @@ const AFTER_EOL = PATTERNS.filter(([, re]) => re.source.startsWith("\\b")).map((
 // the password is a part of it, up to the last one before a "/".
 const URL_CREDS = /([a-z][a-z0-9+.-]{0,60}:\/\/[^\s:/@]+:)(?!\d+\/)([^\s@]+(?:@[^\s@/]*(?=@))*)@/gi;
 const URL_NO_USER = new RegExp(URL_CREDS.source.replace("@]+:", "@]*:"), URL_CREDS.flags); // redis://:PASSWORD@host
-/** In https://a:b@x?c=@y and https://a:80;b@y the host can be x or a, and not y: if the hidden text has such a character, the marker says so. */
-const urlMark = (all, head, p) => (/^\[redacted:url-password[^\]]*\]$/.test(p) ? all : `${head}[redacted:url-password${/^[\w.~!$%^*+=:,-]*$/.test(p.replace(/\[redacted:[\w:-]*\]/g, "")) ? "" : ",THE-HOST-IS-NOT-CLEAR"}]@`);
+/** In https://a:b@x?c=@y and https://a:80;b@y the host can be x or a, and not y: if the hidden text can have such a character, the marker says so.
+ *  Clear is only text that sh, PowerShell and cmd do not change (one %XX: two can be a %NAME% of cmd), and the marker of a token whose pattern takes only such text. */
+const TOKEN_MARK = /\[redacted:(?:(?:stripe|openai|google-api|aws)-key|(?:github|gitlab|npm|huggingface|slack)-token|jwt)\]/g;
+const urlMark = (all, head, p) => (/^\[redacted:url-password[^\]]*\]$/.test(p) ? all : `${head}[redacted:url-password${/^[\w.+:-]*(?:%[\da-f]{2}[\w.+:-]*)?$/i.test(p.replace(TOKEN_MARK, "")) ? "" : ",THE-HOST-IS-NOT-CLEAR"}]@`);
 /** Word by word and only up to the last "@": the pattern is slow on a long word without one. */
 const redactUrls = (s, re = URL_CREDS) => (s.includes("@") ? s.replace(/\S+/g, (w) => {
   const i = w.lastIndexOf("@") + 1; return i ? w.slice(0, i).replace(re, urlMark) + w.slice(i) : w;
