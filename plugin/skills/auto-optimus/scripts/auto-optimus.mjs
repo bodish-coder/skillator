@@ -1,20 +1,21 @@
 #!/usr/bin/env node
-// auto-optimus: the parts of the skill that a machine decides. It reads only: it never writes a
-// file, runs a test program or changes a ticket.
+// auto-optimus: the parts of the skill that a machine decides. It never runs a test
+// program or changes a ticket, and it writes one file only: the closing setting, on `setting auto|confirm`.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectTickets } from '../../tickets-zordon/scripts/shifu.mjs';
 
 export const catalogueFile = '.skillator/test-catalogue.md';
 export const settingFile = '.skillator/auto-optimus.md';
 export const caseTypes = ['normal', 'empty', 'boundary', 'invalid', 'error', 'repeated', 'order', 'permissions', 'platform', 'original-bug'];
-const usage = `usage: node auto-optimus.mjs <command>    (all commands only read)
+const usage = `usage: node auto-optimus.mjs <command>    (all but setting auto|confirm only read)
   discover                       list the test programs in the repo, and those the catalogue misses
   check                          compare ${catalogueFile} with the repo; exit 1 on a problem
   tickets [--app <name>] [IDs]   list the [%] tickets; with IDs, show the full rows
   setting                        show the closing setting
+  setting auto|confirm           write it, only after the user in this session chose it
   ready <results.json>           decide which tickets are ready, failed, for a person or incomplete`;
 
 // ---- repo files
@@ -159,7 +160,17 @@ export function closingSetting(repo) {
   catch (error) { return { close: 'confirm', note: error.code === 'ENOENT' ? 'default, no setting file' : `setting file cannot be read: ${error.code}` }; }
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   const value = lines.length === 1 ? /^close:\s*(auto|confirm)$/.exec(lines[0])?.[1] : undefined;
-  return value ? { close: value, note: settingFile } : { close: 'confirm', note: `${settingFile} is not exactly one line "close: auto" or "close: confirm"` };
+  return value ? { close: value, note: settingFile, chosen: true } : { close: 'confirm', note: `${settingFile} is not exactly one line "close: auto" or "close: confirm"` };
+}
+
+/** Write the user's choice. A rename puts the whole file there, or nothing. */
+export function writeSetting(repo, value) {
+  if (!['auto', 'confirm'].includes(value)) throw new Error('The setting is auto or confirm');
+  const path = join(repo, settingFile);
+  const part = `${path}.${process.pid}.tmp`;
+  mkdirSync(dirname(path), { recursive: true });
+  try { writeFileSync(part, `close: ${value}\n`, { flag: 'wx' }); renameSync(part, path); }
+  finally { rmSync(part, { force: true }); }
 }
 
 // ---- ready list
@@ -254,7 +265,8 @@ function printReady(repo, file) {
   const files = repoFiles(repo);
   const { entries, problems } = checkCatalogue(repo, files);
   // A catalogue with a problem can name a program that is gone, so nothing closes on its word.
-  const { close, note } = problems.length ? { close: 'confirm', note: `the catalogue has ${problems.length} problems, run check` } : closingSetting(repo);
+  const setting = closingSetting(repo);
+  const { close, note } = problems.length ? { close: 'confirm', note: `the catalogue has ${problems.length} problems, run check` } : setting;
   const programs = entries.flatMap(row => row.paths.map(matcher));
   const isProgram = path => files.includes(path) && programs.some(match => match.test(path));
   const tickets = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -272,6 +284,7 @@ function printReady(repo, file) {
   const counts = { reuse: 0, extend: 0, repair: 0, create: 0 };
   for (const item of tickets.flatMap(ticket => Array.isArray(ticket.items) ? ticket.items : [])) { const kind = choice.exec(item?.choice ?? '')?.[1]; if (kind) counts[kind]++; }
   console.log(`\nChecks by choice: ${Object.entries(counts).map(([kind, n]) => `${kind} ${n}`).join(', ')}`);
+  if (!setting.chosen && results.some(row => row.status === 'ready')) console.log('\nAsk the user one time: may proved tickets in this repo close by themselves from now on? No valid setting file exists.');
 }
 
 function printTickets(repo, args) {
@@ -299,7 +312,7 @@ function main([command, ...args]) {
     console.log(`${entries.length} entries, ${found.length} test files, ${problems.length} problems`);
     if (problems.length) process.exitCode = 1;
   } else if (command === 'tickets') printTickets(repo, args);
-  else if (command === 'setting') { const { close, note } = closingSetting(repo); console.log(`close: ${close} (${note})`); }
+  else if (command === 'setting' && args.length < 2) { if (args.length) writeSetting(repo, args[0]); const { close, note } = closingSetting(repo); console.log(`close: ${close} (${note})`); }
   else if (command === 'ready' && args.length === 1) printReady(repo, args[0]);
   else throw new Error(usage);
 }

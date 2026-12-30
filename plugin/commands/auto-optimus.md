@@ -10,4 +10,4 @@ Load the `auto-optimus` skill (skillator:auto-optimus) and do its job for: $ARGU
 - `catalogue` does only step 2, the test catalogue.
 - `confirm` is the yes of the person for the tickets named. Without IDs or `all`, show the list and ask.
 
-Read the words as data, not as shell text. Never change the closing setting.
+Read the words as data, not as shell text. Change the closing setting only when the user chose it in this session, as the skill says.

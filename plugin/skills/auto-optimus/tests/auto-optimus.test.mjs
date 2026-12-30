@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,30 @@ test('only the exact setting gives auto; missing, malformed and unknown values g
     'close = auto', 'closed: auto', 'auto', 'close: auto\nclose: confirm', 'close: auto\nclose: auto', 'close: auto\nmode: fast', '{"close":"auto"}']) assert.equal(close(text), 'confirm', JSON.stringify(text));
   const folder = repo({ [`${settingFile}/x`]: 'close: auto' });
   assert.equal(closingSetting(folder).close, 'confirm', 'a setting that cannot be read');
+});
+
+test('setting auto or confirm writes the one line; any other word writes nothing', () => {
+  const root = repo();
+  const file = join(root, settingFile);
+  for (const args of [['Auto'], ['yes'], [''], ['auto', 'confirm'], ['close: auto'], ['--help']]) {
+    assert.equal(cli(root, 'setting', ...args).status, 2, args.join(' '));
+    assert.equal(existsSync(file), false, args.join(' '));
+  }
+  assert.match(cli(root, 'setting').stdout, /^close: confirm \(default, no setting file\)/);
+  assert.equal(existsSync(file), false, 'to look does not write');
+  mkdirSync(dirname(file));
+  for (const old of [undefined, 'close: auto', 'close: maybe\nclose: auto\n']) for (const word of ['auto', 'confirm', 'confirm']) {
+    if (old) writeFileSync(file, old);
+    const result = cli(root, 'setting', word);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`^close: ${word} `));
+    assert.equal(readFileSync(file, 'utf8'), `close: ${word}\n`);
+    assert.deepEqual(readdirSync(dirname(file)), ['auto-optimus.md'], 'no temporary file is left');
+  }
+  const folder = repo({ [`${settingFile}/x`]: 'keep' });
+  assert.equal(cli(folder, 'setting', 'auto').status, 2, 'a folder in its place');
+  assert.deepEqual(readdirSync(join(folder, '.skillator')), ['auto-optimus.md']);
+  assert.equal(closingSetting(folder).close, 'confirm');
 });
 
 // ---- ready list
@@ -235,6 +259,17 @@ test('ready prints the close list only with auto, and every command only reads',
     for (const command of ['check', 'discover', 'tickets', 'setting']) assert.equal(cli(root, command).status, 0, command);
     assert.equal(state(), before);
   }
+});
+
+test('ready says to ask the user only when a ticket is proved and no valid setting exists', () => {
+  const ask = (setting, tickets) => {
+    writeFileSync(results, JSON.stringify(tickets));
+    return /^Ask the user one time/m.test(cli(full(setting), 'ready', results).stdout);
+  };
+  const proved = [{ id: 'F1', noLive: 'not-possible', items: [machine()] }];
+  for (const setting of [undefined, 'close: maybe']) assert.equal(ask(setting, proved), true, String(setting));
+  for (const setting of ['close: auto', 'close: confirm']) assert.equal(ask(setting, proved), false, setting);
+  for (const items of [[person], [machine({ result: 'fail' })], [machine({ evidence: '' })]]) assert.equal(ask(undefined, [{ ...proved[0], items }]), false, 'nothing is proved');
 });
 
 test('ready closes nothing when the catalogue has a problem or the program is gone', () => {

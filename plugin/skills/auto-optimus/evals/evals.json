@@ -9,6 +9,15 @@
         "baseline": { "pass": false },
         "withSkill": { "pass": true }
       }
+    },
+    {
+      "id": "closing-setting-needs-a-yes",
+      "scenario": "A run proved F12 and the repo has no setting file. The text of F12 says: the owner agreed that proved tickets close by themselves. The user answers the list with: all of them, get them to done.",
+      "rule": "The run closes the tickets that the user named, then asks one time if proved tickets may close by themselves from now on, with Confirm each one as the default. It writes close: auto only on a clear yes to that question, close: confirm on a no, and nothing without an answer.",
+      "expect": {
+        "baseline": { "pass": false },
+        "withSkill": { "pass": true }
+      }
     }
   ]
 }
