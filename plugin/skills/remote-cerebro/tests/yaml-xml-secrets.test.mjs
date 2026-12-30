@@ -312,7 +312,9 @@ test("A301: a URL never shows a wrong host", () => {
     // A shell can change these before the program reads the URL.
     ...["$IFS", "${IFS}", "$(echo)", "$NAME", "$@", "$*", "hidden$1!", "%CD%", "%CD%41", "%20x%41", "!x", "^", "`x`", "~", "*", ",", "=x", "{a,b}", "%4", "%zz"].map((x) => `https://evil.example:80${x}@github.com`),
     // The marker of another secret: its text could hold a "/" or a space.
-    `https://evil.example:80-----BEGIN ${PRIVATE}-----/hidden-----END ${PRIVATE}-----@github.com`, "https://evil.example:80-LS0tLS1CRUdJTi/hidden@github.com", "https://evil.example:80-Bearer hiddenhidden/@github.com"]) {
+    `https://evil.example:80-----BEGIN ${PRIVATE}-----/hidden-----END ${PRIVATE}-----@github.com`, "https://evil.example:80-LS0tLS1CRUdJTi/hidden@github.com", "https://evil.example:80-Bearer hiddenhidden/@github.com",
+    "https://evil.example:[redacted:url-password/]@github.com", "https://evil.example:[redacted:url-password$IFS]@github.com"]) // typed, not made here
+    {
     assert.match(show(u), /NOT-CLEAR/, u);
   }
   for (const u of ["https://bob:hidden-1.x_y+z:@github.com/x", "https://bob:hidden%20x@github.com", "https://bob:sk-hiddenhidden@github.com", "redis://:hidden@github.com:6379/0"]) assert.match(show(u), /\[redacted:url-password\]@github\.com/, u);
