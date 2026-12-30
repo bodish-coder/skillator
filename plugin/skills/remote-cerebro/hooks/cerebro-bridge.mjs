@@ -1436,7 +1436,7 @@ export function spawnWatchdog(home, env = process.env) {
 export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30e3, graceMs = 5e3, unsureMs = 30e3, staleMs = TEARDOWN_STALE_MS } = {}) {
   const beat = path.join(stateDir(home), "heartbeat");
   const supIdent = procIdentity(supPid); // so a reused supervisor pid is never killed
-  let last = Date.now(), unsure = 0;
+  let last = Date.now(), unsure = 0, why = null;
   for (;;) {
     await sleep(pollMs);
     const now = Date.now(); const slept = now - last > pollMs + 5000; last = now; // the machine slept: so did the supervisor
@@ -1455,13 +1455,17 @@ export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30
     try {
       const lk = readJsonFile(lockFile(home));
       const sup = lockHolder({ pid: supPid, ident: supIdent ?? (lk?.pid === supPid ? lk.ident : null) });
+      why ||= reason; // the supervisor can be gone in the next turn
+      const wait = () => { unsure ||= now; return now - unsure < unsureMs; };
+      if (sup === "unknown" && wait()) continue;
+      // Stop the supervisor FIRST: it must not start a teardown of its own while this one runs. And before the
+      // query for the host, which can take seconds: on Windows the host ends with it, in a moment.
+      if (sup !== "gone") { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } await sleep(200); }
       const child = lockHolder({ pid: st.childPid, ident: st.childIdent });
-      if (sup === "unknown" || child === "unknown") { unsure ||= now; if (now - unsure < unsureMs) continue; }
-      // Stop the supervisor FIRST: it must not start a teardown of its own while this one runs.
-      if (sup !== "gone") { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } }
+      if (child === "unknown" && wait()) continue;
       if (child !== "gone") killTree(st.childPid, { detached: true });
-      orphanCleanup(home, () => {}, { reason: `watchdog: ${reason}` }); // re-entrant: this process holds the marker
-      try { new Audit(path.join(stateDir(home), "audit.log")).write("kill", { reason: `watchdog: ${reason}` }); } catch { /* best effort */ }
+      orphanCleanup(home, () => {}, { reason: `watchdog: ${why}` }); // re-entrant: this process holds the marker
+      try { new Audit(path.join(stateDir(home), "audit.log")).write("kill", { reason: `watchdog: ${why}` }); } catch { /* best effort */ }
       if (readJsonFile(lockFile(home))?.pid === supPid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
     } finally { claim.release(); }
     return 0;
