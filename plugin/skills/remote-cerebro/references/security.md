@@ -161,7 +161,8 @@ disabled sandbox.
   tokens; the password in `scheme://user:password@host`; and the value of any
   `name = value` / `name: value` whose name says secret, password, passphrase,
   token, api key, access key, private key or credential (this is what catches
-  `aws_secret_access_key=...`), quoted values with spaces included, also in JSON that
+  `aws_secret_access_key=...`), or is `api`, `access`, `private`, `secret`, `signing`,
+  `encryption`, `master` or `preshared` and then ` key` (`Secret Key: x`, on one line); quoted values with spaces included, also in JSON that
   is itself in a string or in a diff, the new value after `"old" -> "new"`, and each
   item of a list (`"tokens": ["..."]`); a YAML block
   value under such a key (`password: |`), also with a quoted key, a tag
@@ -225,8 +226,9 @@ disabled sandbox.
     in whole text, an element that opens on the line where a private key without its
     own END line stops. Such text is broken, and random tests still find cases.
     Also the text on the line after such a key if it has a name and a colon (`usage: x`).
-  - `private key: x` or `api key: x` on one line, with a space in the name: only a YAML
-    block below such a key is hidden.
+  - A name with a space (`private key: x`) if it is not one of the names above, has more
+    text before the `:` (`private key (hex): x`) or has its value on the next line. Also a value
+    without quotes that is a word of small letters with more text after it (`secret key: see the page`).
   - Lists: a list in a list, objects in a list, a comment in it, a string that is cut,
     items of more words without quotes (`[see the docs]` is text), and a list in JSON
     that is itself in a string. Line by line, a list over lines after `=` (this is code)

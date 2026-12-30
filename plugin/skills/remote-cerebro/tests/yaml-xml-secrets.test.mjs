@@ -238,7 +238,18 @@ const RARE = {
   "terraform change": '  ~ password = "old" -> "hidden two"\n  ~ api_token = "hidden one" -> "hidden two" # forces replacement',
   "list in code": "API_KEYS = ['hidden1', 'hidden2']",
 };
-for (const [name, s] of [...Object.entries(SECRETS).map(([k, v]) => [`A297: hidden: ${k}`, v]), ...Object.entries(RARE).map(([k, v]) => [`A301: hidden: ${k}`, v])]) {
+// A name with a space.
+const SPACED = {
+  ...Object.fromEntries(["private key", "Private Key", "Access Key", "Secret Key", "API key", "Secret Access Key", "signing key", "encryption key", "preshared key", "pre-shared key", "master key", "api keys"].map((k) => [k, `${k}: hidden1+/x=\n  my ${k} = hidden2x\n${k}\t : hiddenword`])),
+  "two on a line": "Access Key: hidden1x Secret Key: hidden2x, private key=hidden3x",
+  "in quotes": `{"Private Key": "hidden one", 'api key': 'hidden \\' two'}\nsecret key: "hidden \\" three" x`,
+  "a quote without an end": 'secret key: "hidden1x',
+  "a YAML tag": "private key: !!str hidden1x\nprivate key: &a !!str 'hidden two'",
+  "JSON in a string": '{"o":"{\\"Private key\\": \\"hidden one\\"}\\nsecret key: hidden2x\\nb"}',
+  "in a diff": "-private key: hidden1x\n+private key: hidden2x\n# api key: hidden3x",
+  "small letters only": `private key: ${"hidden".repeat(6)} (new)`,
+};
+for (const [name, s] of [...Object.entries(SPACED).map(([k, v]) => [`A309: hidden: ${k}`, v]), ...Object.entries(SECRETS).map(([k, v]) => [`A297: hidden: ${k}`, v]), ...Object.entries(RARE).map(([k, v]) => [`A301: hidden: ${k}`, v])]) {
   test(name, () => {
     for (const [p, out] of Object.entries(paths(`before: 1\n${s}\n<x>after</x>`))) {
       assert.ok(!out.includes("hidden"), `${p}: ${JSON.stringify(out)}`);
@@ -266,6 +277,12 @@ test("A297: normal output is not changed", () => {
 test("A301: normal output is not changed", () => {
   for (const s of ["tokens: [see the docs](https://example.com/x)", "tokens: [1, 2, 3]", "https://host:8080/a@b https://bob@host/x", "-  host: a\n+  host: b\n   port: 1", "[info] done\n  two files",
     "<key>name</key>\n<string>bob</string>", '<TokenInput label="a > b" />\n<b>x</b>', "<T><?xml version='1.0'?>\n<a>b</a>", "# token: the login token\n#   see below", '+"names": [\n+  "bob smith"\n+]\n+"token_count": 5', "+<key>name</key>\n+<string>bob</string>", 'a = "old" -> "new value"', "- user: a -> b\n+ api keys are listed below:\n  one", `say \\"token\\" and "it's"`]) {
+    for (const [p, out] of Object.entries(paths(s))) assert.equal(out, `${s}\n`, p);
+  }
+});
+test("A309: normal sentences with the name of a key are not changed", () => {
+  for (const s of ["the secret key: see the page", "Set your API key: open the settings and copy it.", "Enter the private key:", "private key: (optional) the path of a file", "the access key: rotate, then test it", "A master key: Shouldn't be in git",
+    "public key: abcdef123456", "primary key: user_id_12", "Lost your private key? Read this: https://example.com/a1b2c3", "encryption key = one for each user", "the secret key:\n  see the page", "monkey: abcdef123", "api key: step-by-step guide", "press the secret key; then: abcdef12"]) {
     for (const [p, out] of Object.entries(paths(s))) assert.equal(out, `${s}\n`, p);
   }
 });
@@ -325,8 +342,9 @@ test("A301: a URL never shows a wrong host", () => {
 // A new pattern needs its start here, and its separators in FILL. "both" repeats the start too.
 const START = ["", "token", "token:", 'token="', '"token":\n', '"token":\n+ "abcdefgh"', "token:\n- ", 'token = "a" -> ', "tokens: [", 'tokens: ["a"', '"tokens": [\n', '"tokens": [\n+ "a"\n', "tokens: !a [", '\\"token\\":\\"a', 'token="abcdefgh"',
   "<token>", "<token ", '<token a="', "<token><b>", "<token><!--", "<key>token</key>", "<key>token</key><string>", "password: |\n  a\n", "db password: |\n", "9: password: |\n", "password: # c\n", "password: !<", "password: &a ",
-  "LS0tLS1CRUdJTiBh", "LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\n", "-----BEGIN PRIVATE KEY-----", "http://a:", "http://:", "http://a:b@", '--password "', "Authorization: Basic ", "eyJaaaaa.", "Bearer "];
-const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token", "%41"];
+  "LS0tLS1CRUdJTiBh", "LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\n", "-----BEGIN PRIVATE KEY-----", "http://a:", "http://:", "http://a:b@", '--password "', "Authorization: Basic ", "eyJaaaaa.", "Bearer ",
+  "private key", "private key:", 'private key: "', 'private key: \\"', "private key: !a ", "private key: aaaaaaa"];
+const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token", "%41", "\\\\", "private key: '"];
 test("A301: the time grows with the length and not with its square", () => {
   const time = (run, x) => { const t0 = performance.now(); run(x); return performance.now() - t0; };
   const whole = (x) => redact(x), lines = (x) => { const g = blockFilter(); for (const l of x.split(/(?<=\n)/)) g(l); };

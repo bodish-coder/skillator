@@ -678,8 +678,15 @@ function redactXml(s) {
 // lines are the value. "value" (password: !!str # comment): they are, but not if the first is a
 // link or a nested key. "bare" (password:): only a comment makes it a "value", ASSIGNED does the rest.
 const YAML_KEY = new RegExp(String.raw`^([ \t]*)(?:- +)*(["']?)(${SECRET_NAME})\2[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
+const SPACED_NAME = "(?:api|access|private|secret|signing|encryption|master|pre-?shared) keys?";
 // The same key after other text: a comment, a time, "db password". Only with a tag, a comment or a block.
-const YAML_KEY_IN = new RegExp(String.raw`()()${NAME_START}(${SECRET_NAME}|(?:api|access|private|secret|signing|encryption) keys?)["']?[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
+const YAML_KEY_IN = new RegExp(String.raw`()()${NAME_START}(${SECRET_NAME}|${SPACED_NAME})["']?[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
+// private key: x, on one line. "the secret key: see the page" is text: a short word of small letters with more text after it.
+const SPACED_ASSIGNED = new RegExp(String.raw`((?:(?<![A-Za-z0-9])|(?<=\\[nrt]))${SPACED_NAME}(?:\\*["'])?[ \t]*[:=][ \t]*(?:${YAML_PROP}){0,2})(?!\[redacted)(?:(\\*["'])(?:(?!\2)(?:\\.|[^\\\n])){6,}\2|(?:\\*["'])?[^\s"',;]{6,})`, "gi");
+const TEXT_WORD = /\(?[A-Z]?[a-z]{1,19}(?:[-'][a-z]{1,19}){0,3}[.,:;!?)]*[ \t]+\S/y;
+const redactSpaced = (s) => s.replace(SPACED_ASSIGNED, (all, head, q = "", at) => {
+  TEXT_WORD.lastIndex = at + head.length; return TEXT_WORD.test(s) ? all : `${head}${q}[redacted:assigned-secret]${q}`;
+});
 const CODE_WORD = /(?:^|\s)(?:readonly|let|const|var|grep|sed|awk|cat|echo)(?:\s|$)/;
 const YAML_NESTED = /^\s*(?:- +)*(?:"[^"]*"|'[^']*'|[\w./-]+)\s*:(?:\s|$)/;
 const YAML_COMMENT = /^\s*#/;
@@ -813,8 +820,7 @@ function redactAll(text, ctx) {
   s = s.replace(FLAG, "$1$2[redacted:flag-secret]");
   s = redactAssigned(s, ASSIGNED_NAME); // last: the values after these names are hidden now
   for (const [x, label] of literals.lines) if (s.includes(x)) s = s.split(x).join(label);
-  s = redactMore(s);
-  return s;
+  return redactSpaced(redactMore(s));
 }
 
 // redact() sees one event. A secret over several lines can be split over events, so a stream
