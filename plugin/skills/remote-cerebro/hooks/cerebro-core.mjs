@@ -291,33 +291,64 @@ export const PROFILE_TOOLS = {
   write: ["read", "grep", "find", "ls", "bash", "edit", "write"],
 };
 
+/** Text of a file change: longer than this it is named with its size, not shown. */
+export const EDIT_MAX = 300;
+/** A list of arguments on one line; one with a blank or a quote is in quotes. */
+export const argText = (list) => list.map((x) => (typeof x !== "string" ? JSON.stringify(x) : /[\s"']|^$/.test(x) ? JSON.stringify(x) : x)).join(" ");
+/** A value of a request as "name: value" lines, one for each value in it. A text over max is not shown at all: a cut one could show the head of a secret. */
+export function fieldLines(v, name, max = Infinity, depth = 0) {
+  if (v == null) return [];
+  const list = Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string");
+  if (list || typeof v !== "object") { const s = list ? argText(v) : String(v); return [`${name}: ${s.length > max ? `(${s.length} characters, not shown)` : s}`]; }
+  if (depth > 20) return [`${name}: (too many levels, not shown)`];
+  const all = Object.entries(v);
+  if (!all.length) return [`${name}: ${Array.isArray(v) ? "[]" : "{}"}`];
+  return all.flatMap(([k, x]) => fieldLines(x, Array.isArray(v) ? `${name}[${k}]` : `${name}.${keyText(k)}`, max, depth + 1));
+}
+const keyText = (k) => (/^[\w$-]+$/.test(k) ? k : JSON.stringify(k));
+/** Each field of a request as lines. used: names that the caller shows in another way. ids: names that
+ *  do not decide what runs; the last line names them. A field that is in neither list is shown, also one that is new in the protocol. */
+export function requestLines(request, { used = [], ids = [], max } = {}) {
+  const entries = Object.entries(request ?? {}).filter(([k]) => !used.includes(k));
+  const lines = entries.filter(([k]) => !ids.includes(k)).flatMap(([k, v]) => fieldLines(v, keyText(k), max));
+  const left = entries.filter(([k, v]) => ids.includes(k) && v != null).map(([k]) => k);
+  return left.length ? [...lines, `not shown (they do not change what runs): ${left.join(", ")}`] : lines;
+}
+// All that a screen does not show: control, format, private and unassigned characters, line separators, each blank but the normal one. U+2800 is blank, but no property says so.
+const UNSEEN = /\r(?!\n)|(?![\t\n\r ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** Text for an approval: a character that nobody can see is a code (<U+202E>), and a long blank part is cut. */
+export const visible = (s) => s.replace(UNSEEN, (c) => `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}>`)
+  .replace(/\n(?:[ \t]*\r?\n){3,}/g, (m) => `\n[${m.split("\n").length - 2} blank lines are cut]\n`)
+  .replace(/[ \t]{100,}/g, (m) => ` [${m.length} blank characters are cut] `);
+
 /** The pi gate, deny by default. Returns {action: allow|ask|block, reason, detail}. */
 export function gateDecide(toolName, input, ctx) {
   const tools = PROFILE_TOOLS[ctx.profile || "read"] || PROFILE_TOOLS.read;
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
   const c2 = { ...ctx, roots };
   const block = (reason, detail = "") => ({ action: "block", reason, detail });
+  const ask = (reason, detail, max) => ({ action: "ask", reason, detail: [detail, ...requestLines(input, { used: [toolName === "bash" ? "command" : "path"], max })].join("\n") });
   if (!tools.includes(toolName)) return block(PROFILE_TOOLS.write.includes(toolName) ? "tool-not-in-profile" : "unknown-tool", toolName);
   if (["read", "grep", "find", "ls"].includes(toolName)) {
     const c = classifyPath(input?.path ?? ".", c2);
     if (c.unsafe) return block("unnormalizable-path", `${c.unsafe}: ${input?.path}`);
     if (c.secret) return block("secret-path", c.abs);
     if (toolName === "grep" && input?.glob && SECRET_WORDS.test(" " + input.glob)) return block("secret-path", input.glob);
-    if (!c.inside) return { action: "ask", reason: "outside-cwd", detail: `${toolName} outside the armed folder: ${c.abs}` };
+    if (!c.inside) return ask("outside-cwd", `${toolName} outside the armed folder: ${c.abs}`);
     if (toolName === "grep" && c.reals.some((r) => isDir(r) && dirHasSecrets(r)))
-      return { action: "ask", reason: "dir-has-secrets", detail: `grep over ${c.abs}, which holds (or may hold) secret files (.env, keys); approving can send their contents to the phone` };
+      return ask("dir-has-secrets", `grep over ${c.abs}, which holds (or may hold) secret files (.env, keys); approving can send their contents to the phone`);
     return { action: "allow", reason: "inside-cwd", detail: c.abs };
   }
   if (toolName === "bash") {
     const hit = commandSecretHit(input?.command, c2);
     if (hit) return block("secret-path", hit);
-    return { action: "ask", reason: "bash", detail: `bash: ${String(input?.command ?? "")}` };
+    return ask("bash", `bash: ${String(input?.command ?? "")}`);
   }
   // edit / write
   const c = classifyPath(input?.path ?? "", c2);
   if (c.unsafe) return block("unnormalizable-path", `${c.unsafe}: ${input?.path}`);
   if (c.secret) return block("secret-path", c.abs);
-  return { action: "ask", reason: toolName, detail: `${toolName}: ${c.abs}` };
+  return ask(toolName, `${toolName}: ${c.abs}`, EDIT_MAX);
 }
 
 /** The policy for a structured approval request from an ACP or codex-app host.
