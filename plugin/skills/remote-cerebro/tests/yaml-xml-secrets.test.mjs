@@ -248,6 +248,12 @@ const SPACED = {
   "JSON in a string": '{"o":"{\\"Private key\\": \\"hidden one\\"}\\nsecret key: hidden2x\\nb"}',
   "in a diff": "-private key: hidden1x\n+private key: hidden2x\n# api key: hidden3x",
   "small letters only": `private key: ${"hidden".repeat(6)} (new)`,
+  "a word before a comment, a bracket or another name": "api key: hiddenword # prod\nsecret key: hidden-horse-battery (old)\napi key: hiddenab token: hidden1x\napi key: hiddenab secret key: hidden1x\nmy private key: hiddenab password=hidden1x",
+  "a second name after text": "the api key: rotate the private key: hidden1x",
+  "the value on the next line": "private key:\n  hidden1x\nAPI key =\n\n'hidden two'\nsecret key:\r\n  \"hidden three\"",
+  "Markdown": "**API Key:** hidden1x\n- **API Key**: `hidden2x`\n`secret key`: hidden3x\n**token:** hidden4x\n**Password**: hidden5x\n`api_key`: hidden6x",
+  "three quotes": `secret key: """hidden one"""\napi key: '''hidden two'''\nprivate key: """hidden3x`,
+  "a list": '{"API keys": ["hidden1", "hidden 2"]}\nsecret keys = [hidden1, hidden2]\n"private keys": [\n  "hidden1",\n  "hidden 2"\n]',
 };
 for (const [name, s] of [...Object.entries(SPACED).map(([k, v]) => [`A309: hidden: ${k}`, v]), ...Object.entries(SECRETS).map(([k, v]) => [`A297: hidden: ${k}`, v]), ...Object.entries(RARE).map(([k, v]) => [`A301: hidden: ${k}`, v])]) {
   test(name, () => {
@@ -282,7 +288,7 @@ test("A301: normal output is not changed", () => {
 });
 test("A309: normal sentences with the name of a key are not changed", () => {
   for (const s of ["the secret key: see the page", "Set your API key: open the settings and copy it.", "Enter the private key:", "private key: (optional) the path of a file", "the access key: rotate, then test it", "A master key: Shouldn't be in git",
-    "public key: abcdef123456", "primary key: user_id_12", "Lost your private key? Read this: https://example.com/a1b2c3", "encryption key = one for each user", "the secret key:\n  see the page", "monkey: abcdef123", "api key: step-by-step guide", "press the secret key; then: abcdef12"]) {
+    "public key: abcdef123456", "primary key: user_id_12", "Lost your private key? Read this: https://example.com/a1b2c3", "encryption key = one for each user", "the secret key:\n  see the page", "monkey: abcdef123", "api key: step-by-step guide", "**Token:** the token of the bot", "`password`: change it now", "**Note:** abcdef12", "API keys: [see the docs](https://example.com/x)", "secret key:\npublic_name:\n  a", "private key:\n\"username\": \"bob\"", "the api key:\n- open the page", "press the secret key; then: abcdef12"]) {
     for (const [p, out] of Object.entries(paths(s))) assert.equal(out, `${s}\n`, p);
   }
 });
@@ -343,8 +349,8 @@ test("A301: a URL never shows a wrong host", () => {
 const START = ["", "token", "token:", 'token="', '"token":\n', '"token":\n+ "abcdefgh"', "token:\n- ", 'token = "a" -> ', "tokens: [", 'tokens: ["a"', '"tokens": [\n', '"tokens": [\n+ "a"\n', "tokens: !a [", '\\"token\\":\\"a', 'token="abcdefgh"',
   "<token>", "<token ", '<token a="', "<token><b>", "<token><!--", "<key>token</key>", "<key>token</key><string>", "password: |\n  a\n", "db password: |\n", "9: password: |\n", "password: # c\n", "password: !<", "password: &a ",
   "LS0tLS1CRUdJTiBh", "LS0tLS1CRUdJTiBh\\n", "LS0tLS1CRUdJTiBh\n", "-----BEGIN PRIVATE KEY-----", "http://a:", "http://:", "http://a:b@", '--password "', "Authorization: Basic ", "eyJaaaaa.", "Bearer ",
-  "private key", "private key:", 'private key: "', 'private key: \\"', "private key: !a ", "private key: aaaaaaa"];
-const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token", "%41", "\\\\", "private key: '"];
+  "private key", "private key:", 'private key: "', 'private key: \\"', "private key: !a ", "private key: aaaaaaa", "private key:\n", "private key:\n\"", "private key:\na", "**token:** ", "**private key**: a", "`token`", 'private key: """', "api keys: [", '"api keys": [\n'];
+const FILL = [" ", "- \n", "+ \n", "\n", "\n- ", '+ "a"\n', '"a",', '"', "a, ", "aaaa", "\\", '\\"', "!a ", "!<", "<", "<a ", "]", "@", "a@", "?", "-a", ":", "1:", "token", "%41", ":`token`", "\\\\", "private key: '"];
 test("A301: the time grows with the length and not with its square", () => {
   const time = (run, x) => { const t0 = performance.now(); run(x); return performance.now() - t0; };
   const whole = (x) => redact(x), lines = (x) => { const g = blockFilter(); for (const l of x.split(/(?<=\n)/)) g(l); };

@@ -492,6 +492,8 @@ export function checkWidening(host, { home, cwd, env = {} }) {
 const SECRET_WORD = "(?:secret|passw(?:or)?d|passphrase|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)";
 // A whole word that has one of these in it. The look back from its end keeps a long word fast.
 const SECRET_NAME = String.raw`[A-Za-z0-9_.-]+(?![A-Za-z0-9_.-])(?<=${SECRET_WORD}[A-Za-z0-9_.-]*)`;
+const SPACED_NAME = "(?:api|access|private|secret|signing|encryption|master|pre-?shared) keys?";
+const ANY_NAME = `(?:${SECRET_NAME}|${SPACED_NAME})`;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi;
 // The next line of a base64 key, with its indent. Not the name in "name: value", if it is no long run and has no padding.
 const B64_LINE = String.raw`[ \t]*[A-Za-z0-9+/=]+(?![A-Za-z0-9+/=])(?:(?<===)|(?<=[A-Za-z0-9+/=]{24})(?=[_.-])|(?![_-]|\.\S|["']?[ \t]*:|[ \t]*=))`;
@@ -561,7 +563,7 @@ const ASSIGNED = assigned(NOT_NAME), ASSIGNED_NAME = assigned(""), ASSIGNED_ESCA
 const DIFF_GAP = String.raw`\s*(?:(?<=[\r\n])[-+](?=[\s"'<\]])\s*)*`;
 // name: ["a", "b"] - each item. An item is one word or has quotes: "token: [see the page]" is text.
 const LIST_ITEM = String.raw`\[redacted:[^\]\s]*\]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?![-+](?:[\s"'\]]|$))[^\s"',\[\]{}]+`; // not the mark of a diff: DIFF_GAP takes it. Only an item on a changed line can come without a comma before it.
-const LIST = new RegExp(String.raw`${NAME_START}(${SECRET_NAME}["']?\s*[:=]\s*(?:${YAML_PROP}){0,2})(\[(?!redacted:)${DIFF_GAP}(?:(?:${LIST_ITEM})${DIFF_GAP}(?:,${DIFF_GAP}|(?=\]|$)|(?=["'])(?<=[\r\n][-+][ \t]*)))+)`, "gi");
+const LIST = new RegExp(String.raw`${NAME_START}(${ANY_NAME}["']?\s*[:=]\s*(?:${YAML_PROP}){0,2})(\[(?!redacted:)${DIFF_GAP}(?:(?:${LIST_ITEM})${DIFF_GAP}(?:,${DIFF_GAP}|(?=\]|$)|(?=["'])(?<=[\r\n][-+][ \t]*)))+)`, "gi");
 const redactLists = (s) => s.replace(LIST, (_, head, list) => head + list.replace(new RegExp(LIST_ITEM, "g"), (w) => {
   const q = /^["']/.exec(w)?.[0] ?? ""; return w.length < 6 + 2 * q.length || /^["']?\[redacted:[^\]]*\]["']?$/.test(w) ? w : `${q}[redacted:assigned-secret]${q}`;
 }));
@@ -678,15 +680,25 @@ function redactXml(s) {
 // lines are the value. "value" (password: !!str # comment): they are, but not if the first is a
 // link or a nested key. "bare" (password:): only a comment makes it a "value", ASSIGNED does the rest.
 const YAML_KEY = new RegExp(String.raw`^([ \t]*)(?:- +)*(["']?)(${SECRET_NAME})\2[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
-const SPACED_NAME = "(?:api|access|private|secret|signing|encryption|master|pre-?shared) keys?";
 // The same key after other text: a comment, a time, "db password". Only with a tag, a comment or a block.
-const YAML_KEY_IN = new RegExp(String.raw`()()${NAME_START}(${SECRET_NAME}|${SPACED_NAME})["']?[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
-// private key: x, on one line. "the secret key: see the page" is text: a short word of small letters with more text after it.
-const SPACED_ASSIGNED = new RegExp(String.raw`((?:(?<![A-Za-z0-9])|(?<=\\[nrt]))${SPACED_NAME}(?:\\*["'])?[ \t]*[:=][ \t]*(?:${YAML_PROP}){0,2})(?!\[redacted)(?:(\\*["'])(?:(?!\2)(?:\\.|[^\\\n])){6,}\2|(?:\\*["'])?[^\s"',;]{6,})`, "gi");
-const TEXT_WORD = /\(?[A-Z]?[a-z]{1,19}(?:[-'][a-z]{1,19}){0,3}[.,:;!?)]*[ \t]+\S/y;
-const redactSpaced = (s) => s.replace(SPACED_ASSIGNED, (all, head, q = "", at) => {
-  TEXT_WORD.lastIndex = at + head.length; return TEXT_WORD.test(s) ? all : `${head}${q}[redacted:assigned-secret]${q}`;
-});
+const YAML_KEY_IN = new RegExp(String.raw`()()${NAME_START}(${ANY_NAME})["']?[ \t]*:((?:[ \t]+[!&]\S*)*)(?:[ \t]*([|>][-+0-9]*))?([ \t]+#[^]*|\s*)$`, "i");
+// private key: x, and **name:** x or `name`: x in Markdown for all names. On the next line, only a value in quotes or one word that is no name.
+const MARK = "(?:\\*\\*|__|`)";
+const BELOW = String.raw`(?!${SECRET_NAME}[ \t]*[:=]|["'][^"'\n]*["']\s*:|\S*:[ \t]*(?:[\r\n]|$))(?:\\*["']|\S+[ \t]*(?:[\r\n]|$))`;
+const SPACED_ASSIGNED = new RegExp(String.raw`((?:(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))${SPACED_NAME}(?:\\*["']|${MARK})?[ \t]*[:=]${MARK}?|${NAME_START}${SECRET_NAME}(?:${MARK}[ \t]*[:=]|[ \t]*[:=]${MARK}))[ \t]*(?:${YAML_PROP}){0,2}(?:[\r\n]\s*(?=${BELOW}))?)(?!\[redacted|\[\[redacted:[^\]]*\][\]}]*(?:[\s,;]|$))(?:(\\*(?:"{3}|'{3}|["']))(?:(?!\2)(?:\\.|[^\\\n])){6,}\2|(?:\\*["']{1,3})?[^\s"',;]{6,})`, "gi");
+// "the secret key: see the page" is text: a short word of small letters, then another word that is no name.
+const TEXT_WORD = /\(?[A-Z]?[a-z]{1,19}(?:[-'][a-z]{1,19}){0,3}[.,:;!?)]*[ \t]+(?![A-Za-z]+(?: keys?)?["'*_`]*[ \t]*[:=])[A-Za-z][a-z]*(?:[-'][a-z]+)*(?=[\s.,;:!?)\]]|$)/y;
+function redactSpaced(s) {
+  let out = "", pos = 0; SPACED_ASSIGNED.lastIndex = 0;
+  for (let m; (m = SPACED_ASSIGNED.exec(s));) {
+    const at = TEXT_WORD.lastIndex = m.index + m[1].length, q = m[2] ?? "";
+    SPACED_ASSIGNED.lastIndex = at; if (TEXT_WORD.test(s)) continue;
+    SPACED_ASSIGNED.lastIndex = Math.max(at, after(m) - 40); // a second name can start in the value and end after it. Only near its end: a long value stays fast
+    if (at >= pos) out += `${s.slice(pos, at)}${q}[redacted:assigned-secret]${q}`;
+    pos = Math.max(pos, after(m));
+  }
+  return out + s.slice(pos);
+}
 const CODE_WORD = /(?:^|\s)(?:readonly|let|const|var|grep|sed|awk|cat|echo)(?:\s|$)/;
 const YAML_NESTED = /^\s*(?:- +)*(?:"[^"]*"|'[^']*'|[\w./-]+)\s*:(?:\s|$)/;
 const YAML_COMMENT = /^\s*#/;
@@ -832,9 +844,9 @@ const PEM_END = /-----END [A-Z0-9 ]*KEY(?: BLOCK)?-----/g;
 const B64_OPEN = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))LS0tLS1CRUdJTi[A-Za-z0-9+/=]*(?:${ESCAPED_EOL}[A-Za-z0-9+/=]*)*[ \t]*`, "g");
 const B64_NEXT = new RegExp(`^${B64_LINE}`);
 const PLIST_OPEN = new RegExp(String.raw`<key>[^<>\n]{0,200}${SECRET_WORD}[^<>\n]{0,200}</key>\s*<(string|data)>([^<]*)$`, "gi");
-const LIST_OPEN = new RegExp(String.raw`${NAME_START}${SECRET_NAME}["']?\s*:\s*(?:${YAML_PROP}){0,2}\[(\s*(?:(?:${LIST_ITEM})\s*,\s*)*(?:(?:${DIFF_STRING})\s*)?)$`, "i");
+const LIST_OPEN = new RegExp(String.raw`${NAME_START}${ANY_NAME}["']?\s*:\s*(?:${YAML_PROP}){0,2}\[(\s*(?:(?:${LIST_ITEM})\s*,\s*)*(?:(?:${DIFF_STRING})\s*)?)$`, "i");
 const LIST_LINE = new RegExp(String.raw`^(?:[-+](?=[\s"'\]]))?\s*(?:,\s*)?(?:(?:${LIST_ITEM})\s*(?:,\s*|$|(?=\])))*(?:\]|$)`);
-const LIST_NAME = new RegExp(String.raw`${NAME_START}${SECRET_NAME}["']?\s*[:=]\s*$`, "i");
+const LIST_NAME = new RegExp(String.raw`${NAME_START}${ANY_NAME}["']?\s*[:=]\s*$`, "i");
 /** The "]" that is not in a string. */
 const listEnd = (l) => l.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => "x".repeat(m.length)).indexOf("]");
 const LONG_B64 = /^\W{0,8}[A-Za-z0-9+/=]{40,}\W{0,4}$/; // a line of a long key: the size limit is for normal text, so it counts less
@@ -898,7 +910,7 @@ function openBlocks(l) {
   return all;
 }
 const notice = ({ kind }) => `[redacted:${kind} until its end]`;
-const OVER_NEWLINE = [LIST, PLIST, DIFF_VALUE, QUOTED_ASSIGNED, ASSIGNED, ASSIGNED_NAME, QUOTED_ESCAPED, ASSIGNED_ESCAPED, FLAG, BASIC_AUTH, BASIC_QUOTED, BEARER]; // the name on one line, the value on the next
+const OVER_NEWLINE = [LIST, PLIST, DIFF_VALUE, QUOTED_ASSIGNED, ASSIGNED, ASSIGNED_NAME, QUOTED_ESCAPED, ASSIGNED_ESCAPED, FLAG, BASIC_AUTH, BASIC_QUOTED, BEARER, SPACED_ASSIGNED]; // the name on one line, the value on the next
 const VALUE_SCAN = 1024; // these patterns are slow on a long line
 const LONG_QUOTED = new RegExp(String.raw`^(?:[-+](?=\s))?\s*(?:${YAML_PROP})*(["'])`);
 /** Where the value ends in `l` if its name is at the end of the line before (0 = none). A
