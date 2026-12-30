@@ -162,7 +162,7 @@ export function offsetFile(home, channel) {
 const LEGACY_OFFSET = (home) => path.join(stateDir(home), "offset"); // one file for every channel, before per-channel offsets
 
 /** The first line of each approval whose text is not the original. The rule reads no command and has no exemption, so no form of one can pass it. */
-export const HIDDEN_WARNING = "WARNING: a part of this command is hidden. It can change what the command does or which address it calls. Check it at the desk before you approve.";
+export const HIDDEN_WARNING = "WARNING: a part of this command is hidden. It can change what the command does or which address it calls. Deny it if you cannot check the full command.";
 
 /** Auth, pairing, nonce-bound approvals, rate limit and the dead-man, for one
  *  arming. Everything inbound goes through handle(); nothing else reads updates. */
