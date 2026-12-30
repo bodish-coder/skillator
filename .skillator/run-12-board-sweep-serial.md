@@ -3,13 +3,15 @@
 Owner: @cc-0211b2 (Claude Code). Owner request: "can u do pending and in progress tickets using one agent at a time".
 
 ## Stages (serial, one agent each)
-1. F46-F50 ops-board: one review agent on the staged diff -> fix findings -> commit. [x]
-2. B3 ticket-meta.sh CRLF. [x]
-3. A132 pending rounding. [x]
-4. A135 harness overlays commands/. [x]
-5. A130 usage-watch CLAUDE_CONFIG_DIR. [x]
-6. A131 next-id.ps1 lock under load. [x]
-7. Bump 4.9.0, push as bodish-coder, update skillator + install ops-board@skillator in the six profiles with skillator (owner chose 2026-10-20). [x]
+| # | stage | state | owner | heartbeat | landed |
+|---|-------|-------|-------|-----------|--------|
+| 1 | F46-F50 ops-board: one review agent on the staged diff -> fix findings -> commit. | x | - | - | done, see the log |
+| 2 | B3 ticket-meta.sh CRLF. | x | - | - | done, see the log |
+| 3 | A132 pending rounding. | x | - | - | done, see the log |
+| 4 | A135 harness overlays commands/. | x | - | - | done, see the log |
+| 5 | A130 usage-watch CLAUDE_CONFIG_DIR. | x | - | - | done, see the log |
+| 6 | A131 next-id.ps1 lock under load. | x | - | - | done, see the log |
+| 7 | Bump 4.9.0, push as bodish-coder, update skillator + install ops-board@skillator in the six profiles with skillator (owner chose 2026-10-20). | x | - | - | done, see the log |
 
 ## Log
 - 2026-10-20 - Ruling: mode per-task serial - the owner named it - costs wall-clock.

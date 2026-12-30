@@ -5,19 +5,22 @@ Design: docs/sessions/session-2026-10-20-ops-every-host.md
 grade: architectural · critical no · design deep=fable · build build=opus · verify deep=fable · ceremony full · usage unobservable · tiers: defaults
 
 ## Stages (serial, one agent each - owner rule)
-1. T1 lib/calls.ts + skills-dir root (build=opus) [x]
-2. T2 view models into lib/ (build=opus) [x]
-3. T3 usage-level + usageFromLevel (cheap=sonnet) [x]
-4. T4 ops/loader.mjs + nodehost.ts (build=opus) [x]
-5. T5 ops/state.ts (build=opus) [x]
-6. T6 ops/draw.ts (build=opus) [x]
-7. T7 ops/app.ts + launchers (build=opus) [x]
-8. T7a team add/remove (build=opus) [x]
-9. T8 install ships ops-board + shim (build=opus) [x]
-10. T10 F54 command texts + install.sh selftest (build=opus) [x]
-11. T11 install.ps1 mirror (build=opus) [x]
-12. T12 PLATFORMS row + probe (cheap=sonnet) [x]
-13. T9 live run - owner + controller (after T7a; the owner's) [x]
+| # | stage | state | owner | heartbeat | landed |
+|---|-------|-------|-------|-----------|--------|
+| 1 | T1 lib/calls.ts + skills-dir root (build=opus) | x | - | - | done, see the log |
+| 2 | T2 view models into lib/ (build=opus) | x | - | - | done, see the log |
+| 3 | T3 usage-level + usageFromLevel (cheap=sonnet) | x | - | - | done, see the log |
+| 4 | T4 ops/loader.mjs + nodehost.ts (build=opus) | x | - | - | done, see the log |
+| 5 | T5 ops/state.ts (build=opus) | x | - | - | done, see the log |
+| 6 | T6 ops/draw.ts (build=opus) | x | - | - | done, see the log |
+| 7 | T7 ops/app.ts + launchers (build=opus) | x | - | - | done, see the log |
+| 8 | T7a team add/remove (build=opus) | x | - | - | done, see the log |
+| 9 | T8 install ships ops-board + shim (build=opus) | x | - | - | done, see the log |
+| 10 | T10 F54 command texts + install.sh selftest (build=opus) | x | - | - | done, see the log |
+| 11 | T11 install.ps1 mirror (build=opus) | x | - | - | done, see the log |
+| 12 | T12 PLATFORMS row + probe (cheap=sonnet) | x | - | - | done, see the log |
+| 13 | T9 live run - owner + controller (after T7a; the owner's) | x | - | - | done, see the log |
+
 Then: whole-diff review (verify deep=fable), commit per ticket, no push without asking.
 
 ## Log

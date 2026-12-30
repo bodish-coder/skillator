@@ -3,12 +3,11 @@
 Started 2026-12-03. Owner: "f228 and a260 do parallel with agents".
 
 ## Stages
-1. F228 implementer (worktree) — verify-shifu generic, configurable sequence. Files: plugin/commands/verify-shifu.md
-   (+ generated host-commands), plugin/skills/tickets-zordon/scripts/shifu.mjs (+ test), grayskull-power arming
-   reference for the first-run question. [x]
-2. A260 implementer (worktree) — the four F230 follow-ups. Files: plugin/skills/teams-uhura/scripts/graph.mjs,
-   team.mjs (+ graph.test.mjs). [x]
-3. Review each diff (/code-review, 3-pass cap), merge into main, board: coded. [x]
+| # | stage | state | owner | heartbeat | landed |
+|---|-------|-------|-------|-----------|--------|
+| 1 | F228 implementer (worktree) — verify-shifu generic, configurable sequence. Files: plugin/commands/verify-shifu.md (+ generated host-commands), plugin/skills/tickets-zordon/scripts/shifu.mjs (+ test), grayskull-power arming reference for the first-run question. | x | - | - | done, see the log |
+| 2 | A260 implementer (worktree) — the four F230 follow-ups. Files: plugin/skills/teams-uhura/scripts/graph.mjs, team.mjs (+ graph.test.mjs). | x | - | - | done, see the log |
+| 3 | Review each diff (/code-review, 3-pass cap), merge into main, board: coded. | x | - | - | done, see the log |
 
 ## Rulings
 - Ruling: parallel, not serial - owner asked for it (overrides the one-agent default); file-disjoint, so safe.
