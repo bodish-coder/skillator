@@ -14,7 +14,7 @@ const real = cp.spawnSync, read = fs.readFileSync, slow = process.env.SLOW, junk
 const hit = (pid) => slow === "all" || slow === String(pid) || (slow === "others" && Number(pid) !== process.pid);
 cp.spawnSync = (cmd, args, o) => { const pid = /^(?:ps|powershell\\.exe)$/.test(cmd) && /(?:GetProcessById\\(|-p )(\\d+)/.exec(args.join(" "))?.[1];
   if (pid && hit(pid) && junk) return { status: 0, stdout: junk }; return pid && hit(pid) ? real(process.execPath, ["-e", "setTimeout(() => {}, 1e5)"], { ...o, timeout: 200 }) : real(cmd, args, o); };
-fs.readFileSync = (f, ...a) => { const pid = /^\\/proc\\/(\\d+)\\/stat$/.exec(f)?.[1]; if (pid && hit(pid)) throw new Error("no answer"); return read(f, ...a); };
+fs.readFileSync = (f, ...a) => { const pid = /^\\/proc\\/(\\d+)\\/stat$/.exec(f)?.[1]; if (pid && hit(pid)) throw new Error("no answer"); const got = read(f, ...a); if (/heartbeat$/.test(f)) fs.appendFileSync(home + "/turns", got + "\\n"); return got; };
 syncBuiltinESMExports();
 const br = await import(${JSON.stringify(BRIDGE)}), home = process.env.LOCK_HOME;
 `;
@@ -101,8 +101,11 @@ test("A311: with an answer: the known supervisor is stopped at once, and a host 
 });
 
 test("A311: after a recovery the watchdog counts the time without an answer from zero, and gives the last reason", { timeout: 60000 }, async (t) => {
-  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), h = await hung(t, "others", 6000, procIdentity, { ttl: 1e6, beat: 1 }), beat = path.join(stateDir(h.home), "heartbeat");
-  await pause(2500); fs.writeFileSync(beat, String(Date.now() + 1e6)); await pause(5000); // wedged for a time, then not; one turn of the watchdog can take seconds
+  const h = await hung(t, "others", 6000, procIdentity, { ttl: 1e6, beat: 1 }), beat = path.join(stateDir(h.home), "heartbeat"), good = String(Date.now() + 1e6);
+  // Two turns of the watchdog that saw this heartbeat: one turn can take seconds, so a fixed pause is not enough.
+  const turns = async (v) => { for (let i = 0; i < 400; i++) { let l = ""; try { l = fs.readFileSync(path.join(h.home, "turns"), "utf8"); } catch { /* no turn yet */ } if (l.split("\n").filter((x) => x === v).length > 1) return; await new Promise((ok) => setTimeout(ok, 50)); } assert.fail("no turn"); };
+  await turns("1"); fs.writeFileSync(beat, good); await turns(good); // wedged for a time, then not
+  await new Promise((ok) => setTimeout(ok, 3000));
   fs.writeFileSync(h.state, JSON.stringify({ ...JSON.parse(fs.readFileSync(h.state, "utf8")), expiresAt: new Date(Date.now() - 1000).toISOString() }));
   const from = Date.now(); await next(h.w); assert.ok(Date.now() - from >= 5000, `${Date.now() - from} ms`);
   const log = fs.readFileSync(path.join(stateDir(h.home), "audit.log"), "utf8"); assert.match(log, /watchdog: ttl/); assert.doesNotMatch(log, /wedged/);
