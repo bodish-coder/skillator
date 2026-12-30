@@ -3,11 +3,14 @@
 // union merge and colliding run-ID / ticket-ID renumbering (`(was RUN-<old>)`).
 // A307: limit - an editor does not take the board lock, so a save between our last comparison and the
 // rename after it (or between git's own check and its write) is not seen: a few milliseconds.
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { lockHeld, replaceBoard, withLock } from '../../queue-jarvis/scripts/board-lock.mjs';
+
+let runRel = '';   // the present name of the run: a renumber changes it, and each "run again" gives it (A313)
+const again = () => `run again with --run ${runRel}`;
 
 function die(msg, code = 1) {
   throw Object.assign(new Error(msg), { exit: code });   // A307: never process.exit, the board lock must be given back
@@ -36,13 +39,17 @@ function git(cwd, args, { allowFail = false, input } = {}) {
   return { status: r.status ?? 1, stdout, stderr };
 }
 
+const oneLine = r => (r.stderr.trim() || r.stdout.trim()).replace(/\s*\n\s*/g, ' ');
+const names = (root, ...args) => git(root, ['diff', '--name-only', '--no-renames', '-z', ...args], { allowFail: true }).stdout.split('\0').filter(Boolean);
+const q = p => /^[\w./][\w./-]*$/.test(p) ? p : `'./${p.replaceAll("'", "'\\''")}'`;
+
 // A307: the one way TICKETS.md is written here - under the board lock, and only over the bytes that were read.
 function putBoard(path, text, was) {
   try { replaceBoard(path, text, statSync(path).mode & 0o777, was); }
   catch (error) { boardLost(`TICKETS.md was not written (${error.message.replace(' Nothing was written; run it again.', '')})`); }
 }
 function boardLost(why) {
-  throw Object.assign(new Error(`${why}; nothing was merged or pushed, run it again`), { why });
+  throw Object.assign(new Error(`${why}; nothing was merged or pushed, ${again().replace('run', 'run it')}`), { why });
 }
 
 function repoRootOf(startDir) {
@@ -97,23 +104,59 @@ function mergedBoard(root) {
   return { mode, oid: stage === '0' ? oid : blobHash(root, 'AUTO_MERGE', 'TICKETS.md') };
 }
 
+// A313: a saved copy is never overwritten.
+function freeCopy(root, name) {
+  const first = `${name}.other-${process.pid}`;
+  let copy = first;
+  for (let n = 2; existsSync(join(root, copy)); n++) copy = `${first}-${n}`;
+  return copy;
+}
+
 // A307: git merge --abort overwrites an unmerged board without a look, but refuses a resolved one that
 // differs from the index. So the index gets the text that may go; any other text is saved to a file first.
-function undoMerge(root, why, runRel) {
-  const board = join(root, 'TICKETS.md'), copy = `TICKETS.md.other-${process.pid}`;
-  const back = `put the other program's change from ${copy} back into TICKETS.md, delete ${copy}, and run again with --run ${runRel}`;
-  let { mode, oid } = mergedBoard(root), saved = false;
+function undoMerge(root, why) {
+  const board = join(root, 'TICKETS.md'), saved = [];
+  const entries = git(root, ['ls-files', '-s', '--', 'TICKETS.md']).stdout;
+  let { mode, oid } = mergedBoard(root), refusal = '', blocked = [];
+  const back = (pairs, commit = '') => `put the other program's change ${pairs.map(([name, copy]) => `from ${copy} back into ${name}`).join(' and ')}, delete ${pairs.map(([, copy]) => copy).join(' and ')},${commit} and ${again()}`;
   for (let i = 0; i < 3 && lockHeld(); i++) {
     if (oid) git(root, ['update-index', '-q', '--cacheinfo', `${mode},${oid},TICKETS.md`, '--refresh'], { allowFail: true });
-    if ((oid || !existsSync(board)) && git(root, ['merge', '--abort'], { allowFail: true }).status === 0) {
-      return saved ? `${why}. The merge was undone and nothing was pushed. The board as it was is saved in ${copy} : ${back}` : why;
+    if (oid || !existsSync(board)) {
+      const undone = git(root, ['merge', '--abort'], { allowFail: true });
+      if (undone.status === 0) {
+        return `${why}. The merge was undone and nothing was pushed. ${saved.length ? `The board as it was is saved in ${saved.map(([, copy]) => copy).join(' and ')} : ${back(saved)}` : `After the repair ${again()}`}`;
+      }
+      refusal = oneLine(undone);
+      // git refuses for a file that the merge changed and that somebody changed again (it overwrites an unmerged one)
+      const merged = new Set(names(root, '--cached', 'HEAD')), unmerged = new Set(names(root, '--diff-filter=U'));
+      blocked = names(root).filter(name => merged.has(name) && !unmerged.has(name));
+      if (blocked.join() !== 'TICKETS.md') break;
     }
     if (!existsSync(board)) break;
-    copyFileSync(board, join(root, copy));
-    saved = true;
+    const copy = freeCopy(root, 'TICKETS.md');
+    copyFileSync(board, join(root, copy), constants.COPYFILE_EXCL);
+    saved.push(['TICKETS.md', copy]);
     oid = git(root, ['hash-object', '-w', '--path=TICKETS.md', '--stdin'], { input: readFileSync(join(root, copy)) }).stdout.trim();
   }
-  return `${why}. The merge is still open and nothing was pushed. Wait until no other program holds TICKETS.md.lock, then run: cp TICKETS.md ${copy} && git add TICKETS.md && git merge --abort ; then ${back}`;
+  // A313: the index goes back as git left it: no board with conflict markers stays staged
+  if (refusal) git(root, ['update-index', '--index-info'], { allowFail: true, input: `0 ${'0'.repeat(oid?.length || 40)}\tTICKETS.md\n${entries}` });
+  const others = blocked.filter(name => name !== 'TICKETS.md'), all = [...others, 'TICKETS.md'];
+  const copies = all.filter(name => existsSync(join(root, name))).map(name => [name, freeCopy(root, name)]);
+  const cause = !lockHeld() ? 'Wait until no other program holds TICKETS.md.lock'
+    : `Git did not undo it${others.length ? ` because of a change in ${others.join(', ')}` : ''}: ${refusal} - ${others.length ? 'save that change' : 'repair that'}`;
+  const steps = [...copies.map(pair => `cp ${pair.map(q).join(' ')}`), `git add ${all.map(q).join(' ')}`, 'git merge --abort'].join(' && ');
+  return `${why}. The merge is still open and nothing was pushed. ${cause}, then run: ${steps} ; then ${back([...saved, ...copies], others.length ? ` commit ${others.join(', ')},` : '')}`;
+}
+
+// A313: a renumber that stopped between its git mv and its commit (kill -9, a refused commit): how to put it back, or ''.
+function halfRenumbered(root) {
+  const runs = filter => names(root, '--cached', `--diff-filter=${filter}`, 'HEAD', '--', '.skillator')
+    .map(name => /^\.skillator\/run-\d+(-.+?)?(\.md|\.workflow\.js)$/i.exec(name)).filter(Boolean);
+  const added = runs('A');
+  const moves = runs('D').flatMap(old => added.filter(now => now[1] === old[1] && now[2] === old[2]).map(now => [now[0], old[0]]));
+  if (!moves.length) return '';
+  runRel = moves.find(([now]) => now === runRel)?.[1] ?? runRel;
+  return `${moves.map(([now, old]) => `${old} was renamed to ${now}`).join(' and ')} and that is not committed: a renumber stopped half way. When no other program holds TICKETS.md.lock (delete it if its program is gone), put back the last commit of the run: ${moves.map(([now, old]) => `git mv ${q(now)} ${q(old)} && git checkout HEAD -- ${q(old)}`).join(' && ')} ; then ${again()}`;
 }
 
 function rewriteRunMarkdown(text, oldNum, oldTag, newTag) {
@@ -323,15 +366,18 @@ function renumberCollidingTickets(root, baseRef, remoteRef, localRef, localRunRe
 function main() {
   const { run: runArg, remote } = parseArgs(process.argv.slice(2));
   const absRun = resolve(runArg);
-  if (!existsSync(absRun)) die(`run file not found: ${absRun}`);
-
   const root = repoRootOf(dirname(absRun));
+  if (root) {
+    runRel = toPosixRel(root, absRun);
+    const half = halfRenumbered(root);
+    if (half) die(half);
+  }
+  if (!existsSync(absRun)) die(`run file not found: ${absRun}`);
   if (!root) {
     process.stdout.write('note: run not in a git repository; commit/push skipped\n');
     return;
   }
 
-  let runRel = toPosixRel(root, absRun);
   let info = parseRunBasename(basename(runRel));
   if (!info) die(`not a numbered run file: ${runRel}`);
   let wfRel = runRel.replace(/\.md$/i, '.workflow.js');
@@ -375,7 +421,7 @@ function main() {
     const fetchRes = git(root, ['fetch', '-q', remote], { allowFail: true });
     if (fetchRes.status !== 0) {
       const reason = (fetchRes.stderr || fetchRes.stdout).trim().split('\n')[0] || 'fetch failed';
-      process.stdout.write(`note: run committed locally; push skipped (${reason})\n`);
+      process.stdout.write(`note: run committed locally; push skipped (${reason}); the run is ${runRel}\n`);
       return;
     }
 
@@ -385,10 +431,10 @@ function main() {
     if (hasRemoteBranch) {
       const isAnc = git(root, ['merge-base', '--is-ancestor', remoteRef, 'HEAD'], { allowFail: true }).status === 0;
       // A307: git writes the board in the merge and we write it around it, so one lock covers it all
-      if (!isAnc) withLock(join(root, 'TICKETS.md'), 'TICKETS.md is locked by another board edit; nothing was merged or pushed. Run it again after it finishes.', () => {
+      if (!isAnc) withLock(join(root, 'TICKETS.md'), `TICKETS.md is locked by another board edit; nothing was merged or pushed. After it finishes (delete TICKETS.md.lock if its program is gone) ${again()}`, () => {
         // what somebody else staged would go into our commits, and git refuses to merge over it
         const staged = git(root, ['diff', '--cached', '--name-only']).stdout.trim().split('\n').filter(Boolean);
-        if (staged.length) die(`other files are staged: ${staged.join(', ')}. Nothing was merged or pushed. Commit or unstage them, then run again with --run ${runRel}`);
+        if (staged.length) die(`other files are staged: ${staged.join(', ')}. Nothing was merged or pushed. Commit or unstage them, then ${again()}`);
         const baseRes = git(root, ['merge-base', 'HEAD', remoteRef], { allowFail: true });
         const baseRef = baseRes.status === 0 ? baseRes.stdout.trim() : '';
         const baseRuns = baseRef ? listRunFilesInRef(root, baseRef) : [];
@@ -439,7 +485,8 @@ function main() {
             git(root, ['add', '--', newWf]);
           }
 
-          git(root, ['commit', '-q', '-m', `plan: renumber ${newTag} (was ${lr.tag})`]);
+          const rc = git(root, ['commit', '-q', '-m', `plan: renumber ${newTag} (was ${lr.tag})`], { allowFail: true });
+          if (rc.status !== 0) die(`git did not commit the renumbered run: ${oneLine(rc)}. Nothing was merged or pushed. ${halfRenumbered(root)}`);
           process.stdout.write(`map: ${lr.tag} -> ${newTag}\n`);
           if (lr.rel === runRel) {
             runRel = newRel;
@@ -451,6 +498,9 @@ function main() {
         // Merge remote into local (keeping remote's IDs as receiving branch).
         const localBeforeMerge = git(root, ['rev-parse', 'HEAD']).stdout.trim();
         const mr = git(root, ['merge', '--no-ff', '--no-commit', remoteRef], { allowFail: true });
+        if (mr.status !== 0 && git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true }).status !== 0) {
+          die(`git did not start the merge with ${remote}/${branch}: ${oneLine(mr)} - nothing was merged or pushed. Repair that, then ${again()}`);
+        }
         let refused = '';
         try {
           if (mr.status !== 0) {
@@ -469,15 +519,14 @@ function main() {
             }
           }
         } catch (error) {
-          if (!error.why) throw error;
-          refused = error.why;
+          refused = error.why || error.message;
         }
-        if (refused) die(undoMerge(root, refused, runRel));
+        if (refused) die(undoMerge(root, refused));
 
         const mergeMsg = `merge: sync ${info.tag} with ${remote}/${branch}`;
         const mc = git(root, ['commit', '-q', '-m', mergeMsg], { allowFail: true });
         if (mc.status !== 0 && !/nothing to commit/i.test(mc.stdout + mc.stderr)) {
-          die(`merge commit failed: ${(mc.stderr || mc.stdout).trim()}`);
+          die(undoMerge(root, `git did not commit the merge: ${oneLine(mc)}`));
         }
       });
     }
@@ -492,8 +541,9 @@ function main() {
     if (attempt < maxAttempts && /non-fast-forward|fetch first|rejected/i.test(pushErr)) {
       continue;
     }
-    const reason = pushErr.split('\n')[0] || 'push failed';
-    process.stdout.write(`note: run committed locally; push skipped (${reason})\n`);
+    // git's first line can be only "To <address>": its "! [rejected]" line has the reason
+    const reason = (/^ *! .*/m.exec(pushErr) || /^(?!To ).+/m.exec(pushErr) || ['push failed'])[0].trim();
+    process.stdout.write(`note: run committed locally; push skipped (${reason}); the run is ${runRel}\n`);
     return;
   }
 }

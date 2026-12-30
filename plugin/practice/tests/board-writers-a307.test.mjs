@@ -115,6 +115,7 @@ test('archive-tickets: a board without a final newline is archived too', t => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(f.read('TICKETS.md'), BOARD.replace('- [x] B1 - old done\n', ''));
   assert.match(f.read('TICKETS-archive.md'), /\] B1 - old done/);
+  assert.match(r.stdout, /board   6 -> 5 lines \(6 = 5 kept \+ 1 moved \+ 0 blank/);
 });
 test('archive-tickets: a change during the walk through git is archived around, not lost; a held lock is refused', t => {
   const f = archiveFixture(t, false);
@@ -281,6 +282,42 @@ test('renumber-tickets: a fast-forward onto a merge under a held lock (board-fre
   assert.equal(f.git('rev-parse', 'HEAD^'), f.git('rev-parse', 'theirs'));   // the published merge stays
 });
 
+// A313: a row edited after the published merge
+for (const [who, edit] of [['ours', [['[ ] F2 - ours', '[x] F2 - ours']]], ['theirs', [['[ ] F2 - theirs', '[~] F2 - theirs']]], ['both', [['[ ] F2 - ours', '[x] F2 - ours'], ['[ ] F2 - theirs', '[~] F2 - theirs']]]]) {
+  test(`renumber-tickets: --merged after a later edit of ${who === 'both' ? 'both rows says so and writes nothing' : `the row of ${who}`}`, t => {
+    const f = mergeFixture(t);
+    f.git('merge', '-q', '--no-edit', 'feat');
+    const merge = f.git('rev-parse', 'HEAD');
+    const board = edit.reduce((text, [a, b]) => text.replace(a, b), f.read('TICKETS.md'));
+    writeFileSync(f.file('TICKETS.md'), board);
+    f.git('commit', '-qam', 'later');
+    const r = f.run('sh', [script('renumber-tickets.sh'), '--merged', merge]);
+    if (who === 'both') {
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.stderr, /both rows of F2 were edited after the merge; nothing was written/);
+      assert.equal(f.git('status', '--porcelain'), '');
+      return;
+    }
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(f.read('TICKETS.md'), board.replace('F2 - theirs', 'F3 (was F2) - theirs'));
+    for (const n of ['0-notes.md', 'a-notes.md']) assert.match(f.read(n), /^F3 is theirs$/m);
+  });
+}
+
+// ---- board-fresh, the two twins
+for (const twin of ['sh', ...(process.platform === 'win32' ? ['ps1'] : [])]) test(`board-fresh.${twin}: shows the warning for a duplicate ID after its fast-forward`, t => {
+  const f = mergeFixture(t);
+  f.git('switch', '-qc', 'theirs');
+  f.git('merge', '-q', '--no-edit', 'feat');
+  f.git('switch', '-q', 'main');
+  f.git('branch', '-q', '-u', 'theirs');
+  assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+  const r = twin === 'sh' ? f.run('sh', [script('board-fresh.sh')])
+    : f.run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script('board-fresh.ps1')]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^board-fresh: fast-forwarded main to theirs \(was 2 behind\)\r?\nrenumber-tickets\.sh: WARNING.*F2.*\r?\nrenumber-tickets\.sh: run: sh '.+' --merged \w+ && git commit/);
+});
+
 // ---- the node tools
 const preload = (f, body) => {
   const path = join(f.dir, 'other.mjs');
@@ -333,6 +370,12 @@ function publishFixture(t, both = false) {
   const merging = () => existsSync(f.file('.git/MERGE_HEAD'));
   return { f, args, during, merging };
 }
+function remoteCommit(f, name, text) {
+  f.git('switch', '-q', 'remote');
+  writeFileSync(f.file(name), text);
+  f.git('add', name); f.git('commit', '-qm', `remote ${name}`); f.git('push', '-q', 'origin', 'remote:main');
+  f.git('switch', '-q', 'main');
+}
 const pushed = f => f.run('git', ['show', 'main:TICKETS.md'], {}, join(f.dir, 'o.git')).stdout;
 test('publish-plan: a held lock stops it before the merge', t => {
   const { f, args } = publishFixture(t), board = f.read('TICKETS.md');
@@ -379,10 +422,7 @@ test('publish-plan: a lock lost in its merge writes nothing, and its message giv
 });
 test('publish-plan: a change made while it renumbers a run leaves nothing half done, so the same command runs again', t => {
   const { f, args } = publishFixture(t), mine = '- [ ] B1 - one, planned in RUN-0001\n';
-  f.git('switch', '-q', 'remote');
-  writeFileSync(f.file('.skillator/run-0001-y.md'), '# RUN-0001 - y\n');
-  f.git('add', '.skillator/run-0001-y.md'); f.git('commit', '-qm', 'remote run'); f.git('push', '-q', 'origin', 'remote:main');
-  f.git('switch', '-q', 'main');
+  remoteCommit(f, '.skillator/run-0001-y.md', '# RUN-0001 - y\n');
   writeFileSync(f.file('TICKETS.md'), f.read('TICKETS.md').replace('- [ ] B1 - one\n', mine));
   const other = preload(f, `const read = fs.readFileSync; fs.readFileSync = (p, ...a) => { const r = read(p, ...a); if (String(p).endsWith('TICKETS.md')) write(); return r; }`);
   const lost = f.run(process.execPath, [...other, ...args]);
@@ -395,12 +435,7 @@ test('publish-plan: a change made while it renumbers a run leaves nothing half d
 });
 for (const collides of [true, false]) test(`publish-plan: a file that somebody else staged is never committed or pushed (${collides ? 'a run is renumbered' : 'merge only'})`, t => {
   const { f, args, merging } = publishFixture(t);
-  if (collides) {
-    f.git('switch', '-q', 'remote');
-    writeFileSync(f.file('.skillator/run-0001-y.md'), '# RUN-0001 - y\n');
-    f.git('add', '.skillator/run-0001-y.md'); f.git('commit', '-qm', 'remote run'); f.git('push', '-q', 'origin', 'remote:main');
-    f.git('switch', '-q', 'main');
-  }
+  if (collides) remoteCommit(f, '.skillator/run-0001-y.md', '# RUN-0001 - y\n');
   writeFileSync(f.file('private.txt'), 'private\n');
   f.git('add', 'private.txt');
   const r = f.run(process.execPath, args);
@@ -422,4 +457,100 @@ test('publish-plan: a board with CRLF from autocrlf is no change of another prog
   assert.equal(r.status, 0, r.stderr);
   assert.match(pushed(f), /F5 - remote five/);
   assert.match(pushed(f), /F2 - ours/);
+});
+
+// ---- A313: each refusal names its true cause and the present name of the run
+test('publish-plan: an edit in another merged file is named, no markers are staged, and the steps work', t => {
+  const { f, args, during, merging } = publishFixture(t), mine = 'notes\nmine\n';
+  remoteCommit(f, '0-notes.md', 'notes\ntheirs\n');
+  const lost = during('--union', "(write(), fs.writeFileSync('0-notes.md', 'notes\\nmine\\n'))");
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /because of a change in 0-notes\.md: error: Entry '0-notes\.md' not uptodate/);
+  assert.doesNotMatch(lost.stderr, /TICKETS\.md\.lock/);
+  assert.equal(f.git('ls-files', '-u', '--', 'TICKETS.md').split('\n').length, 3);   // unmerged, as git left it
+  const steps = /then run: (cp .+? && git merge --abort)/.exec(lost.stderr)?.[1];
+  assert.ok(steps, lost.stderr);
+  const back = f.run('sh', ['-c', steps]);
+  assert.equal(back.status, 0, back.stderr);
+  assert.equal(merging(), false);
+  const copy = readdirSync(f.cwd).find(n => /^0-notes\.md\./.test(n));
+  assert.equal(f.read(copy), mine);
+  writeFileSync(f.file('0-notes.md'), mine); f.git('commit', '-qam', 'mine');
+  assert.match(lost.stderr, /commit 0-notes\.md, and run again with --run \.skillator\/run-0001-x\.md/);
+  f.git('merge', '-q', '-X', 'ours', '--no-edit', 'origin/main'); // the two notes conflict: the person's part
+  assert.equal(f.run(process.execPath, args).status, 0);
+});
+test("publish-plan: git's own reason for a refused undo is given, not a lock of the board", t => {
+  const { f, during, merging } = publishFixture(t, true);
+  const lost = during('--diff3', "fs.writeFileSync('.git/index.lock', '')");
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /Git did not undo it: .*index\.lock/);
+  assert.doesNotMatch(lost.stderr, /TICKETS\.md\.lock/);
+  assert.deepEqual(readdirSync(f.cwd).filter(n => /\.other-/.test(n)), []);
+  rmSync(f.file('.git/index.lock'));
+  assert.equal(f.run('sh', ['-c', /then run: (cp .+? && git merge --abort)/.exec(lost.stderr)[1]]).status, 0);
+  assert.equal(merging(), false);
+});
+test('publish-plan: a saved copy of an older run with the same process ID is not overwritten', t => {
+  const { f, during } = publishFixture(t);
+  writeFileSync(f.file('TICKETS.md.other-7'), 'old copy\n');
+  const lost = during('--union', "(write(), Object.defineProperty(process, 'pid', { value: 7 }))");
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.equal(f.read('TICKETS.md.other-7'), 'old copy\n');
+  assert.match(f.read(/saved in (\S+)/.exec(lost.stderr)[1]), /B77/);
+});
+test('publish-plan: a refused merge, a merge that git does not start or commit, and a refused push give the present run name and the reason', t => {
+  const { f, args } = publishFixture(t, true), now = /--run \.skillator\/run-0002-x\.md/, board = f.read('TICKETS.md');
+  f.git('commit', '-qam', 'ours');
+  const go = name => f.run(process.execPath, [args[0], '--run', `.skillator/${name}`]);
+  remoteCommit(f, '.skillator/run-0001-y.md', '# RUN-0001 - y\n');
+  remoteCommit(f, '0-notes.md', 'notes\ntheirs\n');
+  // the board conflict; the run is renumbered before it
+  writeFileSync(f.file('.skillator/run-0001-x.md'), '# RUN-0001 - x\n');
+  const conflict = go('run-0001-x.md');
+  assert.equal(conflict.status, 1, conflict.stdout);
+  assert.match(conflict.stderr, /merge conflict with origin\/main in: TICKETS\.md/);
+  assert.match(conflict.stderr, now);
+  // git does not start it
+  writeFileSync(f.file('0-notes.md'), 'notes\nmine\n');
+  const dirty = go('run-0002-x.md');
+  assert.equal(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, /git did not start the merge with origin\/main: error: Your local changes .*0-notes\.md/);
+  assert.match(dirty.stderr, now);
+  f.git('checkout', '--', '0-notes.md');
+  // a hook refuses its commit
+  writeFileSync(f.file('TICKETS.md'), board.replace('B1 - one, ours', 'B1 - one'));
+  f.git('commit', '-qam', 'no conflict now');
+  writeFileSync(f.file('.git/hooks/pre-commit'), '#!/bin/sh\n[ ! -e .git/MERGE_HEAD ] || { echo "policy says no" >&2; exit 1; }\n', { mode: 0o755 });
+  const hook = go('run-0002-x.md');
+  assert.equal(hook.status, 1, hook.stdout);
+  assert.match(hook.stderr, /git did not commit the merge: policy says no/);
+  assert.match(hook.stderr, now);
+  assert.equal(existsSync(f.file('.git/MERGE_HEAD')), false);
+  rmSync(f.file('.git/hooks/pre-commit'));
+  // the remote refuses the push
+  writeFileSync(join(f.dir, 'o.git/hooks/pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const push = go('run-0002-x.md');
+  assert.equal(push.status, 0, push.stderr);
+  assert.match(push.stdout, /push skipped \(! \[remote rejected\] main -> main \(pre-receive hook declined\)\); the run is \.skillator\/run-0002-x\.md/);
+});
+test('publish-plan: killed after the git mv of a run, each name of the run gives the steps, and they work', t => {
+  const { f, args, during } = publishFixture(t);
+  writeFileSync(f.file('.skillator/run-0001-x.workflow.js'), "// RUN-0001\n");
+  remoteCommit(f, '.skillator/run-0001-y.md', '# RUN-0001 - y\n');
+  during('mv', "process.kill(process.pid, 'SIGKILL')");
+  assert.ok(existsSync(f.file('.skillator/run-0002-x.md')));
+  let steps;
+  for (const name of ['run-0001-x.md', 'run-0002-x.md']) {
+    const r = f.run(process.execPath, [args[0], '--run', `.skillator/${name}`]);
+    assert.equal(r.status, 1, r.stdout);
+    steps = /the last commit of the run: (git mv .+?) ; then run again with --run \.skillator\/run-0001-x\.md/.exec(r.stderr)?.[1];
+    assert.ok(steps, r.stderr);
+  }
+  rmSync(f.file('TICKETS.md.lock'));
+  assert.equal(f.run('sh', ['-c', steps]).status, 0);
+  const again = f.run(process.execPath, args);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /published: RUN-0002/);
+  assert.match(pushed(f), /F5 - remote five/);
 });

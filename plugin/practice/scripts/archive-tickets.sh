@@ -233,8 +233,8 @@ run() {
 
   has=0; [ -f "$archive" ] && { has=1; cp "$archive" "$tw/archive.was"; }
   merge_archive "$tw/out.move" "${archive}" "$has" > "$tw/archive.new"
-  b0=$(wc -l < "$board" | tr -d ' ')
-  a0=0; [ "$has" = 1 ] && a0=$(wc -l < "$archive" | tr -d ' ')
+  b0=$(awk 'END {print NR}' "$board")               # wc -l does not count a last line without a newline (A313)
+  a0=0; [ "$has" = 1 ] && a0=$(awk 'END {print NR}' "$archive")
   mv=$(wc -l < "$tw/out.move" | tr -d ' ')
   sq=$(cat "$tw/out.squeezed")
   # Archive first: a crash between the two writes leaves an ID in both files,
