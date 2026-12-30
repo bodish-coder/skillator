@@ -81,6 +81,7 @@ const reserved = new Set(['build', 'ticket-meta'])
 let gates = []
 
 function esc(s) { return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') }
+function unesc(s) { return s.replace(/\\([\\"])/g, '$1') }
 
 function render() {
   const mode = document.querySelector('input[name="mode"]:checked').value
@@ -149,8 +150,8 @@ document.getElementById('load').addEventListener('click', () => {
   for (const raw of document.getElementById('paste').value.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line || line.startsWith('#')) continue
-    const gate = /^gate:\s*([a-z][a-z0-9-]*)\s+run="([^"]*)"\s+pass=\/(.+)\/$/.exec(line)
-    if (gate) { next.push({ name: gate[1], run: gate[2], pass: gate[3] }); continue }
+    const gate = /^gate:\s*([a-z][a-z0-9-]*)\s+run="((?:[^"\\]|\\.)+)"\s+pass=\/(.+)\/$/.exec(line)
+    if (gate) { next.push({ name: gate[1], run: unesc(gate[2]), pass: gate[3] }); continue }
     const pair = /^([a-z-]+):\s*(on|off|run-all|stop-first)$/.exec(line)
     if (!pair) return fail('Could not read: ' + line)
     if (pair[1] === 'mode') mode = pair[2]

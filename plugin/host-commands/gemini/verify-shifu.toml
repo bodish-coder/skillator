@@ -25,5 +25,5 @@ code-vader: off
 gate: lint run="npm run lint" pass=/0 problems/
 ```
 
-`mode` is `stop-first` or `run-all` (default). `gates`, `tests`, `code-review` and `code-vader` are `on` or `off`; the defaults are on, on, on, off, and `--deep` turns `code-vader` on for one run. `pre-check`, `done-list`, `evidence` and `record` always run. Each `gate: <name> run="<cmd>" pass=/<re>/` adds a custom gate after the auto ones, its name lowercase and unique, its regex valid. An unknown step, a bad value, or a malformed gate is refused with the line number.
+`mode` is `stop-first` or `run-all` (default). `gates`, `tests`, `code-review` and `code-vader` are `on` or `off`; the defaults are on, on, on, off, and `--deep` turns `code-vader` on for one run. `pre-check`, `done-list`, `evidence` and `record` always run. Each `gate: <name> run="<cmd>" pass=/<re>/` adds a custom gate after the auto ones, its name lowercase and unique, its regex valid. In `<cmd>`, write `\"` for a double quote and `\\` for a backslash before a quote or a second backslash; the page does this for you. An unknown step, a bad value, or a malformed gate is refused with the line number.
 '''

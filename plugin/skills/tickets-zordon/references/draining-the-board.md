@@ -154,7 +154,7 @@ project's `.skillator/verify.md`, or the default (F228; format and steps in
      **OWNER** when any part needs the owner's own eyes - `testing: owner ..`, a
      live look, a picker or UI check, an account or credentials, a device - even
      if the rest passed.
-   - **code-review step** (on in verify.md; off by default): `/code-review` on the
+   - **code-review step** (off in verify.md turns it off; on by default): `/code-review` on the
      ticket's commit range below; a `critical` or `high` finding fails it.
    - **code-vader step** (on in verify.md, or `/verify-shifu --deep [IDs]`; off by default): after
      the Done check, judge the ticket's code. The commits naming the ID as a

@@ -283,3 +283,55 @@ test('F228: a verify.md in the home folder is not read', t => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual([JSON.parse(run.stdout).source, JSON.parse(run.stdout).mode], ['default', 'run-all']);
 });
+
+/** The sequence page in a small stand-in for the browser: its fields, its buttons, and the file text that it shows. */
+function sequencePage() {
+  const made = {};
+  const element = id => made[id] ??= { value: '', checked: false, textContent: '', on: {}, addEventListener(event, call) { this.on[event] = call; }, append() {}, replaceChildren() {} };
+  const mode = { value: 'run-all' };
+  const document = { getElementById: element, createElement: () => element({}), querySelectorAll: () => [],
+    querySelector: selector => selector.endsWith(':checked') ? mode : { set checked(_) { mode.value = /value="([^"]+)"/.exec(selector)[1]; } } };
+  const page = readFileSync(new URL('../verify-sequence.html', import.meta.url), 'utf8');
+  runInNewContext(page.match(/<script>([\s\S]+)<\/script>/)[1], { document });
+  const click = (id, fields = {}) => { for (const [name, value] of Object.entries(fields)) element(name).value = value; element(id).on.click(); return element('err').textContent; };
+  return { click, text: () => element('out').value };
+}
+
+test('F265: a gate command from the sequence page reaches the script unchanged, also with quotes and backslashes', () => {
+  const runs = ['npm test', 'npm test -- "unit a"', 'grep -c "\\bfoo" x', 'node C:\\t\\a.mjs', '\\\\server\\x\\', 'echo \\"', 'a\\\\"b"'];
+  const page = sequencePage();
+  runs.forEach((run, i) => assert.equal(page.click('add', { 'g-name': `g${i}`, 'g-run': run, 'g-pass': 'ok \\d' }), '', run));
+  const read = text => parseSequence(text).steps[2].gates.slice(2);
+  assert.deepEqual(read(page.text()), runs.map((run, i) => ({ name: `g${i}`, run, pass: 'ok \\d' })));
+  const again = sequencePage();
+  assert.equal(again.click('load', { paste: page.text() }), '');
+  assert.equal(again.text(), page.text(), 'the page reads its own file');
+  const byHand = 'gate: a run="grep \\d C:\\t" pass=/ok/';
+  assert.equal(read(byHand)[0].run, 'grep \\d C:\\t', 'one backslash before another letter stays');
+  assert.equal(again.click('load', { paste: byHand }), '');
+  assert.deepEqual(read(again.text()), read(byHand));
+  for (const bad of ['gate: a run="x "y" z" pass=/ok/', 'gate: a run="C:\\" pass=/ok/', 'gate: a run="" pass=/ok/']) {
+    assert.throws(() => parseSequence(bad), /write a gate as/, bad);
+    assert.match(again.click('load', { paste: bad }), /Could not read/, bad);
+  }
+});
+
+test('F228: both reviews fail at high, code-vader uses all lenses, and stop-first stops at the first failed step', () => {
+  for (const deep of [false, true]) assert.deepEqual(parseSequence('', { deep }).steps.filter(step => step.failAt).map(step => `${step.step} ${step.failAt}`), ['code-review high', 'code-vader high']);
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const command = read('../../../commands/verify-shifu.md');
+  const step = n => new RegExp(` ${n} \`[^\`]+\` - (.*?)(?= ${n + 1} \`|$)`).exec(command)[1];
+  assert.match(step(2), /then each custom gate: run its `run` command and match its output against `pass`\./);
+  assert.match(step(4), /^`\/code-review` on the ticket's commits; a high or critical finding fails it\./);
+  assert.match(step(5), /^code-vader with all lenses on the range below; a high or critical finding fails it\./);
+  assert.match(step(7), /^the verdict and per-step results on the ticket line\./);
+  assert.match(command, /`mode: stop-first` ends a ticket's checks at its first failed step, the remaining checks reported SKIP, and still records its FAIL; `run-all` runs every step, then reports\./);
+  const arming = read('../../grayskull-power/references/arming.md');
+  assert.match(arming, /, 4 \/code-review fail at high \(on\), 5 code-vader all lenses fail at high \(off\), 6 evidence check, 7 record per-step results on the ticket line\./);
+  const board = read('../references/draining-the-board.md');
+  for (const { step: name, on } of parseSequence().steps.filter(step => step.failAt)) {
+    const rule = new RegExp(`\\*\\*${name} step\\*\\* \\(([^)]*)\\): (.*?)(?= - \\*\\*| 2\\. )`).exec(board);
+    assert.match(rule[1], new RegExp(`; ${on ? 'on' : 'off'} by default$`), name);
+    assert.match(rule[2], /`critical` or `high` finding/, name);
+  }
+});

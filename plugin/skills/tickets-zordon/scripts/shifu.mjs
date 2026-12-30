@@ -238,9 +238,10 @@ export function parseSequence(text = '', { deep = false } = {}) {
     const where = `${verifyFile} line ${index + 1}`;
     const gate = /^gate:\s*(.*)$/.exec(line);
     if (gate) {
-      const match = /^([a-z][a-z0-9-]*)\s+run="([^"]+)"\s+pass=\/(.+)\/$/.exec(gate[1]);
+      const match = /^([a-z][a-z0-9-]*)\s+run="((?:[^"\\]|\\.)+)"\s+pass=\/(.+)\/$/.exec(gate[1]);
       if (!match) throw new Error(`${where}: write a gate as gate: <name> run="<cmd>" pass=/<re>/`);
-      const [, name, run, pass] = match;
+      const [, name, , pass] = match;
+      const run = match[2].replace(/\\([\\"])/g, '$1');   // verify-sequence.html writes \\ and \"
       try { new RegExp(pass); } catch (error) { throw new Error(`${where}: gate ${name} has a bad pass regex: ${error.message}`); }
       if (['build', 'ticket-meta', ...gates.map(g => g.name)].includes(name)) throw new Error(`${where}: gate ${name} is already defined`);
       gates.push({ name, run, pass });
