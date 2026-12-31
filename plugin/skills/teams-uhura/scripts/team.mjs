@@ -134,6 +134,10 @@ export function aclSids(p) {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
+// The name of our own entry in an ACL that has just been given to `sid`: SDDL writes the built-in
+// administrator of the computer (SID ...-500) as LA, never as a SID.
+export const ownEntry = (sids, sid) => !sids.includes(sid) && sid.endsWith('-500') ? 'LA' : sid
+
 // Windows: this user's SID from whoami (never a name: a non-ASCII or oddly spelled name
 // could miss its own entry), inheritance removed, the SID granted full control, every
 // other trustee removed by SID, then the DACL read back as SIDs - anything but this SID
@@ -145,9 +149,10 @@ function userOnly(p) {
   const icacls = args => spawnSync(sys32('icacls.exe'), [p, ...args], { windowsHide: true, cwd: dirname(p), timeout: 5000 })
   const r = icacls(['/inheritance:r', '/grant:r', `*${sid}:F`])
   if (r.status !== 0) throw new Error(`cannot restrict the config to ${sid} (icacls exit ${r.status})`)
-  for (const o of aclSids(p)) if (o !== sid) icacls(['/remove:g', `*${o}`, '/remove:d', `*${o}`])
+  const acl = aclSids(p), own = ownEntry(acl, sid)
+  for (const o of acl) if (o !== own) icacls(['/remove:g', `*${o}`, '/remove:d', `*${o}`])
   const left = aclSids(p)
-  if (left.length !== 1 || left[0] !== sid) throw new Error(`cannot restrict the config to ${sid}: ${left.join(', ') || 'no entry'} on its ACL`)
+  if (left.length !== 1 || left[0] !== own) throw new Error(`cannot restrict the config to ${sid}: ${left.join(', ') || 'no entry'} on its ACL`)
 }
 
 // Saves the config whole: checked, merged over what is saved (empty token / URL keep
@@ -177,7 +182,10 @@ export function writePrivate(path, text) {
     userOnly(tmp)
     writeFileSync(tmp, text)
     renameSync(tmp, path)
-  } catch (e) { rmSync(tmp, { force: true }); throw e }
+  } catch (e) {
+    try { rmSync(tmp, { force: true }) } catch { /* the first error says why */ }
+    throw e
+  }
 }
 
 export function clearConfig(path) {

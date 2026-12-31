@@ -24,6 +24,7 @@ import {
   checkWidening, isElevated, requestPolicy, secretRoots, lineSplitter, writeArmToken, deleteArmToken,
   scrubEnv, parseEnvFile, checkCredsFile, pidAlive, killTree, which, PROFILE_TOOLS, parseTomlLite,
   procIdentity, procIdentityAsync, icaclsVerdict, sleepSync, allRoots, realResolve, isUnder,
+  requestLines, requestStrings, hitText, hitNote, visible, diffText, CUT, EDIT_TEXT,
 } from "./cerebro-core.mjs";
 
 export const HOOKS = path.dirname(fileURLToPath(import.meta.url));
@@ -161,8 +162,20 @@ export function offsetFile(home, channel) {
 }
 const LEGACY_OFFSET = (home) => path.join(stateDir(home), "offset"); // one file for every channel, before per-channel offsets
 
-/** The first line of each approval whose text is not the original. The rule reads no command and has no exemption, so no form of one can pass it. */
+/** The first and the last line of each approval whose text is not the original. The rule reads no command and has no exemption, so no form of one can pass it. */
 export const HIDDEN_WARNING = "WARNING: a part of this command is hidden. It can change what the command does or which address it calls. Deny it if you cannot check the full command.";
+/** The same, when nothing is hidden but the text is not as the host sent it: see visible(). */
+export const SIGNS_WARNING = "WARNING: this text has characters that you cannot see, shown here as codes such as <U+202E>, or a long blank part, cut here. They can make a command look like another one. Deny it if you do not expect them.";
+/** The same, when a long text is left out. */
+export const CUT_WARNING = "WARNING: a long text is not shown here, only its size. Deny it if you cannot check it at the desk.";
+const TEXT_MAX = 4096; // Telegram, for one message
+
+/** Nobody can approve what the phone cannot show. */
+function tooLong(session, why) {
+  session.mirror(`[approval] a request is too long ${why}: the phone cannot approve it`);
+  session.send(`A request is too long ${why}, so you cannot approve it here. See the desk.`, "notice").catch(() => {});
+  return "unavailable";
+}
 
 /** Auth, pairing, nonce-bound approvals, rate limit and the dead-man, for one
  *  arming. Everything inbound goes through handle(); nothing else reads updates. */
@@ -321,13 +334,14 @@ export class Session {
   async ask(title, detail, meta = {}) {
     if (this.disarmed || !this.paired) return "unavailable";
     const nonce = crypto.randomBytes(16).toString("hex");
-    const original = `${title}\n${detail || ""}`.trim(); let text = this.redact(original);
-    if (text === NOT_CHECKED) { // nobody can approve what the phone cannot show
-      this.mirror("[approval] a request is too long to check for secrets: the phone cannot approve it");
-      this.send("A request is too long to check for secrets, so you cannot approve it here. See the desk.", "notice").catch(() => {});
-      return "unavailable";
-    }
-    if (text !== original) text = `${HIDDEN_WARNING}\n${text}`;
+    let original = `${title}\n${detail || ""}`, end = original.length;
+    while (" \t\r\n".includes(original[end - 1] ?? "-")) end--; // trim() also drops characters that must be seen
+    original = original.slice(0, end);
+    const clean = this.redact(original), shown = visible(clean);
+    const warning = [clean !== original && HIDDEN_WARNING, shown !== clean && SIGNS_WARNING, CUT.test(original) && CUT_WARNING].filter(Boolean).join(" ");
+    const text = warning ? `${warning}\n${shown}\n${warning}` : shown;
+    if (clean === NOT_CHECKED) return tooLong(this, "to check for secrets");
+    if (text.length > TEXT_MAX) return tooLong(this, "for one message");
     this.audit.write("ask", { dir: "out", body: text });
     this.mirror(`[REMOTE] -> ask: ${this.#body(text, "approval")}`);
     return new Promise(async (resolve) => {
@@ -440,7 +454,14 @@ export class ProcAdapter extends EventEmitter {
         l = filter(l); if (!l.trim()) return;
         return this.emit("status", `[non-json] ${redact(l, ctx).slice(0, 120)}`);
       }
-      this.onMsg(m);
+      // One strange message (a path that is an object) must not end the bridge.
+      const known = m?.id == null || typeof m.id === "string" || Number.isFinite(m.id); // another id cannot go back in an answer
+      try { if (!known) throw new TypeError("id"); this.onMsg(m); } catch (e) {
+        this.emit("status", `refused: cerebro cannot read a message of ${this.host} (${e?.name})`);
+        if (!known) return;
+        if (m?.type === "extension_ui_request") this.write({ type: "extension_ui_response", id: m.id, cancelled: true });
+        else if (m?.id != null && m.method) this.respondError(m.id, "cerebro cannot read this request");
+      }
     });
     stdout.on("data", split);
     // Not at "exit": the pipe can still hold data then, and a flush would cut the last line in two.
@@ -523,15 +544,35 @@ export class PiRpcAdapter extends ProcAdapter {
     else if (m.type === "response" && m.success === false) this.emit("status", `pi: ${m.command} failed: ${m.error || ""}`);
     else if (m.type === "tool_execution_start") this.emit("status", `tool: ${m.toolName}`);
     else if (m.type === "extension_ui_request") {
-      if (m.method === "confirm") this.emit("request", { kind: "dialog", title: m.title, detail: m.message }, (d) => this.write({ type: "extension_ui_response", id: m.id, confirmed: d === "allow" }));
+      const strings = requestStrings(m), dialog = (o, respond) => this.emit("request", { kind: "dialog", strings: strings && [], ...o }, respond); // null: too many levels, and then JSON.stringify can end the process
+      const flat = (x) => (typeof x === "string" ? x : strings ? JSON.stringify(x) : "?");
+      const quote = (x) => (strings ? JSON.stringify(x) : "?"); // an answer with a line break stays on its line
+      const more = (...used) => requestLines(m, { used: ["type", "method", ...used], ids: ["id"] });
+      if (m.method === "confirm") dialog({ title: flat(m.title), detail: [flat(m.message), ...more("title", "message")].filter(Boolean).join("\n") }, (d) => this.write({ type: "extension_ui_response", id: m.id, confirmed: d === "allow" }));
       else if (m.method === "select") {
-        const allowOpt = (m.options || []).find((o) => /^(allow|yes|approve)/i.test(String(o)));
-        this.emit("request", { kind: "dialog", title: m.title, detail: (m.options || []).join(" / ") }, (d) => this.write(d === "allow" && allowOpt ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
+        const opts = Array.isArray(m.options) ? m.options : [], yes = opts.filter((o) => typeof o === "string" && /^(allow|yes|approve)\b/i.test(o)), once = yes.filter((o) => /\bonce\b/i.test(o));
+        const allowOpt = yes.length === 1 ? yes[0] : once.length === 1 ? once[0] : null;
+        const refuse = !strings || allowOpt != null ? null : yes.length ? `more than one answer allows it, and the phone cannot choose: ${yes.map(quote).join(" / ")}` : `no answer starts with allow, yes or approve: ${opts.map(quote).join(" / ")}`;
+        dialog({ title: flat(m.title), refuse, detail: [opts.map(quote).join(" / "), `Allow once answers: ${quote(allowOpt)}`, ...more("title", "options")].filter(Boolean).join("\n") }, (d) => this.write(d === "allow" && allowOpt != null ? { type: "extension_ui_response", id: m.id, value: allowOpt } : { type: "extension_ui_response", id: m.id, cancelled: true }));
       } else if (m.method === "input" || m.method === "editor") { this.write({ type: "extension_ui_response", id: m.id, cancelled: true }); this.emit("status", `pi asked for free text (${m.title}); not supported from the phone, cancelled`); }
       else if (m.method === "notify") this.emit("status", `pi: ${m.message}`);
     }
   }
 }
+
+/** The answers that an ACP host takes. An answer can decide what happens (cursor-agent sends its own questions so: "production" / "test" / "Skip"),
+ *  so the phone shows each one, and an allow gives the only allow_once, never an allow_always. */
+function acpAnswers(options) {
+  const all = Array.isArray(options) ? options.filter((o) => o && typeof o === "object") : [], own = (o) => all.filter((x) => x.optionId === o.optionId).length === 1 && typeof o.optionId === "string" && !!o.optionId;
+  const yes = all.filter((o) => o.kind === "allow_once"), no = all.filter((o) => o.kind === "reject_once"), name = (o) => JSON.stringify(typeof o.name === "string" ? o.name : "no name");
+  const allow = yes.length === 1 && own(yes[0]) ? yes[0] : null, deny = no.length === 1 && own(no[0]) ? no[0] : null;
+  const refuse = allow ? null : !yes.length ? "the host gives no answer that allows one time" : yes.length > 1 ? `the host gives more than one answer to choose from, and the phone cannot choose: ${yes.map(name).join(" / ")}`
+    : yes[0].optionId ? "two answers of the host have the same id" : "the answer that allows one time has no id";
+  const line = (o) => [`answer: ${name(o)} (${typeof o.kind !== "string" ? "no kind" : /^\w+$/.test(o.kind) ? o.kind : JSON.stringify(o.kind)}, ${typeof o.optionId === "string" ? JSON.stringify(o.optionId) : "no id"})`,
+    ...requestLines(o, { used: ["name", "kind", "optionId"].filter((k) => typeof o[k] === "string") }).map((l) => l.replace(/[\r\n]/g, (c) => (c === "\n" ? "\\n" : "\\r")))];
+  return { allow, deny, refuse, get lines() { return [...all.flatMap(line), `Allow once answers: ${allow && name(allow)}`, `Deny answers: ${deny ? name(deny) : "none of them"}`]; } };
+}
+const SAYS_NOTHING = "the request does not say what it runs or calls";
 
 /** ACP (gemini --acp, cursor agent acp): JSON-RPC 2.0, session/request_permission. */
 export class AcpAdapter extends ProcAdapter {
@@ -560,23 +601,42 @@ export class AcpAdapter extends ProcAdapter {
       return;
     }
     if (m.method === "session/request_permission" && m.id != null) {
-      const tc = m.params?.toolCall || {}; const ri = tc.rawInput || {};
-      const paths = [...(tc.locations || []).map((l) => l.path), ri.file_path, ri.dir_path, ri.path, ri.absolute_path].filter(Boolean);
-      const opts = m.params?.options || [];
-      this.emit("request", { kind: tc.kind || "other", title: tc.title || "permission", paths, command: ri.command }, (d) => {
-        const opt = opts.find((o) => o.kind === (d === "allow" ? "allow_once" : "reject_once")); // never allow_always
-        this.respond(m.id, opt ? { outcome: { outcome: "selected", optionId: opt.optionId } } : { outcome: { outcome: "cancelled" } });
-      });
+      const { toolCall, ...rest } = m.params || {}, tc = toolCall || {}, answers = acpAnswers(rest.options);
+      const reply = (d) => { const o = d === "allow" ? answers.allow : answers.deny; this.respond(m.id, { outcome: o ? { outcome: "selected", optionId: o.optionId } : { outcome: "cancelled" } }); };
+      const title = typeof tc.title === "string" && tc.title.trim() ? tc.title : null, kind = typeof tc.kind === "string" && tc.kind ? tc.kind : "other";
+      // First of all: a value with 20,000 levels ends the process in JSON.stringify or String.
+      if (!requestStrings(tc) || !requestStrings(rest)) return this.emit("request", { kind, title: title || kind, strings: null }, reply);
+      const ri = tc.rawInput || {}, locations = Array.isArray(tc.locations) ? tc.locations : [];
+      const paths = [...locations.map((l) => l?.path), ri.file_path, ri.dir_path, ri.path, ri.absolute_path].filter(Boolean);
+      const command = [ri.command, ri.args].flat().filter((x) => x != null && x !== "").map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "), execute = kind === "execute";
+      const named = title && title.trim().toLowerCase() !== kind.toLowerCase();
+      const input = typeof ri === "object" ? Object.keys(ri).some((k) => !execute || k !== "cwd") : true;
+      const says = command || named || input || tc.content?.length || (!execute && locations.length);
+      const cut = kind === "edit" && !command ? EDIT_TEXT : undefined;
+      // Texts for a person: beside a command or a path, or in a search. cursor-agent sends a command as a title in backticks, with the reason in the content;
+      // gemini sends a search with a title only. The kind can be wrong: a title in backticks is a command in each kind, and all other fields stay hard.
+      const bare = title ? title.trim() : "", ticks = bare.length > 1 && bare.startsWith("`") && bare.endsWith("`") && /[^\s`]/.test(bare), search = kind === "search" && !command, beside = command || (!execute && paths.length);
+      const soft = [(command || (!ticks && (beside || search))) && "title", beside && "rawInput.description", search && "rawInput.pattern",
+        ...(execute && (command || ticks) && Array.isArray(tc.content) ? tc.content.map((_, i) => `content[${i}].content.text`) : [])].filter(Boolean);
+      const detail = [execute && !command ? "The request has no command field: check the rest of this text." : null,
+        ...requestLines(tc, { used: title ? ["title"] : [], ids: ["toolCallId", ...(tc.status === "pending" ? ["status"] : [])], cut }), // apart from the rest: both can have a field with the same name
+        ...requestLines(rest, { used: ["options"], ids: rest.sessionId === this.sessionId ? ["sessionId"] : [] }), ...answers.lines].filter(Boolean).join("\n");
+      const refuse = !says ? SAYS_NOTHING : paths.some((x) => typeof x !== "string") ? "it has a path that is no text" : answers.refuse;
+      this.emit("request", { kind, title: title || kind, detail, paths: paths.filter((x) => typeof x === "string"), command, strings: [...requestStrings(tc, { cut, soft }), ...requestStrings(rest)], refuse }, reply);
       return;
     }
     if (m.id != null && m.method) this.respondError(m.id, `cerebro does not serve ${m.method}`);
   }
 }
 
+/** Fields of a codex approval that do not decide what happens. */
+const CODEX_IDS = ["threadId", "turnId", "startedAtMs"];
+/** The same for a command. The amendments are only offers for later requests: cerebro never sends one, and availableDecisions must have the one answer that it sends. */
+const CODEX_COMMAND_IDS = ["itemId", "approvalId", "availableDecisions", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments"];
 /** codex app-server over stdio (v2 protocol, no "jsonrpc" field). */
 export class CodexAppAdapter extends ProcAdapter {
   async start() {
-    this.files = {};
+    this.files = Object.create(null);
     this.spawnChild(hostSpawn("codex", { profile: this.profile }));
     await this.request("initialize", { clientInfo: { name: "remote-cerebro", title: "remote-cerebro", version: VERSION } }, false);
     this.notify("initialized", undefined, false);
@@ -613,7 +673,7 @@ export class CodexAppAdapter extends ProcAdapter {
     if (this.busy && !this.turnId) { this.active.held.push(text); this.emit("status", "held until the turn starts, then steered in"); return; }
     if (this.busy) { this.#steer(this.active, text); return; }
     const turn = { threadId: this.threadId, id: null, held: [], messages: [], abortPending: false };
-    this.active = turn; this.busy = true; this.acc = ""; this.last = null; this.turnId = null; this.files = {};
+    this.active = turn; this.busy = true; this.acc = ""; this.last = null; this.turnId = null; this.files = Object.create(null);
     this.request("turn/start", { threadId: turn.threadId, input }, false).then((r) => {
       if (this.active !== turn) return;
       if (!r?.turn?.id) throw new Error("missing turn ID");
@@ -656,7 +716,7 @@ export class CodexAppAdapter extends ProcAdapter {
     if (m.method && m.id == null) {
       if (m.method === "item/agentMessage/delta") this.acc += p.delta || "";
       else if (m.method === "item/started" && p.item?.type === "commandExecution") this.emit("status", `command: ${p.item.command}`);
-      else if (m.method === "item/started" && p.item?.type === "fileChange") { this.files[p.item.id] = (p.item.changes || []).map((c) => c.path).filter(Boolean); this.emit("status", `file change: ${this.files[p.item.id].join(", ")}`); }
+      else if (m.method === "item/started" && p.item?.type === "fileChange") { this.files[p.item.id] = p.item.changes || []; this.emit("status", `file change: ${this.files[p.item.id].map((c) => c?.path).filter(Boolean).join(", ")}`); }
       else if (m.method === "item/completed" && p.item?.type === "agentMessage") this.last = p.item.text;
       else if (m.method === "turn/completed") {
         this.active = null; this.busy = false; this.turnId = null;
@@ -667,21 +727,36 @@ export class CodexAppAdapter extends ProcAdapter {
     }
     if (m.id == null) return;
     const yesNo = (d) => ({ decision: d === "allow" ? "accept" : "decline" }); // never acceptForSession
-    if (m.method === "item/commandExecution/requestApproval")
-      this.emit("request", { kind: "command", title: `command: ${p.command || "?"}`, command: p.command, paths: (p.commandActions || []).map((a) => a.path).filter(Boolean) }, (d) => this.respond(m.id, yesNo(d), false));
-    else if (m.method === "item/fileChange/requestApproval") {
+    const strings = requestStrings(p, { soft: ["reason"] });
+    const reason = typeof p.reason === "string" && p.reason ? `reason (model-written): ${p.reason}` : null;
+    const rest = (used, ids = []) => requestLines(p, { used: [reason && "reason", ...used], ids: [...CODEX_IDS, ...ids] });
+    if (m.method === "item/commandExecution/requestApproval") {
+      const text = (x) => (typeof x === "string" && x.trim() ? x : null);
+      const command = text(p.command), net = text(p.networkApprovalContext?.host), acts = Array.isArray(p.commandActions) ? p.commandActions : [];
+      const grant = p.additionalPermissions == null ? { lines: [], paths: [] } : renderGrant(p.additionalPermissions);
+      const refuse = Array.isArray(p.availableDecisions) && !p.availableDecisions.includes("accept") ? "the host does not offer to accept it one time" : !grant ? "its extra permissions cannot be read in full" : command || net || acts.some((a) => text(a?.command)) ? null : SAYS_NOTHING;
+      const detail = [p.kind === "writeStdin" ? "This writes input to a running program. If you do not see the input in this text, deny it." : null,
+        ...(grant?.lines || []).map((l) => `extra permission: ${l}`), reason,
+        ...rest([command && "command", "additionalPermissions"], [...CODEX_COMMAND_IDS, ...(command ? ["commandActions"] : [])])].filter(Boolean).join("\n"); // commandActions is a parse of the command, for display
+      this.emit("request", { kind: "command", title: command ? `command: ${command}` : net ? `network access: ${net}` : "command", detail, command, strings, refuse,
+        paths: [...acts.map((a) => a?.path).filter(Boolean), ...(grant?.paths || [])], grantPaths: grant?.paths }, (d) => this.respond(m.id, yesNo(d), false));
+    } else if (m.method === "item/fileChange/requestApproval") {
       // grantRoot asks for writes under that root for the rest of the session: it is
       // shown, and checked as a grant (denied if it is, or holds, a secret root).
-      const files = this.files[p.itemId] || []; const root = typeof p.grantRoot === "string" && p.grantRoot ? [p.grantRoot] : [];
+      const changes = this.files[p.itemId] || [], files = changes.flatMap((c) => [c?.path, c?.kind?.move_path]).filter(Boolean); const root = typeof p.grantRoot === "string" && p.grantRoot ? [p.grantRoot] : [];
+      const said = requestStrings(changes, { cut: /^\[\d+\]\.diff$/ });
       if (p.grantRoot != null && !root.length) return this.respond(m.id, yesNo("deny"), false);
-      const detail = [...files.map((f) => `change: ${f}`), ...root.map((r) => `AND write access to everything under ${r} for the rest of the session`), p.reason ? `reason (model-written): ${p.reason}` : null].filter(Boolean).join("\n");
-      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
+      const detail = [...changes.map((c) => [`${(typeof c?.kind === "string" ? c.kind : c?.kind?.type) || "change"}: ${c?.path || "?"}${c?.kind?.move_path ? ` -> ${c.kind.move_path}` : ""}`,
+          ...requestLines(c, { used: ["path", "kind", "diff"] }), ...(typeof c?.kind === "string" ? [] : requestLines(c?.kind, { used: ["type", "move_path"] })), `text of the change: ${diffText(c?.diff)}`].join("\n")),
+        files.length ? null : "The request does not name the files. Deny it if you cannot check them.",
+        ...root.map((r) => `AND write access to everything under ${r} for the rest of the session`), reason, ...rest(["grantRoot"], files.length ? ["itemId"] : [])].filter(Boolean).join("\n");
+      this.emit("request", { kind: "edit", title: `file change${root.length ? " + session write grant" : ""}: ${files.join(", ") || "?"}`, detail, strings: strings && said && [...strings, ...said], paths: [...files, ...root], grantPaths: root }, (d) => this.respond(m.id, yesNo(d), false));
     } else if (m.method === "item/permissions/requestApproval") {
       const g = renderGrant(p.permissions);
       if (!g) { this.emit("status", "codex asked for a permission grant cerebro cannot read in full; declined"); return this.respond(m.id, { permissions: {} }, false); }
-      const detail = [...g.lines, p.reason ? `reason (model-written): ${p.reason}` : null].filter(Boolean).join("\n");
+      const detail = [...g.lines, reason, ...rest(["permissions"], ["itemId"])].filter(Boolean).join("\n");
       // Allow returns exactly the grant that was shown, every field of it.
-      this.emit("request", { kind: "permissions", title: "extra permissions (the whole grant is below)", detail, paths: g.paths, grantPaths: g.paths }, (d) => this.respond(m.id, d === "allow" ? { permissions: p.permissions, scope: "turn" } : { permissions: {} }, false));
+      this.emit("request", { kind: "permissions", title: "extra permissions (the whole grant is below)", detail, strings, paths: g.paths, grantPaths: g.paths }, (d) => this.respond(m.id, d === "allow" ? { permissions: p.permissions, scope: "turn" } : { permissions: {} }, false));
     } else if (m.method === "mcpServer/elicitation/request") this.respond(m.id, { action: "decline" }, false);
     else if (m.method === "execCommandApproval" || m.method === "applyPatchApproval") this.respond(m.id, { decision: "denied" }, false);
     else this.respondError(m.id, `cerebro does not serve ${m.method}`, false);
@@ -692,7 +767,7 @@ export class CodexAppAdapter extends ProcAdapter {
  *  checked as a grant). Every field is rendered: fileSystem read/write/entries and any
  *  other key (network, ...) as JSON. null when a path cannot be read as a string. */
 export function renderGrant(perms) {
-  if (perms == null || typeof perms !== "object") return null;
+  if (perms == null || typeof perms !== "object" || !requestStrings(perms)) return null; // too many levels: before each JSON.stringify
   const lines = [], paths = [];
   for (const [k, v] of Object.entries(perms)) {
     if (k !== "fileSystem") { lines.push(`${k}: ${JSON.stringify(v)}`); continue; }
@@ -1138,7 +1213,7 @@ export class Bridge {
     this.adapter.on("reply", (t) => s.send(t, "reply"));
     this.adapter.on("status", (t) => s.send(t, "status"));
     this.adapter.on("stderr", (t) => this.mirror(`[${this.host} stderr] ${redact(t, this.redactCtx).trim().slice(0, 300)}`));
-    this.adapter.on("request", (req, respond) => this.#request(req, respond));
+    this.adapter.on("request", (req, respond) => this.#request(req, respond).catch((e) => { this.mirror(`[approval] refused: ${e?.name}`); respond("deny"); }));
     this.adapter.on("local-answer", (id, d) => s.cancelAsk((p) => p.askId === id, `answered at the desk (${d})`));
     this.adapter.on("exit", async (code) => { if (s.disarmed) return; await s.send(`${this.host} exited (${code})`, "notice"); await s.disarm("child-exit"); });
     try { await this.adapter.start(); }
@@ -1155,17 +1230,21 @@ export class Bridge {
     await s.send(`${this.host} is up (${this.mode}, profile ${this.profile}).`, "notice");
   }
   async #request(req, respond) {
-    const s = this.session;
+    const s = this.session, clean = (x) => s.redact(x);
     let d;
-    if (req.kind === "dialog") d = { action: "ask" }; // the pi gate already applied the policy
+    // No approval can show it, and the secret check looks at each path on the disk: a long text would stop the loop that reads /kill.
+    const paths = [...new Set([...(req.paths || []), ...(req.grantPaths || [])].map(String))];
+    if (paths.length > 200 || [req.strings?.filter((x) => x.level !== "edit").map((x) => x.text), paths, [req.command]].some((l) => l?.join("").length > 2 * TEXT_MAX)) return respond(tooLong(s, "for one message"));
+    if (req.refuse) d = { action: "deny", reason: req.refuse };
+    else if (req.kind === "dialog" && req.strings !== null) d = { action: "ask" }; // the pi gate already applied the policy
     else d = requestPolicy(req, { cwd: this.cwd, home: this.home, env: this.env, profile: this.profile, roots: this.roots });
     if (d.action === "deny") {
       this.audit.write("refused", { reason: d.reason });
-      await s.send(`refused (${d.reason}): ${req.title}`, "notice");
+      await s.send(`refused (${d.reason}): ${req.title}${d.hit ? `\n${hitText(d.hit, clean)}` : ""}`, "notice");
       return respond("deny");
     }
     if (d.action === "allow") { this.mirror(`[auto-allow] ${req.title} (${d.reason})`); return respond("allow"); }
-    const ans = await s.ask(`${this.host} asks: ${req.title}`, [req.detail || (req.paths || []).join("\n"), req.command].filter(Boolean).join("\n"), { askId: req.askId });
+    const ans = await s.ask(`${this.host} asks: ${req.title}`, [d.hit && hitNote(d.hit, clean), req.detail].filter(Boolean).join("\n"), { askId: req.askId });
     respond(ans);
   }
   async step() {
@@ -1372,7 +1451,9 @@ export async function runNative(sup, { home, tickMs = 1000, watchdog = true } = 
  *  does not reach it) that enforces the native route's limits even when the
  *  supervisor cannot: supervisor gone (SIGKILL, crash) -> tear down now; past
  *  expiresAt (+5 s grace) -> tear down; heartbeat stale for 30 s while the
- *  supervisor is alive (wedged) -> tear down. It exits as soon as the state is no
+ *  supervisor is alive (wedged) -> tear down. When it cannot tell if the supervisor or
+ *  the host is still that process, it keeps the lock and asks again for unsureMs. Then
+ *  the time limit wins: a pid that never stopped being alive is stopped. It exits as soon as the state is no
  *  longer armed or belongs to another arming. */
 export function spawnWatchdog(home, env = process.env) {
   const id = crypto.randomBytes(8).toString("hex");
@@ -1382,32 +1463,40 @@ export function spawnWatchdog(home, env = process.env) {
   w.unref();
   return w.pid;
 }
-export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30e3, graceMs = 5e3, staleMs = TEARDOWN_STALE_MS } = {}) {
+export async function runWatchdog(home, id, supPid, { pollMs = 500, wedgeMs = 30e3, graceMs = 5e3, unsureMs = 30e3, staleMs = TEARDOWN_STALE_MS } = {}) {
   const beat = path.join(stateDir(home), "heartbeat");
   const supIdent = procIdentity(supPid); // so a reused supervisor pid is never killed
-  let last = Date.now();
+  let last = Date.now(), unsure = 0, why = null;
   for (;;) {
     await sleep(pollMs);
     const now = Date.now(); const slept = now - last > pollMs + 5000; last = now; // the machine slept: so did the supervisor
     const st = readState(home);
     if (!st?.armed || st.watchdogId !== id) return 0;
-    let alive = pidAlive(supPid);
+    const alive = pidAlive(supPid);
     let hb = 0; try { hb = Number(fs.readFileSync(beat, "utf8")) || 0; } catch { /* no beat yet */ }
     const reason = !alive ? "supervisor gone" : now >= Date.parse(st.expiresAt) + graceMs ? "ttl"
       : (!slept && hb && now - hb > wedgeMs) ? "supervisor wedged" : null;
-    if (!reason) continue;
+    if (!reason) { unsure = 0; why = null; continue; } // it can recover
     // The supervisor's own teardown in progress (marker held, beat fresh) is left to
     // finish, however long its CLI calls take: one owner, never two. A marker that
     // goes stale (the supervisor wedged or died mid-teardown) is taken over.
     const claim = teardownClaim(home, "watchdog", { staleMs });
     if (!claim) continue;
     try {
-      if (alive && !(supIdent && procIdentity(supPid) === supIdent)) alive = false; // that pid is someone else now
-      // Stop the supervisor FIRST: it must not start a teardown of its own while this one runs.
-      if (alive) { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } }
-      orphanCleanup(home, () => {}, { reason: `watchdog: ${reason}` }); // re-entrant: this process holds the marker
-      try { new Audit(path.join(stateDir(home), "audit.log")).write("kill", { reason: `watchdog: ${reason}` }); } catch { /* best effort */ }
-      const lk = readJsonFile(lockFile(home)); if (lk && lk.pid === supPid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
+      const lk = readJsonFile(lockFile(home));
+      const sup = lockHolder({ pid: supPid, ident: supIdent ?? (lk?.pid === supPid ? lk.ident : null) });
+      why ||= reason; // the supervisor can be gone in the next turn
+      const wait = () => { unsure ||= now; return now - unsure < unsureMs; };
+      if (sup === "unknown" && wait()) continue;
+      // Stop the supervisor FIRST: it must not start a teardown of its own while this one runs. And before the
+      // query for the host, which can take seconds: on Windows the host ends with it, in a moment.
+      if (sup !== "gone") { try { process.kill(supPid, "SIGKILL"); } catch { /* gone */ } await sleep(200); }
+      const child = lockHolder({ pid: st.childPid, ident: st.childIdent });
+      if (child === "unknown" && wait()) continue;
+      if (child !== "gone") killTree(st.childPid, { detached: true });
+      orphanCleanup(home, () => {}, { reason: `watchdog: ${why}` }); // re-entrant: this process holds the marker
+      try { new Audit(path.join(stateDir(home), "audit.log")).write("kill", { reason: `watchdog: ${why}` }); } catch { /* best effort */ }
+      if (readJsonFile(lockFile(home))?.pid === supPid) { try { fs.unlinkSync(lockFile(home)); } catch { /* gone */ } }
     } finally { claim.release(); }
     return 0;
   }
