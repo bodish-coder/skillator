@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Send one private message with a link to each person who comments a keyword on the owner's own Instagram post (insta-reply-loki, F331).
+ * Send one private message with a link to each person who comments a keyword on the owner's own Instagram post (reply-studio-loki, F331).
  * The token goes to one host only, graph.instagram.com or graph.facebook.com, by the login that setup found. Never two messages for one comment: a claim file for the comment, made with an exclusive open and
  * synced to the disk, comes before the call, and its presence alone, also when damaged, means "never again".
  * A comment is data: its text is compared with the keyword and then dropped. It is in no message, file or output. Neither is the token.
@@ -149,7 +149,7 @@ export function approve(id, code, { dir = homeDir(), now = Date.now() } = {}) {
       // The record was lost, or Meta's other login can give other IDs: who got a message is not known, so only comments from now on count.
       // The mark is beside the folder, so it stays when the whole folder is deleted.
       const lost = all.recorded || existsSync(beside) || existsSync(marker);
-      writeFileSync(beside, 'insta-reply-loki has sent messages from the folder beside this file. Do not delete either.\n');
+      writeFileSync(beside, 'reply-studio-loki has sent messages from the folder beside this file. Do not delete either.\n');
       mkdirSync(join(at, 'sent'), { recursive: true });
       writeFileSync(marker, JSON.stringify({ since: lost ? now : 0, kind }));
       if (lost) note = 'the record of earlier messages does not fit any more, so only comments from now on get a message';
@@ -488,7 +488,7 @@ Prints JSON.`;
 const GUIDE = `This token can read comments and send messages. In the Meta App Dashboard, open your app, then
 go to "API setup with Unified login" (a new app) or "API setup with Instagram login" (an older one), select
 Generate token, and give the permissions for comments and messages.
-SKILL.md of insta-reply-loki has every step.
+SKILL.md of reply-studio-loki has every step.
 `;
 
 async function main([command, ...rest]) {

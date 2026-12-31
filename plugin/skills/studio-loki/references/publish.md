@@ -16,7 +16,7 @@ Upload as private or unlisted, then send the link.
 
 **The give-away.** Show the PDF file and the address that it will have.
 
-**The private message.** Show the keyword and the message word for word: its text, then the link on the next line. Text and link together have 1000 bytes at most. The text says that it is automatic, such as "This is an automatic message. Here is your guide:". Say also that the program sends it from the user's computer, one time to each person.
+**The private message.** Show the keyword and the message word for word: its text, then the link on the next line. Text and link together have 1000 bytes at most. The text says that it is automatic, such as "This is an automatic message. Here is your guide:". Say also who sends it: ManyChat, Business Suite, or the program on the user's computer, which sends it one time to each person.
 
 Ask one question for all of it: publish these versions, and send this message to each person who comments the keyword? If the answer leaves the message open, publish without the rule and ask about the message.
 
@@ -27,7 +27,7 @@ Only what the user named, in this order:
 1. **PDF.** Put it at its place, or let the user do it. Open the address without a login and check that it is this file. A different address than shown changes the description and the message: correct both, and ask the user about the new message in step 4.
 2. **YouTube.** Make the video public or schedule it. Open the live link and the link in the description.
 3. **Instagram.** Publish the Reel, or the user posts it and gives its link. Not before the PDF is public.
-4. **Automatic reply.** Only after the Reel is live, because the dry run needs the live Reel, and only with a keyword. Load `skillator:insta-reply-loki`:
+4. **Automatic reply.** Only after the Reel is live, because the dry run needs the live Reel, and only with a keyword. Load `skillator:reply-studio-loki`. With ManyChat or Business Suite, follow its `references/ways.md`: give the user the post, the keyword, the text and the link of Decision 3 to paste, compare what they entered word for word, and let them switch it on. With the own program:
    - `add` with the link of the Reel, the keyword, the text and the link. Then `run --dry-run`.
    - Compare the post, the keyword and the `message` of the dry run, word for word, with Decision 3. Decision 3 is the user's yes to exactly this message, so that skill does not need a second one.
    - All the same: run `yes <rule> <code>`, then `run` or `watch` as the skill says. Tell the user how many people get it now (`would_send`).

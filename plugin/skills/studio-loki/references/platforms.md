@@ -54,7 +54,7 @@ Each version has one request, not two.
 
 A keyword promise needs somebody or something that keeps it. Before you write the Instagram end, look:
 
-1. Is `skillator:insta-reply-loki` installed, and does its `status` say that a token is stored? Then use the keyword. Its program runs on the user's computer: replies wait while that computer is off, and a comment older than 7 days gets none. Say this at Decision 2. If the test with a second account from its setup is not done, say that too.
+1. Read the row `Instagram reply` in `channel.md`. `ready: ManyChat` or `ready: Business Suite`: use the keyword, and ask the user at Decision 2 if that automation still works. `ready: own program`: `skillator:reply-studio-loki` must be installed, and its `status` must say that a token is stored. Then use the keyword. That program runs on the user's computer: replies wait while that computer is off, and a comment older than 7 days gets none. Say this at Decision 2. If the test with a second account from its setup is not done, say that too.
 2. If not, do not write "Comment ... and I send it". Offer its setup in one line at Decision 2 and use another honest end:
    - a question about the subject that a person can answer in one line, or "save this for later";
    - "The guide is in my profile", only if the user puts the link there.
