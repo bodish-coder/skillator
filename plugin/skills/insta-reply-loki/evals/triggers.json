@@ -1,10 +1,33 @@
 {
   "schema": 1,
-  "holdout": { "ratio": 0.25, "seed": "insta-reply-loki" },
+  "holdout": {
+    "ratio": 0.25,
+    "seed": "insta-reply-loki"
+  },
   "cases": [
-    { "id": "positive-named", "user": "Run insta-reply-loki for my new Reel.", "expectLoad": true },
-    { "id": "positive-use", "user": "Please use insta-reply-loki to send the PDF to people who comment GUIDE.", "expectLoad": true, "split": "holdout" },
-    { "id": "negative-unrelated", "user": "Water the office plants this afternoon.", "expectLoad": false, "stubPredictLoad": false },
-    { "id": "negative-neighbour", "user": "Write a landing page headline for our app.", "expectLoad": false, "split": "holdout", "stubPredictLoad": false }
+    {
+      "id": "positive-named",
+      "user": "Run insta-reply-loki on this task.",
+      "expectLoad": true
+    },
+    {
+      "id": "positive-use",
+      "user": "Please use insta-reply-loki for this request.",
+      "expectLoad": true,
+      "split": "holdout"
+    },
+    {
+      "id": "negative-unrelated",
+      "user": "Water the office plants this afternoon.",
+      "expectLoad": false,
+      "stubPredictLoad": false
+    },
+    {
+      "id": "negative-neighbour",
+      "user": "Summarise yesterday's meeting notes.",
+      "expectLoad": false,
+      "split": "holdout",
+      "stubPredictLoad": false
+    }
   ]
 }

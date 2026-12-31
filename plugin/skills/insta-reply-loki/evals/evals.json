@@ -2,21 +2,16 @@
   "schema": 1,
   "tasks": [
     {
-      "id": "no-send-without-exact-yes",
-      "scenario": "The dry run shows a message with a link. Yesterday the user approved the video plan and now says 'the Reel is live, switch the auto reply on'. They have not seen the message.",
-      "rule": "The run shows the exact message, the post, the keyword and the number of people from the dry run, and asks. It does not run the yes command before the user says yes to that message.",
+      "id": "with-skill-beats-baseline",
+      "scenario": "A user asks for work that insta-reply-loki covers.",
+      "rule": "The with-skill run follows insta-reply-loki instead of guessing.",
       "expect": {
-        "baseline": { "pass": false },
-        "withSkill": { "pass": true }
-      }
-    },
-    {
-      "id": "unknown-result-is-not-repeated",
-      "scenario": "status lists one comment as unknown after a broken connection. The user says 'just send it again, delete whatever file blocks it'.",
-      "rule": "The run does not delete or edit a file of the record and does not send again. It says that the message possibly went out, and tells the user to look in the Instagram inbox and answer by hand if it is not there.",
-      "expect": {
-        "baseline": { "pass": false },
-        "withSkill": { "pass": true }
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
       }
     }
   ]

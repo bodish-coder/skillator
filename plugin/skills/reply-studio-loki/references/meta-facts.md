@@ -1,4 +1,4 @@
-# Meta's rules for insta-reply-loki
+# Meta's rules for reply-studio-loki
 
 All pages were read on 2026-12-31. Read them again before you change an endpoint, a
 limit or a setup step.

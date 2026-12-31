@@ -512,11 +512,11 @@ Deactivating is deleting `.skillator/grayskull.md`.
   `/insta-plan`); find Reels in a long video (`/insta-clips`); make image posts and
   carousels as JPEG files with an installed Chrome or Edge (`/insta-image`,
   `/insta-carousel-images`).
-- **insta-reply-loki** — a person who comments your keyword on your own Instagram post gets
-  one private message with your link, from a small program on your own computer. Never two
-  messages for one comment, and nothing before your yes to the exact message. Replies wait
-  while the computer is off; a comment older than 7 days gets none. Needs your own Meta app,
-  new or existing.
+- **reply-studio-loki** — a person who comments your keyword on your own Instagram post gets
+  one private message with your link. You choose the way at the setup: ManyChat, Meta Business
+  Suite, our own free program, or by hand. Nothing goes out before your yes to the exact
+  message. The own program never sends two messages for one comment; it needs your own Meta app
+  and a computer that is on. `insta-reply-loki` is its old name.
 - **auto-optimus** — takes tickets from testing to done with test programs. It keeps a
   catalogue of every test program in the repo (`.skillator/test-catalogue.md`), turns each
   "Done when" into checks for a program or a person, and reuses, extends or repairs a program
