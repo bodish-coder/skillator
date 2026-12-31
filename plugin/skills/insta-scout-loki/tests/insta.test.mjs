@@ -138,15 +138,97 @@ test('refresh: after 24 hours once, then only near the end; an expired one stops
 test('setup: checks, then stores in a file for this user alone, never in a repo', async (t) => {
   const file = store(t, null);
   await assert.rejects(setup('short', { file }), /not a token/);
-  await assert.rejects(setup(TOKEN, { file, fetcher: api({ '/me': () => refuse(190) }).fetcher }), /expired/);
+  await assert.rejects(setup(TOKEN, { file, fetcher: two({}).fetcher }), /expired/);
   assert.throws(() => statSync(file));
-  assert.deepEqual(await setup(`\uFEFF${TOKEN}\r\n`, { file, fetcher: api({}).fetcher, now: NOW }), { account: 'crane.yard', stored: file });
+  assert.deepEqual(await setup(`\uFEFF${TOKEN}\r\n`, { file, fetcher: api({}).fetcher, now: NOW }), { account: 'crane.yard', login: 'instagram-login', stored: file });
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).token, TOKEN);
   if (process.platform === 'win32') assert.equal(aclSids(file).length, 1);
   else assert.equal(statSync(file).mode & 0o777, 0o600);
   const repo = join(file, '..', 'repo');
   mkdirSync(join(repo, '.git'), { recursive: true });
   assert.throws(() => saveToken(join(repo, 'sub', 'instagram.json'), { token: TOKEN }), /inside a git repo/);
+});
+
+/** Both hosts of Meta. A host without routes refuses the token as one that it cannot read. */
+function two(hosts) {
+  const calls = [];
+  const fetcher = async (href, init) => {
+    const u = new URL(href);
+    assert.ok(['https://graph.instagram.com', 'https://graph.facebook.com'].includes(u.origin), u.origin);
+    assert.deepEqual([init.method, init.redirect, u.searchParams.has('access_token')], ['GET', 'manual', false]);
+    calls.push({ host: u.host, path: u.pathname, fields: u.searchParams.get('fields'), auth: init.headers.authorization });
+    const routes = hosts[u.host], key = routes && Object.keys(routes).find((k) => u.pathname.endsWith(k));
+    const answer = !routes ? refuse(190) : key ? routes[key](u) : { data: [] };
+    return answer instanceof Response ? answer : Response.json(answer);
+  };
+  return { fetcher, calls, hosts: () => [...new Set(calls.map((c) => c.host))] };
+}
+const ONE = { '/me/assigned_instagram_accounts': () => ({ data: [{ id: '700', username: 'crane.yard' }] }) };
+
+test('A316 setup: the kind of the token comes from one read; the second host is asked only after "not a token of mine"', async (t) => {
+  const FB = 'graph.facebook.com', IG = 'graph.instagram.com';
+  const file = store(t, null), unified = two({ [FB]: ONE });
+  assert.deepEqual(await setup(TOKEN, { file, fetcher: unified.fetcher, now: NOW }), { account: 'crane.yard', login: 'unified-login', stored: file });
+  assert.deepEqual(unified.calls.map((c) => c.host), [IG, FB]);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { token: TOKEN, kind: 'unified-login', account: '700', saved_at: new Date(NOW).toISOString(), expires_at: null });
+  const old = two({ [IG]: { '/me': () => ({ username: 'crane.yard' }) }, [FB]: ONE });
+  assert.equal((await setup(TOKEN, { file, fetcher: old.fetcher, now: NOW })).login, 'instagram-login');
+  assert.deepEqual(old.hosts(), [IG]);
+  const odd = two({ [IG]: { '/me': () => Response.json({ error: { code: 190, error_subcode: 99 } }, { status: 401 }) }, [FB]: ONE });
+  assert.equal((await setup(TOKEN, { file, fetcher: odd.fetcher, now: NOW })).login, 'unified-login');
+  // each other refusal ends the setup at the first host
+  for (const answer of [() => refuse(10), () => refuse(4), () => refuse(100), () => refuse(1, '', 500), () => new Response('<p>'), () => { throw new Error('net'); }, () => new Response('', { status: 302, headers: { location: `https://${FB}/` } }),
+    ...[458, 459, 460, 463, 464, 467, 492].map((error_subcode) => () => Response.json({ error: { code: 190, error_subcode } }, { status: 400 }))]) {
+    const first = two({ [IG]: { '/me': answer }, [FB]: ONE });
+    await assert.rejects(setup(TOKEN, { file, fetcher: first.fetcher }), (e) => !e.message.includes(TOKEN));
+    assert.deepEqual(first.hosts(), [IG]);
+  }
+  for (const [data, says] of [[[], /covers no Instagram account/], [[{ id: '1', username: 'a' }, { id: '2', username: 'b' }], /covers 2 Instagram accounts/]]) {
+    await assert.rejects(setup(TOKEN, { file, fetcher: two({ [FB]: { '/me/assigned_instagram_accounts': () => ({ data }) } }).fetcher }), says);
+  }
+});
+
+test('A316 stats: a Unified Login token goes to graph.facebook.com only, is never refreshed, and gives the same rows', async (t) => {
+  const items = [1, 2, 3, 4].map((n) => media(n, 'p', { caption: n === 1 ? TOKEN : 'fine' }));
+  const routes = { ...ONE, '/700/media': () => ({ data: items }), '/700/stories': () => ({ data: [media(9, 'stories/crane.yard')] }), '/insights': (u) => insights(Number(u.pathname.split('/')[2]) * 100) };
+  const entry = { kind: 'unified-login', account: '700', saved_at: new Date(NOW - 90 * 24 * HOUR).toISOString() };
+  const run = two({ 'graph.facebook.com': routes });
+  const got = await stats({ file: store(t, entry), fetcher: run.fetcher, now: NOW });
+  assert.deepEqual([got.account, got.rows.map((r) => r.times_median), got.stories.length, got.notes], ['crane.yard', [1.6, 1.2, 0.8, 0.4], 1, []]);
+  assert.deepEqual(run.hosts(), ['graph.facebook.com']);
+  assert.ok(run.calls.every((c) => c.auth === `Bearer ${TOKEN}` && !/refresh/.test(c.path) && !/account_type/.test(c.fields)));
+  assert.ok(!JSON.stringify(got).includes(TOKEN));
+  // no other host, whatever this one says
+  for (const [answer, says] of [[() => refuse(190), /expired/], [() => refuse(10), /instagram_basic and instagram_manage_insights/], [() => refuse(10, 'the instagram account type is not business or creator'), /personal account/], [() => ({ data: [{ id: '5', username: 'x' }] }), /does not cover/]]) {
+    const stop = two({ 'graph.facebook.com': { '/me/assigned_instagram_accounts': answer }, 'graph.instagram.com': routes });
+    await assert.rejects(stats({ file: store(t, entry), fetcher: stop.fetcher, now: NOW }), says);
+    assert.deepEqual(stop.hosts(), ['graph.facebook.com']);
+  }
+  const none = two({});
+  await assert.rejects(stats({ file: store(t, { kind: 'constructor' }), fetcher: none.fetcher, now: NOW }), /do insta-setup again/);
+  assert.equal(none.calls.length, 0);
+});
+
+test('A316: a token file from before has no kind and goes to graph.instagram.com only, also when it is refused', async (t) => {
+  const run = two({ 'graph.facebook.com': ONE });
+  await assert.rejects(stats({ file: store(t), fetcher: run.fetcher, now: NOW }), /expired/);
+  assert.deepEqual(run.hosts(), ['graph.instagram.com']);
+});
+
+test('A316: a token of the other kind that a setup stores during a refresh goes to its own host', async (t) => {
+  const old = { saved_at: new Date(NOW - 25 * HOUR).toISOString() };
+  for (const answer of [() => ({ access_token: NEW, expires_in: 5183944 }), () => refuse(190), () => ({})]) {
+    const file = store(t, old), seen = [];
+    const fetcher = async (href, init) => {
+      const u = new URL(href);
+      seen.push([u.host, init.headers.authorization]);
+      if (u.pathname === '/refresh_access_token') { writeFileSync(file, JSON.stringify({ token: OTHER, kind: 'unified-login', account: '700', saved_at: new Date(NOW).toISOString() })); const a = answer(); return a instanceof Response ? a : Response.json(a); }
+      return Response.json(u.pathname.endsWith('accounts') ? ONE['/me/assigned_instagram_accounts']() : { data: [] });
+    };
+    await stats({ file, fetcher, now: NOW });
+    assert.ok(seen.length > 2);
+    assert.deepEqual([...new Set(seen.slice(1).map(String))], [`graph.facebook.com,Bearer ${OTHER}`]);
+  }
 });
 
 test('A286: an answer that repeats the token does not show it, whole, in part or encoded', async (t) => {
