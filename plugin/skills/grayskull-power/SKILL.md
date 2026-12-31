@@ -55,7 +55,7 @@ Handle unmatched tasks directly under section 3.
 | UI-only polish · TUI rendering · watch it live | `design-arwen` (never `frontend-design`) · `tui-tron` · `live-friday` |
 | A mock UI to make real · a spec only in chat · clone an app | `designui-galadriel` · `spec-watson` · `clone-odo` |
 | Screenshots · auth/secrets · a skill | `screenshot-argus` · `security-review` · `skill-prometheus` |
-| Store screenshot sets · an onboarding practice lesson · a video | `launch-hermes` · `tutorial-merlin` · `video-magic-loki` |
+| Store screenshot sets · an onboarding practice lesson · a video | `launch-hermes` · `tutorial-merlin` · `studio-loki` |
 | Merge · deploy · ending · resuming | `mergeprep-oracle`→`merge-smith` · `deploy-merlin`→`deploy-niyoj` · `handoff-cortana` · `resume-cortana` |
 | A staged run, marathon · written tasks · Obi-Wan | `relay-morpheus` · `tasks-sentinels` · `holo-r2d2` |
 | Own a long goal | `chief-fury` |
