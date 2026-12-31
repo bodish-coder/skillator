@@ -37,7 +37,8 @@ stays in the repo, and gives a person a short list to confirm.
 
 ## Helper
 
-`node <skill dir>/scripts/auto-optimus.mjs <command>`, from inside the repo. Only `setting auto|confirm` writes.
+`node <skill dir>/scripts/auto-optimus.mjs <command>`, from inside the repo. `run` writes a log and `setting auto|confirm` writes
+the setting; all else only reads.
 It needs `tickets-zordon` beside this skill.
 
 | Command | Gives |
@@ -47,6 +48,7 @@ It needs `tickets-zordon` beside this skill.
 | `tickets [--app <name>] [IDs]` | The `[%]` tickets. With IDs, the full rows |
 | `setting` | The closing setting: `confirm`, or `auto` if the user chose it |
 | `setting auto\|confirm` | Writes the choice of the user. See "Closing setting" |
+| `run <program> --log <file> [--fault]` | Runs one `node:test` program, writes its log with the commit of the code, and prints the numbers |
 | `ready <results.json>` | Which tickets to close, confirm, give to a person, mark as failed or continue |
 
 ## What the user can ask for
@@ -67,8 +69,9 @@ result yet. Write only a result that you saw.
 
 **3. Split each ticket.** Run `tickets`. Turn every part of "Done when" into one item.
 Do not drop, join or weaken a part. Write down every promise of the row, also those outside
-"Done when", before you look at a program: a list made from the tests that exist misses the others. Put the exact words of that part in `from`; `ready`
-refuses a ticket with words that no item quotes. Text that promises nothing goes in the
+"Done when", before you look at a program: a list made from the tests that exist misses the others. Put the exact words of that part in `from`, from any
+place in the row but not from a tag. `ready` refuses a ticket when "Done when" has words that no item quotes, and sends it to a
+person when the text outside "Done when" has them. Text that promises nothing goes in the
 `background` list of the ticket, and a person then confirms it. No "Done when": use what the
 ticket promises, and say so. Read [references/proof.md](references/proof.md) now: it has the rules for
 a promise in another document, a replaced promise and a check that cannot run here.
@@ -115,6 +118,24 @@ itself, put at least one fault in for each promise, and look for a fault that th
 If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
+Commit the test first. Then make each of the three logs with `run`, beside the results file and outside the repo.
+Make the control and the fault run in a separate worktree of the same commit, never in the repo itself:
+
+| Log | Where | Command |
+|---|---|---|
+| run | the repo | `run <program> --log <folder>/run.log` |
+| control | the separate worktree, with no change | `run <program> --log <folder>/control.log` |
+| fault | the separate worktree, with the fault in the product and not in the test | `run <program> --log <folder>/fault.log --fault` |
+
+`run` refuses changed code, files that are in no commit, files whose changes git hides, a path with other signs than letters,
+digits, spaces and `_ . / -`, and a fault run with no change. It does not check files that git ignores, such as `node_modules`:
+install them the same in both places. A log counts only for the code of its commit and for its own program: when the code changes, make the logs again. Never write or change a log yourself.
+For a program that is not `node:test`, or that needs options, keep its output and name it as the log: a person then decides.
+
+**A red run is not a pass**, also on a busy computer. Run the red files again alone and log that run too. A file that is
+red again has failed. A file that is now green is unstable: write the first run in `redRun`, and a person decides.
+Never write "load" as the reason.
+
 Add the new or changed program to the catalogue now; `ready` accepts only programs that are in it.
 
 **7. Write the results file** in the temporary folder of the host, and run `ready` on it.
@@ -124,11 +145,11 @@ Add the new or changed program to the catalogue now; `ready` accepts only progra
   { "text": "a discount over 100 gives 0", "from": "a discount over 100 % makes the total 0",
     "kind": "machine", "result": "pass",
     "program": "test/cart.test.mjs", "command": "node --test test/cart.test.mjs",
-    "evidence": "2026-12-27: 6 pass, 0 fail", "run": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
-    "control": "the same copy with the limit: 6 pass", "controlRun": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
-    "fault": "removed the limit: 150 gave -50", "faultRun": { "exit": 1, "pass": 5, "fail": 1, "skipped": 0 },
+    "evidence": "2026-12-27: 6 pass, 0 fail", "run": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0, "log": "run.log" },
+    "control": "the same copy with the limit: 6 pass", "controlRun": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0, "log": "control.log" },
+    "fault": "removed the limit: 150 gave -50", "faultRun": { "exit": 1, "pass": 5, "fail": 1, "skipped": 0, "log": "fault.log" },
     "choice": "extend: the file tests total() but not the limit",
-    "cases": { "normal": "pass: \"takes 10 percent off\"", "empty": "pass: \"no prices gives 0\"", "boundary": "pass: \"100 and 101 percent\"",
+    "cases": { "normal": "pass: \"a discount over 100 gives 0\"", "empty": "pass: \"no prices gives 0\"", "boundary": "pass: \"100 and 101 percent\"",
       "invalid": "n/a: the caller checks the type", "error": "n/a: no outside call", "repeated": "n/a: no state", "order": "n/a: no events",
       "permissions": "n/a: no permission involved", "platform": "n/a: one platform", "original-bug": "n/a: not a bug ticket" } },
   { "text": "the message looks right on a phone", "from": "the message looks right on a phone", "kind": "person" } ] }]
@@ -146,8 +167,9 @@ Each of the ten cases starts with one of these words, in exactly this form, and 
 | `open-central: ` | The same, and the promise is not true without it. The ticket then needs a person. An open `original-bug` always counts as central |
 
 `run`, `controlRun` and `faultRun` are the numbers that you saw for the current code, the control and the
-fault. Copy them from the output; never fill in a number that the program did not give. Count cancelled
-and todo tests as skipped. For a `pass`, quote the name of the test exactly as the program file has it.
+fault. Copy them from what `run` prints; never fill in a number that the program did not give. Count cancelled
+and todo tests as skipped. For a `pass`, quote the name of the test exactly as the log has it; it must be there one time only. The test in
+`normal` is the one that fails in the fault run. A failed item needs no `faultRun`; never use its red run as one.
 These reasons for `n/a` need no person; another reason can be right, but a person must judge it:
 
 | Case | Reason |
@@ -221,13 +243,19 @@ change the setting later: when they ask for it, run `setting` with their choice.
 a doubt. All of this must be true, or the ticket waits for a person, and `ready` prints why:
 
 - `run` and `controlRun` have exit 0, 1 pass or more, 0 fail and 0 skipped. `faultRun` has another exit
-  or a fail. All are whole numbers;
-- each case is a `pass` with the name of a test in the program, or an `n/a` with a reason from the table;
-- there is a "Done when" label. Each `from` is one whole part of it, and nothing is `background` or `replaced`;
+  and a failed test: with 0 pass and 0 fail it is a crash, and proves nothing. Each has a log of its own from `run` that says the same,
+  and there is no `redRun`;
+- each log is of the program of the item and of the present code: no code changed after its commit, and no code file is in no
+  commit. `TICKETS.md`, its archive, `.skillator` and `.claude/worktrees` do not count as code;
+- `ready` runs in the main checkout, because the ticket closes on its board; in another worktree each ticket waits for a person;
+- each case is a `pass` with the name of a test in the program that passed in the logs of `run` and `controlRun`, or an `n/a`
+  with a reason from the table. The test in `normal` failed in the log of `faultRun`;
+- there is a "Done when" label. Items quote all the text of the row, also the title and the text outside "Done when". Each `from` is
+  one whole part, and nothing is `background` or `replaced`;
 - the last result of each program in the catalogue is a pass, and `check` has no problem;
 - the row has only these tags: `app`, `src`, `priority`, `priority-rule`, `owner`, `tester`, `by`, `session`,
-  `working`, `work-history`, `verified: PASS <date>` and a `progress` that ends with `left: nothing`. The only
-  note is the session that holds the ticket;
+  `working`, `work-history`, `verified: PASS <date>` and `progress: left: nothing`, each with only an ID, a handle, a session code or
+  a name as its value. The only note is the session that holds the ticket;
 - the results file is newer than the setting file: a yes does not count for the run that asked for it.
   Never write or copy a results file again to make it newer.
 
