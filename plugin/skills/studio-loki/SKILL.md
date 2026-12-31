@@ -78,7 +78,7 @@ If the session cannot see an earlier folder, ask for it once. If there is none, 
 It works as it is. The user does not have to change a file.
 
 - **An unfinished episode with no `Platforms:` line** has one version. Do not ask the platform question. Finish it as its script and storyboard say, with no keyword and no PDF, unless the user asks for them.
-- **A new episode** gets the platform question. A missing row in `channel.md` is not an error: use a default, mark it "proposed", and show it with the next decision.
+- **A new episode** gets the platform question. A missing row in `channel.md` is not an error: use a default, mark it "proposed", and show it with the next decision. For a missing Instagram or give-away row, ask once as [references/setup.md](references/setup.md) says.
 - A vertical format in `channel.md` is the format of the Instagram version. If the user picks YouTube too, take the length from Stage 3 and show both lengths at Decision 2.
 
 ## First run: setup
@@ -90,12 +90,15 @@ Ask for these in one round, then write `channel.md`. For each unanswered point, 
 - Usual format and length (Stage 3)
 - Presenter: the user's HeyGen avatar and voice, or a voice-over with no face. List the avatars or voices from the account, with sample links, and let the user choose
 - Look: colours, font, logo, intro and outro
+- For Instagram: the Instagram account, and the Meta app for automatic replies: now, later, by hand or none
 - Where the give-away files are public: own site, Drive or another place, and who uploads them
 - Credit limit for each video and each service. Both versions of a topic share one limit
 - Subjects to avoid, and any material that must never leave the folder
 - Default publishing day and time
 
 Then check the connections ([references/services.md](references/services.md)) and the special skills. Report in one short list which are ready, which are missing, and how the workflow manages without each. Keep that list, with its date, in `channel.md`.
+
+The Instagram account, the Meta app and the give-away place have choices and steps: [references/setup.md](references/setup.md). Each one can wait, and none stops the first video. "Change my studio settings" (or "change my studio settings: PDF place") shows the rows of `channel.md` and changes only what the user names.
 
 Never store passwords, keys or tokens in this folder.
 
@@ -142,7 +145,7 @@ Read [references/platforms.md](references/platforms.md): lengths, frames, both v
 | `tube-write-loki` | The long script (`/tube-script`) and checked title and thumbnail pairs (`/tube-title`) | Open with the result or question. One idea in each beat. One request at the end |
 | `insta-write-loki` | The Reel script with its hook and screen text (`/insta-reel-script`) | The first two seconds work with the sound off. One idea, then one request |
 
-**Plan:** the viewer, the one takeaway, the hook, the outline. Look if `insta-reply-loki` is ready before you write the Instagram end; without it, that end has no keyword promise.
+**Plan:** the viewer, the one takeaway, the hook, the outline. Look if `insta-reply-loki` is ready before you write the Instagram end: the row `Instagram reply` in `channel.md`, then its `status`. Only `ready` and `by hand` permit a keyword promise.
 
 **Script:** short sentences for the ear, about 140 spoken words a minute, 120 for dense material. Tie each factual line to its entry in `research.md`.
 
