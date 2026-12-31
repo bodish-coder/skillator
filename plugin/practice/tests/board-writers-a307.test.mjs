@@ -304,6 +304,7 @@ for (const [who, edit] of [['ours', [['[ ] F2 - ours', '[x] F2 - ours']]], ['the
   });
 }
 
+const CHECK = ' (check: it can be the ID of either side)';
 // A314: a row archived after the published merge; an archived row is closed first, so it is edited too
 for (const [who, id, closed] of [['theirs', 'F3 (was F2)', true], ['theirs', 'F3 (was F2)', false], ['ours', 'F2', true]]) {
   test(`renumber-tickets: --merged with the row of ${who} in the archive${closed ? ', closed first' : ''} leaves no double ID and no wrong reference`, t => {
@@ -318,7 +319,7 @@ for (const [who, id, closed] of [['theirs', 'F3 (was F2)', true], ['theirs', 'F3
     if (who === 'theirs') {
       // "B9 - see F2" is of neither side: named for a person, and all else is done
       assert.equal(r.status, 1, r.stdout + r.stderr);
-      assert.deepEqual(r.stdout.split('\n').filter(l => /^unresolved/.test(l)), ['unresolved: TICKETS-archive.md:4: - [x] B9 - see F2']);
+      assert.deepEqual(r.stdout.split('\n').filter(l => /^unresolved/.test(l)), [`unresolved: TICKETS-archive.md:4: - [x] B9 - see F2${CHECK}`]);
       assert.equal(f.read('TICKETS.md'), board);
       assert.equal(f.read('TICKETS-archive.md'), `# Archive\n\n${archived.replace('F2', id)}- [x] B9 - see F2\n`);
     } else {
@@ -328,6 +329,128 @@ for (const [who, id, closed] of [['theirs', 'F3 (was F2)', true], ['theirs', 'F3
     for (const n of ['0-notes.md', 'a-notes.md']) assert.match(f.read(n), /^F3 is theirs$/m);
   });
 }
+
+// A315: what stays behind after a merge that is published already
+const mergedFixture = (t, before = () => {}) => {
+  const f = mergeFixture(t);
+  before(f);
+  f.git('merge', '-q', '--no-edit', 'feat');
+  const merge = f.git('rev-parse', 'HEAD');
+  return { f, again: () => f.run('sh', [script('renumber-tickets.sh'), '--merged', merge]) };
+};
+const unresolved = r => r.stdout.split('\n').filter(l => /^unresolved/.test(l)).sort();
+test('renumber-tickets: --merged names each later line with an old ID, does not write it, and says so again; lines that are ours are not named', t => {
+  const { f, again } = mergedFixture(t, f => {
+    appendFileSync(f.file('TICKETS.md'), '- [ ] B8 - ours, needs F2\n');
+    writeFileSync(f.file('ours.md'), 'F2 is ours\n');
+    f.git('add', '-A'); f.git('commit', '-qm', 'ours');
+  });
+  const later = { 'later.md': 'F2 later\nnot F20, not AF2\n', 'ours.md': 'F2 is ours\nmore\n', 'l\u00e4ter.md': 'F2 also\n' };
+  for (const [n, text] of Object.entries(later)) writeFileSync(f.file(n), text);
+  appendFileSync(f.file('0-notes.md'), 'F2 stage two\n');
+  // both rows of ours are closed later: they are still ours
+  writeFileSync(f.file('TICKETS.md'), f.read('TICKETS.md').replace('[ ] B8', '[x] B8').replace('[ ] F2 - ours', '[x] F2 - ours'));
+  f.git('add', '-A'); f.git('commit', '-qm', 'later');
+  const want = [`0-notes.md:3: F2 stage two`, 'later.md:1: F2 later', 'l\u00e4ter.md:1: F2 also'].map(l => `unresolved: ${l}${CHECK}`).sort();
+  const first = again();
+  assert.deepEqual(unresolved(first), want, first.stdout + first.stderr);
+  assert.equal(first.status, 1);
+  assert.match(f.read('TICKETS.md'), /F3 \(was F2\) - theirs/);
+  for (const [n, text] of Object.entries(later)) assert.equal(f.read(n), text);
+  f.git('commit', '-qam', 'renumber');
+  const second = again();
+  assert.deepEqual(unresolved(second), want, second.stdout + second.stderr);
+  assert.equal(second.status, 1);
+  assert.doesNotMatch(second.stdout, /no colliding|map:/);
+  assert.equal(f.git('status', '--porcelain'), '');
+  // repaired: the next run is content
+  for (const n of ['later.md', 'l\u00e4ter.md', '0-notes.md']) writeFileSync(f.file(n), f.read(n).replaceAll('F2', 'F3'));
+  const third = again();
+  assert.deepEqual([third.status, third.stdout], [0, 'no colliding ticket IDs\n'], third.stderr);
+});
+test('renumber-tickets: --merged names a line that both sides added, and a closed row of theirs that names the old ID without "check"', t => {
+  const { f, again } = mergedFixture(t, f => {
+    writeFileSync(f.file('same.md'), 'see F2\n'); f.git('add', '-A'); f.git('commit', '-qm', 'same');
+    f.git('switch', '-q', 'feat');
+    writeFileSync(f.file('same.md'), 'see F2\n');
+    writeFileSync(f.file('TICKETS.md'), f.read('TICKETS.md').replace('- [ ] F2 - theirs\n', '- [ ] F2 - theirs\n- [ ] F7 - theirs, needs F2\n'));
+    f.git('add', '-A'); f.git('commit', '-qm', 'same'); f.git('switch', '-q', 'main');
+  });
+  writeFileSync(f.file('TICKETS.md'), f.read('TICKETS.md').replace('[ ] F7', '[x] F7'));
+  f.git('commit', '-qam', 'close F7');
+  const r = again();
+  assert.deepEqual(unresolved(r).map(l => l.replace(/:\d+:/, ':')), ['unresolved: TICKETS.md: - [x] F7 - theirs, needs F2', `unresolved: same.md: see F2${CHECK}`], r.stdout + r.stderr);
+  assert.equal(r.status, 1);
+  assert.equal(f.read('same.md'), 'see F2\n');
+});
+test('renumber-tickets: the hooks do not stop for a local change that names an old ID', t => {
+  const f = mergeFixture(t);
+  writeFileSync(f.file('mine.md'), 'mine\n'); f.git('add', '-A'); f.git('commit', '-qm', 'mine');
+  assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+  writeFileSync(f.file('mine.md'), 'F2 is ours\n');
+  const r = f.run('git', ['merge', '-q', '--no-edit', 'feat']);
+  assert.match(r.stderr, /folded into merge commit/);
+  assert.doesNotMatch(r.stderr, /unresolved/);
+  assert.equal(f.git('status', '--porcelain'), 'M mine.md');   // git() trims
+});
+for (const autocrlf of ['false', 'true']) test(`renumber-tickets: line ends stay as they are, with core.autocrlf ${autocrlf}`, t => {
+  const f = mergeFixture(t), crlf = s => s.replaceAll('\n', '\r\n');
+  f.git('switch', '-q', 'feat');
+  writeFileSync(f.file('mixed.md'), 'one\nF2 lf\n');
+  f.git('add', '-A'); f.git('commit', '-qm', 'mixed'); f.git('switch', '-q', 'main');
+  f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+  f.git('config', 'core.autocrlf', autocrlf);
+  const text = { 'TICKETS.md': crlf(f.read('TICKETS.md')), '0-notes.md': crlf(f.read('0-notes.md')).trimEnd(), 'a-notes.md': f.read('a-notes.md'), 'mixed.md': 'one\r\nF2 lf\nlast\r\n' };
+  for (const [n, s] of Object.entries(text)) writeFileSync(f.file(n), s);
+  f.git('add', '-A');
+  const r = f.run('sh', [script('renumber-tickets.sh')]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(f.read('TICKETS.md'), text['TICKETS.md'].replace('F2 - theirs', 'F3 (was F2) - theirs'));
+  for (const n of ['0-notes.md', 'a-notes.md', 'mixed.md']) assert.equal(f.read(n), text[n].replace('F2', 'F3'), n);
+});
+for (const [what, copy, edit] of [['as it is', '- [ ] F2 - theirs\n', s => s], ['closed', '- [x] F2 - theirs\n', s => s], ['closed, with our row edited', '- [x] F2 - theirs\n', s => s.replace('[ ] F2 - ours', '[~] F2 - ours')]]) {
+  test(`renumber-tickets: --merged with the row of theirs on the board and in the archive (${what}) is refused, and both are named`, t => {
+    const { f, again } = mergedFixture(t);
+    writeFileSync(f.file('TICKETS.md'), edit(f.read('TICKETS.md')));
+    writeFileSync(f.file('TICKETS-archive.md'), `# Archive\n\n${copy}`);
+    f.git('add', '-A'); f.git('commit', '-qm', 'twice');
+    const r = again();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes('TICKETS.md:6: - [ ] F2 - theirs') && r.stderr.includes(`TICKETS-archive.md:3: ${copy.trim()}`), r.stderr);
+    assert.match(r.stderr, /nothing was written/);
+    assert.equal(r.stdout, '');
+    assert.equal(f.git('status', '--porcelain'), '');
+  });
+}
+test('renumber-tickets: in an open merge too, an incoming row that is there twice is refused', t => {
+  const f = mergeFixture(t);
+  f.git('switch', '-q', 'feat');
+  writeFileSync(f.file('TICKETS-archive.md'), '# Archive\n\n- [ ] F2 - theirs\n');
+  f.git('add', '-A'); f.git('commit', '-qm', 'twice'); f.git('switch', '-q', 'main');
+  f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+  const r = f.run('sh', [script('renumber-tickets.sh')]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /TICKETS\.md:6: .*TICKETS-archive\.md:3: .*nothing was written/);
+  notMoved(f);
+});
+for (const hook of ['pre-commit', 'post-merge']) test(`renumber-tickets: ${hook} keeps a staged TICKETS.md.lock out of the merge commit`, t => {
+  const f = mergeFixture(t);
+  if (hook === 'pre-commit') {
+    assert.equal(f.run('sh', [script('renumber-tickets.sh'), '--install']).status, 0);
+    f.git('merge', '-q', '--no-ff', '--no-commit', 'feat');
+    writeFileSync(f.file('TICKETS.md.lock'), HOLDER); f.git('add', '-A'); rmSync(f.file('TICKETS.md.lock'));
+    f.git('commit', '-q', '--no-edit');
+  } else {
+    f.git('merge', '-q', '--no-edit', 'feat');
+    // git add -A of another program, while our run holds the lock
+    const r = f.stubbed(['awk'], '*rowsf=*', 'git add TICKETS.md.lock', script('renumber-tickets.sh'), '--hook', 'post-merge');
+    assert.match(r.stderr, /folded into merge commit/, r.stdout + r.stderr);
+  }
+  assert.equal(f.git('rev-parse', 'HEAD^2'), f.git('rev-parse', 'feat'));
+  assert.doesNotMatch(f.git('ls-tree', '--name-only', 'HEAD'), /\.lock/);
+  assert.match(f.git('show', 'HEAD:TICKETS.md'), /\(was F2\) - theirs/);
+  assert.equal(f.git('status', '--porcelain'), '');
+});
 
 // ---- board-fresh, the two twins
 for (const twin of ['sh', ...(process.platform === 'win32' ? ['ps1'] : [])]) test(`board-fresh.${twin}: shows the warning for a duplicate ID after its fast-forward`, t => {
@@ -720,3 +843,38 @@ test('publish-plan: a commit with conflict markers in the board, the archive or 
   assert.equal(r.status, 0, r.stderr);
   assert.match(pushed(f), /B9 - a board with <<<<<<< HEAD/);
 });
+// A315
+for (const ignored of [false, true]) test(`publish-plan: git add -A of another program never puts TICKETS.md.lock into a commit (${ignored ? 'also ignored, added with -f' : 'not ignored'})`, t => {
+  const { f, args, during } = publishFixture(t);
+  remoteCommit(f, '.skillator/run-0001-y.md', '# RUN-0001 - y\n');   // a run is renumbered too: two commits under the lock
+  if (ignored) { writeFileSync(f.file('.gitignore'), '*.lock\n'); f.git('add', '.gitignore'); f.git('commit', '-qm', 'ignore'); }
+  const add = `run('git', ['add', '-f', 'TICKETS.md.lock'])`;
+  const r = during('mv', add);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(f.git('log', '--all', '--format=%h', '-m', '--', 'TICKETS.md.lock'), '');
+  // again for a merge without a run that moves, staged while git merges
+  args[2] = '.skillator/run-0002-x.md';
+  laterCommit(f, 'z.md');
+  f.git('commit', '-q', '--allow-empty', '-m', 'mine');
+  const m = during('--no-commit', add);
+  assert.equal(m.status, 0, m.stdout + m.stderr);
+  assert.match(m.stdout, /^published/m);
+  assert.equal(f.git('log', '--all', '--format=%h', '-m', '--', 'TICKETS.md.lock'), '');
+  // left in the index by another program before we start
+  laterCommit(f, 'y.md');
+  f.git('commit', '-q', '--allow-empty', '-m', 'mine too');
+  writeFileSync(f.file('TICKETS.md.lock'), HOLDER); f.git('add', '-f', 'TICKETS.md.lock'); rmSync(f.file('TICKETS.md.lock'));
+  const s = f.run(process.execPath, args);
+  assert.equal(s.status, 0, s.stdout + s.stderr);
+  assert.match(s.stdout, /^published/m);
+  assert.equal(f.git('log', '--all', '--format=%h', '-m', '--', 'TICKETS.md.lock'), '');
+  clean(f);
+});
+// the remote moves on after a publish; the index of the checkout is not touched
+function laterCommit(f, name) {
+  const wt = join(f.dir, 'rw'), at = (...args) => { const r = f.run('git', args, {}, wt); assert.equal(r.status, 0, r.stderr); };
+  if (!existsSync(wt)) f.git('worktree', 'add', '-q', wt, 'remote');
+  at('pull', '-q', '--ff-only', 'origin', 'main');
+  writeFileSync(join(wt, name), `${name}\n`);
+  at('add', name); at('commit', '-qm', name); at('push', '-q', 'origin', 'remote:main');
+}

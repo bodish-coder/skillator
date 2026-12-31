@@ -137,6 +137,9 @@ function strangers(root) {
   return [...staged, ...edited].filter(name => name !== 'TICKETS.md.lock');
 }
 
+// A315: git add -A of another program can stage our lock file; it is never part of a commit.
+const dropLock = root => git(root, ['rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', 'TICKETS.md.lock']);
+
 // A313: the message for a merge that must stay open: what to copy, and the undo that git accepts after it.
 function leaveOpen(root, why, foreign) {
   const unmerged = names(root, '--diff-filter=U'), merged = names(root, '--cached', 'HEAD'), deleted = names(root, '--cached', '--diff-filter=D', 'HEAD');
@@ -504,6 +507,7 @@ function main() {
       // A307: git writes the board in the merge and we write it around it, so one lock covers it all
       if (!isAnc) withLock(join(root, 'TICKETS.md'), `TICKETS.md is locked by another board edit; nothing was merged or pushed. After it finishes (delete TICKETS.md.lock if its program is gone) ${again()}`, () => {
         // what somebody else staged would go into our commits, and git refuses to merge over it
+        dropLock(root);
         const staged = names(root, '--cached');
         if (staged.length) die(`other files are staged: ${staged.join(', ')}. Nothing was merged or pushed. Commit or unstage them, then ${again()}`);
         const baseRes = git(root, ['merge-base', 'HEAD', remoteRef], { allowFail: true });
@@ -556,6 +560,7 @@ function main() {
             git(root, ['add', '--', newWf]);
           }
 
+          dropLock(root);
           const rc = git(root, ['commit', '-q', '-m', `plan: renumber ${newTag} (was ${lr.tag})`], { allowFail: true });
           if (rc.status !== 0) die(`git did not commit the renumbered run: ${oneLine(rc)}. Nothing was merged or pushed. ${halfRenumbered(root)}`);
           process.stdout.write(`map: ${lr.tag} -> ${newTag}\n`);
@@ -597,6 +602,7 @@ function main() {
         if (refused) die(undoMerge(root, refused));
 
         const mergeMsg = `merge: sync ${info.tag} with ${remote}/${branch}`;
+        dropLock(root);
         const mc = git(root, ['commit', '-q', '-m', mergeMsg], { allowFail: true });
         if (mc.status !== 0 && !/nothing to commit/i.test(mc.stdout + mc.stderr)) {
           die(undoMerge(root, `git did not commit the merge: ${oneLine(mc)}`));
