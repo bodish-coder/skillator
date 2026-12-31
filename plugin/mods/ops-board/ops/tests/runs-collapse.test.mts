@@ -173,6 +173,7 @@ test('F281: runLifecycle, runDotColor, runCollapseHead, finishedLine, runLines c
     complete: HEX.blue,
     merged: HEX.green,
     pushed: HEX.white,
+    unknown: 'inactive',
   })
 
   const planned = mkRun({ id: 'RUN-0101', done: 0, total: 2, planned: true })
@@ -187,14 +188,14 @@ test('F281: runLifecycle, runDotColor, runCollapseHead, finishedLine, runLines c
   assert.equal(runLifecycle(complete), 'complete')
   assert.equal(runLifecycle(merged), 'merged')
   assert.equal(runLifecycle(pushed), 'pushed')
-  assert.equal(runLifecycle(defaultFin), 'merged')
+  assert.equal(runLifecycle(defaultFin), 'unknown')   // B62: git has not answered
 
   assert.equal(runDotColor(planned), HEX.yellow)
   assert.equal(runDotColor(running), HEX.yellow)
   assert.equal(runDotColor(complete), HEX.blue)
   assert.equal(runDotColor(merged), HEX.green)
   assert.equal(runDotColor(pushed), HEX.white)
-  assert.equal(runDotColor(defaultFin), HEX.green)
+  assert.equal(runDotColor(defaultFin), 'inactive')
 
   for (const [run, expected] of [
     [planned, HEX.yellow],
@@ -275,10 +276,13 @@ test('B62: old, new, open and unknown commits get the state that git merge-base 
     assert.equal(load.status, 0, load.stderr)
     const main = (await repo.ok('rev-list', '--reverse', 'main')).trim().split('\n'), side = (await repo.ok('rev-parse', 'side^')).trim()
     const blob = (await repo.ok('rev-parse', 'main:README.md')).trim()
+    const tag = async (name: string, at: string) => { await repo.ok('tag', '-a', '-m', 'x', name, at); return (await repo.ok('rev-parse', name)).trim() }
+    const openTag = await tag('t-open', side), oldTag = await tag('t-old', main[3]!), topTag = await tag('t-top', main[20090]!), nested = await tag('t-nested', 't-open')
     const short = (sha: string) => sha.slice(0, 12)
     const kinds: [branch: string | null, shas: string[]][] = [
       [null, [short(main[3]!)]], [null, [main[4]!, short(main[20080]!)]], [null, [short(side)]], [null, [main[3]!, side]],
       [null, ['0123456789ab']], [null, [blob, short(main[20090]!)]], ['side', []], ['landed', []], [null, [short(main[1500]!)]], ['main', []], ['gone', []],
+      [null, [openTag]], [null, [short(oldTag)]], [null, [topTag]], [null, [nested]],
     ]
     const make = (n: number) => Array.from({ length: n }, (_, i): RunView => {
       const [branch, shas] = kinds[i % kinds.length]!
@@ -319,9 +323,46 @@ test('B62: the runs are on the board while git is still at work', async () => {
   const eng = makeEngine({ host, state: { ...initial(100, 30, NOW), tab: 'runs' }, email: null, once: true, onChange: () => { if (eng.state.runs.length) drawn() }, onQuit: () => {} })
   const all = eng.readAll()
   const first = await Promise.race([shown.then(() => 'runs'), new Promise(r => setTimeout(r, 5000, 'nothing'))])
+  assert.deepEqual(eng.state.runs.map(runDotColor), ['inactive'])   // not the green of a merged run
   go()
   await all
   assert.equal(first, 'runs')
+  assert.deepEqual(eng.state.runs.map(runDotColor), ['inactive'])   // for-each-ref failed
+})
+
+// B62: a repo as the fixture knows it - the recent lists hold nothing, so every commit needs the batch calls
+const [ON_MAIN, ON_REMOTE, OPEN_SHA, OPEN_TIP, TAG_ID] = ['1', '2', '3', '4', '5'].map(c => c.repeat(40)) as [string, string, string, string, string]
+const batchRepo = async (args: string[]) => {
+  const ok = (out: string) => ({ code: 0, out })
+  if (args[0] === 'for-each-ref') return ok([`refs/heads/main\t${ON_MAIN}\trefs/remotes/origin/main\t`, `refs/heads/open\t${OPEN_TIP}\t\t`,
+    `refs/remotes/origin/main\t${ON_REMOTE}\t\t`, ...(args.includes('refs/tags') ? [`refs/tags/v1\t${TAG_ID}\t\t\t${OPEN_SHA}`] : [])].join('\n') + '\n')
+  return ok(args[1] === '--ignore-missing' ? asked(args, [ON_MAIN, ON_REMOTE, OPEN_SHA, OPEN_TIP], [ON_MAIN, ON_REMOTE].join(), ON_REMOTE) : '')
+}
+const landed = (id: string, shas: string[], branch?: string) => mkRun({ id, done: 2, branch, stages: shas.map((x, k) => ({ n: k + 1, name: 's', state: 'x', landed: x }) as unknown as RunView['stages'][number]) })
+const batchRuns = [landed('open-sha', [OPEN_SHA]), landed('open-short', [OPEN_SHA.slice(0, 9)]), landed('open-mixed', [ON_REMOTE, OPEN_SHA]), landed('open-unknown', ['abcdef12', OPEN_SHA]),
+  landed('open-branch', [], 'open'), landed('open-tag', [TAG_ID.slice(0, 9)]), landed('merged', [ON_MAIN]), landed('pushed', [ON_REMOTE]), landed('none', [])]
+
+test('B62: a git call that fails, stops or is cut never makes a run merged or pushed that git did not say is', async () => {
+  const truth = await resolveRunLifecycles(batchRuns, { repoRoot: '/r', git: batchRepo })
+  assert.deepEqual(truth, { 'open-sha': 'complete', 'open-short': 'complete', 'open-mixed': 'complete', 'open-unknown': 'complete', 'open-branch': 'complete', 'open-tag': 'complete', merged: 'merged', pushed: 'pushed', none: 'merged' })
+  const bad = { null: null, '-1': { code: -1, out: ON_REMOTE + '\n' }, 128: { code: 128, out: '' }, cut: { code: -1, out: ON_REMOTE.slice(0, 20) } }
+  let calls = 0
+  await resolveRunLifecycles(batchRuns, { repoRoot: '/r', git: args => { calls++; return batchRepo(args) } })
+  assert.equal(calls, 6)
+  for (const [why, answer] of Object.entries(bad)) {
+    for (const from of [0, 1, 2, 3, 4, 5]) for (const to of [from, calls]) {   // one call, and that call with all after it
+      let n = 0
+      const got = await resolveRunLifecycles(batchRuns, { repoRoot: '/r', git: async args => { const i = n++; return i >= from && i <= to ? answer : batchRepo(args) } })
+      for (const [id, st] of Object.entries(got)) assert.equal(st, truth[id], `${id}, call ${from}-${to} answers ${why}`)
+    }
+  }
+})
+
+test('B62: with no answer from git a run keeps the state it had, and one with none is not drawn as merged', () => {
+  const list = 'RUN-0032  one  2/2 done\nRUN-0033  two  2/2 done\n'
+  const s = onRuns(initial(100, 30, NOW), list, {}, {}, { 'RUN-0032': 'complete' })
+  const after = onRuns(s, list, {}, {}, {})
+  assert.deepEqual(after.runs.map(runLifecycle), ['complete', 'unknown'])
 })
 
 test('F281: resolveRunLifecycles handles zero finished runs, git unavailable, and all lifecycle cases', async () => {

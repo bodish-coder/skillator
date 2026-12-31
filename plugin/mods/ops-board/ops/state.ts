@@ -1275,7 +1275,7 @@ export function onUsage(s: State, levelOut: string, now: number): Step {
 export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}, lifecycles?: Record<string, RunLifecycle>): State {
   const prevById = new Map(s.runs.map(r => [r.id, r]))
   const parsed = parseRuns(list, chains, scripts).map(r => {
-    const lc = lifecycles ? lifecycles[r.id] : prevById.get(r.id)?.lifecycle
+    const lc = lifecycles?.[r.id] ?? prevById.get(r.id)?.lifecycle
     return lc ? { ...r, lifecycle: lc } : r
   })
   const runs = orderRuns(parsed)   // F99: finished runs after the active ones

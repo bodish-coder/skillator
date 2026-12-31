@@ -48,7 +48,7 @@ export type Stage = { n: number; code: string; ticket: string; title: string; af
                       model?: string | null   // F273: seat/model tokens after the ticket id on the `tickets:` line
                       landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string   // F99: the run file's landed cell (a sha), when it has one
                       noChainBlock?: boolean }   // B68: a `## Stages` row added mid-run (`relay-morpheus add`) with no `## Chain` block
-export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed'
+export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed' | 'unknown'
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched
                         read?: 'ok' | 'failed'                // F273: its run file; none: not read (yet) - a finished run is read when opened

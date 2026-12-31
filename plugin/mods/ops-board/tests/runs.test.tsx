@@ -1095,17 +1095,17 @@ test('F99 pure: isFinished, orderRuns, finishedLine, stampAge, engageOf refuses 
   const [a, b, c] = [mk('RUN-0011', 3, 3), mk('RUN-0012', 2, 4), mk('RUN-0013', 0, 0)]
   expect([a, b, c].map(isFinished)).toEqual([true, false, false])
   expect(orderRuns([a, b, c]).map(r => r.id)).toEqual(['RUN-0012', 'RUN-0013', 'RUN-0011'])
-  // F273: a finished run's header leads with its dim fold caret, then the green dot, then dim text
+  // F273: a finished run's header leads with its dim fold caret, then its dot, then dim text
   const l = finishedLine(a)
   expect(l.key).toBe('run:RUN-0011')
   expect(l.segs[0]).toEqual({ text: '▸ ', dim: true })
-  expect(l.segs[1]).toEqual({ text: '●', color: HEX.green })
+  expect(l.segs[1]).toEqual({ text: '●', color: 'inactive' })   // B62: git has not said merged or pushed
   expect(l.segs[2]!.dim).toBe(true)
   expect(l.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
   // the header the pane draws: dim only when finished; the caret says open or closed
   const h = runCollapseHead(a, false)
   expect(h.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
-  expect([h.segs[1]!.color, h.segs[2]!.dim]).toEqual([HEX.green, true])
+  expect([h.segs[1]!.color, h.segs[2]!.dim]).toEqual(['inactive', true])
   expect(runCollapseHead(b, true).segs.map(s => s.text).join('')).toBe('▾ ● RUN-0012  t RUN-0012  2/4 done')
   expect(runCollapseHead(b, true).segs[2]!.dim).toBe(false)
   expect(stampAge(stampAgo(5), NOW)).toBe(5)
@@ -1400,6 +1400,25 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 }
+
+test('B62: a finished run is grey until git answers, and keeps its colour when git fails later', async ($, on) => {
+  const [w, clock] = world(on)
+  w.list = [row('0022', 'merged unpushed', 2, 2), ''].join('\n')
+  await start($, clock)
+  const ui = await runsTab($, 'desktop')
+  const dot = async () => dotColor(await ui.find({ key: 'run:RUN-0022' }))
+  expect(await dot()).toBe('inactive')   // for-each-ref failed
+  const sha = '1'.repeat(40)
+  w.files['/r/.skillator/run-0022-merged.md'] = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 1 | S1 F47 | x | build | - | 1111111 |\n'
+  w.forEachRef = `refs/heads/main\t${sha}\t\t`
+  w.revList = { 'refs/heads/main': sha }
+  await clock.advance(60_000)
+  expect(await dot()).toBe(HEX.green)
+  w.forEachRef = undefined
+  await clock.advance(60_000)
+  expect(await dot()).toBe(HEX.green)
+  await ui.unmount()
+})
 
 test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+ runs, preserves F275, and tints action buttons', async ($, on) => {
   const [w, clock] = world(on)

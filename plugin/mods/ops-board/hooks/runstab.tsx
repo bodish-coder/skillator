@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, ProcessRunResult, RenderElement, SelectProps, TextProps } from 'claude-code'
-import type { Board, Diagnose, Engage, RunView, Stage, StartRunDraft } from '../types'
+import type { Board, Diagnose, Engage, RunLifecycle, RunView, Stage, StartRunDraft } from '../types'
 import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
@@ -72,10 +72,10 @@ async function readRun($: EngineInterface, run: RunView, root: string): Promise<
   } finally { reading.delete(run.id) }
 }
 
-// The runs of the last list, each with the lifecycle it had.
-async function showRuns($: EngineInterface): Promise<void> {
+// The runs of the last list, each with its new lifecycle, or the one it had.
+async function showRuns($: EngineInterface, lifecycles: Record<string, RunLifecycle> = {}): Promise<void> {
   await update($, runsA, rs => viewRuns(runList).map(r => {
-    const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
+    const lifecycle = lifecycles[r.id] ?? rs?.find(x => x.id === r.id)?.lifecycle
     return lifecycle ? { ...r, lifecycle } : r
   }))
 }
@@ -108,28 +108,22 @@ export async function pollRuns($: EngineInterface): Promise<void> {
       while (next < open.length) await readRun($, open[next++]!, root)
     }
     await Promise.all(Array.from({ length: Math.min(CHAIN_STATUS_AT_ONCE, open.length) }, worker))
-    let runs = viewRuns(r.out)
     runList = r.out
-    if (runs.some(isFinished)) {
-      await showRuns($)   // B62: the runs do not wait for git
+    await showRuns($)
+    if (viewRuns(r.out).some(isFinished)) {   // B62: the runs do not wait for git
       const g = await gitAsker($)
       // F273: the run files as they are now, not the texts kept since they were opened
-      const lifecycles = await resolveRunLifecycles(parseRuns(r.out, {}), {
+      await showRuns($, await resolveRunLifecycles(parseRuns(r.out, {}), {
         repoRoot: norm(root),
         git: async args => {
           const res = await g.ask(args)
-          return res ? { code: res.isStdoutTruncated ? 1 : res.exitCode, out: res.stdout } : null   // a cut list would call a commit merged
+          return res ? { code: res.isStdoutTruncated ? -1 : res.exitCode, out: res.stdout } : null   // a cut answer is none
         },
         listDir: async dir => (await $.fs.list(dir)).map(e => e.name),
         readFile: path => $.fs.read(path),
-      })
-      runs = viewRuns(r.out)   // F273: with a run read while git was asked
-      for (const run of runs) {
-        const lc = lifecycles[run.id]
-        if (lc) run.lifecycle = lc
-      }
+      }))
     }
-    await update($, runsA, () => runs)
+    const runs = viewRuns(r.out)   // F273: with a run read while git was asked
     const first = runs.find(x => x.done < x.total)
     const text = first ? `${first.id} ${first.done}/${first.total}` : null
     if (text !== await read($, relayA)) await update($, relayA, () => text)

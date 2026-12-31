@@ -32,16 +32,18 @@ const STATUS_BOX: Record<RunStatus, Box> = { completed: 'x', running: '~', pendi
 export const statusColor = (st: RunStatus): Color => paint(STATUS_BOX[st])
 // F281: run dot lifecycle colours — yellow while planned/running, blue when all stages are
 // complete but unmerged, green when merged/committed to main but unpushed, white when pushed.
+// B62: grey while git has not said which (not asked yet, or its call failed).
 export const LIFECYCLE_COLOR: Record<RunLifecycle, Color> = {
   active: HEX.yellow,
   complete: HEX.blue,
   merged: HEX.green,
   pushed: HEX.white,
+  unknown: 'inactive',
 }
 // Relay counts landed, re-planned and rejected stages as closed.
 export const isFinished = (r: RunView) => r.total > 0 && r.done >= r.total
 export const runLifecycle = (r: RunView): RunLifecycle =>
-  !isFinished(r) ? 'active' : (r.lifecycle ?? 'merged')
+  !isFinished(r) ? 'active' : (r.lifecycle ?? 'unknown')
 export const runDotColor = (r: RunView): Color => LIFECYCLE_COLOR[runLifecycle(r)]
 // Active runs in list order, then the finished ones - a finished run sorts below every active one.
 export const orderRuns = (runs: RunView[]) => [...runs.filter(r => !isFinished(r)), ...runs.filter(isFinished)]
