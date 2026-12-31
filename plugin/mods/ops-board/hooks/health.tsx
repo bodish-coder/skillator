@@ -204,7 +204,7 @@ export async function HealthTab($: EngineInterface, els: Els, v: HealthView): Pr
         <Select key="update:scope" label="Skillator" value={scope}
           options={[{ value: 'profile', label: 'Current profile' }, { value: 'all', label: 'All hosts' }]}
           onSelect={value => update($, updateScopeA, () => value === 'all' ? 'all' : 'profile')} />
-        <Button key="update:run" onPress={() => runSkill($, scope === 'all' ? 'skillator-update-all' : 'skillator-update', '')}>{tint(Text, 'Update', { active: true })}</Button>
+        <Button key="update:run" plain hotkey="d" onPress={() => runSkill($, scope === 'all' ? 'skillator-update-all' : 'skillator-update', '')}>{tint(Text, 'Update', { active: true })}</Button>
       </Box>,
     ]
     return l.key

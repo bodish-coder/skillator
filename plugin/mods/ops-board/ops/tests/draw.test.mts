@@ -401,7 +401,7 @@ test('F76: a status dot on every run and stage row, coloured as the Tickets tab'
   const line = (re: RegExp) => segs.find(l => re.test(l.map(x => x.text).join('')))
   const dot = (re: RegExp) => line(re)?.find(x => x.text === '●')?.color
   assert.equal(dot(/RUN-0012  board sweep/), HEX.yellow)     // dispatched, not all landed: in progress
-  assert.equal(dot(/RUN-0011  older run/), HEX.green)       // all landed: completed
+  assert.equal(dot(/RUN-0011  older run/), 'inactive')       // all landed; B62: git has not said merged or pushed
   assert.equal(dot(/RUN-0014  planned one/), HEX.yellow)      // F281: planned run dot is yellow (active); stage dots keep orange
   assert.equal(dot(/s1 F1/), HEX.green)
   assert.equal(dot(/s2 F2/), HEX.red)                // failed keeps its red
@@ -418,7 +418,7 @@ test('F99: finished runs after the active ones, their rows dim', () => {
   assert.ok(i12 >= 0 && i11 > i12, f.join('\n'))
   const segs = frameSegs({ ...r, rows: 40 })
   const line = segs.find(l => /RUN-0011  older run/.test(l.map(x => x.text).join('')))!
-  assert.equal(line.find(x => x.text === '●')?.color, HEX.green)
+  assert.equal(line.find(x => x.text === '●')?.color, 'inactive')
   assert.ok(line.filter(x => x.text !== '●' && x.text.trim()).every(x => x.dim), JSON.stringify(line))
 })
 // T7a, as the mock's "Add person" frame and Team view (the mock wins over the block's

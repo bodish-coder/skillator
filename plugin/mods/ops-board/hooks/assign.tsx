@@ -313,9 +313,9 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
           <Button key={'priority:auto-option:' + value} plain variant={(draft.selection[picker.key] ?? '-') === value ? 'primary' : undefined}
             onPress={() => setFilter(picker.key, value)}>{tint(Text, value, { active: (draft.selection[picker.key] ?? '-') === value })}</Button>)}
         <Box flexDirection="row" flexWrap="wrap" gap={2}>
-          {start > 0 && <Button key="priority:auto-previous" plain onPress={() => setPicker({ ...picker, page: picker.page - 1 })}>{tint(Text, 'Previous')}</Button>}
-          {start + pageSize < values.length && <Button key="priority:auto-next" plain onPress={() => setPicker({ ...picker, page: picker.page + 1 })}>{tint(Text, 'Next')}</Button>}
-          <Button key="priority:auto-back" plain onPress={() => setPicker(null)}>{tint(Text, 'Back')}</Button>
+          {start > 0 && <Button key="priority:auto-previous" plain hotkey="p" onPress={() => setPicker({ ...picker, page: picker.page - 1 })}>{tint(Text, 'Previous')}</Button>}
+          {start + pageSize < values.length && <Button key="priority:auto-next" plain hotkey="n" onPress={() => setPicker({ ...picker, page: picker.page + 1 })}>{tint(Text, 'Next')}</Button>}
+          <Button key="priority:auto-back" plain hotkey="b" onPress={() => setPicker(null)}>{tint(Text, 'Back')}</Button>
         </Box>
       </Box>
     )
@@ -332,7 +332,7 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         return Select && optionsFor(key, values).length <= 64
           ? <Select key={elementKey} label={label} value={value} options={optionsFor(key, values).map(option => ({ value: option, label: option }))}
               onSelect={option => setFilter(key, option)} />
-          : <Button key={elementKey} plain onPress={() => setPicker({ key, page: 0 })}>{tint(Text, label + ' ' + value)}</Button>
+          : <Button key={'priority:auto-filter:' + key} plain onPress={() => setPicker({ key, page: 0 })}>{tint(Text, label + ' ' + value)}</Button>
       })}
       {draft.busy && <Text dimColor>Working…</Text>}
       {draft.error && <Box key="priority:auto-error"><Text color="error" wrap="wrap">{draft.error}</Text></Box>}
@@ -340,9 +340,9 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         <Text>{draft.preview.count}</Text><Text wrap="wrap">{draft.preview.levels}</Text>
       </Box>}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
-        {!draft.busy && <Button key="priority:auto-preview" plain onPress={() => { void runAutoPriority($) }}>{tint(Text, 'Preview')}</Button>}
-        {draft.preview?.token && <Button key="priority:auto-save" variant="primary" onPress={() => {}}>{tint(Text, 'Save', { active: true })}</Button>}
-        <Button key="priority:auto-cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
+        {!draft.busy && <Button key="priority:auto-preview" plain hotkey="p" onPress={() => { void runAutoPriority($) }}>{tint(Text, 'Preview')}</Button>}
+        {draft.preview?.token && <Button key="priority:auto-save" plain hotkey="s" variant="primary" onPress={() => {}}>{tint(Text, 'Save', { active: true })}</Button>}
+        <Button key="priority:auto-cancel" plain hotkey="c" onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>
       {draft.preview?.changes.length ? <Box key="priority:auto-changes"><Text wrap="wrap">{draft.preview.changes.join('\n')}</Text></Box> : null}
     </Box>
@@ -528,8 +528,8 @@ export async function renderForm($: EngineInterface, e: RenderInput<'Pane'>): Pr
         {priority.preview && <Box key="priority:preview"><Text wrap="wrap">{priority.preview.change}</Text></Box>}
         {priority.result && <Box key="priority:result"><Text color="error" wrap="wrap">{priority.result}</Text></Box>}
         <Box flexDirection="row" gap={2}>
-          {priority.preview && level && <Button key="priority:save" variant="primary" onPress={() => { void changePriority($, priority, level, true) }}>{tint(Text, 'Save', { active: true })}</Button>}
-          <Button key="priority:cancel" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
+          {priority.preview && level && <Button key="priority:save" plain hotkey="s" variant="primary" onPress={() => { void changePriority($, priority, level, true) }}>{tint(Text, 'Save', { active: true })}</Button>}
+          <Button key="priority:cancel" plain hotkey="c" onPress={() => { void closeForm($) }}>{tint(Text, 'Cancel')}</Button>
         </Box>
       </Box>
     )

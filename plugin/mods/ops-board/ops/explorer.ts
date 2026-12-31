@@ -627,6 +627,7 @@ export function confirmExplorerAction(s: State): Step {
   const plan = s.explorer.action
   if (!plan || isActionRunning(plan)) return { state: s, effects: [] }
   if (s.explorer.staging?.length) return { state: { ...s, toast: STAGES_RUN }, effects: [] }
+  if (plan.args.at(-1) === '--abort') return abortExplorerConflict(s)
   if (!plan.args.length) return { state: { ...s, toast: '■ pick a branch first' }, effects: [] }
   // F156: a confirm whose action already ran (failed or uncertain) is never run again as it stands:
   // the repository is read again by opening the action anew
@@ -736,7 +737,11 @@ export function explorerConfirmKey(s: State, k: Key): Step | null {
     return { state: { ...s, explorer: { ...s.explorer, action: null } }, effects: [] }
   }
   if (activeAction.conflictAi && activeAction.result) {
-    if (k.name === 'a') return abortExplorerConflict(s)
+    if (k.name === 'a') {   // F115: asks first, as push and merge do
+      const action: Action = { ...activeAction, args: abortConflictArgs(activeAction.kind), result: null, conflictAi: false, runState: null, aiReview: null,
+        warn: ['The conflict resolutions made so far are lost.'] }
+      return { state: { ...s, explorer: { ...s.explorer, action } }, effects: [] }
+    }
     if (k.name === 'm') {
       // F153/F154: this app has no Claude session to hand off to - said as blocked, with the
       // prompt to run there; the conflict is left exactly as git left it

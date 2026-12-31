@@ -180,28 +180,48 @@ test('Graph browser sign-in cancels a pending exchange without writing a late to
   assert.equal(existsSync(graphTokenPath(e)), false)
 })
 
-test('Graph browser sign-in serializes signout before a waiting token commit', async () => {
+// The token commit and a signout wait for one lock; `first` gets it. The turn is fixed, not raced: the commit reads the
+// state folder just before it asks for the lock, and there the release and the signout's wait get their timers, of the
+// 25 ms the commit waits too. Equal timers of one turn fire in the order they were set.
+async function signoutBesideCommit(first) {
   const e = browserEnv()
   await graphSigninStart({ env: e })
-  let interaction
-  let signout
   const filename = 'graph-signin.lock'
-  const result = await graphSigninWait({ env: e, opener: value => {
+  let interaction, signout, lock
+  const start = () => { signout = cancelGraphSignin({ env: e, signout: true }) }
+  const env = new Proxy(e, { get(target, key) {
+    if (key === 'SKILLATOR_TEAMS_STATE' && lock && !signout) {
+      const held = lock
+      lock = null
+      setTimeout(() => releaseInboxLock(e.SKILLATOR_TEAMS_STATE, held, filename), 25)
+      if (first === 'signout') start(); else queueMicrotask(start)
+    }
+    return target[key]
+  } })
+  const result = await graphSigninWait({ env, opener: value => {
     const url = new URL(value)
     const location = new URL(url.searchParams.get('redirect_uri'))
     interaction = localCallback(location, `/?state=${url.searchParams.get('state')}&code=late`)
     return true
   }, fetch: async () => {
-    const lock = tryInboxLock(e.SKILLATOR_TEAMS_STATE, { filename })
+    lock = tryInboxLock(e.SKILLATOR_TEAMS_STATE, { filename })
     assert.ok(lock)
-    signout = cancelGraphSignin({ env: e, signout: true })
-    setTimeout(() => releaseInboxLock(e.SKILLATOR_TEAMS_STATE, lock, filename), 80)
     return new Response(JSON.stringify({ access_token: 'late-access', refresh_token: 'late-refresh' }))
   } })
   await interaction
+  const written = existsSync(graphTokenPath(e))
   await signout
-  assert.deepEqual(result, { result: 'cancelled' })
   assert.equal(existsSync(graphTokenPath(e)), false)
+  assert.equal(existsSync(graphDevicePath(e)), false)
+  return { result, written }
+}
+
+test('Graph browser sign-in: a signout that gets the lock before the token commit cancels it', async () => {
+  assert.deepEqual(await signoutBesideCommit('signout'), { result: { result: 'cancelled' }, written: false })
+})
+
+test('Graph browser sign-in: a signout that gets the lock after the token commit clears the token', async () => {
+  assert.deepEqual((await signoutBesideCommit('commit')).result, { result: 'signedin' })
 })
 
 test('Graph browser completion cannot erase a replacement attempt', async () => {

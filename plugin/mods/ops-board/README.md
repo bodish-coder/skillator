@@ -110,10 +110,18 @@ Page and form buttons show their alphabet shortcut (for example `a: Accept all`,
 member (press a member to select them); elsewhere, moving focus to another eligible
 row moves the shortcut. Where no row is selected, the first eligible row is current
 (Messages starts with the newest). Workflows uses `e` and `d` for
-one current run. Existing Tickets and page keys, Tab, Enter and Esc stay available.
+one current run, `i` for the details of the stage under the focus and `x` for the run list
+(where it is no native Select; `u` and `n` turn its pages). In Docs `m` marks the ticket under the focus complete. Its git buttons are `k` refresh, `f` fetch, `q` commit, `l` pull,
+`h` push, `m` merge, `v` revert (on a selected commit), `b` switch and `t` auto-fetch
+(`y` enables it, `t` cancels); in a git conflict `j` hands off and `z` opens the abort
+confirm, as push and merge do: nothing is dropped before `y`. The Dashboard has `f` Force
+resume, `k` Refresh git, `g` Git, `l` local, `i` incoming and `m` Mark seen beside its
+quick words. Health has `d` for Update. Tabs, view switches, list rows and the choices of a
+field have no letter: focus them and press Enter. The terminal board keeps its own git
+letters, printed on its buttons; they act while the cursor is in Commits. Existing Tickets and page keys, Tab, Enter and Esc stay available.
 
 Connect Teams (F245): sign in, pick the team and channel, modes, link, first pull - teams-uhura references/setup.md 0a.
-On Messages, `f` shows only the messages that mention you and `e` turns every-minute pulls on or off (Graph inbound).
+On Messages, `f` shows only the messages that mention you and `t` turns every-minute pulls on or off (Graph inbound).
 
 Forms with text fields say `Tab to actions; letters there`: their shortcuts are
 absent while typing and become available on a current non-text form control.

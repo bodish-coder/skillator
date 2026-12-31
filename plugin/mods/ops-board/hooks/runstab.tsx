@@ -1,11 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, ProcessRunResult, RenderElement, SelectProps, TextProps } from 'claude-code'
-import type { Board, Diagnose, Engage, RunView, Stage, StartRunDraft } from '../types'
+import type { Board, Diagnose, Engage, RunLifecycle, RunView, Stage, StartRunDraft } from '../types'
 import type { AgentsView } from './agentstab'
 import { gitBin, runCall } from './lib/host'
 import { parseBoard } from './lib/board'
 import { norm } from './lib/calls'
-import { isSettled, needsRead, keptText, noStagesText, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf } from './lib/runs'
+import { isSettled, needsRead, keptText, noStagesText, parseRuns, resolveRunLifecycles, runAt, scriptPathOf, textsOf, withLifecycle } from './lib/runs'
 import type { RunText } from './lib/runs'
 import { continuePrompt, eligibleRunTickets, engageOf, isFinished, orderRuns, parseFollowupOut, runCollapseHead, stageDetailLines, stageSummaryParts, stageTickets as ticketsOf, startRunCmd } from './lib/runlines'
 import type { RunLine } from './lib/runlines'
@@ -72,19 +72,20 @@ async function readRun($: EngineInterface, run: RunView, root: string): Promise<
   } finally { reading.delete(run.id) }
 }
 
+// The runs of the last list, each with what git said of it now, or the state it can keep.
+async function showRuns($: EngineInterface, lifecycles?: Record<string, RunLifecycle>, landed?: Record<string, string>): Promise<void> {
+  await update($, runsA, rs => viewRuns(runList).map(r => withLifecycle(r, rs ?? [], lifecycles, landed)))
+}
+
 // F273: the polls leave finished runs unread; opening one reads it, each time, without waiting for a poll. An open run's file is the poll's.
 export async function readOpenedRun($: EngineInterface, id: string): Promise<void> {
   const run = (await read($, runsA))?.find(r => r.id === id)
   if (!run || !(isSettled(run) || run.read === 'failed') || reading.has(id)) return
   if (!runList) return pollRuns($)   // the module came back after the runs were listed
-  const show = () => update($, runsA, rs => viewRuns(runList).map(r => {
-    const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
-    return lifecycle ? { ...r, lifecycle } : r
-  }))
   unread.delete(id)
-  await show()
+  await showRuns($)
   await readRun($, run, (await $.session.repo())?.root ?? '')
-  await show()
+  await showRuns($)
   if (unread.has(id) && (await read($, runsA))?.some(r => r.id === id && r.read === 'ok')) say($, keptText(id))
 }
 
@@ -104,27 +105,23 @@ export async function pollRuns($: EngineInterface): Promise<void> {
       while (next < open.length) await readRun($, open[next++]!, root)
     }
     await Promise.all(Array.from({ length: Math.min(CHAIN_STATUS_AT_ONCE, open.length) }, worker))
-    let runs = viewRuns(r.out)
-    if (runs.some(isFinished)) {
-      const g = await gitAsker($)
+    runList = r.out
+    await showRuns($)
+    if (viewRuns(r.out).some(isFinished)) {   // B62: the runs do not wait for git
+      const g = await gitAsker($), landed: Record<string, string> = {}
       // F273: the run files as they are now, not the texts kept since they were opened
-      const lifecycles = await resolveRunLifecycles(parseRuns(r.out, {}), {
+      await showRuns($, await resolveRunLifecycles(parseRuns(r.out, {}), {
+        landed,
         repoRoot: norm(root),
         git: async args => {
           const res = await g.ask(args)
-          return res ? { code: res.exitCode, out: res.stdout } : null
+          return res ? { code: res.isStdoutTruncated ? -1 : res.exitCode, out: res.stdout } : null   // a cut answer is none
         },
         listDir: async dir => (await $.fs.list(dir)).map(e => e.name),
         readFile: path => $.fs.read(path),
-      })
-      runs = viewRuns(r.out)   // F273: with a run read while git was asked
-      for (const run of runs) {
-        const lc = lifecycles[run.id]
-        if (lc) run.lifecycle = lc
-      }
+      }), landed)
     }
-    runList = r.out
-    await update($, runsA, () => runs)
+    const runs = viewRuns(r.out)   // F273: with a run read while git was asked
     const first = runs.find(x => x.done < x.total)
     const text = first ? `${first.id} ${first.done}/${first.total}` : null
     if (text !== await read($, relayA)) await update($, relayA, () => text)
@@ -587,8 +584,6 @@ async function onPickRun($: EngineInterface, val: string): Promise<void> {
 }
 
 export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols: number, ascii = false): Promise<RenderElement[]> {
-  const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
-  if (sr) return []
   const { Box, Text, Button, Select } = els
   const pickerOpen = await read($, runsPickerOpenA)
   // B63: two run files can share a number (run-0025-a.md, run-0025-b.md); the host refuses a Select
@@ -613,7 +608,7 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
         { value: '__new__', label: ascii ? '+ Start new run...' : '+ Start new run…' },
         ...runs.map(r => ({ value: r.id, label: runPickerOptionLabel(r, cols) })),
       ]} onSelect={val => { void onPickRun($, val) }} />
-    : <Button key="runs:picker-btn" plain onPress={() => { void update($, runsPickerPageA, () => 0); void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
+    : <Button key="runs:picker-btn" plain hotkey="x" onPress={() => { void update($, runsPickerPageA, () => 0); void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
   return [
     <Box key="runs:bar" flexDirection="column">
       <Box key="runs:bar-row" flexDirection="row" flexWrap="wrap" gap={2}>
@@ -635,8 +630,8 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
           ))}
           {pages > 1 && (   // both on every page, going round: focus keeps its place in the row, so Enter on Next pages on
             <Box key="runs:pages" flexDirection="row" flexWrap="wrap" gap={2}>
-              <Button key="runs:pick-previous" plain onPress={() => turn(-1)}>{tint(Text, 'Previous')}</Button>
-              <Button key="runs:pick-next" plain onPress={() => turn(1)}>{tint(Text, 'Next')}</Button>
+              <Button key="runs:pick-previous" plain hotkey="u" onPress={() => turn(-1)}>{tint(Text, 'Previous')}</Button>
+              <Button key="runs:pick-next" plain hotkey="n" onPress={() => turn(1)}>{tint(Text, 'Next')}</Button>
               <Text dimColor>{`${page + 1}/${pages}`}</Text>
             </Box>
           )}
@@ -739,8 +734,6 @@ export async function DiagnoseView($: EngineInterface, els: Els, d: Diagnose): P
 
 export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: AgentsView): Promise<RenderElement[]> {
   const { Box, Text, Button } = els
-  const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
-  if (sr) return StartRunForm($, els, sr, v.board)
   const out: RenderElement[] = []
   const draw = (l: RunLine) =>
     <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>
@@ -754,7 +747,7 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
     const open = openRunIds.includes(run.id)
     const head = runCollapseHead(run, open)
     out.push(
-      <Button key={head.key} plain onPress={() => { void toggleRunOpen($, run.id) }}>
+      <Button key={'run:' + run.id} plain onPress={() => { void toggleRunOpen($, run.id) }}>
         <Text wrap="truncate-end">{head.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
       </Button>,
     )

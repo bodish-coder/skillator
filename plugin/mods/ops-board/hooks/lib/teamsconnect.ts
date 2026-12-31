@@ -98,6 +98,12 @@ export function handleFor(email: string, taken: string[]): string {
   for (let n = 2; ; n++) if (!used.has(base + n)) return base + n
 }
 
+// F115: the letters of Connect Teams' actions (it has no text field); its teams, channels and people are list rows
+export const CONNECT_KEYS: Record<string, string> = {
+  'connect:switch': 'w', 'connect:keep': 'k', 'connect:copy': 'y', 'connect:open': 'o', 'connect:inbound': 'i', 'connect:minute': 't',
+  'connect:outbound': 'u', 'connect:go': 'g', 'connect:admin': 'a', 'connect:done': 'd', 'connect:browser-setup': 'b', 'connect:link': 'l',
+}
+
 export type Row = { key: string; text: string; kind: 'title' | 'text' | 'action' | 'pick' | 'note' | 'error' }
 // What both boards draw, in order. A row's key is the pane's element key and the terminal's hit id.
 export function connectRows(c: Connect): Row[] {

@@ -241,8 +241,29 @@ export const keptText = (id: string) => `■ ${id} not read again - its stages a
 export const noStagesText = (r: RunView) => r.read === 'ok' ? 'no stages in its run file'
   : r.read === 'failed' ? 'stages not read - r tries again' : 'reading its stages…'
 
-// F281: git-derived lifecycle for finished runs ('complete' | 'merged' | 'pushed').
+// F281: git-derived lifecycle for finished runs ('complete' | 'merged' | 'pushed'). B62: a run that a failed
+// git call leaves open has no entry: withLifecycle says what it shows then.
 const IS_SHA = /^[0-9a-f]{4,40}$/i
+const landedKey = (shas: readonly string[]) => shas.map(x => x.toLowerCase()).sort().join(' ')
+const landedShas = (stages: RunView['stages']) => {
+  const seen = new Map(stages.map(s => s.landed?.trim() ?? '').filter(x => IS_SHA.test(x)).map(x => [x.toLowerCase(), x]))
+  return [...seen.values()]
+}
+// B75: the run with the state git gives it (`answers` and `landed`, both of one resolveRunLifecycles; none: git is not asked
+// yet). Merged and pushed stay from the list before only until git answers, and only for the same finished run: the
+// same count and, once its file is read, the same landed commits. When git did not answer they are not known.
+export function withLifecycle(now: RunView, before: readonly RunView[], answers?: Record<string, RunLifecycle>, landed?: Record<string, string>): RunView {
+  const said = answers?.[now.id]
+  if (said) return { ...now, lifecycle: said, landedIds: landed?.[now.id] }
+  const same = before.filter(r => r.id === now.id)   // two run files can share an id (B63)
+  const old = same.find(r => runAt(r) === runAt(now)) ?? same[0]
+  if (!old?.lifecycle || old.done < old.total) return now
+  const kept = { ...now, lifecycle: old.lifecycle, landedIds: old.landedIds }
+  if (old.lifecycle !== 'merged' && old.lifecycle !== 'pushed') return kept
+  if (answers || runAt(old) !== runAt(now)) return now
+  const ids = old.landedIds ?? (old.read === 'ok' ? landedKey(landedShas(old.stages)) : null)
+  return now.read !== 'ok' || ids === landedKey(landedShas(now.stages)) ? kept : now
+}
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export function extractRunGitMeta(text: string): { branch: string | null; shas: string[] } {
@@ -277,6 +298,7 @@ export type LifecycleIO = {
   git(args: string[]): Promise<{ code: number; out: string } | null>
   listDir?(dir: string): Promise<string[]>
   readFile?(path: string): Promise<string>
+  landed?: Record<string, string>   // B75: filled with the landed commits each answer stands on, by run id
 }
 
 function buildShaIndex(out: string): Map<string, string[]> {
@@ -305,28 +327,28 @@ export async function resolveRunLifecycles(
   const finished = runs.filter(r => r.total > 0 && r.done >= r.total)
   if (!finished.length) return {}
 
-  // Call 1: read all local and remote refs in a single git invocation.
-  const refRes = await io.git([
-    'for-each-ref',
-    '--format=%(refname)%09%(objectname)%09%(upstream)%09%(symref)',
-    'refs/heads',
-    'refs/remotes',
-  ])
+  // Call 1: read all local and remote refs, and the commit of each annotated tag, in a single git invocation.
+  const refs = '--format=%(refname)%09%(objectname)%09%(upstream)%09%(symref)'
+  let refRes = await io.git(['for-each-ref', refs + '%09%(*objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'])
+  // B75: one ref whose object is lost fails the whole call; without the tags git reads no object
+  const tagsRead = refRes?.code === 0
+  if (!tagsRead) refRes = await io.git(['for-each-ref', refs, 'refs/heads', 'refs/remotes'])
   if (!refRes || refRes.code !== 0) return {}
 
   const localBranches = new Map<string, { sha: string; upstream: string }>()
   const remoteRefs = new Set<string>()
+  const tagged: [tag: string, commit: string][] = []
   let originHeadSymref: string | null = null
   for (const raw of refRes.out.split('\n')) {
     const line = raw.replace(/\r$/, '')
     if (!line) continue
-    const [refname = '', sha = '', upstream = '', symref = ''] = line.split('\t')
+    const [refname = '', sha = '', upstream = '', symref = '', commit = ''] = line.split('\t')
     if (refname.startsWith('refs/heads/')) {
       localBranches.set(refname.slice('refs/heads/'.length), { sha, upstream })
     } else if (refname.startsWith('refs/remotes/')) {
       remoteRefs.add(refname)
       if (refname === 'refs/remotes/origin/HEAD' && symref) originHeadSymref = symref
-    }
+    } else if (commit) tagged.push([sha, commit])
   }
 
   // Determine main working branch and its remote tracking ref.
@@ -344,7 +366,8 @@ export async function resolveRunLifecycles(
     mainRef = 'refs/heads/master'
   } else {
     const headRes = await io.git(['symbolic-ref', '--quiet', 'HEAD'])
-    const headRef = headRes && headRes.code === 0 ? headRes.out.trim() : ''
+    if (!headRes || (headRes.code !== 0 && headRes.code !== 1)) return {}   // 1: a detached HEAD
+    const headRef = headRes.code === 0 ? headRes.out.trim() : ''
     if (headRef.startsWith('refs/heads/')) {
       const name = headRef.slice('refs/heads/'.length)
       if (localBranches.has(name)) {
@@ -361,27 +384,12 @@ export async function resolveRunLifecycles(
     else if (remoteRefs.has('refs/remotes/origin/' + mainName)) remoteRef = 'refs/remotes/origin/' + mainName
   }
 
-  // Calls 2 & 3: batch recent ancestry for mainRef and remoteRef.
-  const mainListRes = await io.git(['rev-list', '-n', '2000', mainRef])
+  // Calls 2 & 3: batch recent ancestry for mainRef and remoteRef. B62: 20000 ids are read in under a second,
+  // and git takes long to look up hundreds of short ids.
+  const mainListRes = await io.git(['rev-list', '-n', '20000', mainRef])
   const mainIndex = mainListRes && mainListRes.code === 0 ? buildShaIndex(mainListRes.out) : new Map<string, string[]>()
-  const remListRes = remoteRef ? await io.git(['rev-list', '-n', '2000', remoteRef]) : null
+  const remListRes = remoteRef ? await io.git(['rev-list', '-n', '20000', remoteRef]) : null
   const remoteIndex = remListRes && remListRes.code === 0 ? buildShaIndex(remListRes.out) : new Map<string, string[]>()
-
-  const ancestorCache = new Map<string, 'yes' | 'no' | 'unknown'>()
-  const isAncestor = async (probe: string, target: 'main' | 'remote'): Promise<'yes' | 'no' | 'unknown'> => {
-    if (!IS_SHA.test(probe)) return 'unknown'
-    if (target === 'main' && inShaIndex(mainIndex, probe)) return 'yes'
-    if (target === 'remote' && inShaIndex(remoteIndex, probe)) return 'yes'
-    const ref = target === 'main' ? mainRef : remoteRef
-    if (!ref) return 'no'
-    const key = probe.toLowerCase() + '->' + target
-    const cached = ancestorCache.get(key)
-    if (cached !== undefined) return cached
-    const res = await io.git(['merge-base', '--is-ancestor', probe, ref])
-    const verdict: 'yes' | 'no' | 'unknown' = !res ? 'unknown' : res.code === 0 ? 'yes' : res.code === 1 ? 'no' : 'unknown'
-    ancestorCache.set(key, verdict)
-    return verdict
-  }
 
   // Lazily list .skillator/ once only if at least one finished run needs file metadata.
   const skillatorDir = io.repoRoot.replace(/[\\/]+$/, '') + '/.skillator'
@@ -395,26 +403,13 @@ export async function resolveRunLifecycles(
 
   const out: Record<string, RunLifecycle> = {}
   const mainSha = mainName ? localBranches.get(mainName)?.sha ?? null : null
-  let mainPushed: boolean | null = null
-  const isMainPushed = async (): Promise<boolean> => {
-    if (mainPushed !== null) return mainPushed
-    mainPushed = !!(remoteRef && mainSha && (await isAncestor(mainSha, 'remote')) === 'yes')
-    return mainPushed
-  }
-
+  const metas: { id: string; tip: string | null; shas: string[] }[] = []
   for (const r of finished) {
     let branch: string | null = null
     let shas: string[] = []
     if (r.branch !== undefined || r.stages.length > 0) {
       branch = r.branch && !r.branch.startsWith('-') ? r.branch : null
-      const seen = new Set<string>()
-      for (const s of r.stages) {
-        const la = s.landed?.trim() ?? ''
-        if (IS_SHA.test(la) && !seen.has(la.toLowerCase())) {
-          seen.add(la.toLowerCase())
-          shas.push(la)
-        }
-      }
+      shas = landedShas(r.stages)
     } else if (io.listDir && io.readFile) {
       const entries = await getDirEntries()
       const num = r.id.startsWith('RUN-') ? r.id.slice(4) : r.id
@@ -430,44 +425,64 @@ export async function resolveRunLifecycles(
       }
     }
 
+    if (io.landed) io.landed[r.id] = landedKey(shas)
+    shas = shas.map(x => tagged.find(([tag]) => tag.startsWith(x.toLowerCase()))?.[1] ?? x)
+    metas.push({ id: r.id, tip: branch ? localBranches.get(branch)?.sha ?? null : null, shas })
+  }
+
+  // B62: one question for all commits that the recent lists do not hold, never one git start per commit:
+  // which of them git knows, and which of those are not on main / not on its remote.
+  const old = [...new Set([...metas.flatMap(m => m.tip ? [m.tip] : m.shas), ...(mainSha ? [mainSha] : [])])]
+    .filter(p => IS_SHA.test(p) && !(inShaIndex(mainIndex, p) && (!remoteRef || inShaIndex(remoteIndex, p))))
+  const ask = async (flags: string[], not: string[]): Promise<Map<string, string[]> | null> => {
+    let text = ''
+    for (let i = 0; i < old.length; i += 500) {   // 500 full ids stay under Windows' 32k command line
+      const res = await io.git(['rev-list', '--ignore-missing', ...flags, ...old.slice(i, i + 500), ...not, '--'])
+      if (!res || res.code !== 0) return null
+      text += res.out + '\n'
+    }
+    return buildShaIndex(text)
+  }
+  const known = await ask(['--no-walk=unsorted'], [])
+  const offMain = known && await ask([], ['^' + mainRef])
+  const offRemote = known && remoteRef ? await ask([], ['^' + remoteRef]) : null
+  // 'unknown': git does not know the id. 'failed': git did not answer, or the id can be a tag's and the tags were not read.
+  const isAncestor = (probe: string, target: 'main' | 'remote'): 'yes' | 'no' | 'unknown' | 'failed' => {
+    if (!IS_SHA.test(probe)) return 'unknown'
+    if (inShaIndex(target === 'main' ? mainIndex : remoteIndex, probe)) return 'yes'
+    if (target === 'remote' && !remoteRef) return 'no'
+    const off = target === 'main' ? offMain : offRemote
+    if (!known) return 'failed'
+    if (!inShaIndex(known, probe)) return tagsRead ? 'unknown' : 'failed'
+    if (!off) return 'failed'
+    return inShaIndex(off, probe) ? 'no' : 'yes'
+  }
+  // All of these commits are on main: is each on its remote too?
+  const onMain = (id: string, shas: string[]) => {
+    const st = shas.map(sha => isAncestor(sha, 'remote'))
+    if (st.some(x => x === 'no' || x === 'unknown')) out[id] = 'merged'
+    else if (!st.includes('failed')) out[id] = 'pushed'
+  }
+
+  for (const { id, tip, shas } of metas) {
     // Case A — Local run branch exists
-    if (branch && localBranches.has(branch)) {
-      const tip = localBranches.get(branch)!.sha
-      if ((await isAncestor(tip, 'main')) !== 'yes') out[r.id] = 'complete'
-      else if (remoteRef && (await isAncestor(tip, 'remote')) === 'yes') out[r.id] = 'pushed'
-      else out[r.id] = 'merged'
+    if (tip) {
+      const st = isAncestor(tip, 'main')
+      if (st === 'yes') onMain(id, [tip])
+      else if (st !== 'failed') out[id] = 'complete'
       continue
     }
 
     // Case B — No local run branch, valid landed SHAs exist
-    if (shas.length > 0) {
-      let hasUnmerged = false
-      const validMain: string[] = []
-      for (const sha of shas) {
-        const st = await isAncestor(sha, 'main')
-        if (st === 'no') { hasUnmerged = true; break }
-        if (st === 'yes') validMain.push(sha)
-      }
-      if (hasUnmerged) {
-        out[r.id] = 'complete'
-        continue
-      }
-      if (validMain.length > 0) {
-        if (!remoteRef) {
-          out[r.id] = 'merged'
-        } else {
-          let allPushed = true
-          for (const sha of validMain) {
-            if ((await isAncestor(sha, 'remote')) !== 'yes') { allPushed = false; break }
-          }
-          out[r.id] = allPushed ? 'pushed' : 'merged'
-        }
-        continue
-      }
-    }
+    const st = shas.map(sha => isAncestor(sha, 'main'))
+    if (st.includes('no')) { out[id] = 'complete'; continue }
+    if (st.includes('failed')) continue
+    const there = shas.filter((_, i) => st[i] === 'yes')
 
-    // Case C — No local run branch and no resolvable SHAs
-    out[r.id] = (await isMainPushed()) ? 'pushed' : 'merged'
+    // Case C — No local run branch and no resolvable SHAs: as main itself
+    if (there.length) onMain(id, there)
+    else if (mainSha) onMain(id, [mainSha])
+    else out[id] = 'merged'
   }
 
   return out

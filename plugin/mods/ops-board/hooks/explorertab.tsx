@@ -572,7 +572,18 @@ export async function handoffConflict($: EngineInterface): Promise<void> {
   }
 }
 
-export async function abortConflict($: EngineInterface): Promise<void> {
+// F115: one key never drops a half resolved merge: the banner's abort opens the confirm, its Run aborts
+export async function askAbort($: EngineInterface): Promise<void> {
+  const a = conflictPlan
+  if (!a) return
+  if (running) { say($, `■ git ${running} is still running`); return }
+  if (staging.length) { say($, STAGES_RUN); return }
+  await update($, actionA, () => ({ ...a, args: abortConflictArgs(a.kind), warn: ['The conflict resolutions made so far are lost.'], result: null, conflictAi: false, runState: null, aiReview: null }))
+  await $.ui.open({ id: PANE, title: PANE_NAME, closeOnEscape: true })
+  void $.ui.focus({ requestId: PANE, key: 'xa:cancel' }).catch(() => {})
+}
+
+async function abortConflict($: EngineInterface): Promise<void> {
   const a = (await read($, actionA)) ?? conflictPlan
   if (!a) return
   // A303: never beside a stage or an action; `running` keeps both out until it ended
@@ -594,6 +605,7 @@ export async function abortConflict($: EngineInterface): Promise<void> {
 
 // Run: the argv shown is the argv run (bin aside); git's own words said, a conflict left as git left it.
 export async function actionGo($: EngineInterface): Promise<void> {
+  if ((await read($, actionA))?.args.at(-1) === '--abort') return once($, 'conflict', 'Aborting…', () => abortConflict($))
   if (running) return                       // a second Run press, or one while git runs
   if (staging.length) { say($, STAGES_RUN); return }
   running = '…'
@@ -702,7 +714,7 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
   return [
     isActionRunning(a)
       ? <Box key="xa:title"><Text bold>{`git ${a.kind}`}</Text><Text color="warning">{'  running…'}</Text></Box>
-      : <Box key="xa:title"><Text bold>{`git ${a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
+      : <Box key="xa:title"><Text bold>{`git ${a.args.at(-1) === '--abort' ? a.args.join(' ') : a.kind}?`}</Text><Text dimColor>{'  Esc cancels'}</Text></Box>,
     // F156: what git is writing, as it writes it (its last lines)
     ...(isActionRunning(a) ? outputTail(a, 4).map((l, i) => <Box key={'xa:out:' + i}><Text dimColor wrap="truncate-end">{'  ' + clean(l)}</Text></Box>) : []),
     <Text> </Text>,
@@ -732,16 +744,17 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
     <Box flexDirection="row" flexWrap="wrap" gap={4}>
       {a.args.length && !a.result && !isActionRunning(a) ? <Button key="xa:go" plain hotkey={'y'} variant="primary" onPress={() => { void actionGo($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Run', { active: true })}</Button> : null}
       {a.conflictAi && a.result ? <Button key="xa:merge_smith" plain hotkey={'m'} variant="primary" onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith', { active: true })}</Button> : null}
-      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button> : null}
+      {a.conflictAi && a.result ? <Button key="xa:abort" plain hotkey={'a'} onPress={() => { void askAbort($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button> : null}
       {isActionRunning(a) ? null : <Button key="xa:cancel" plain hotkey={'n'} onPress={() => { void cancelAction($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'Cancel')}</Button>}
     </Box>,
   ]
 }
 
+// F115: the letters on Workflows, free beside its other keys (s e d p r w g o x, i on a stage) and the quick row's (n c u s a)
 export const ACTION_KEYS: [ActionKind, string, string][] = [
-  ['commit', 'c', 'commit'],
-  ['pull', 'p', 'pull/sync'],
-  ['push', 'u', 'push'],
+  ['commit', 'q', 'commit'],
+  ['pull', 'l', 'pull/sync'],
+  ['push', 'h', 'push'],
   ['merge', 'm', 'merge'],
   ['switch', 'b', 'switch'],
   ['fetch', 'f', 'fetch'],
@@ -755,8 +768,8 @@ export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
     out.push(
       <Box key="xa:conflict_banner" flexDirection="row" flexWrap="wrap" gap={2}>
         <Text color="error">{clean(`Conflict in git ${conflictPlan.kind}:`)}</Text>
-        <Button key="xa:merge_smith" plain onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[m hand off to /skillator:merge-smith]')}</Button>
-        <Button key="xa:abort" plain onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[a abort]')}</Button>
+        <Button key="xa:merge_smith" plain hotkey="j" onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith')}</Button>
+        <Button key="xa:abort" plain hotkey="z" onPress={() => { void askAbort($).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button>
       </Box>,
     )
   }

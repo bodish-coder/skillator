@@ -399,9 +399,9 @@ export function makeEngine(o: EngineOpts): Engine {
     setNote(isRelayNote, `▲ relay-morpheus list failed: ${errorText(r.err.trim() || r.out.trim() || `exit ${r.code}`)}`)
   }
 
-  const showRuns = (list: string, lc?: Record<string, RunLifecycle>) => {
+  const showRuns = (list: string, lc?: Record<string, RunLifecycle>, landed?: Record<string, string>) => {
     runList = list
-    state = onRuns(state, list, ...textsOf(texts, list), lc)
+    state = onRuns(state, list, ...textsOf(texts, list), lc, landed)
     state = { ...state, runs: state.runs.map(r => !r.read && unread.has(r.id) ? { ...r, read: 'failed' as const } : r) }
   }
   const readRun = async (run: RunView) => {
@@ -444,11 +444,15 @@ export function makeEngine(o: EngineOpts): Engine {
       await Promise.all(open.slice(i, i + 2).map(readRun))
     }
     if (stopped) return
-    let nextLifecycles: Record<string, RunLifecycle> = {}
+    let nextLifecycles: Record<string, RunLifecycle> | undefined
+    const landed: Record<string, string> = {}
     if (host.git) {
+      showRuns(r.out)   // B62: the runs do not wait for git
+      draw()
       // F273: the run files as they are now, not the texts kept since they were opened
       const preview = parseRuns(r.out, ...(host.list ? [{}] as const : textsOf(texts, r.out)))
       nextLifecycles = await resolveRunLifecycles(preview, {
+        landed,
         repoRoot: host.repoRoot,
         git: async args => {
           if (stopped) return null
@@ -462,7 +466,7 @@ export function makeEngine(o: EngineOpts): Engine {
       })
     }
     if (stopped) return
-    showRuns(r.out, nextLifecycles)
+    showRuns(r.out, nextLifecycles, landed)
     if (state.runs.some(x => state.toast === keptText(x.id) && !unread.has(x.id))) state = { ...state, toast: null }   // read again since
     draw()
     // F273: a finished run opened after this poll chose its reads

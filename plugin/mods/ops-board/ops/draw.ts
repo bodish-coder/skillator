@@ -920,6 +920,17 @@ function codeLineLast(s: State, room: number, body: (s: State, room: number) => 
   return before.at(-1) === '…' && rest === before.toSpliced(-2, 1).join('\n') ? rows : without
 }
 
+// B32: the profile table with the own profile first, then those with a reading near a limit, each with its model rows;
+// own: how many rows the own profile has.
+function cutOrder(table: string, own: string | undefined): { table: string; own: number } {
+  const [head = '', ...rows] = table.trimEnd().split('\n')
+  const blocks: string[][] = []
+  for (const l of rows) if (l.startsWith(' ') && blocks.length) blocks.at(-1)!.push(l); else blocks.push([l])
+  const rank = (b: string[]) => b[0]!.split(' ')[0] === own ? 0 : [...b.join('\n').matchAll(/([\d.]+)%/g)].some(m => Number(m[1]) >= FIVE_HOLD_PCT) ? 1 : 2
+  const lead = blocks.toSorted((a, b) => rank(a) - rank(b))
+  return { table: [head, ...lead.flat()].join('\n'), own: lead[0] && !rank(lead[0]) ? lead[0].length : 0 }
+}
+
 function healthBody(s: State, room: number): Seg[][] {
   const u = s.usage
   const credit = row('Credit', [dim('not available')])
@@ -937,17 +948,35 @@ function healthBody(s: State, room: number): Seg[][] {
   if (u?.costUsd !== null && u?.costUsd !== undefined) out.push(row('Spent', [{ text: `$${u.costUsd.toFixed(2)} this session` }]))
   out.push(...updateCommandLines.map(l => l.segs))
   // F176: every profile with its model rows, as `ops --status` prints it
-  let profiles: Seg[][] = s.profiles
-    ? [[{ text: 'Profiles', bold: true }], ...s.profiles.trimEnd().split('\n').map(l => [{ text: '  ' + l }])]
+  const tableRows = (table: string): Seg[][] => [[{ text: 'Profiles', bold: true }], ...table.trimEnd().split('\n').map(l => [{ text: '  ' + l }])]
+  let profiles: Seg[][] = s.profiles ? tableRows(s.profiles)
     : [row('Profiles', [dim(s.profilesBusy ? 'reading every profile...' : 'p reads every profile')])]
   // F172: no in-body Actions row - the footer keys (keysOf) are the one action row.
   const machine: Seg[][] = [[{ text: 'Machine', bold: true }], ...machineRows(s.machine, s.watch.level === 'red', s.now)]
   if (out.length + profiles.length + machine.length + 2 <= room) return [...out, [], ...profiles, [], ...machine]
   // B32: too tall (80x24) - the gaps and the constant Credit row go first, then the profile
-  // table's tail behind a '+N more' line, so the Machine rows stay on screen.
-  const lean = out.filter(l => l !== credit)
-  const left = room - lean.length - machine.length
-  if (profiles.length > left && left >= 2) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
+  // table's tail behind a '+N more' line, so the Machine rows stay on screen. The own profile and
+  // those near a limit lead the cut table; the constant update commands go when the own rows need the room.
+  // The line of the own profile always shows: at 60x20 Machine rows go for it, then the last usage rows.
+  let lean = out.filter(l => l !== credit)
+  let left = room - lean.length - machine.length, own = 0
+  if (s.profiles && profiles.length > left) {
+    const cut = cutOrder(s.profiles, s.profile ?? u?.src?.replace('-code', ''))
+    profiles = tableRows(cut.table)
+    own = cut.own
+  }
+  // the title and the '+N more' line; with an own profile also the table's head and that profile's line
+  const need = Math.min(own ? 4 : 2, profiles.length)
+  if (left < (own ? own + 3 : need)) {
+    lean = lean.filter(l => !updateCommandLines.some(c => c.segs === l))
+    left = room - lean.length - machine.length
+  }
+  if (left < need) {
+    lean = lean.slice(0, Math.max(0, room - need))
+    left = room - lean.length - need < 2 ? room - lean.length : need   // no lone Machine title
+    machine.splice(room - lean.length - left)
+  }
+  if (profiles.length > left) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
   return [...lean, ...profiles, ...machine]
 }
 

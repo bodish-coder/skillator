@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { engineFor, keys, tempRepo } from './gitrepo'
+import { frame } from '../draw'
 import type { Repo } from './gitrepo'
 import type { Engine } from '../engine'
 import { conflictMarkers } from '../../hooks/lib/explorer'
@@ -73,9 +74,15 @@ test('F153 unresolved files refuse the concluding commit; a resolution still hol
 })
 
 test('F153 abort: git merge --abort restores the branch as it was and keeps the person\'s untracked work', async () => {
-  const { r, e, mainHead } = await conflicted()
+  const { r, e, mainHead, argv } = await conflicted()
   try {
-    await keys(e, 'a')
+    const before = argv.length
+    await keys(e, 'a')                                                     // F115: asks first, as push and merge do
+    assert.deepEqual(argv.slice(before).filter(a => a.includes('--abort')), [])
+    assert.ok(await merging(r))
+    assert.deepEqual(e.state.explorer.action?.args, ['merge', '--abort'])
+    assert.match(frame({ ...e.state, cols: 100, rows: 30 }, { color: false, ascii: false }).join('\n'), /conflict resolutions made so far are lost/)
+    await keys(e, 'y')
     assert.match(toast(e), /^✓ git merge --abort: aborted/)
     assert.equal(await merging(r), false)
     assert.equal((await r.ok('rev-parse', 'HEAD')).trim(), mainHead)
@@ -112,4 +119,15 @@ test('F153 conflictMarkers names each file whose staged diff adds a marker line,
   ].join('\n')
   assert.deepEqual(conflictMarkers(diff), ['a.txt'])
   assert.deepEqual(conflictMarkers(''), [])
+})
+
+test('F115: n on the abort confirm keeps the half resolved merge, and runs no git', async () => {
+  const { r, e, argv } = await conflicted()
+  try {
+    const before = argv.length
+    await keys(e, 'a', 'n')
+    assert.equal(e.state.explorer.action, null)
+    assert.ok(await merging(r))
+    assert.deepEqual(argv.slice(before), [])
+  } finally { await r.cleanup() }
 })

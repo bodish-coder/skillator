@@ -39,7 +39,8 @@ export type Machine = { at: number; drive: string; diskFree: number | null; disk
 export type BoardFresh = { state: 'stale' | 'refused'; behind: number; up: string; reason: string }
 export type Window = { pct: number; resetsAt: string | null; source: 'host' | 'watch-cortana'; at: number }
 export type Usage = { five: Window | null; seven: Window | null; spendLimitPct: number | null;
-                      costUsd: number | null; decision: string | null }   // decision = relay `chain decide` line
+                      costUsd: number | null; decision: string | null    // decision = relay `chain decide` line
+                      src?: string }                                     // B32: the CLI whose reading it is, as usage-watch names it
 export type Level = 'green' | 'amber' | 'red'
 export type Watch = { level: Level; reasons: string[] }
 export type SeatUsage = { id: string; seat: string; elapsedMs: number | null; usd?: number; tokens?: number }
@@ -47,7 +48,7 @@ export type Stage = { n: number; code: string; ticket: string; title: string; af
                       model?: string | null   // F273: seat/model tokens after the ticket id on the `tickets:` line
                       landed?: string; seats?: SeatUsage[]; triage?: string; triageScope?: string; triageWhy?: string   // F99: the run file's landed cell (a sha), when it has one
                       noChainBlock?: boolean }   // B68: a `## Stages` row added mid-run (`relay-morpheus add`) with no `## Chain` block
-export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed'
+export type RunLifecycle = 'active' | 'complete' | 'merged' | 'pushed' | 'unknown'
 export type RunView = { id: string; title: string; done: number; total: number; owner: string | null; metered?: true;
                         stages: Stage[]; planned: boolean     // planned = chain planned, nothing dispatched
                         read?: 'ok' | 'failed'                // F273: its run file; none: not read (yet) - a finished run is read when opened
@@ -58,7 +59,8 @@ export type RunView = { id: string; title: string; done: number; total: number; 
                         flights: Flight[]                     // the In-flight blocks
                         phases: PlanItem[][] | null           // the script's PLAN phases (read as data, never run); null: no script
                         branch?: string | null                // F281: `branch: <name>` header from the run file
-                        lifecycle?: RunLifecycle }            // F281: git-derived lifecycle for finished runs
+                        lifecycle?: RunLifecycle              // F281: git-derived lifecycle for finished runs
+                        landedIds?: string }                  // B75: the landed commits that lifecycle stands on
 export type Flight = { n: number; by: string | null; run: string | null }   // its dispatcher's tag, its `run:` id
 export type PlanItem = { n: number; ticket: string }
 // F85: the engage confirm in the pane - what goes, and whether relay queue-run add goes first.

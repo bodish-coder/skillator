@@ -117,7 +117,7 @@ type World = {
   stageWrites: (readonly string[])[]      // relay-morpheus ... stage argv
   stageResult?: ProcessRunResult
   forEachRef?: string                     // F281: git for-each-ref stdout; unset => exit 1
-  revList?: Record<string, string>        // F281: git rev-list -n 2000 <ref> stdout per ref
+  revList?: Record<string, string>        // F281: git rev-list -n 20000 <ref> stdout per ref
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -178,10 +178,11 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     const isGit = a[0] === 'git' || a[0]!.endsWith('/git.exe')
     if (isGit && w.gitDown) return { deny: w.gitDown }
     if (isGit && a[1] === 'for-each-ref') return { value: w.forEachRef !== undefined ? ran(w.forEachRef) : ran('', 1) }
-    if (isGit && a[1] === 'rev-list' && a[2] === '-n' && a[3] === '2000') {
+    if (isGit && a[1] === 'rev-list' && a[2] === '-n' && a[3] === '20000') {
       const ref = a[4] ?? ''
       return { value: w.revList?.[ref] !== undefined ? ran(w.revList[ref]!) : ran('', 1) }
     }
+    if (isGit && a[2] === '--ignore-missing') return { value: ran(a.filter(x => /^[0-9a-f]{4,40}$/.test(x)).join('\n')) }   // B62: known, and on no ref
     if (isGit && a[1] === 'rev-parse') return { value: w.branches[a[4]!] ? ran('9a9a\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === '--fork-point') return { value: w.fork ? ran(w.fork + '\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === 'HEAD') return { value: w.base ? ran(w.base + '\n') : ran('', 1) }
@@ -1094,17 +1095,17 @@ test('F99 pure: isFinished, orderRuns, finishedLine, stampAge, engageOf refuses 
   const [a, b, c] = [mk('RUN-0011', 3, 3), mk('RUN-0012', 2, 4), mk('RUN-0013', 0, 0)]
   expect([a, b, c].map(isFinished)).toEqual([true, false, false])
   expect(orderRuns([a, b, c]).map(r => r.id)).toEqual(['RUN-0012', 'RUN-0013', 'RUN-0011'])
-  // F273: a finished run's header leads with its dim fold caret, then the green dot, then dim text
+  // F273: a finished run's header leads with its dim fold caret, then its dot, then dim text
   const l = finishedLine(a)
   expect(l.key).toBe('run:RUN-0011')
   expect(l.segs[0]).toEqual({ text: '▸ ', dim: true })
-  expect(l.segs[1]).toEqual({ text: '●', color: HEX.green })
+  expect(l.segs[1]).toEqual({ text: '●', color: 'inactive' })   // B62: git has not said merged or pushed
   expect(l.segs[2]!.dim).toBe(true)
   expect(l.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
   // the header the pane draws: dim only when finished; the caret says open or closed
   const h = runCollapseHead(a, false)
   expect(h.segs.map(s => s.text).join('')).toBe('▸ ● RUN-0011  t RUN-0011  3/3 done')
-  expect([h.segs[1]!.color, h.segs[2]!.dim]).toEqual([HEX.green, true])
+  expect([h.segs[1]!.color, h.segs[2]!.dim]).toEqual(['inactive', true])
   expect(runCollapseHead(b, true).segs.map(s => s.text).join('')).toBe('▾ ● RUN-0012  t RUN-0012  2/4 done')
   expect(runCollapseHead(b, true).segs[2]!.dim).toBe(false)
   expect(stampAge(stampAgo(5), NOW)).toBe(5)
@@ -1399,6 +1400,36 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 }
+
+test('B75: a finished run is grey until git answers, when git fails later, and when a stage was added', async ($, on) => {
+  const [w, clock] = world(on)
+  w.list = [row('0022', 'merged unpushed', 2, 2), ''].join('\n')
+  await start($, clock)
+  const ui = await runsTab($, 'desktop')
+  const dot = async () => dotColor(await ui.find({ key: 'run:RUN-0022' }))
+  expect(await dot()).toBe('inactive')   // for-each-ref failed
+  const sha = '1'.repeat(40)
+  w.files['/r/.skillator/run-0022-merged.md'] = '## Stages\n| # | stage | state | owner | heartbeat | landed |\n|---|---|---|---|---|---|\n| 1 | S1 F47 | x | build | - | 1111111 |\n'
+  w.forEachRef = `refs/heads/main\t${sha}\t\t`
+  w.revList = { 'refs/heads/main': sha }
+  await clock.advance(60_000)
+  expect(await dot()).toBe(HEX.green)
+  await ui.press({ key: 'run:RUN-0022' }); await clock.settle()   // opened: the same run, the same colour
+  expect(await dot()).toBe(HEX.green)
+  await ui.press({ key: 'run:RUN-0022' })
+  const refs = w.forEachRef
+  w.forEachRef = undefined                 // its branch can have moved: nobody can say
+  await clock.advance(60_000)
+  expect(await dot()).toBe('inactive')
+  w.forEachRef = refs
+  await clock.advance(60_000)
+  expect(await dot()).toBe(HEX.green)
+  w.list = [row('0022', 'merged unpushed', 3, 3), ''].join('\n')
+  w.forEachRef = undefined
+  await clock.advance(60_000)
+  expect(await dot()).toBe('inactive')
+  await ui.unmount()
+})
 
 test('F283: Workflows top-bar Start / Select Run / Engage picker stays above 25+ runs, preserves F275, and tints action buttons', async ($, on) => {
   const [w, clock] = world(on)
