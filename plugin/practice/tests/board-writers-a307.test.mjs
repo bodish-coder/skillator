@@ -618,3 +618,80 @@ test('publish-plan: the renumbering of this tool itself does not stop the undo o
   assert.equal(merging(), false);
   assert.match(f.read('.skillator/run-0001-x.md'), /^F2 first$/m);
 });
+// each step of the message as it is written: copy the files, run the command, put them back, commit, run again
+function followOpen(f, args, message) {
+  const [, copies, command] = /Copy (.+?) to another folder.*?, then run: (.+?) ; then put the changes back/.exec(message) ?? assert.fail(message);
+  const kept = copies.split(', ').map(name => [name, readFileSync(f.file(name))]);
+  const undone = f.run('sh', ['-c', command]);
+  assert.equal(undone.status, 0, `${command}\n${undone.stderr}`);
+  assert.equal(existsSync(f.file('.git/MERGE_HEAD')), false);
+  for (const [name, text] of kept) if (name !== 'TICKETS.md') writeFileSync(f.file(name), text);
+  return { command, kept: Object.fromEntries(kept) };
+}
+test('publish-plan: the steps for an open merge work when a listed file was staged and then edited again, or only edited', t => {
+  const { f, args, during } = publishFixture(t);
+  writeFileSync(f.file('own.md'), 'own\n'); writeFileSync(f.file('b\u00e4 r.md'), 'b\n'); writeFileSync(f.file('del.md'), 'd\n');
+  f.git('add', '-A'); f.git('commit', '-qm', 'more');
+  remoteCommit(f, '0-notes.md', 'notes\ntheirs\n');
+  refuseCommit(f);
+  const lost = during('--union', `(fs.writeFileSync('z.txt', 'z\\n'), fs.writeFileSync('own.md', 'own\\nS\\n'), fs.writeFileSync('b\u00e4 r.md', 'b\\nS\\n'),
+    run('git', ['add', '-A']), run('git', ['rm', '-q', 'del.md']), fs.appendFileSync('z.txt', 'W\\n'), fs.appendFileSync('own.md', 'W\\n'), fs.appendFileSync('0-notes.md', 'W\\n'))`);
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /not from the merge: b\u00e4 r\.md, own\.md, z\.txt, 0-notes\.md; staged as deleted: del\.md\. /);
+  assert.doesNotMatch(lost.stderr, /TICKETS\.md\.lock/);
+  const { command, kept } = followOpen(f, args, lost.stderr);
+  assert.equal(command, 'git add own.md z.txt 0-notes.md && git merge --abort');
+  assert.deepEqual([String(kept['own.md']), String(kept['z.txt'])], ['own\nS\nW\n', 'z\nW\n']);
+  rmSync(f.file('.git/hooks/pre-commit'));
+  f.git('checkout', '--', '0-notes.md');   // its text was the merge's own plus W
+  f.git('add', 'own.md', 'z.txt', 'b\u00e4 r.md'); f.git('commit', '-qm', 'mine');
+  const again = f.run(process.execPath, args);
+  assert.equal(again.status, 0, again.stderr);
+});
+test('publish-plan: the steps for a renamed run say that a different staged text is not kept', t => {
+  const { f, args } = publishFixture(t), old = '.skillator/run-0001-x.md', now = '.skillator/run-0009-x.md';
+  f.git('add', old); f.git('commit', '-qm', 'run'); f.git('mv', old, now);
+  assert.match(f.run(process.execPath, [args[0], '--run', now]).stderr, /The copy holds the text on the disk; a different staged text is not kept\./);
+});
+for (const where of ['the checkout', 'a linked worktree']) test(`publish-plan: an open merge in ${where} is named at the start, with the two ways out`, t => {
+  const { f, args } = publishFixture(t);
+  let at = f.cwd;
+  if (where !== 'the checkout') {
+    at = join(f.dir, 'wt');
+    f.git('worktree', 'add', '-q', '-b', 'wt', '../wt', 'main');
+    mkdirSync(join(at, '.skillator')); writeFileSync(join(at, '.skillator/run-0001-x.md'), '# RUN-0001 - x\n');
+  }
+  f.run('git', ['merge', '-q', '--no-ff', '--no-commit', 'feat'], {}, at);
+  const head = f.git('rev-parse', 'main');
+  const r = f.run(process.execPath, args, {}, at);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /a merge is open in \S+; nothing was committed or pushed\. Finish it there \(.*git commit\), or .*\(git merge --abort\)\. Then run again with --run/);
+  assert.equal(f.git('rev-parse', 'main'), head);
+});
+test('publish-plan: a board that another program staged with its conflict markers is not committed or pushed', t => {
+  const { f, args, during } = publishFixture(t), head = f.git('rev-parse', 'origin/main');
+  const lost = during('--no-commit', "(write(), run('git', ['add', 'TICKETS.md']))");
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /TICKETS\.md line \d+ has a conflict marker\. The merge is still open/);
+  assert.equal(f.git('ls-remote', 'origin', 'main').split('\t')[0], head);
+  assert.match(String(followOpen(f, args, lost.stderr).kept['TICKETS.md']), /B77/);
+  assert.equal(f.run(process.execPath, args).status, 0);
+});
+test('publish-plan: a commit with conflict markers in the board, the archive or the run is not pushed; a text that only mentions them is', t => {
+  const { f, args } = publishFixture(t), run = '.skillator/run-0001-x.md';
+  writeFileSync(f.file('TICKETS-archive.md'), '# Archive\n');
+  f.git('add', '-A'); f.git('commit', '-qm', 'all'); f.git('push', '-qf', 'origin', 'main');
+  const head = f.git('rev-parse', 'main');
+  for (const [name, marker] of [['TICKETS.md', '<<<<<<< HEAD'], ['TICKETS-archive.md', '======='], [run, '>>>>>>> origin/main']]) {
+    appendFileSync(f.file(name), `${marker}\n`); f.git('commit', '-qam', 'markers');
+    const r = f.run(process.execPath, args);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(`${name} line `) && /has a conflict marker in the last commit; nothing was pushed/.test(r.stderr), r.stderr);
+    f.git('reset', '-q', '--hard', head);
+  }
+  appendFileSync(f.file('TICKETS.md'), '- [ ] B9 - a board with <<<<<<< HEAD, ======= and >>>>>>> in it\n');
+  appendFileSync(f.file(run), '\nHeading\n=======\n');
+  const r = f.run(process.execPath, args);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(pushed(f), /B9 - a board with <<<<<<< HEAD/);
+});
