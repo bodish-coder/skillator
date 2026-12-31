@@ -665,7 +665,7 @@ test('publish-plan: the steps for an open merge work when a listed file was stag
   assert.match(lost.stderr, /not from the merge: b\u00e4 r\.md, own\.md, z\.txt, 0-notes\.md; staged as deleted: del\.md\. /);
   assert.doesNotMatch(lost.stderr, /TICKETS\.md\.lock/);
   const { command, kept } = followOpen(f, args, lost.stderr);
-  assert.equal(command, 'git add own.md z.txt 0-notes.md && git merge --abort');
+  assert.equal(command, 'git --literal-pathspecs add own.md z.txt 0-notes.md && git merge --abort');
   assert.deepEqual([String(kept['own.md']), String(kept['z.txt'])], ['own\nS\nW\n', 'z\nW\n']);
   rmSync(f.file('.git/hooks/pre-commit'));
   f.git('checkout', '--', '0-notes.md');   // its text was the merge's own plus W

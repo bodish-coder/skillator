@@ -15,7 +15,8 @@ import {
   ASCII,
   lineKey,
 } from '../../hooks/lib/ticketsmodel.ts'
-import { initial, onBoard, reduce } from '../state.ts'
+import { initial, onBoard, point, reduce } from '../state.ts'
+import { screen } from '../draw.ts'
 
 const BOARD_TEXT = [
   '# Tickets',
@@ -255,4 +256,38 @@ test('F174: the real decision page call prints the path that both boards read, a
     assert.match(readFileSync(path, 'utf8'), /F91/)
     assert.equal(readFileSync(join(dir, 'TICKETS.md'), 'utf8'), board)
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) }
+})
+
+test('F174: in the terminal chooser each key and each mouse press does its own choice, and a failure is told', () => {
+  const board = '# Tickets\n\n- [?] F91 — pick a layout [app: web]\n'
+  const s0 = { ...onBoard(initial(100, 30, 0), parseBoard(board, 'T', 1, 1), [], null), open: ['?' as const], selected: 'F91' }
+  const press = (s: typeof s0, ...names: string[]) => names.reduce((x, name) => reduce(x, { name, sequence: name.length === 1 ? name : undefined }).state, s)
+  const chooser = press(s0, 'd')
+  // the arrows go through the three choices and round
+  assert.deepEqual(['down', 'down', 'down', 'up', 'up'].reduce<[typeof s0, string[]]>(([s, seen], name) => { const x = press(s, name); return [x, [...seen, x.decide!.choice]] }, [chooser, []])[1],
+    ['holo', 'questions', 'assign', 'questions', 'holo'])
+  // what a choice does, by Enter and by the mouse on its own row
+  const did = ({ state, effects }: ReturnType<typeof reduce>) => state.dialog ? `assign ${state.dialog.id} ${state.dialog.kind}` : effects[0]?.kind === 'run' ? `${effects[0].call} ${effects[0].args}` : state.decide ? 'nothing' : state.toast ?? 'closed'
+  const { lines, hits } = screen(chooser, { color: false, ascii: false, plain: true })
+  const wanted: [string, string[], RegExp][] = [['(a) Assign', [], /^assign F91 decide$/], ['(h) Decision page', ['down'], /^holo-ticket F91$/], ['(q) MCQ decision', ['down', 'down'], /AskUserQuestion/]]
+  for (const [label, moves, result] of wanted) {
+    assert.match(did(reduce(press(chooser, ...moves), { name: 'return' })), result, `Enter on ${label}`)
+    const row = lines.findIndex(l => l.includes(label))
+    const hit = hits.find(h => h.y === row + 1 && h.action.kind === 'decide-choice')
+    assert.ok(hit, label)
+    assert.match(did(point(chooser, hit.action)), result, `mouse on ${label}`)
+  }
+  // Esc in the ID field closes the chooser
+  const field = press(chooser, 'tab')
+  assert.equal(field.decide?.field, 'ticket')
+  assert.equal(press(field, 'escape').decide, null)
+  // a decision page that fails says why, and shows no path
+  const step = reduce(chooser, { name: 'h', sequence: 'h' })
+  const effect = step.effects[0]!
+  assert.ok(effect.kind === 'run')
+  const done = effect.then({ code: 1, out: '', err: 'holo: no such ticket', argv: [] })
+  const failed = (typeof done === 'function' ? done(step.state) : done) as typeof step.state
+  assert.equal(failed.decide?.path, null)
+  assert.match(failed.decide?.result ?? '', /holo: no such ticket/)
+  assert.ok(screen(failed, { color: false, ascii: false, plain: true }).lines.some(l => l.includes('holo: no such ticket')))
 })

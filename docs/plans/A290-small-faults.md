@@ -85,7 +85,7 @@ changed during part one (2026-12-29); none is left. `Open` says what a line stil
 - [x] A291 low: messagestab.tsx forgetMessages - a sign-in that answers in the 2 s between /clear and the next poll brings the setup form back (probe). **Repaired**: only an open setup form can be drawn again.
 - [x] ~~A291 low, not reproduced: register.tsx loadAscii - with SKILLATOR_ASCII=1 a mod reload loses the /ops ascii off choice.~~ **Struck.** Not reproduced.
 - [x] A291 low, older: register.tsx startNotes - its notes do not come back after /clear. **Repaired** for the hidden CLAUDE.md. The note of what the last session restored is shown one time only, as intended.
-- [ ] A213 low, older: SEC9 of the bridge selftest fails at times under load, on old and new code. **Open.** It is in `remote-cerebro`, which A301 repairs now.
+- [x] A213 low, older: SEC9 of the bridge selftest fails at times under load, on old and new code. **Repaired** in c76876e4: the test waits 45 s, because the watchdog needs 15 to 19 s on a busy computer, in old and new code.
 - [x] F327 medium: commands/tube-transcript.md:8 - with no question the command gives a summary, not the timed transcript that its name promises. **Repaired.**
 - [ ] A287 low: browse-tars/windows-x64-results.json has 0 memory samples, because of the old 2 s limit; run the benchmark again on a quiet computer. **Open.** The measurement needs a quiet computer.
 - [x] ~~A287 low: benchmark.mjs:134 - the change to a ws address has no test of its own.~~ **Struck.** A test needs a false engine program and a proxy, for a tool that is started by hand. A wrong address stops its first run with `setupError`.
