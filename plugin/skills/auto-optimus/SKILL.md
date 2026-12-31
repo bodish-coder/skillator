@@ -127,9 +127,9 @@ Make the control and the fault run in a separate worktree of the same commit, ne
 | control | the separate worktree, with no change | `run <program> --log <folder>/control.log` |
 | fault | the separate worktree, with the fault in the product and not in the test | `run <program> --log <folder>/fault.log --fault` |
 
-`run` refuses changed code, files that are in no commit, files whose changes git hides, a path with `* ? [ ] { }`, and a fault
-run with no change. It does not check files that git ignores, such as `node_modules`: install them the same in both places. A log counts only for the code of its
-commit and for its own program: when the code changes, make the logs again. Never write or change a log yourself.
+`run` refuses changed code, files that are in no commit, files whose changes git hides, a path with other signs than letters,
+digits, spaces and `_ . / -`, and a fault run with no change. It does not check files that git ignores, such as `node_modules`:
+install them the same in both places. A log counts only for the code of its commit and for its own program: when the code changes, make the logs again. Never write or change a log yourself.
 For a program that is not `node:test`, or that needs options, keep its output and name it as the log: a person then decides.
 
 **A red run is not a pass**, also on a busy computer. Run the red files again alone and log that run too. A file that is
@@ -247,8 +247,7 @@ a doubt. All of this must be true, or the ticket waits for a person, and `ready`
   and there is no `redRun`;
 - each log is of the program of the item and of the present code: no code changed after its commit, and no code file is in no
   commit. `TICKETS.md`, its archive, `.skillator` and `.claude/worktrees` do not count as code;
-- the code is the same as the last commit of the main checkout, and the main checkout has no changed or new code file: the
-  ticket closes on its board. Work in a worktree that is not merged yet waits for a person;
+- `ready` runs in the main checkout, because the ticket closes on its board; in another worktree each ticket waits for a person;
 - each case is a `pass` with the name of a test in the program that passed in the logs of `run` and `controlRun`, or an `n/a`
   with a reason from the table. The test in `normal` failed in the log of `faultRun`;
 - there is a "Done when" label. Items quote all the text of the row, also the title and the text outside "Done when". Each `from` is

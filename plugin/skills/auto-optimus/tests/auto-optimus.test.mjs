@@ -5,7 +5,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { caseTypes, checkCatalogue, closingSetting, discover, doneWhen, matcher, naReasons, readLog, readyList, settingFile, uncovered, whyTest } from '../scripts/auto-optimus.mjs';
+import { caseTypes, checkCatalogue, closingSetting, discover, doneWhen, inMainCheckout, matcher, naReasons, readLog, readyList, settingFile, uncovered, whyTest } from '../scripts/auto-optimus.mjs';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'auto-optimus.mjs');
 const tmp = mkdtempSync(join(tmpdir(), 'auto-optimus-'));
@@ -614,35 +614,37 @@ test('run makes the three logs, and ready closes only while the code is the same
   write({ controlRun: { ...control, log: './run.log' } });
   assert.match(ready(), /Close now: 0\n[^]*same content/);
   write();
-  // A worktree closes the ticket on the board of the main checkout, so the code of the main checkout decides too.
+  // ticket-meta closes on the board of the main checkout, so only a run there can give a close.
   for (const path of ['TICKETS.md', '.skillator/test-catalogue.md', settingFile]) { mkdirSync(dirname(join(copy, path)), { recursive: true }); copyFileSync(join(root, path), join(copy, path)); }
-  assert.match(ready(copy), /Close now: 0\n[^]*code changed/, 'the fault is still in the worktree');
   writeFileSync(join(copy, 'src/cart.mjs'), cart['src/cart.mjs']);
-  assert.match(ready(copy), /Close now: 1\n/, 'a worktree with the code of the main checkout');
+  assert.match(ready(copy), /^close: confirm \(.*run ready in the main checkout\)\n[^]*Close now: 0\n[^]*confirm by a person: 1\n/, 'a worktree with the same code');
+  for (const [what, row] of [['a new promise', board.replace('it adds. [app: web]', 'it adds; it prints the total. [app: web]')], ['a failure note', board.replace('[app: web]', '[app: web] \u274c 150 gave -50')]]) {
+    assert.notEqual(row, board);
+    writeFileSync(join(root, 'TICKETS.md'), row);
+    for (const cwd of [root, copy]) assert.match(ready(cwd), /Close now: 0\n/, what);
+  }
   // changes that are not code
   writeFileSync(join(root, 'TICKETS.md'), `${board}\n`); writeFileSync(join(root, '.skillator/note.txt'), 'x'); mkdirSync(join(root, '.claude/worktrees'), { recursive: true }); writeFileSync(join(root, '.claude/worktrees/x'), 'x');
   assert.match(ready(), /Close now: 1\n/);
   writeFileSync(join(root, 'src/new.mjs'), '');
   assert.match(ready(), /Close now: 0\n[^]*src\/new\.mjs/, 'a file that is in no commit');
-  assert.match(ready(copy), /Close now: 0\n[^]*main checkout[^\n]*src\/new\.mjs/, 'a file that is in no commit, in the main checkout');
   rmSync(join(root, 'src/new.mjs'));
   assert.match(ready(), /Close now: 1\n/);
   writeFileSync(join(root, 'src/cart.mjs'), broken);
   assert.match(ready(), /Close now: 0\n[^]*code changed/, 'not committed');
-  assert.match(ready(copy), /Close now: 0\n[^]*main checkout/, 'not committed, in the main checkout');
-  for (const [flag, place] of [['assume-unchanged', root], ['skip-worktree', copy]]) {
-    git(place, 'update-index', `--${flag}`, 'src/cart.mjs');
-    assert.match(ready(copy), /Close now: 0\n[^]*hides[^\n]*src\/cart\.mjs/, `${flag}, in ${place}`);
-    git(place, 'update-index', `--no-${flag}`, 'src/cart.mjs');
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git(root, 'update-index', `--${flag}`, 'src/cart.mjs');
+    assert.match(ready(), /Close now: 0\n[^]*hides[^\n]*src\/cart\.mjs/, flag);
+    git(root, 'update-index', `--no-${flag}`, 'src/cart.mjs');
   }
   git(root, 'commit', '-qam', 'break the product');
   assert.match(ready(), /Close now: 0\n[^]*code changed/, 'committed');
-  assert.match(ready(copy), /Close now: 0\n[^]*main checkout/, 'the main checkout is broken and the worktree is on the old, good commit');
-  writeFileSync(join(root, 'src/cart.mjs'), cart['src/cart.mjs']); git(root, 'commit', '-qam', 'repair it');
-  for (const cwd of [root, copy]) assert.match(ready(cwd), /Close now: 1\n/, 'the same code in another commit');
-  git(root, 'config', 'core.bare', 'true');
-  assert.match(ready(copy), /Close now: 0\n[^]*main checkout cannot be compared/, 'no main checkout');
-  git(root, 'config', 'core.bare', 'false');
+  assert.match(ready(copy), /Close now: 0\n/, 'the main checkout is broken and the worktree is on the old, good commit');
+  writeFileSync(join(root, 'src/cart.mjs'), cart['src/cart.mjs']);
+  assert.match(ready(), /Close now: 0\n[^]*not committed/, 'the good code is on the disk, but the commit is broken');
+  git(root, 'commit', '-qam', 'repair it');
+  assert.match(ready(), /Close now: 1\n/, 'the same code in another commit');
+  assert.deepEqual([root, copy, tmp].map(inMainCheckout), [true, false, false], 'a folder where git cannot tell the main checkout gives no close');
   writeFileSync(join(place, 'run.log'), readFileSync(join(place, 'run.log'), 'utf8').replace(/^commit \w+/, `commit ${'a'.repeat(40)}`));
   assert.match(ready(), /Close now: 0\n[^]*not known/);
   rmSync(join(place, 'run.log'));
@@ -676,7 +678,10 @@ test('run refuses to start when the log would not show the code of the commit', 
     git(root, 'update-index', `--no-${flag}`, 'src/cart.mjs');
   }
   git(root, 'reset', '-q', '--hard');
-  for (const sign of '*?[]{}') refused(sign, [`test/${sign}.test.mjs`, '--log', log], /more than one file/);
+  for (const name of [...'*?[]{}', '@(a)', '+(a)', '!(x)', 'a|b', '\u00e9']) refused(name, [`test/${name}.test.mjs`, '--log', log], /only letters/);
+  copyFileSync(join(root, 'test/a.test.mjs'), join(root, 'test/my a-1_b.test.mjs')); git(root, 'add', 'test'); git(root, 'commit', '-qm', 'a name with a space');
+  const spaced = cli(root, 'run', 'test/my a-1_b.test.mjs', '--log', join(tmp, 'spaced.log'));
+  assert.deepEqual([spaced.status, JSON.parse(spaced.stdout).pass], [0, 3], spaced.stderr);
   for (const args of [[], ['test/a.test.mjs'], ['--log', log], [...test1, 'src/cart.mjs'], [...test1, '--fast']]) refused(args.join(' '), args, /usage/);
   refused('no such program', ['test/none.test.mjs', '--log', log], /not in the repo/);
   mkdirSync(join(root, '.skillator')); writeFileSync(join(root, '.skillator/x.test.mjs'), '');

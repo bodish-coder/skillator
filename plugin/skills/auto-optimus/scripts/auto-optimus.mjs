@@ -421,28 +421,22 @@ export function readyList(tickets, board, setting, program, source = () => '', l
 
 const line = value => String(value).replace(/\s+/g, ' ').trim();
 
-/** Why the code here is not the clean, committed code of the main checkout; empty when it is.
- * ticket-meta closes a ticket on the board of the main checkout, also when it starts in a worktree. */
-function mainDoubt(repo) {
-  try {
-    const [, main, head] = /^worktree (.+)\nHEAD ([0-9a-f]+)\n/.exec(git(repo, 'worktree', 'list', '--porcelain'));
-    const other = uncommitted(main);
-    if (other.length) return `the main checkout has files in no commit: ${few(other)}`;
-    for (const place of new Set([main, repo])) { const doubt = hiddenDoubt(tracked(place)); if (doubt) return doubt; }
-    if (codeDiff(main, head)) return 'the main checkout has changed code that is not committed';
-    return main !== repo && codeDiff(repo, head) ? 'the code here is not the code of the main checkout' : '';
-  } catch { return 'the main checkout cannot be compared'; }
+/** ticket-meta closes a ticket on the board of the main checkout, so only a run there can permit a close. */
+export function inMainCheckout(repo) {
+  try { return realpathSync.native(/^worktree (.+)/.exec(git(repo, 'worktree', 'list', '--porcelain'))[1]) === realpathSync.native(repo); }
+  catch { return false; }
 }
 
-/** Says why the code on disk is not the code of a commit and of the main checkout; empty when it is. */
+/** Says why the code on disk is not the code of a commit; empty when it is. */
 function codeCheck(repo) {
-  const other = uncommitted(repo), known = {};
-  let main;
+  const other = uncommitted(repo), hides = hiddenDoubt(tracked(repo)), known = {};
+  let changed;
   return commit => {
     if (other.length) return `in no commit: ${few(other)}`;
+    if (hides) return hides;
     try { known[commit] ??= codeDiff(repo, commit) ? `the code changed after ${commit.slice(0, 8)}` : ''; }
     catch { return `commit ${commit.slice(0, 8)} is not known here`; }
-    return known[commit] || (main ??= mainDoubt(repo));
+    return known[commit] || (changed ??= codeDiff(repo, 'HEAD') ? 'changed code is not committed' : '');
   };
 }
 
@@ -450,8 +444,8 @@ function runProgram(repo, args) {
   const at = args.indexOf('--log'), log = at < 0 ? undefined : args.splice(at, 2)[1];
   const fault = args.includes('--fault'), rest = args.filter(arg => arg !== '--fault'), [program] = rest;
   if (!log || rest.length !== 1 || program.startsWith('-')) throw new Error(usage);
-  // node --test reads these signs as a pattern, so the log could show other files.
-  if (/[*?[\]{}]/.test(program)) throw new Error(`${program} can mean more than one file; give a path without * ? [ ] { }`);
+  // node --test reads other signs as a pattern, so the log could show other files.
+  if (!/^[\w./ -]+$/.test(program)) throw new Error(`${program} can mean more than one file; a path has only letters, digits, spaces and _ . / -`);
   const files = tracked(repo), hides = hiddenDoubt(files);
   if (hides) throw new Error(hides);
   if (!files.some(file => file.path === program)) throw new Error(`${program} is not in the repo; give its path from the root of the repo, as in the catalogue`);
@@ -482,7 +476,8 @@ function printReady(repo, file) {
   // A yes counts from the next run: results that are older than the yes, or of the same moment, wait for a person.
   const old = setting.close === 'auto' && statSync(file).mtimeMs <= statSync(join(repo, settingFile)).mtimeMs;
   const { close, note } = problems.length ? { close: 'confirm', note: `the catalogue has ${problems.length} problems, run check` }
-    : old ? { close: 'confirm', note: 'these results are older than the yes of the user' } : setting;
+    : old ? { close: 'confirm', note: 'these results are older than the yes of the user' }
+    : setting.close === 'auto' && !inMainCheckout(repo) ? { close: 'confirm', note: 'only the main checkout can close a ticket: run ready in the main checkout' } : setting;
   const program = path => {
     const last = files.includes(path) ? entries.filter(row => row.paths.some(pattern => matcher(pattern).test(path))).map(row => /^(?:pass|fail|not run)/.exec(row.last)?.[0] ?? 'not run') : [];
     return last.find(result => result !== 'pass') ?? last[0];
