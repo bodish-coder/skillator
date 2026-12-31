@@ -10,6 +10,7 @@ import { say } from './logtab'
 import { tint } from './paint'
 
 const intakeA = atom({ plugin: 'ops-board', key: 'intake' } as const, null)
+const actionFocusA = atom({ plugin: 'ops-board', key: 'actionFocus' } as const, null)
 
 export async function openIntake($: EngineInterface) {
   const r = await runCall($, 'meta-intake', ['list'])
@@ -29,6 +30,11 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
   const { Box, Text, Button } = els
   const Input = e.surface !== 'mobile' && 'Input' in els ? els.Input : null
   const d = view.draft
+  // F115: a letter acts only from a button of the form that is up, never while its text fields take the typing
+  const focus = await read($, actionFocusA)
+  const armed = !Input || ['intake:close', ...(view.edit ? ['intake:save'] : ['intake:browse:file', 'intake:browse:mapping', 'intake:browse:folder', 'intake:import', 'intake:samples', 'intake:review'])].includes(focus ?? '')
+  const letter = (x: string) => armed ? x : undefined
+  const hint = Input && <Text dimColor>Tab to actions; letters there</Text>
   if (view.paths || !d) {
     const paths = view.paths ?? newIntakePaths()
     const setPath = (key: keyof IntakePaths) => (text: string) =>
@@ -61,18 +67,19 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
     }
     return <Box flexDirection="column">
       <Box key="form:title"><Text bold>Intake files</Text></Box>
+      {hint}
       {(['file', 'mapping', 'folder'] as const).map((key, i) =>
         <Box key={'intake:paths:' + key} flexDirection="row" flexWrap="wrap" gap={1}>
           {Input && <Input key={'intake:path:' + key} label={['Intake file', 'Optional mapping', 'Sample folder'][i]} value={paths[key]} onInput={setPath(key)} onSubmit={setPath(key)} />}
           {!Input && paths[key] && <Text wrap="wrap">{cleanIntakeText(paths[key])}</Text>}
-          {!view.busy && <Button key={'intake:browse:' + key} plain onPress={() => { void fileAction('pick', key) }}>{tint(Text, ['Browse files', 'Browse mapping', 'Choose folder'][i]!)}</Button>}
+          {!view.busy && <Button key={'intake:browse:' + key} plain hotkey={letter(['f', 'm', 'd'][i]!)} onPress={() => { void fileAction('pick', key) }}>{tint(Text, ['Browse files', 'Browse mapping', 'Choose folder'][i]!)}</Button>}
         </Box>)}
       <Box flexDirection="row" flexWrap="wrap" gap={2}>
         {view.busy && <Text dimColor>{view.picking ? 'Select a path in the Windows dialog.' : 'Working…'}</Text>}
-        {!view.busy && paths.file.trim() && <Button key="intake:import" plain onPress={() => { void fileAction('import') }}>{tint(Text, 'Import drafts')}</Button>}
-        {!view.busy && paths.folder.trim() && <Button key="intake:samples" plain onPress={() => { void fileAction('samples') }}>{tint(Text, 'Generate samples')}</Button>}
-        {!view.busy && d && <Button key="intake:review" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: undefined }) }}>{tint(Text, 'Review draft')}</Button>}
-        <Button key="intake:close" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
+        {!view.busy && paths.file.trim() && <Button key="intake:import" plain hotkey={letter('i')} onPress={() => { void fileAction('import') }}>{tint(Text, 'Import drafts')}</Button>}
+        {!view.busy && paths.folder.trim() && <Button key="intake:samples" plain hotkey={letter('s')} onPress={() => { void fileAction('samples') }}>{tint(Text, 'Generate samples')}</Button>}
+        {!view.busy && d && <Button key="intake:review" plain hotkey={letter('r')} onPress={() => { void update($, intakeA, v => v && { ...v, paths: undefined }) }}>{tint(Text, 'Review draft')}</Button>}
+        <Button key="intake:close" plain hotkey={letter('c')} onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
       </Box>
     </Box>
   }
@@ -99,18 +106,19 @@ export async function renderIntake($: EngineInterface, e: RenderInput<'Pane'>): 
     <Box key="form:title"><Text bold>Intake draft</Text></Box>
     <Text wrap="wrap">{(d.type === 'B' ? 'Bug: ' : 'Feature: ') + cleanIntakeText(d.title)}</Text>
     {intakeDetails(d).map((text, i) => <Box key={'detail:' + i}><Text wrap="wrap">{text}</Text></Box>)}
+    {edit && hint}
     {Input && edit && <Input key="intake:title" label="Title" value={edit.title} onInput={set('title')} onSubmit={set('title')} />}
     {Input && edit && <Input key="intake:description" label="Description" value={edit.description} onInput={set('description')} onSubmit={set('description')} />}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {view.busy && <Text dimColor>Saving intake decision…</Text>}
-      {!view.busy && edit && <Button key="intake:save" plain onPress={() => { void act('edit') }}>{tint(Text, 'Save edit')}</Button>}
+      {!view.busy && edit && <Button key="intake:save" plain hotkey={letter('s')} onPress={() => { void act('edit') }}>{tint(Text, 'Save edit')}</Button>}
       {!view.busy && !edit && <Button key="intake:accept" plain hotkey="a" onPress={() => { void act('accept') }}>{tint(Text, 'Accept', { active: true })}</Button>}
       {!view.busy && !edit && !d.ticketId && Input && <Button key="intake:edit" plain hotkey="e" onPress={() => {
         void update($, intakeA, v => v && { ...v, edit: { title: d.title, description: d.description ?? '' } })
       }}>{tint(Text, 'Edit')}</Button>}
       {!view.busy && !edit && !d.ticketId && <Button key="intake:reject" plain hotkey="x" onPress={() => { void act('reject') }}>{tint(Text, 'Reject')}</Button>}
-      {!view.busy && !edit && <Button key="intake:files" plain onPress={() => { void update($, intakeA, v => v && { ...v, paths: newIntakePaths() }) }}>{tint(Text, 'Import files')}</Button>}
-      <Button key="intake:close" plain onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
+      {!view.busy && !edit && <Button key="intake:files" plain hotkey="f" onPress={() => { void update($, intakeA, v => v && { ...v, paths: newIntakePaths() }) }}>{tint(Text, 'Import files')}</Button>}
+      <Button key="intake:close" plain hotkey={edit ? letter('c') : 'c'} onPress={() => { void closeForm($) }}>{tint(Text, 'Close')}</Button>
     </Box>
   </Box>
 }

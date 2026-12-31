@@ -19,7 +19,7 @@ import { BUTTON_BG, BUTTON_FG, paint, tabTint, tint } from './paint'
 import { TeamTab } from './teamview'
 import { HealthTab, readHealth } from './health'
 import { hostingProfileName, sessionRow } from './lib/healthlines'
-import { closeRunPicker, DiagnoseView, EngageConfirm, hasReadKey, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar } from './runstab'
+import { closeRunPicker, DiagnoseView, EngageConfirm, hasReadKey, openRuns, readOpenedRun, pollRuns, readDiagnose, readRuns, RunsTab, RunsTopBar, StartRunForm } from './runstab'
 import { runStatus, RUNS_SECTIONS, sectionHead, sectionStatus, statusColor } from './lib/runlines'
 import type { RunsSection } from './lib/runlines'
 import { treeLines, workflowStatus } from './lib/agents'
@@ -244,9 +244,9 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         <Button key={'filter:option:' + value} plain variant={(pk.key === 'who' && f.mine ? v.me : (f[pk.key] ?? 'all')) === value ? 'primary' : undefined}
           onPress={() => { setPicker(null); pick(pk.key, value) }}>{tint(Text, value, { active: (pk.key === 'who' && f.mine ? v.me : (f[pk.key] ?? 'all')) === value })}</Button>),
       <Box key="filter:pages" flexDirection="row" flexWrap="wrap" gap={2}>
-        {start > 0 && <Button key="filter:previous" plain onPress={() => setPicker({ ...pk, page: page - 1 })}>{tint(Text, 'Previous')}</Button>}
-        {start + pageSize < values.length && <Button key="filter:next" plain onPress={() => setPicker({ ...pk, page: page + 1 })}>{tint(Text, 'Next')}</Button>}
-        <Button key="filter:back" plain onPress={() => setPicker(null)}>{tint(Text, 'Back')}</Button>
+        {start > 0 && <Button key="filter:previous" plain hotkey="p" onPress={() => setPicker({ ...pk, page: page - 1 })}>{tint(Text, 'Previous')}</Button>}
+        {start + pageSize < values.length && <Button key="filter:next" plain hotkey="n" onPress={() => setPicker({ ...pk, page: page + 1 })}>{tint(Text, 'Next')}</Button>}
+        <Button key="filter:back" plain hotkey="b" onPress={() => setPicker(null)}>{tint(Text, 'Back')}</Button>
       </Box>,
     ]
   }
@@ -263,7 +263,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       <Box key="filters" flexDirection="row" gap={2}>
         {filterSelect('app')}
         {hasTeam && filterSelect('who')}
-        {hasDocumentation && <Button key="filter:documentation" plain onPress={toggleDocumentation}>{tint(Text, documentationOn ? '[x] Docs' : '[ ] Docs', { active: documentationOn })}</Button>}
+        {hasDocumentation && <Button key="filter:documentation" plain hotkey="l" onPress={toggleDocumentation}>{tint(Text, documentationOn ? '[x] Docs' : '[ ] Docs', { active: documentationOn })}</Button>}
         {hasTeam && v.me && <Button key="key:mine" hotkey="m" plain onPress={() => setFilter(x => ({ ...x, mine: !x.mine, who: null }))}>
           {tint(Text, (f.mine ? '[x]' : '[ ]') + ' mine', { active: f.mine })}</Button>}
       </Box>,
@@ -287,9 +287,9 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
       void update($, filterOpenA, () => true)
       if (!Select) setPicker({ key, page: 0 })
     }
-    const parts: { key: string; text: string; press: () => void }[] = [
+    const parts: { key: string; text: string; hotkey?: string; press: () => void }[] = [
       { key: 'filter:app', text: `app ${f.app ?? 'all'} ${glyphs.open}`, press: () => openFilter('app') },
-      ...(hasDocumentation && !documentationOn ? [{ key: 'filter:documentation', text: 'Docs', press: toggleDocumentation }] : []),
+      ...(hasDocumentation && !documentationOn ? [{ key: 'filter:documentation', text: 'Docs', hotkey: 'l', press: toggleDocumentation }] : []),
       ...(hasTeam ? [{ key: 'filter:who', text: `who ${f.mine ? 'me' : f.who ?? 'all'} ${glyphs.open}`, press: () => openFilter('who') }] : []),
       ...(hasTeam && v.me ? [{ key: 'filter:mine', text: `${f.mine ? '[x]' : '[ ]'} mine`, press: () => setFilter(x => ({ ...x, mine: !x.mine, who: null })) }] : []),
       { key: 'filter:done', text: `${f.showDone ? '[x]' : '[ ]'} done`, press: () => setFilter(x => ({ ...x, showDone: !x.showDone,
@@ -298,7 +298,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     ]
     let used = 0
     const shown = parts.filter(p => {
-      const w = (used ? 2 : 0) + cells(p.text)
+      const w = (used ? 2 : 0) + cells(p.text) + (p.hotkey ? 3 : 0)
       if (used + w > textRoom) return false
       used += w
       return true
@@ -306,7 +306,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
     out.push(
       <Box key="filters" flexDirection="row" flexWrap="wrap" gap={2}>{v.filterOpen ? null : groupButtons}
         {only ? <Button key="key:only" plain hotkey="e" onPress={() => setFilter(x => ({ ...x, only: null }))}>{tint(Text, only)}</Button> : null}
-        {shown.map(p => <Button key={p.key} plain onPress={p.press}>{tint(Text, p.text)}</Button>)}</Box>,
+        {shown.map(p => <Button key={p.key} plain hotkey={p.hotkey} onPress={p.press}>{tint(Text, p.text)}</Button>)}</Box>,
     )
   }
   // F280: how many open tickets lack each tag; a count filters to them (the groups opened, the mode kept),
@@ -446,7 +446,7 @@ export function TicketsTab($: EngineInterface, els: Els, v: View, m: Model): Ren
         <Box key={'raw:' + itemKey} flexDirection="column">
           {descSlice.map((line, i) => <Text key={'d:' + i} dimColor>{'    ' + line}</Text>)}
           {showJump && run && (
-            <Button key={'jump-run:' + itemKey} plain onPress={() => jumpToRun(run.id)}>
+            <Button key={'jump-run:' + itemKey} plain hotkey={isSel ? 'j' : undefined} onPress={() => jumpToRun(run.id)}>
               <Text backgroundColor={BUTTON_BG} color={BUTTON_FG}>{`    ${v.ascii ? '->' : '↗'} ${run.label}`}</Text>
             </Button>
           )}
@@ -596,11 +596,11 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
       .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind => ACTION_KEYS.find(([name]) => name === kind)!).map(([kind, hotkey, label]) =>
         <Button key={'key:' + kind} plain hotkey={hotkey} onPress={() => { void once($, 'git-action', `Reading git for ${kind}…`, () => openAction($, kind)).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, label)}</Button>),
     ...(x.worktree?.some(f => f.staged !== null) ? [] : [<Text key="git:stage" dimColor>Stage files in Explorer before Commit</Text>]),
-    <Button key="git:auto" plain hotkey="t" onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>,
+    ...(preview ? [] : [<Button key="git:auto" plain hotkey="t" onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>]),   // F115: t is Cancel while the question is open
     ...(preview ? [
       <Text key="git:auto:preview" wrap="wrap">{`Fetch only · git fetch --prune · ${x.upstream && x.upstream !== 'none' ? x.upstream.name : 'remote not checked'} · every 5 min. No pull.`}</Text>,
       <Button key="git:auto:confirm" plain hotkey="y" onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>{tint(Text, 'Enable auto-fetch', { active: true })}</Button>,
-      <Button key="git:auto:cancel" plain hotkey="x" onPress={() => { void update($, autoPreviewA, () => false) }}>{tint(Text, 'Cancel')}</Button>,
+      <Button key="git:auto:cancel" plain hotkey="t" onPress={() => { void update($, autoPreviewA, () => false) }}>{tint(Text, 'Cancel')}</Button>,
     ] : []),
   ]
   return out
@@ -672,12 +672,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
       <Text key={'line:' + j} wrap="truncate-end">{fitParts(l, room).map(p => <Text color={p.color} dimColor={p.dim} bold={p.bold}>{p.text}</Text>)}</Text>
     const gitHealth = (room: number) => (
       <Box key="git:health" flexDirection="column" width={room}>
-        <Button key="git:identity" plain onPress={() => openCommitView($, 'local')}><Text backgroundColor={BUTTON_BG} bold color={BUTTON_FG}>{'GIT  '}</Text><Text backgroundColor={BUTTON_BG} color={BUTTON_FG} wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
+        <Button key="git:identity" plain hotkey="g" onPress={() => openCommitView($, 'local')}><Text backgroundColor={BUTTON_BG} bold color={BUTTON_FG}>{'GIT  '}</Text><Text backgroundColor={BUTTON_BG} color={BUTTON_FG} wrap="truncate-end">{cut(git.identity, room - 8)}</Text></Button>
         {git.notice && <Text key="git:notice" color="warning">{`Local HEAD: ${git.notice}`}</Text>}
-        {git.notice && <Button key="git:seen" plain onPress={() => markGitSeen($)}>{tint(Text, 'Mark seen')}</Button>}
-        <Button key="git:local" plain onPress={() => openCommitView($, 'local')}>{tint(Text, git.local)}</Button>
-        <Button key="git:incoming" plain onPress={() => openCommitView($, 'incoming')}>{tint(Text, git.incoming)}</Button>
-        <Button key="git:refresh" plain onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh git')}</Button>
+        {git.notice && <Button key="git:seen" plain hotkey="m" onPress={() => markGitSeen($)}>{tint(Text, 'Mark seen')}</Button>}
+        <Button key="git:local" plain hotkey="l" onPress={() => openCommitView($, 'local')}>{tint(Text, git.local)}</Button>
+        <Button key="git:incoming" plain hotkey="i" onPress={() => openCommitView($, 'incoming')}>{tint(Text, git.incoming)}</Button>
+        <Button key="git:refresh" plain hotkey="k" onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh git')}</Button>
         <Text key="git:age" dimColor>{git.fetchAge}</Text>
         <Text key="git:dirty" dimColor>{git.dirty}</Text>
         {git.error && <Text key="git:failure" color="warning" wrap="truncate-end">{git.error}</Text>}
@@ -753,7 +753,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
           <Button key={'quick:' + word} plain hotkey={hotkey} onPress={() => sendQuick($, quickText(word), word)}>{tint(Text, word)}</Button>
         ))}
         {/* F277: register.tsx answers dash:force by key; not a quick word - it sends no text */}
-        <Button key="dash:force" plain onPress={() => {}}>{tint(Text, 'Force resume')}</Button>
+        <Button key="dash:force" plain hotkey="f" onPress={() => {}}>{tint(Text, 'Force resume')}</Button>
       </Box>
     )
     // F215: ticket insights under the panels. A press takes only the row's own key from this
@@ -1019,8 +1019,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
     const a = await readExplorerAction($)
     if (a) return <Box flexDirection="column">{await ActionConfirm($, els, a)}</Box>
     // F85: the engage confirm draws without the tab bar, as the Run tab's form does
-    const g = (await readRuns($, cols)).engage
+    const { engage: g, startRun, board } = await readRuns($, cols)
     if (g) return <Box flexDirection="column">{EngageConfirm($, els, g)}</Box>
+    if (startRun) return <Box flexDirection="column">{await StartRunForm($, els, startRun, board)}</Box>   // F115: as Engage - the sections below it have the same letters
     const d = await readDiagnose($)
     if (d) return <Box flexDirection="column">{await DiagnoseView($, els, d)}</Box>   // F99: the Diagnose view likewise
     return (

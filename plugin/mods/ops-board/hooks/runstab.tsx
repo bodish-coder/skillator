@@ -586,8 +586,6 @@ async function onPickRun($: EngineInterface, val: string): Promise<void> {
 }
 
 export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols: number, ascii = false): Promise<RenderElement[]> {
-  const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
-  if (sr) return []
   const { Box, Text, Button, Select } = els
   const pickerOpen = await read($, runsPickerOpenA)
   // B63: two run files can share a number (run-0025-a.md, run-0025-b.md); the host refuses a Select
@@ -612,7 +610,7 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
         { value: '__new__', label: ascii ? '+ Start new run...' : '+ Start new run…' },
         ...runs.map(r => ({ value: r.id, label: runPickerOptionLabel(r, cols) })),
       ]} onSelect={val => { void onPickRun($, val) }} />
-    : <Button key="runs:picker-btn" plain onPress={() => { void update($, runsPickerPageA, () => 0); void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
+    : <Button key="runs:picker-btn" plain hotkey="x" onPress={() => { void update($, runsPickerPageA, () => 0); void update($, runsPickerOpenA, x => !x) }}>{tint(Text, `Run: ${current ? current.id : 'select'} ${arrow}`)}</Button>
   return [
     <Box key="runs:bar" flexDirection="column">
       <Box key="runs:bar-row" flexDirection="row" flexWrap="wrap" gap={2}>
@@ -738,8 +736,6 @@ export async function DiagnoseView($: EngineInterface, els: Els, d: Diagnose): P
 
 export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: AgentsView): Promise<RenderElement[]> {
   const { Box, Text, Button } = els
-  const sr = v.startRun !== undefined ? v.startRun : await read($, startRunA)
-  if (sr) return StartRunForm($, els, sr, v.board)
   const out: RenderElement[] = []
   const draw = (l: RunLine) =>
     <Box key={l.key}><Text wrap="truncate-end">{l.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text></Box>

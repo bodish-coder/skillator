@@ -206,7 +206,7 @@ export async function renderStatus($: EngineInterface, e: RenderInput<'Pane'>): 
     {d.mode === 'help' && <Text wrap="wrap">{`Read-only. Fallback: node <skills>/holo-r2d2/scripts/holo.mjs --ticket ${t?.id ?? '<ID>'} --html`}</Text>}
     <Box flexDirection="row" flexWrap="wrap" gap={2}>
       {d.busy ? <Text>Working; check status before retrying.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>
-      {d.mode === 'status' && d.target && ((isClose(d.target) || d.target === 'bench' || d.target === 'to-live') ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain onPress={() => {}}>{tint(Text, d.busy ? 'Applying...' : 'Apply', { active: true })}</Button>}
+      {d.mode === 'status' && d.target && ((isClose(d.target) || d.target === 'bench' || d.target === 'to-live') ? !!t && closeChoices(t).includes(d.target) : statusTargets(t).some(x => x === d.target) && (d.target === 'pending' || !!Input)) && <Button key="status:apply" plain hotkey={armed ? 'a' : undefined} onPress={() => {}}>{tint(Text, d.busy ? 'Applying...' : 'Apply', { active: true })}</Button>}
       {t && <Button key="status:help" plain hotkey={armed ? 'h' : undefined} onPress={() => { void generateStatusHelp($) }}>{tint(Text, 'Help')}</Button>}
       <Button key="status:cancel" plain hotkey={armed ? 'c' : undefined} onPress={() => { void cancel($) }}>{tint(Text, 'Cancel')}</Button>
       </Box>}

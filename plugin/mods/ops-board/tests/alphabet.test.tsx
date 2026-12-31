@@ -173,8 +173,8 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await seed($,ui,{tab:'runs',runs:[run('RUN-1'),run('RUN-2'),run('RUN-3',true)]})
   await bindings(ui, {'sect:runs':'r','sect:workflows':'w','sect:agents':'g'}, cols,'Workflows')
   expect(await ui.find({key:'sect:commits'})).toBeDefined()
-  await bindings(ui, {'git:refresh':'k','key:fetch':'f','key:commit':'i','key:pull':'l','key:push':'h','key:merge':'m','key:switch':'b','git:auto':'t'}, cols,'Workflows git')
-  await ui.press({key:'git:auto'}); await bindings(ui, {'git:auto:confirm':'y','git:auto:cancel':'x'}, cols,'Auto-fetch'); await ui.press({key:'git:auto:cancel'})
+  await bindings(ui, {'git:refresh':'k','key:fetch':'f','key:commit':'q','key:pull':'l','key:push':'h','key:merge':'m','key:switch':'b','git:auto':'t'}, cols,'Workflows git')
+  await ui.press({key:'git:auto'}); await bindings(ui, {'git:auto:confirm':'y','git:auto:cancel':'t'}, cols,'Auto-fetch'); await ui.press({key:'git:auto:cancel'})
   // F275: one key row acting on the focused run, as Log and Messages
   await focus($,'run:RUN-1'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows first')
   await focus($,'run:RUN-2'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows second')
@@ -218,19 +218,115 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await ui.unmount()
 })
 
-// F115: a list holds one letter for its focused row and tabs keep their own keys; every other button is an
-// action of the page and needs a letter. "by state" and "by priority" are what g cycles through (F271).
-const ROW = /^(tab|head|row|run|entry|xs|xb|insight|panel|help:skill|help:command|log|notice|rule|member|sect|git:view|filter):/
-const GROUPING = ['key:group-state', 'key:group-priority']
-for (const page of ['tickets', 'runs', 'health', 'messages', 'explorer', 'run']) test(`F115: every action on the page ${page} has a letter of its own`, WITH, async ($, on) => {
+// F115: every visible button has a letter of its own, but for what the focus picks and Enter presses: tabs, view
+// switches, list rows, the choices of a field, and the filter row's parts that f, m, x and v (g for the grouping) act on.
+// ops/tests/letters.test.mts reads the same rule from the sources, for the states no fixture draws.
+const ROW = /^(tab|head|row|run|stage|entry|x[a-z]+|insight|panel|help:skill|log|notice|rule|rule:(field|option)|member|sect|git:view|recent|doc|orch:lead|orch:switch|peer-handover|runs:pick|sel|filter:option|priority:auto-(filter|option)|who|ses|rec|start:ticket|diag:close|connect:(pick|add)):|^(filter:(app|who|mine|done|reset)|key:group-(state|priority)|team:add-row|runs:pick-(previous|next))$/
+const lettered = async (ui: Ui, label: string) => {
+  const all = (await ui.findAll({ type: 'Button' })).map(b => ({ key: b.key ?? '', letter: b.props.hotkey as string | undefined }))
+  const question = all.filter(b => /[-:](yes|no)$/.test(b.key))   // while one is open only its answers act by letter
+  expect((question.length ? question : all).filter(b => !b.letter && !(ROW.test(b.key) && !/^xa:/.test(b.key))).map(b => b.key), label).toEqual([])
+  const taken = all.filter(b => b.letter).map(b => b.letter + ' ' + b.key)
+  expect(taken.filter(x => taken.some(y => y !== x && y[0] === x[0])), label).toEqual([])
+}
+const stages = [1, 2].map(n => ({ n, code: 'S' + n, ticket: 'F' + n, title: 'stage', after: '-', files: '-', state: n === 1 ? 'x' : 'pending' }))
+const runs = [{ ...run('RUN-1'), stages, read: 'ok' }, { ...run('RUN-2', true), stages, read: 'ok' }, { ...run('RUN-3', true), read: 'failed' }]
+const rule = { n: 1, level: 'P1', conditions: [['app', ['web']]] }
+const ruleForm = { request: 1, n: 1, level: 'P1', values: { app: ['web'] }, picker: null, busy: false, error: null, confirmDelete: false, revision: 'r', origin: rule }
+const auto = { request: 1, selection: {}, picker: null, busy: false, error: null, preview: null }
+const preview = { token: 'a'.repeat(64), selectors: [], count: '1 ticket(s) would change.', levels: 'P1: 1', changes: ['B1'] }
+const draft = { id: 'i1', revision: 'r1', type: 'B', title: 't', description: 'd', duplicates: [] }
+const paths = { file: 'a.csv', mapping: '', folder: 'c:/x' }
+const git = { root: '/r', branch: 'main', head: 'a'.repeat(40), lastFetchAt: null, fetchError: null, readError: null, headNotice: 'new-local', autoFetch: false }
+const action = { kind: 'merge', args: ['merge', 'x'], warn: [], pick: null, result: null, branch: 'main', head: '1234' }
+const entry = { id: 'one', name: 'one', kind: 'npm', target: 'dev', args: [], command: 'npm run dev', cwd: '/r', source: 'package.json', missing: false }
+const job = { id: 'one', name: 'one', argv: ['npm'], cwd: '/r', started: 1, ended: null, code: null, stopped: false, error: null, out: '' }
+const now = 1_000_000, live = [{ code: 'cc-abcd', owner: '@a', host: 'claude', sid: 's', last: now, seen: now, files: [], dirty: [], claims: [] }]
+// label, the state, the button the focus is on, and the text fields of that form
+const STATES: [string, object, string?, string[]?][] = [
+  ['Dashboard', { tab: 'dashboard', gitActivity: git, release: true }],
+  ['Dashboard, recently closed', { tab: 'dashboard', recentClosed: 7 }],
+  ['Tickets, a row opened', { tab: 'tickets', runs, openGroups: ['?', ' ', '~'], selected: 'F2', expanded: 'F2' }],
+  ['Tickets, filter', { tab: 'tickets', filterOpen: true, filter: { app: 'web', who: null, mine: true, showDone: true } }],
+  ['Tickets, filter choices', { tab: 'tickets', filterOpen: true, filterPicker: { key: 'app', page: 1 } }],
+  ['Tickets, one insight row', { tab: 'tickets', filter: { app: null, who: null, mine: false, showDone: false, only: 'app:web' } }],
+  ['Team', { tab: 'tickets', teamView: { selected: '@asha', confirm: false } }],
+  ['Team, remove', { tab: 'tickets', teamView: { selected: '@asha', confirm: true } }],
+  ['Add person', { tab: 'tickets', person: { handle: '', name: '', emails: '', result: null, back: 'team' } }, 'add', ['handle', 'name', 'emails']],
+  ['Assign', { tab: 'tickets', assign: { id: 'B1', kind: 'owner', handle: '@asha', result: null } }, 'go', ['ticket']],
+  ['Priority', { tab: 'tickets', priorityDraft: { request: 1, id: 'B1', level: 'P2', busy: false, preview: { token: 't', change: 'B1 P2' }, result: null } }],
+  ['Status', { tab: 'tickets', status: { generation: 1, id: 'B1', target: 'blocked', reason: 'x', expectedRow: null, result: null, busy: false, mode: 'status' } }, 'status:cancel', ['status:ticket', 'status:reason']],
+  ['Decide', { tab: 'tickets', status: { generation: 1, id: 'F2', target: null, reason: '', expectedRow: null, result: null, busy: false, mode: 'decide' } }, 'status:cancel', ['status:ticket']],
+  ['Reconcile', { tab: 'tickets', reconcile: { rows: [{ id: 'B1', from: ' ', to: '~', why: 'x' }], picked: ['B1'] } }],
+  ['Intake files', { tab: 'tickets', intake: { draft, paths } }, 'intake:close', ['intake:path:file', 'intake:path:mapping', 'intake:path:folder']],
+  ['Intake draft', { tab: 'tickets', intake: { draft } }],
+  ['Intake edit', { tab: 'tickets', intake: { draft, edit: { title: 't', description: 'd' } } }, 'intake:save', ['intake:title', 'intake:description']],
+  ['Auto-assign', { tab: 'priorities', autoPriority: { ...auto, preview } }],
+  ['Auto-assign, field choices', { tab: 'priorities', autoPriority: { ...auto, picker: { key: 'app', page: 1 } } }],
+  ['Setup', { tab: 'priorities', priorityRules: { loading: false, error: null, revision: 'r', rules: [rule], invalid: [] }, graphCfg: { configured: true, inbound: 'view', mode: 'delegated' } }],
+  ['Rule', { tab: 'priorities', ruleDraft: ruleForm }],
+  ['Rule, delete', { tab: 'priorities', ruleDraft: { ...ruleForm, confirmDelete: true } }],
+  ['Rule, field choices', { tab: 'priorities', ruleDraft: { ...ruleForm, picker: { key: 'app', page: 1 } } }],
+  ['Apply rules', { tab: 'priorities', rulesPreview: { request: 1, busy: false, error: null, preview } }],
+  ['Workflows, a stage', { tab: 'runs', runs, openRunIds: ['RUN-1', 'RUN-3'], runsOpen: ['runs', 'workflows', 'agents', 'norun', 'commits'] }, 'stage:RUN-1:2'],
+  ['Workflows, a finished run', { tab: 'runs', runs, openRunIds: ['RUN-2'] }, 'stage:RUN-2:1'],
+  ['Workflows, auto-fetch and the run list', { tab: 'runs', runs: Array.from({ length: 70 }, (_, i) => run('RUN-' + (i + 1))), gitAutoPreview: true, runsPickerOpen: true }],
+  ['Start run', { tab: 'runs', runs, startRun: { runner: 'gauntlet-run', mode: 'sequential', tickets: [] } }],
+  ['Engage', { tab: 'runs', runs, engage: { id: 'RUN-1', queue: true, text: '/x' } }],
+  ['Diagnose', { tab: 'runs', runs, diagnose: { id: 'RUN-1', verdict: 'unfinished', lines: [], byHand: [], confirm: 1, close: [{ n: 1, sha: '123456789', why: 'x', runs: 'x' }] } }],
+  ['Git confirm', { tab: 'runs', 'explorer-action': action }],
+  ['Git branches', { tab: 'runs', 'explorer-action': { ...action, args: [], pick: ['a', 'b'] } }],
+  ['Git abort confirm', { tab: 'runs', 'explorer-action': { ...action, args: ['merge', '--abort'] } }],
+  ['Health', { tab: 'health' }],
+  ['Messages', { tab: 'messages', messages: [{ id: 'm1', ts: '2026-10-27', from: '@a', email: 'a@x', text: 'x' }] }],
+  ['Explorer', { tab: 'explorer' }],
+  ['Build', { tab: 'run', runFile: { path: '/r/x', error: null, entries: [entry] }, runJob: job }],
+  ['Build confirm', { tab: 'run', runFile: { path: '/r/x', error: null, entries: [entry] }, runForm: { mode: 'confirm', id: 'one', name: 'one', result: null } }],
+  ['Build rename', { tab: 'run', runFile: { path: '/r/x', error: null, entries: [entry] }, runForm: { mode: 'rename', id: 'one', name: 'one', result: null } }, 'run:save', ['run:name']],
+  ['Log', { tab: 'log', log: [{ at: 1, text: 'x' }] }],
+  ['Help', { tab: 'help' }, 'help:run', ['help:filter', 'help:args']],
+  ['Docs', { tab: 'docs' }],
+  ['Peers', { tab: 'peers', peers: { trust: 'coord', live, msgs: [], now, me: null }, peersHandover: 'cc-abcd' }],
+  ['Orchestrator', { tab: 'orchestrator' }],
+]
+for (const [label, values, button, inputs] of STATES) test(`F115: every action has a letter of its own - ${label}`, WITH, async ($, on) => {
+  const many = Array.from({ length: 40 }, (_, i) => `- [ ] B${i + 10} — many [app: app${i}]`).join('\n')
+  const [, clock] = world(on, { '/r/TICKETS.md': BOARD.replace('\n## Closed', many + '\n\n## Closed'), '/r/.skillator/team.md': TEAM })
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true }); await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
+    props: { title: 'ops board', isFocused: true, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } })
+  await seed($, ui, values)
+  for (const key of inputs ?? []) {
+    expect((await ui.find({ key }))?.type, key).toBe('Input')
+    await focus($, key); await ui.redraw()
+    await inactive(ui)
+  }
+  if (button) {
+    expect(await ui.find({ key: button }), button).toBeDefined()
+    await focus($, button); await ui.redraw()
+  }
+  await lettered(ui, label)
+  if (button?.startsWith('stage:')) await bindings(ui, { [button]: 'i', 'key:commit': 'q' }, 120, label)
+  await ui.unmount()
+})
+
+test('F115: every action has a letter of its own - Teams setup, its Connect page and its questions', WITH, async ($, on) => {
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD, '/r/.skillator/team.md': TEAM })
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true }); await clock.settle()
   const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
     props: { title: 'ops board', isFocused: true, bodyColumns: 120, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} } })
-  await ui.press({ key: 'tab:' + page }); await clock.settle()
-  const actions = (await ui.findAll({ type: 'Button' })).filter(b => !ROW.test(b.key ?? '') && !GROUPING.includes(b.key ?? ''))
-  expect(actions.length).toBeGreaterThan(0)
-  expect(actions.filter(b => !b.props.hotkey).map(b => b.key)).toEqual([])
-  expect(new Set(actions.map(b => b.props.hotkey)).size).toBe(actions.length)
+  await ui.press({ key: 'tab:priorities' }); await ui.press({ key: 'key:setup' }); await clock.settle()
+  for (const key of ['setup:g-link', 'setup:g-tenant', 'setup:g-client', 'setup:token']) { await focus($, key); await ui.redraw(); await inactive(ui) }
+  for (const key of ['setup:g-browser', 'setup:g-guide', 'setup:g-mode', 'setup:g-save', 'setup:login-status']) {
+    if (key === 'setup:g-browser' || key === 'setup:g-mode') await ui.press({ key })
+    await focus($, key === 'setup:g-guide' && !(await ui.find({ key })) ? 'setup:g-mode' : key); await ui.redraw()
+    await lettered(ui, key)
+  }
+  for (const [ask, no] of [['setup:clear', 'setup:clear-no'], ['setup:run', 'setup:run-no'], ['setup:walk-run', 'setup:walk-no'], ['setup:login', 'setup:login-no']] as const) {
+    await ui.press({ key: ask }); await clock.settle(); await focus($, no); await ui.redraw()
+    await lettered(ui, ask); await ui.press({ key: no }); await clock.settle()
+  }
+  await focus($, undefined); await ui.press({ key: 'setup:connect' }); await clock.settle(); await ui.redraw()
+  await lettered(ui, 'Connect Teams')
   await ui.unmount()
 })

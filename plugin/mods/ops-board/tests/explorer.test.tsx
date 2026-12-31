@@ -1143,6 +1143,26 @@ test('F273 the pane: revert takes the commit marked at the press, not where the 
   await ui.unmount()
 })
 
+test('F115 the pane: z in the conflict banner asks first, and Cancel keeps the half resolved merge', WITH, async ($, on) => {
+  const [w, clock] = world(on); await start($, clock); const ui = await mountWorkflows($, clock, 'terminal', 70)
+  const press = async (key: string) => { await ui.press({ key }); await clock.settle() }
+  w.actionResult = ran('', 1, 'CONFLICT (content): Merge conflict in a.ts')
+  await press('key:merge'); await press('xb:feature/x'); await press('xa:go')
+  w.actions = []; w.actionResult = ran('')
+  const z = (await ui.findAll({ type: 'Button' })).filter(b => b.props.hotkey === 'z').map(b => b.key!)
+  expect(z).toEqual(['xa:abort'])
+  await press(z[0]!)
+  expect(w.actions).toEqual([])
+  expect((await ui.find({ key: 'xa:title' }))?.text).toContain('git merge --abort?')
+  expect((await ui.find({ key: 'xa:argv' }))?.text).toBe('runs    git merge --abort')
+  await press('xa:cancel')
+  expect(w.actions).toEqual([])
+  await press('xa:abort'); await press('xa:go')
+  expect(w.actions).toEqual([['merge', '--abort']])
+  expect(await ui.find({ key: 'xa:conflict_banner' })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('A303 the pane: an abort does not run beside a stage, and no stage starts beside an abort', WITH, async ($, on) => {
   const p = await quickPane($, on)
   const tab = async (key: string) => { await p.ui.press({ key }); await p.clock.settle() }
@@ -1165,7 +1185,8 @@ test('A303 the pane: an abort does not run beside a stage, and no stage starts b
   let release = () => {}
   p.w.before = args => (args.includes('--abort') ? new Promise<void>(done => { release = done }) : stageOnly(args))
   p.w.actionResult = ran('')
-  void p.ui.press({ key: 'xa:abort' }); await p.clock.settle()       // the conflict is still there to abort
+  await tab('xa:abort')                                              // the conflict is still there to abort
+  void p.ui.press({ key: 'xa:go' }); await p.clock.settle()
   expect(p.w.toasts.at(-1)).toBe('Aborting…')
   await tab('tab:explorer')                                          // the rows are out of reach until it ended
   expect(p.w.toasts.at(-1)).toContain('git action is still running')
@@ -1197,8 +1218,8 @@ test('A303 the pane: an abort that starts while a press is still being read keep
   const stageOnly = p.w.before!
   let release = () => {}
   p.w.before = args => (args.includes('--abort') ? new Promise<void>(done => { release = done }) : stageOnly(args))
-  await tab('tab:runs')
-  void p.ui.press({ key: 'xa:abort' }); await p.clock.settle()
+  await tab('tab:runs'); await tab('xa:abort')
+  void p.ui.press({ key: 'xa:go' }); await p.clock.settle()
   open(); await p.clock.settle()
   expect(p.sent()).toEqual([])
   expect(p.w.toasts.at(-1)).toContain('git merge --abort is still running')

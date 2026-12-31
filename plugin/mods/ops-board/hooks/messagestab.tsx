@@ -14,7 +14,7 @@ import { browserProfile, BROWSER_SIGNIN, certShown, clientShown, DEFAULT_CLIENT_
 import type { GraphSignin, GraphValues } from './lib/graphsetup'
 import { once, say } from './logtab'
 import { tint } from './paint'
-import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
+import { appModeRefusal, APP_MODE_KEPT, APP_TO_DELEGATED, appSwitchFailed, autoPulls, autoPullToast, CONNECT_KEYS, connectJson, connectRows, fallback, freshConnect, handleFor, needsSignin, nextInbound, OUTBOUND, parseLinked, parseList, parsePull, toggleMinute, MINUTE_NEEDS, MINUTE_OFF, MINUTE_ON } from './lib/teamsconnect'
 import type { Connect, Person } from './lib/teamsconnect'
 
 // F66: the Messages tab (teams-uhura's Teams inbox) and the Teams setup form, drawn in
@@ -850,8 +850,8 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
   const cfg: TeamsCfgView | null = await read($, teamsCfgA)
   const focus = await read($, actionFocusA)
   const confirming = sv.confirmClear || check.confirm || check.walkConfirm || login.confirm
-  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status', 'setup:g-mode', 'setup:g-save', 'setup:g-signin', 'setup:g-copy', 'setup:connect',
-    ...(connect ? connectRows(connect).filter(r => r.kind === 'action' || r.kind === 'pick').map(r => r.key) : [])]).includes(focus)
+  const armed = !!focus && (login.confirm ? ['setup:login-yes', 'setup:login-no'] : sv.confirmClear ? ['setup:clear-yes', 'setup:clear-no'] : check.confirm ? ['setup:run-yes', 'setup:run-no'] : check.walkConfirm ? ['setup:walk-yes', 'setup:walk-no'] : ['setup:posts', 'setup:save', 'setup:clear', 'setup:run', 'setup:walk-run', 'setup:cancel', 'setup:login', 'setup:login-status', 'setup:g-mode', 'setup:g-browser', 'setup:g-entra', 'setup:g-guide', 'setup:g-save', 'setup:g-signin', 'setup:g-device', 'setup:g-copy', 'setup:connect']).includes(focus)
+  const letter = (x: string) => armed && !confirming ? x : undefined
   const d = draft
   const g = graph
   const browser = browserProfile(g)
@@ -863,14 +863,14 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
     void bump($, { result: null })
   }
   const label = (s: string) => <Text dimColor>{s}</Text>
-  const cancel = <Button key="setup:cancel" plain hotkey={armed && !confirming ? 'c' : undefined} onPress={() => { void closeSetup($).then(() => $.ui.open({ id: 'ops-board', title: 'ops board' })) }}>{tint(Text, 'Cancel')}</Button>
+  const cancel = <Button key="setup:cancel" plain hotkey={connect ? 'c' : letter('c')} onPress={() => { void closeSetup($).then(() => $.ui.open({ id: 'ops-board', title: 'ops board' })) }}>{tint(Text, 'Cancel')}</Button>
   // F245: Connect Teams up - its rows replace the form's body; Cancel closes it (and a waiting sign-in)
   if (connect) return (
     <Box flexDirection="column">
       <Box key="form:title"><Text bold>Teams setup · Connect</Text><Text dimColor>{'  Esc cancels'}</Text></Box>
       <Text> </Text>
       {connectRows(connect).map(r => r.kind === 'action' || r.kind === 'pick'
-        ? <Button key={r.key} plain onPress={() => { void onConnectRow($, r.key) }}>{tint(Text, plainText(r.text))}</Button>
+        ? <Button key={r.key} plain hotkey={CONNECT_KEYS[r.key]} onPress={() => { void onConnectRow($, r.key) }}>{tint(Text, plainText(r.text))}</Button>
         : <Box key={r.key}><Text wrap="wrap" bold={r.kind === 'title'} dimColor={r.kind === 'note'} color={r.kind === 'error' ? 'error' : undefined}>{plainText(r.text)}</Text></Box>)}
       <Text> </Text>
       <Box key="connect:actions" flexDirection="row" flexWrap="wrap" gap={4}>{cancel}</Box>
@@ -881,27 +881,27 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       <Box key="form:title"><Text bold>Teams setup</Text><Text dimColor>{'  Esc cancels'}</Text></Box>
       <Text> </Text>
       <Text dimColor>Tab to actions; letters there</Text>
-      <Box key="connect-row" flexDirection="row" flexWrap="wrap"><Button key="setup:connect" plain variant="primary" onPress={() => { void startConnect($) }}>{tint(Text, 'Connect Teams', { active: true })}</Button>
+      <Box key="connect-row" flexDirection="row" flexWrap="wrap"><Button key="setup:connect" plain hotkey={letter('o')} variant="primary" onPress={() => { void startConnect($) }}>{tint(Text, 'Connect Teams', { active: true })}</Button>
         <Text dimColor>{'  sign in, pick the channel, first pull'}</Text></Box>
       {sv.result && <Box key="setup:result"><Text color="error" wrap="wrap">{sv.result}</Text></Box>}
       <Text> </Text>
       <Box key="graph:title"><Text bold>Microsoft Graph sign-in</Text></Box>
       <Box key="setup:g-status"><Text dimColor wrap="wrap">{graphRead ? `Graph backfill: status not read - ${graphRead}` : graphStatus(gview)}</Text></Box>
       {!login.confirm && <Box key="g-mode" flexDirection="row" flexWrap="wrap">{label('Mode          ')}
-        <Button key="setup:g-mode" plain onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
+        <Button key="setup:g-mode" plain hotkey={letter('m')} onPress={() => { editGraph($, { mode: graph.mode === 'app' ? 'delegated' : 'app' }) }}>
           {tint(Text, g.mode === 'delegated' ? '(•) delegated  ( ) app' : '( ) delegated  (•) app')}</Button>
       </Box>}
       {!login.confirm && g.mode === 'delegated' && <Box key="g-browser" flexDirection="row" flexWrap="wrap">
         {label('Sign-in method  ')}
-        <Button key="setup:g-browser" plain onPress={() => editGraph($, { browserSignin: !g.browserSignin })}>
+        <Button key="setup:g-browser" plain hotkey={letter('b')} onPress={() => editGraph($, { browserSignin: !g.browserSignin })}>
           {tint(Text, browser ? '( ) Device code  (•) Browser (tenant app)' : '(•) Device code  ( ) Browser (tenant app)')}
         </Button>
       </Box>}
       {!login.confirm && browser && <Box key="g-browser-links" flexDirection="column">
         <Text dimColor wrap="wrap">1. Open or register a single-tenant desktop app in Entra. Set its redirect URI to http://localhost and copy both IDs from Overview.</Text>
         <Box flexDirection="row" flexWrap="wrap" gap={3}>
-          <Button key="setup:g-entra" plain onPress={() => { void openGraphSetup($, 'entra') }}>{tint(Text, 'Open Entra App registrations')}</Button>
-          <Button key="setup:g-guide" plain onPress={() => { void openGraphSetup($, 'guide') }}>{tint(Text, 'Open browser setup guide')}</Button>
+          <Button key="setup:g-entra" plain hotkey={letter('e')} onPress={() => { void openGraphSetup($, 'entra') }}>{tint(Text, 'Open Entra App registrations')}</Button>
+          <Button key="setup:g-guide" plain hotkey={letter('u')} onPress={() => { void openGraphSetup($, 'guide') }}>{tint(Text, 'Open browser setup guide')}</Button>
         </Box>
         <Text dimColor wrap="wrap">2. Enter both IDs below and save. 3. Use Connect Teams to sign in and pick a channel.</Text>
       </Box>}
@@ -917,10 +917,10 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       ]}
       {signin.message && <Box key="setup:g-signin-message"><Text wrap="wrap">{signin.message}</Text></Box>}
       {!login.confirm && <Box key="g-actions" flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="setup:g-save" plain onPress={() => { void saveGraph($) }}>{tint(Text, 'Save Graph')}</Button>
-        {g.mode === 'delegated' && <Button key="setup:g-signin" plain onPress={() => { void signIn($) }}>{tint(Text, 'Sign in to Microsoft Graph')}</Button>}
-        {signin.code && <Button key="setup:g-device" plain onPress={() => { void openGraphSetup($, 'device') }}>{tint(Text, 'Open device sign-in')}</Button>}
-        {signin.code && <Button key="setup:g-copy" plain onPress={() => { void copyCode($) }}>{tint(Text, 'Copy the code')}</Button>}
+        <Button key="setup:g-save" plain hotkey={letter('g')} onPress={() => { void saveGraph($) }}>{tint(Text, 'Save Graph')}</Button>
+        {g.mode === 'delegated' && <Button key="setup:g-signin" plain hotkey={letter('i')} onPress={() => { void signIn($) }}>{tint(Text, 'Sign in to Microsoft Graph')}</Button>}
+        {signin.code && <Button key="setup:g-device" plain hotkey={letter('v')} onPress={() => { void openGraphSetup($, 'device') }}>{tint(Text, 'Open device sign-in')}</Button>}
+        {signin.code && <Button key="setup:g-copy" plain hotkey={letter('k')} onPress={() => { void copyCode($) }}>{tint(Text, 'Copy the code')}</Button>}
       </Box>}
       <Text> </Text>
       <Text bold>Webhooks and Dev Tunnels</Text>
@@ -933,7 +933,7 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
           ]
         : <Text dimColor>The Teams setup needs a keyboard surface (terminal or desktop).</Text>}
       {!login.confirm && <Box key="posts" flexDirection="row" flexWrap="wrap">{label('Status posts  ')}
-        <Button key="setup:posts" hotkey={armed && !confirming ? 'p' : undefined} plain onPress={() => { if (draft && !login.confirm) { draft = { ...draft, posts: !draft.posts }; touched = true; void bump($, { result: null }) } }}>
+        <Button key="setup:posts" hotkey={letter('p')} plain onPress={() => { if (draft && !login.confirm) { draft = { ...draft, posts: !draft.posts }; touched = true; void bump($, { result: null }) } }}>
           {tint(Text, d.posts ? '[x] on' : '[ ] off', { active: d.posts })}</Button>
       </Box>}
       <Text> </Text>
@@ -969,12 +969,12 @@ export async function renderSetup($: EngineInterface, e: RenderInput<'Pane'>): P
       </Box>}
       <Text> </Text>
       {!login.confirm && <Box flexDirection="row" flexWrap="wrap" gap={4}>
-        <Button key="setup:save" plain hotkey={armed && !confirming ? 's' : undefined} variant="primary" onPress={() => { void saveSetup($) }}>{tint(Text, 'Save', { active: true })}</Button>
-        <Button key="setup:clear" plain hotkey={armed && !confirming ? 'd' : undefined} onPress={() => { if (login.confirm) return; check = NO_CHECK; void bump($, { confirmClear: true, result: null }) }}>{tint(Text, 'Clear saved')}</Button>
-        <Button key="setup:run" plain hotkey={armed && !confirming ? 'r' : undefined} onPress={() => { if (login.confirm) return; check = { confirm: true, walkConfirm: false, out: null, walk: null }; void bump($, { confirmClear: false, result: null }) }}>{tint(Text, 'Setup check')}</Button>
-        <Button key="setup:walk-run" plain hotkey={armed && !confirming ? 'w' : undefined} onPress={() => { if (login.confirm) return; check = { confirm: false, walkConfirm: true, out: null, walk: null }; void bump($, { confirmClear: false, result: null }) }}>{tint(Text, 'First-time setup')}</Button>
-        <Button key="setup:login" plain onPress={() => { void requestLogin($) }}>{tint(Text, 'Sign in to Dev Tunnels')}</Button>
-        <Button key="setup:login-status" plain onPress={() => { void runLogin($, true) }}>{tint(Text, 'Refresh status')}</Button>
+        <Button key="setup:save" plain hotkey={letter('s')} variant="primary" onPress={() => { void saveSetup($) }}>{tint(Text, 'Save', { active: true })}</Button>
+        <Button key="setup:clear" plain hotkey={letter('d')} onPress={() => { if (login.confirm) return; check = NO_CHECK; void bump($, { confirmClear: true, result: null }) }}>{tint(Text, 'Clear saved')}</Button>
+        <Button key="setup:run" plain hotkey={letter('r')} onPress={() => { if (login.confirm) return; check = { confirm: true, walkConfirm: false, out: null, walk: null }; void bump($, { confirmClear: false, result: null }) }}>{tint(Text, 'Setup check')}</Button>
+        <Button key="setup:walk-run" plain hotkey={letter('w')} onPress={() => { if (login.confirm) return; check = { confirm: false, walkConfirm: true, out: null, walk: null }; void bump($, { confirmClear: false, result: null }) }}>{tint(Text, 'First-time setup')}</Button>
+        <Button key="setup:login" plain hotkey={letter('t')} onPress={() => { void requestLogin($) }}>{tint(Text, 'Sign in to Dev Tunnels')}</Button>
+        <Button key="setup:login-status" plain hotkey={letter('f')} onPress={() => { void runLogin($, true) }}>{tint(Text, 'Refresh status')}</Button>
         {cancel}
       </Box>}
     </Box>
