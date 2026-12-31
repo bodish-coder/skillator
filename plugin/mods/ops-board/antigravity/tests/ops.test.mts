@@ -159,6 +159,18 @@ test('no workspace folder: the frame is of deps.cwd; a wrong flag is an error me
   assert.equal(f.errors.length, 2)
 })
 
+test('F93: the tab says Build; --tab build and run open it, --tab agents opens Workflows', async () => {
+  const f = fakeIde(repo())
+  registerOps(f.api, f.ctx, { appDir, env: {} })
+  for (const [word, body] of [['build', /r rescan/], ['run', /r rescan/], ['agents', /▾ Runs/]] as const) {
+    const frame = await f.cmds.get(ONCE)!([...noSkills(), '--tab', word]) as string
+    const tabs = frame.split('\n').slice(0, 2).join('\n')
+    assert.match(tabs, /6 Build/)
+    assert.doesNotMatch(tabs, /\bRun\b|Agents/)
+    assert.match(frame, body, word + '\n' + frame)
+  }
+})
+
 test('the panel: frames at the size the page reports, keys reach the reducer, q closes it and the polls stop', async () => {
   const f = fakeIde(repo())
   registerOps(f.api, f.ctx, { appDir, env: {} })

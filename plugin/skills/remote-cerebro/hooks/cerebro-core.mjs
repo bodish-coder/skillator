@@ -250,18 +250,24 @@ export function classifyPath(raw, ctx) {
 
 const SECRET_WORDS = /(^|[\\/\s"'=])(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.netrc|\.npmrc|\.git-credentials|cerebro\.env|arm\.token|auth\.json|cli-config\.json|oauth_creds\.json|google_accounts\.json|\.credentials\.json|\.claude\.json|id_(rsa|ed25519|ecdsa|dsa)[\w.]*|\.env(\.[\w.-]+)?|[\w.-]+\.pem|[\w.-]+\.key)(?=$|[\\/\s"';|&)<>])/i;
 
+// The property "key" in code (event.key, this.state.key, x.key === y), which looks like the name of a key file. Only for a text that a person reads.
+const CODE_KEY = /(?<![\w$\\/~%-]|[\w$\\/~]\.)(?:(?:this\??\.(?:[\w$]+\??\.)*|(?:[a-z_$]|ev|kv|el|evt|[Ee]vent|entry|item|node|row|pair|obj|object|prop|props|option|field|column|col|cell|tab|record|element|keyboardEvent)\??\.)key(?![\w$\\/-]|\.\w)|[\w$]+\??\.key(?=\s*[=!]==?))/g;
+/** The same words in a text that a person reads, also after the + or - of a diff, without a look at the disk. */
+const textSecretHit = (text) => SECRET_WORDS.exec(text.replace(/^[+-]/gm, " ").replace(CODE_KEY, " "))?.[2] ?? null;
+
 /** Best-effort literal scan of a shell command for a secret path. An obfuscated
- *  command still goes to the phone for approval; this only hard-blocks the plain ones. */
+ *  command still goes to the phone for approval; this only hard-blocks the plain ones.
+ *  ctx.prose: the text is not a command, so "//" in it is not a network path. ctx.code: a person reads it, and it can have code in it. */
 export function commandSecretHit(command, ctx) {
-  const cmd = String(command ?? "");
+  const cmd = ctx.code ? String(command ?? "").replace(CODE_KEY, " ") : String(command ?? "");
   const w = SECRET_WORDS.exec(cmd);
   if (w) return w[2];
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
-  for (const tok of cmd.split(/[\s"'`|;&<>()=,]+/)) {
+  for (const tok of new Set(cmd.split(/[\s"'`|;&<>()=,]+/))) {
     if (!tok || !/[\\/~$%.@]/.test(tok)) continue;
     if (/^-/.test(tok) || /^[a-z][a-z0-9+.-]+:\/\//i.test(tok) && !/^file:/i.test(tok)) continue;
     const c = classifyPath(tok, { ...ctx, roots });
-    if (c.secret || c.unsafe) return tok;
+    if (c.secret || (c.unsafe && !ctx.prose)) return tok;
   }
   return null;
 }
@@ -291,59 +297,132 @@ export const PROFILE_TOOLS = {
   write: ["read", "grep", "find", "ls", "bash", "edit", "write"],
 };
 
+const EDIT_MAX = 300;
+const cutText = (s) => (s.length > EDIT_MAX ? `(${s.length} characters, not shown)` : s);
+/** Is a part of an approval left out? cutText and a value with too many levels say so. */
+export const CUT = /\((?:\d+ characters|too many levels), not shown\)/;
+/** The names of the old and new text of an edit: only these can be cut. */
+export const EDIT_TEXT = /(?:^|\.)(?:oldText|newText|old_string|new_string)$|^rawInput\.content$/;
+const PI_EDIT_TEXT = /(?:^|\.)(?:oldText|newText)$|^content$/;
+/** A list of arguments on one line; one with a blank or a quote is in quotes. */
+const argText = (list) => list.map((x) => (/[\s"']|^$/.test(x) ? JSON.stringify(x) : x)).join(" ");
+const keyText = (k) => (/^[\w$-]+$/.test(k) ? k : JSON.stringify(k));
+const TOO_DEEP = Symbol("too many levels");
+/** Each value of a request as [name, raw value]; a list of texts is one value. The text for the phone and the secret check both come from here, so they cannot differ. keys gets each raw name. */
+function leaves(v, name, keys, depth = 0) {
+  if (v == null) return [];
+  if (typeof v !== "object" || (Array.isArray(v) && v.length && v.every((x) => typeof x === "string"))) return [[name, v]];
+  if (depth > 20) return [[name, TOO_DEEP]];
+  const all = Object.entries(v);
+  if (!all.length) return [[name, Array.isArray(v) ? "[]" : "{}"]];
+  if (!Array.isArray(v)) for (const [k] of all) keys?.push(k);
+  return all.flatMap(([k, x]) => leaves(x, Array.isArray(v) ? `${name}[${k}]` : name ? `${name}.${keyText(k)}` : keyText(k), keys, depth + 1));
+}
+const isCut = (cut, name, v) => !!cut && typeof v === "string" && cut.test(name);
+/** Each field of a request as lines. used: names that the caller shows in another way. ids: names that
+ *  do not decide what happens; the last line names them. A field that is in neither list is shown, also one that is new in the protocol. cut: names of long texts that are not shown. */
+export function requestLines(request, { used = [], ids = [], cut } = {}) {
+  const entries = Object.entries(request ?? {}).filter(([k]) => !used.includes(k));
+  const lines = entries.filter(([k]) => !ids.includes(k)).flatMap(([k, v]) => leaves(v, keyText(k)))
+    .map(([name, v]) => `${name}: ${v === TOO_DEEP ? "(too many levels, not shown)" : Array.isArray(v) ? argText(v) : isCut(cut, name, v) ? cutText(v) : v}`);
+  const left = entries.filter(([k, v]) => ids.includes(k) && v != null).map(([k]) => k);
+  return left.length ? [...lines, `not shown (they do not decide what happens): ${left.join(", ")}`] : lines;
+}
+/** Each text and each name in a request as the host sent it, for the policy: never the text for the phone. {name, text, level}, level "soft":
+ *  a text that only a person reads (its name is in soft), "edit": an old or new text of an edit (cut), none: it can decide what happens. null: too many levels to read. */
+export function requestStrings(request, { cut, soft = [] } = {}) {
+  const keys = [], all = leaves(request, "", keys);
+  if (all.some(([, v]) => v === TOO_DEEP)) return null;
+  return [...all.flatMap(([name, v]) => [v].flat().filter((x) => typeof x === "string").map((text) => ({ name, text, level: isCut(cut, name, v) ? "edit" : typeof v === "string" && soft.includes(name) ? "soft" : undefined }))),
+    ...keys.map((text) => ({ name: "a field name", text }))];
+}
+/** "field: word" for a hit {field, text, word}. The word alone has lost the name that makes it a secret: it is shown only if the redaction of the whole field leaves it. */
+export function hitText({ field, text, word }, clean) {
+  const cap = (x) => visible(x.length > 200 ? `${x.slice(0, 200)}...` : x);
+  return `${cap(field)}: ${clean(`${field}: ${text}`).includes(word) ? cap(word) : "(hidden)"}`;
+}
+export const hitNote = (hit, clean) => `This text names a secret path (${hitText(hit, clean)}). Deny it if you do not expect that.`;
+const firstHit = (list, find) => { for (const { name, text } of list) { const word = find(text); if (word) return { field: name, text, word }; } return null; };
+/** The text of a change that codex names in an earlier message. */
+export const diffText = (diff) => (typeof diff === "string" ? cutText(diff) : "(not in the request)");
+// All that a screen does not show: control, format, private and unassigned characters, line separators, each blank but the normal one. U+2800 is blank, but no property says so.
+// Not these: the variation selector and the joiner in an emoji sequence, and U+200C in a word of a script that needs it (Persian, Hindi).
+const UNSEEN = /\r(?!\n)|(?!(?<=\p{ExtPict})\uFE0F|(?<=[0-9#*])\uFE0F(?=\u20E3)|(?<=\p{ExtPict}\uFE0F?|\p{Emoji_Modifier})\u200D(?=\p{ExtPict})|(?<=(?![\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{L}\p{M}*)\u200C(?=\p{L}))(?![\t\n\r ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** Text for an approval: a character that nobody can see is a code (<U+202E>), and a long blank part is cut. */
+export const visible = (s) => s.replace(UNSEEN, (c) => `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}>`)
+  .replace(/\n(?:[ \t]*\r?\n){3,}/g, (m) => `\n[${m.split("\n").length - 2} blank lines are cut]\n`)
+  .replace(/[ \t]{100,}/g, (m) => ` [${m.length} blank characters are cut] `);
+
 /** The pi gate, deny by default. Returns {action: allow|ask|block, reason, detail}. */
 export function gateDecide(toolName, input, ctx) {
   const tools = PROFILE_TOOLS[ctx.profile || "read"] || PROFILE_TOOLS.read;
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
   const c2 = { ...ctx, roots };
+  const clean = (x) => redact(x, { env: ctx.env });
   const block = (reason, detail = "") => ({ action: "block", reason, detail });
+  const secret = (field, text, word) => block("secret-path", hitText({ field, text: String(text), word }, clean));
+  const ask = (reason, detail, cut, hit) => ({ action: "ask", reason, detail: [hit && hitNote(hit, clean), detail, ...requestLines(input, { used: [toolName === "bash" ? "command" : "path"], cut })].filter((x) => x != null).join("\n") });
   if (!tools.includes(toolName)) return block(PROFILE_TOOLS.write.includes(toolName) ? "tool-not-in-profile" : "unknown-tool", toolName);
   if (["read", "grep", "find", "ls"].includes(toolName)) {
     const c = classifyPath(input?.path ?? ".", c2);
     if (c.unsafe) return block("unnormalizable-path", `${c.unsafe}: ${input?.path}`);
-    if (c.secret) return block("secret-path", c.abs);
-    if (toolName === "grep" && input?.glob && SECRET_WORDS.test(" " + input.glob)) return block("secret-path", input.glob);
-    if (!c.inside) return { action: "ask", reason: "outside-cwd", detail: `${toolName} outside the armed folder: ${c.abs}` };
+    if (c.secret) return secret("path", input?.path ?? ".", String(input?.path ?? "."));
+    if (toolName === "grep" && input?.glob && SECRET_WORDS.test(" " + input.glob)) return secret("glob", input.glob, String(input.glob));
+    const hit = toolName === "grep" ? firstHit([{ name: "pattern", text: String(input?.pattern ?? "") }], textSecretHit) : null;
+    if (!c.inside) return ask("outside-cwd", `${toolName} outside the armed folder: ${c.abs}`, undefined, hit);
     if (toolName === "grep" && c.reals.some((r) => isDir(r) && dirHasSecrets(r)))
-      return { action: "ask", reason: "dir-has-secrets", detail: `grep over ${c.abs}, which holds (or may hold) secret files (.env, keys); approving can send their contents to the phone` };
+      return ask("dir-has-secrets", `grep over ${c.abs}, which holds (or may hold) secret files (.env, keys); approving can send their contents to the phone`, undefined, hit);
+    if (hit) return ask("names-secret", `grep in ${c.abs}`, undefined, hit);
     return { action: "allow", reason: "inside-cwd", detail: c.abs };
   }
   if (toolName === "bash") {
     const hit = commandSecretHit(input?.command, c2);
-    if (hit) return block("secret-path", hit);
-    return { action: "ask", reason: "bash", detail: `bash: ${String(input?.command ?? "")}` };
+    if (hit) return secret("command", input.command, hit);
+    return ask("bash", `bash: ${String(input?.command ?? "")}`);
   }
   // edit / write
   const c = classifyPath(input?.path ?? "", c2);
   if (c.unsafe) return block("unnormalizable-path", `${c.unsafe}: ${input?.path}`);
-  if (c.secret) return block("secret-path", c.abs);
-  return { action: "ask", reason: toolName, detail: `${toolName}: ${c.abs}` };
+  if (c.secret) return secret("path", input?.path ?? ".", String(input?.path ?? "."));
+  return ask(toolName, `${toolName}: ${c.abs}`, PI_EDIT_TEXT, firstHit((requestStrings(input, { cut: PI_EDIT_TEXT }) || []).filter((x) => x.level), textSecretHit));
 }
 
 /** The policy for a structured approval request from an ACP or codex-app host.
- *  req = {kind: read|search|edit|execute|other|command|file|permissions, paths[], command}.
+ *  req = {kind: read|search|edit|execute|other|command|file|permissions, paths[], command, strings: see requestStrings}.
+ *  A deny and an ask can have a hit {field, text, word}: see hitText.
  *  Profile read is read-only on every host: a codex command approval (a command
  *  asking to leave the read-only sandbox) is denied like an ACP execute. */
 export function requestPolicy(req, ctx) {
   const roots = ctx.roots || allRoots(ctx.home, ctx.env);
   const c2 = { ...ctx, roots };
-  const paths = (req.paths || []).filter(Boolean).map((p) => classifyPath(p, c2));
+  const classify = (list) => (list || []).filter(Boolean).map((p) => ({ ...classifyPath(p, c2), raw: String(p) }));
+  const strings = req.strings || [], at = (c) => ({ field: strings.find((x) => x.text === c.raw)?.name ?? "path", text: c.raw, word: c.raw });
+  const paths = classify(req.paths);
   // grantPaths: folders a grant covers as a whole (codex permissions, a fileChange
   // grantRoot). A grant over a folder that CONTAINS a secret root is a grant over the secret.
-  const grants = (req.grantPaths || []).filter(Boolean).map((p) => classifyPath(p, c2));
+  const grants = classify(req.grantPaths);
   const uns = [...paths, ...grants].find((c) => c.unsafe);
-  if (uns) return { action: "deny", reason: "unnormalizable-path", detail: `${uns.unsafe}: ${uns.abs}` };
+  if (uns) return { action: "deny", reason: "unnormalizable-path", detail: `${uns.unsafe}: ${uns.abs}`, hit: at(uns) };
   const sec = [...paths, ...grants].find((c) => c.secret);
-  if (sec) return { action: "deny", reason: "secret-path", detail: sec.abs };
+  if (sec) return { action: "deny", reason: "secret-path", detail: sec.abs, hit: at(sec) };
   for (const g of grants) {
     const inner = roots.find((r) => [g.abs, ...g.reals].some((x) => isUnder(r, x)));
-    if (inner) return { action: "deny", reason: "grant-contains-secret", detail: `${g.abs} holds ${inner}` };
+    if (inner) return { action: "deny", reason: "grant-contains-secret", detail: `${g.abs} holds ${inner}`, hit: at(g) };
   }
-  if (req.command) { const hit = commandSecretHit(req.command, c2); if (hit) return { action: "deny", reason: "secret-path", detail: hit }; }
+  // Each raw text and name of the request that is not only for a person can say what runs, not only the command.
+  if (req.strings === null) return { action: "deny", reason: "the request has too many levels to read" };
+  const hard = [{ name: "command", text: req.command }, ...strings.filter((x) => !x.level)].filter((x) => x.text), soft = strings.filter((x) => x.level === "soft");
+  const look = (x) => commandSecretHit(x, { ...c2, prose: !req.command && !["execute", "command"].includes(req.kind) });
+  const said = look(hard.map((x) => x.text).join("\n")); // all at once: each path only one time
+  if (said) return { action: "deny", reason: "secret-path", detail: said, hit: firstHit(hard, look) ?? { field: "request", text: said, word: said } };
   // A request that carries a command runs that command, whatever kind the host put on
   // it (ACP kinds are agent-supplied hints): it is treated as execute, never auto-allowed.
   const readish = ["read", "search", "fetch-local", "list"].includes(req.kind) && !req.command;
   if (ctx.profile === "read" && !readish) return { action: "deny", reason: "profile-read", detail: req.kind };
+  // A text that only a person reads can name a secret path (an edit of .gitignore): then the person decides, and hears the word.
+  const hit = firstHit(soft, (x) => commandSecretHit(x, { ...c2, prose: true, code: true })) ?? firstHit(strings.filter((x) => x.level === "edit"), textSecretHit);
+  if (hit) return { action: "ask", reason: "names-secret", hit };
+  if (soft.some((x) => /(?:^|[\s"'`(=,])\\\\[\w.$-]+\\/.test(x.text))) return { action: "ask", reason: "names-network-path" };
   if (readish && paths.length && paths.every((c) => c.inside)) {
     if (req.kind === "search" && paths.some((c) => c.reals.some((r) => isDir(r) && dirHasSecrets(r))))
       return { action: "ask", reason: "dir-has-secrets" };
@@ -1212,7 +1291,8 @@ export function pidAlive(pid) {
 const identCmd = (pid) => IS_WIN
   ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `[System.Diagnostics.Process]::GetProcessById(${Number(pid)}).StartTime.ToUniversalTime().Ticks`]]
   : ["ps", ["-o", "lstart=", "-p", String(Number(pid))]];
-const identOf = (out) => { const s = String(out || "").trim(); return s ? `${IS_WIN ? "win" : "ps"}:${s}` : null; };
+/** Windows gives a number. Another text (a warning of a profile) is no answer, so not another process. */
+const identOf = (out) => { const s = String(out || "").trim(); return (IS_WIN ? /^\d+$/.test(s) : s) ? `${IS_WIN ? "win" : "ps"}:${s}` : null; };
 function linuxIdent(pid) {
   const st = fs.readFileSync(`/proc/${Number(pid)}/stat`, "utf8");
   const f = st.slice(st.lastIndexOf(")") + 2).split(" "); // field 3 (state) is f[0]; field 22 (starttime) is f[19]

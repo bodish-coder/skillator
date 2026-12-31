@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseBoard } from '../../hooks/lib/board.ts'
 import { parseTeam } from '../../hooks/lib/team.ts'
@@ -15,6 +15,7 @@ import {
   ASCII,
   lineKey,
 } from '../../hooks/lib/ticketsmodel.ts'
+import { initial, onBoard, reduce } from '../state.ts'
 
 const BOARD_TEXT = [
   '# Tickets',
@@ -233,3 +234,25 @@ test('F174: pane.tsx, assign.tsx, status.tsx, and calls.ts wire Decide chooser (
   assert.equal(holoTicketCmd('F174'), 'node <skills>/holo-r2d2/scripts/holo.mjs --ticket F174 --html')
 })
 
+test('F174: the real decision page call prints the path that both boards read, and leaves the board as it is', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ops-f174-'))
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    const board = '# Tickets\n\n- [?] F91 — pick a layout [app: web]\n'
+    writeFileSync(join(dir, 'TICKETS.md'), board)
+    const argv = argvFor('holo-ticket', process.platform === 'win32', fileURLToPath(new URL('../../../../skills', import.meta.url)), ['F91'], process.execPath)
+    const out = execFileSync(argv[0]!, argv.slice(1), { cwd: dir, encoding: 'utf8' })
+    const s0 = { ...onBoard(initial(80, 24, 0), parseBoard(board, 'T', 1, 1), [], null), open: ['?' as const], selected: 'F91' }
+    const chooser = reduce(s0, { name: 'd', sequence: 'd' }).state
+    assert.equal(chooser.decide?.id, 'F91')
+    const step = reduce(chooser, { name: 'h', sequence: 'h' })
+    const effect = step.effects[0]!
+    assert.ok(effect.kind === 'run')
+    const done = effect.then({ code: 0, out, err: '', argv: [] })
+    const shown = (typeof done === 'function' ? done(step.state) : done) as typeof step.state
+    const path = shown.decide?.path
+    assert.ok(path && existsSync(path), out)
+    assert.match(readFileSync(path, 'utf8'), /F91/)
+    assert.equal(readFileSync(join(dir, 'TICKETS.md'), 'utf8'), board)
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) }
+})
