@@ -41,7 +41,7 @@ test('F213: a fixture run goes from Coded tickets to verdicts on the board and e
   const verdicts = { F1: 'PASS', F2: 'OWNER', F3: 'FAIL' }
   const seen = []
   const rows = await workflow({ shifu: true, repo, tickets: selected.map(x => ({ ticket: x.id, row: x.line })) },
-    (prompt, { label }) => { const id = label.split(':')[1]; seen.push(id); assert.match(prompt, /Read and run tests only: never edit code, commit, or touch TICKETS\.md/); return { id, verdict: verdicts[id], evidence: 'checked ' + id, checks: [] } },
+    (prompt, { label }) => { const id = label.split(':')[1]; seen.push(id); assert.match(prompt, /Read and run tests only: never edit code, commit, or touch TICKETS\.md/); assert.match(prompt, /^Done = its test passes\nRe-check every Done criterion against evidence gathered now/m); return { id, verdict: verdicts[id], evidence: 'checked ' + id, checks: [] } },
     () => {}, () => {}, (items, seat) => Promise.all(items.map(item => seat(item))))
   assert.deepEqual(seen, ['F1', 'F2', 'F3'])
 
