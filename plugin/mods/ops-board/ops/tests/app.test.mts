@@ -100,10 +100,16 @@ for (const [kind, skip] of launchers) {
     assert.doesNotMatch(calls, /ticket-meta|watchdog|hold|release|queue/)
   })
 
-  test(`${kind}: --once on this repo reads its board and runs read-only; no board, team or hold file touched`, { skip }, () => {
+  test(`${kind}: --once on a copy of this repo's board reads its board and runs read-only; no board, team or hold file touched`, { skip }, () => {
     const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ops, encoding: 'utf8' }).trim()
-    const repo = resolve(common, '..')
-    const files = ['TICKETS.md', '.skillator/team.md', '.skillator/watchdog.hold'].map(f => join(repo, f))
+    // A290: a copy, since other sessions write the real board while this runs
+    const repo = mkTmp(join(tmpdir(), 'ops-app-'))
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    mkdirSync(join(repo, '.skillator'))
+    const names = ['TICKETS.md', '.skillator/team.md', '.skillator/watchdog.hold']
+    for (const f of names) if (existsSync(resolve(common, '..', f))) copyFileSync(resolve(common, '..', f), join(repo, f))
+    const files = names.map(f => join(repo, f))
+    assert.ok(existsSync(files[0]!))
     const before = files.map(f => (existsSync(f) ? `${statSync(f).mtimeMs}:${readFileSync(f, 'utf8')}` : 'none'))
     const s = fixtureSkills()
     const r = launch(kind, repo, [...ONCE, '--skills', s.dir, '--tab', 'runs'])
