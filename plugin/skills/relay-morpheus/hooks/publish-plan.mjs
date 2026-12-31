@@ -3,7 +3,7 @@
 // union merge and colliding run-ID / ticket-ID renumbering (`(was RUN-<old>)`).
 // A307: limit - an editor does not take the board lock, so a save between our last comparison and the
 // rename after it (or between git's own check and its write) is not seen: a few milliseconds.
-import { constants, copyFileSync, existsSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -112,6 +112,30 @@ function freeCopy(root, name) {
   return copy;
 }
 
+// A313: what this tool wrote in the open merge: { from: the text before its first write, text, torn: another program wrote between }.
+const ours = new Map();
+function wrote(name, was, text) {
+  const last = ours.get(name);
+  ours.set(name, { from: last ? last.from : was, text, torn: !!last && (last.torn || !was.equals(Buffer.from(last.text))) });
+}
+
+// A313: files with a change that is not from the merge and that git merge --abort would delete without a word: a staged
+// one, or an edit in a file with a conflict. AUTO_MERGE is the tree that git made. A change that is only in the worktree
+// is not in the list: git keeps it, or refuses the undo. Nor is the text of the board: undoMerge saves it.
+function strangers(root) {
+  if (git(root, ['rev-parse', '-q', '--verify', 'AUTO_MERGE'], { allowFail: true }).status !== 0) return ['each changed file (git 2.34 or later is necessary to compare them)'];
+  const same = (name, input, oid) => !!oid && [`--path=${name}`, '--no-filters'].some(how => git(root, ['hash-object', how, '--stdin'], { allowFail: true, input }).stdout.trim() === oid);
+  const isOurs = name => {
+    const own = ours.get(name);
+    return !!own && !own.torn && same(name, own.from, blobHash(root, 'AUTO_MERGE', name)) && same(name, own.text, blobHash(root, '', name));
+  };
+  const unmerged = new Set(names(root, '--diff-filter=U'));
+  const staged = names(root, '--cached', 'AUTO_MERGE').filter(name => !unmerged.has(name) && !isOurs(name));
+  const edited = [...unmerged].filter(name => name !== 'TICKETS.md' && lstatSync(join(root, name), { throwIfNoEntry: false })?.isFile()
+    && !same(name, readFileSync(join(root, name)), blobHash(root, 'AUTO_MERGE', name)));
+  return [...staged, ...edited];
+}
+
 // A307: git merge --abort overwrites an unmerged board without a look, but refuses a resolved one that
 // differs from the index. So the index gets the text that may go; any other text is saved to a file first.
 function undoMerge(root, why) {
@@ -119,6 +143,10 @@ function undoMerge(root, why) {
   const entries = git(root, ['ls-files', '-s', '--', 'TICKETS.md']).stdout;
   let { mode, oid } = mergedBoard(root), refusal = '', blocked = [];
   const back = (pairs, commit = '') => `put the other program's change ${pairs.map(([name, copy]) => `from ${copy} back into ${name}`).join(' and ')}, delete ${pairs.map(([, copy]) => copy).join(' and ')},${commit} and ${again()}`;
+  const foreign = strangers(root);
+  if (foreign.length) {
+    return `${why}. The merge is still open and nothing was pushed. It was not undone, because that deletes changes that are not from the merge: ${foreign.join(', ')}. Copy these files and TICKETS.md to another folder, then run: git merge --abort ; then put the changes back, commit them, and ${again()}`;
+  }
   for (let i = 0; i < 3 && lockHeld(); i++) {
     if (oid) git(root, ['update-index', '-q', '--cacheinfo', `${mode},${oid},TICKETS.md`, '--refresh'], { allowFail: true });
     if (oid || !existsSync(board)) {
@@ -149,14 +177,24 @@ function undoMerge(root, why) {
 }
 
 // A313: a renumber that stopped between its git mv and its commit (kill -9, a refused commit): how to put it back, or ''.
+// A rename by hand looks the same, so the steps keep a copy of the text.
 function halfRenumbered(root) {
   const runs = filter => names(root, '--cached', `--diff-filter=${filter}`, 'HEAD', '--', '.skillator')
     .map(name => /^\.skillator\/run-\d+(-.+?)?(\.md|\.workflow\.js)$/i.exec(name)).filter(Boolean);
-  const added = runs('A');
-  const moves = runs('D').flatMap(old => added.filter(now => now[1] === old[1] && now[2] === old[2]).map(now => [now[0], old[0]]));
-  if (!moves.length) return '';
+  const like = (list, run) => list.filter(other => other[1] === run[1] && other[2] === run[2]);
+  const added = runs('A'), gone = runs('D').filter(run => like(added, run).length);
+  if (!gone.length) return '';
+  const moves = gone.map(run => [like(added, run)[0][0], run[0]]);
+  const cause = 'a renumber stopped half way, or the file was renamed by hand';
+  const twins = gone.some(run => like(gone, run).length > 1 || like(added, run).length > 1);
+  const astray = moves.flatMap(([now, old]) => [!existsSync(join(root, now)) && `${now} is missing`, existsSync(join(root, old)) && `${old} is there again`]).filter(Boolean);
+  if (twins || astray.length) {
+    const list = runList => runList.map(run => run[0]).join(', ');
+    return `${list(gone)} staged as deleted and ${list(added.filter(run => like(gone, run).length))} as new, without a commit: ${cause}. There are no steps for this, because ${twins ? 'more than one file has the same name after its number, so it is not clear which became which' : astray.join(' and ')}. Commit or undo the renames by hand, then ${again()}`;
+  }
   runRel = moves.find(([now]) => now === runRel)?.[1] ?? runRel;
-  return `${moves.map(([now, old]) => `${old} was renamed to ${now}`).join(' and ')} and that is not committed: a renumber stopped half way. When no other program holds TICKETS.md.lock (delete it if its program is gone), put back the last commit of the run: ${moves.map(([now, old]) => `git mv ${q(now)} ${q(old)} && git checkout HEAD -- ${q(old)}`).join(' && ')} ; then ${again()}`;
+  const safe = moves.map(([now, old]) => [now, old, freeCopy(root, now)]);
+  return `${moves.map(([now, old]) => `${old} was renamed to ${now}`).join(' and ')} and that is not committed: ${cause}. When no other program holds TICKETS.md.lock (delete it if its program is gone), put back the last commit of the run: ${safe.map(([now, old, copy]) => `cp ${q(now)} ${q(copy)} && git mv ${q(now)} ${q(old)} && git checkout HEAD -- ${q(old)}`).join(' && ')} ; your text is then in ${safe.map(([, , copy]) => copy).join(' and ')}: put back what you changed and delete the copy, then ${again()}`;
 }
 
 function rewriteRunMarkdown(text, oldNum, oldTag, newTag) {
@@ -272,6 +310,7 @@ function resolveTicketsUnion(root) {
     }
     if (!was) return false;
     putBoard(board, union, was);
+    wrote('TICKETS.md', was, union);
     git(root, ['add', '--', 'TICKETS.md']);
     return true;
   } finally {
@@ -348,15 +387,18 @@ function renumberCollidingTickets(root, baseRef, remoteRef, localRef, localRunRe
   }).join('\n');
 
   putBoard(absBoard, nextBoard, was);
+  wrote('TICKETS.md', was, nextBoard);
   git(root, ['add', '--', 'TICKETS.md']);
 
   for (const rel of [localRunRel, localWfRel].filter(Boolean)) {
     const abs = join(root, rel);
     if (!existsSync(abs)) continue;
-    const orig = readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+    const before = readFileSync(abs);
+    const orig = before.toString('utf8').replace(/\r\n/g, '\n');
     const upd = orig.split('\n').map(l => rewriteToken(l)).join('\n');
     if (upd !== orig) {
       writeFileSync(abs, upd, 'utf8');
+      wrote(rel, before, upd);
       git(root, ['add', '--', rel]);
     }
   }
@@ -497,6 +539,7 @@ function main() {
 
         // Merge remote into local (keeping remote's IDs as receiving branch).
         const localBeforeMerge = git(root, ['rev-parse', 'HEAD']).stdout.trim();
+        ours.clear();
         const mr = git(root, ['merge', '--no-ff', '--no-commit', remoteRef], { allowFail: true });
         if (mr.status !== 0 && git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true }).status !== 0) {
           die(`git did not start the merge with ${remote}/${branch}: ${oneLine(mr)} - nothing was merged or pushed. Repair that, then ${again()}`);
