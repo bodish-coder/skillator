@@ -37,7 +37,8 @@ stays in the repo, and gives a person a short list to confirm.
 
 ## Helper
 
-`node <skill dir>/scripts/auto-optimus.mjs <command>`, from inside the repo. Only `setting auto|confirm` writes.
+`node <skill dir>/scripts/auto-optimus.mjs <command>`, from inside the repo. `run` writes a log and `setting auto|confirm` writes
+the setting; all else only reads.
 It needs `tickets-zordon` beside this skill.
 
 | Command | Gives |
@@ -47,6 +48,7 @@ It needs `tickets-zordon` beside this skill.
 | `tickets [--app <name>] [IDs]` | The `[%]` tickets. With IDs, the full rows |
 | `setting` | The closing setting: `confirm`, or `auto` if the user chose it |
 | `setting auto\|confirm` | Writes the choice of the user. See "Closing setting" |
+| `run <program> --log <file> [--fault]` | Runs one `node:test` program, writes its log with the commit of the code, and prints the numbers |
 | `ready <results.json>` | Which tickets to close, confirm, give to a person, mark as failed or continue |
 
 ## What the user can ask for
@@ -116,9 +118,17 @@ itself, put at least one fault in for each promise, and look for a fault that th
 If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
-Keep one log for each of the three runs, beside the results file, with the exit code as its last line:
-`node --test --test-reporter=tap <file> > run.log 2>&1; echo "exit $?" >> run.log` (PowerShell: `"exit $LASTEXITCODE"`, and UTF-8).
-`ready` reads only this form. For another runner, name its log too: a person then decides.
+Commit the test first. Then make each of the three logs with `run`, beside the results file and outside the repo:
+
+| Log | Where | Command |
+|---|---|---|
+| run | the repo | `run <program> --log <folder>/run.log` |
+| control | a copy of the same commit, for example a git worktree | `run <program> --log <folder>/control.log` |
+| fault | the copy with the fault in the product, not in the test | `run <program> --log <folder>/fault.log --fault` |
+
+`run` refuses changed code, files that are in no commit, and a fault run with no change. A log counts only for the code of its
+commit and for its own program: when the code changes, make the logs again. Never write or change a log yourself.
+For a program that is not `node:test`, or that needs options, keep its output and name it as the log: a person then decides.
 
 **A red run is not a pass**, also on a busy computer. Run the red files again alone and log that run too. A file that is
 red again has failed. A file that is now green is unstable: write the first run in `redRun`, and a person decides.
@@ -155,8 +165,8 @@ Each of the ten cases starts with one of these words, in exactly this form, and 
 | `open-central: ` | The same, and the promise is not true without it. The ticket then needs a person. An open `original-bug` always counts as central |
 
 `run`, `controlRun` and `faultRun` are the numbers that you saw for the current code, the control and the
-fault. Copy them from the logs; never fill in a number that the program did not give. Count cancelled
-and todo tests as skipped. For a `pass`, quote the name of the test exactly as the log has it. The test in
+fault. Copy them from what `run` prints; never fill in a number that the program did not give. Count cancelled
+and todo tests as skipped. For a `pass`, quote the name of the test exactly as the log has it; it must be there one time only. The test in
 `normal` is the one that fails in the fault run. A failed item needs no `faultRun`; never use its red run as one.
 These reasons for `n/a` need no person; another reason can be right, but a person must judge it:
 
@@ -231,16 +241,18 @@ change the setting later: when they ask for it, run `setting` with their choice.
 a doubt. All of this must be true, or the ticket waits for a person, and `ready` prints why:
 
 - `run` and `controlRun` have exit 0, 1 pass or more, 0 fail and 0 skipped. `faultRun` has another exit
-  and a failed test: with 0 pass and 0 fail it is a crash, and proves nothing. Each has a log of its own that says the same,
+  and a failed test: with 0 pass and 0 fail it is a crash, and proves nothing. Each has a log of its own from `run` that says the same,
   and there is no `redRun`;
+- each log is of the program of the item and of the present code: no code changed after its commit, and no code file is in no
+  commit. `TICKETS.md`, its archive, `.skillator` and `.claude/worktrees` do not count as code;
 - each case is a `pass` with the name of a test in the program that passed in the logs of `run` and `controlRun`, or an `n/a`
   with a reason from the table. The test in `normal` failed in the log of `faultRun`;
 - there is a "Done when" label. Items quote all the text of the row, also the title and the text outside "Done when". Each `from` is
   one whole part, and nothing is `background` or `replaced`;
 - the last result of each program in the catalogue is a pass, and `check` has no problem;
 - the row has only these tags: `app`, `src`, `priority`, `priority-rule`, `owner`, `tester`, `by`, `session`,
-  `working`, `work-history`, `verified: PASS <date>` and a `progress` that ends with `left: nothing`. The only
-  note is the session that holds the ticket;
+  `working`, `work-history`, `verified: PASS <date>` and `progress: left: nothing`, each with only an ID, a handle, a session code or
+  a name as its value. The only note is the session that holds the ticket;
 - the results file is newer than the setting file: a yes does not count for the run that asked for it.
   Never write or copy a results file again to make it newer.
 

@@ -30,6 +30,8 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
 
 ## The fault
 
+- A log proves only the code and the test file that it ran. In a check of this skill, three good logs closed a ticket after the
+  product was broken, and a log of another test file with the same test name did the same. Use `run`, and make new logs after each change.
 - First run the control: the same copy, the same command, no fault. If it fails, repair the copy.
 - Undo each line of the fix by itself. Then ask of each line that the fix added: can it do harm? In the
   trial, a flush at the exit of a program lost the last message, and every test passed.

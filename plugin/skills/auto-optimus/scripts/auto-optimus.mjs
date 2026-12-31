@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// auto-optimus: the parts of the skill that a machine decides. It never runs a test
-// program or changes a ticket, and it writes one file only: the closing setting, on `setting auto|confirm`.
+// auto-optimus: the parts of the skill that a machine decides. It never changes a
+// ticket. `run` runs one test program and writes its log; `setting auto|confirm` writes the closing setting. All else only reads.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -10,12 +10,14 @@ import { selectTickets } from '../../tickets-zordon/scripts/shifu.mjs';
 export const catalogueFile = '.skillator/test-catalogue.md';
 export const settingFile = '.skillator/auto-optimus.md';
 export const caseTypes = ['normal', 'empty', 'boundary', 'invalid', 'error', 'repeated', 'order', 'permissions', 'platform', 'original-bug'];
-const usage = `usage: node auto-optimus.mjs <command>    (all but setting auto|confirm only read)
+const usage = `usage: node auto-optimus.mjs <command>    (all but run and setting auto|confirm only read)
   discover                       list the test programs in the repo, and those the catalogue misses
   check                          compare ${catalogueFile} with the repo; exit 1 on a problem
   tickets [--app <name>] [IDs]   list the [%] tickets; with IDs, show the full rows
   setting                        show the closing setting
   setting auto|confirm           write it, only after the user in this session chose it
+  run <program> --log <file> [--fault]
+                                 run one node:test program and write its log, with the commit of the code
   ready <results.json>           decide which tickets are ready, failed, for a person or incomplete`;
 
 // ---- repo files
@@ -37,6 +39,14 @@ function git(cwd, ...args) {
 const repoFiles = repo => [...new Set(git(repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0'))]
   // A submodule is one path in the list, and a folder on disk.
   .filter(file => file && statSync(join(repo, file), { throwIfNoEntry: false })?.isFile()).sort();
+
+// These files are not the code that a test sees: a change in them does not make a log old.
+const notCode = ['TICKETS.md', 'TICKETS-archive.md', '.skillator', '.claude/worktrees'];
+const codeOnly = ['--', '.', ...notCode.map(path => `:(exclude)${path}`)];
+/** How the code on disk differs from a commit; empty when it does not. An unknown commit is an error. */
+const codeDiff = (repo, commit) => git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--binary', commit, ...codeOnly);
+/** The code files that are in no commit and that git does not ignore. */
+const uncommitted = repo => git(repo, 'ls-files', '-z', '--others', '--exclude-standard', ...codeOnly).split('\0').filter(Boolean);
 
 // ---- discover
 
@@ -212,12 +222,12 @@ export const doneWhen = line => splitRow(line).promise;
 /** The text of the head without the box, the ID and the tags. A quote cannot go across a tag. */
 const headText = head => head.replace(/^\s*- \[.\]\s+\S+\s+(?:[—–-]\s+)?/, '').replace(new RegExp(boardTag, 'g'), '\n').trim();
 
-/** The parts of `whole` that no quote covers. Joining words and punctuation do not count. */
+/** The parts of `whole` that no quote covers. Joining words and punctuation do not count; a sign such as ❌ does. */
 export function uncovered(whole, quotes) {
   const covered = new Array(whole.length).fill(false);
   for (const quote of quotes) for (let at = whole.indexOf(quote); quote && at >= 0; at = whole.indexOf(quote, at + 1)) covered.fill(true, at, at + quote.length);
   return whole.split('').map((char, i) => covered[i] ? '\0' : char).join('').split(/\0+/)
-    .map(part => part.replace(/^(?:[^\p{L}\p{N}]+|(?:and|or|then|also|plus|with|the|a)\b)+/iu, '').trim()).filter(Boolean);
+    .map(part => part.replace(/^(?:[^\p{L}\p{N}\p{So}]+|(?:and|or|then|also|plus|with|the|a)\b)+/iu, '').trim()).filter(Boolean);
 }
 
 /** True when `quote` is one whole part of the promise: at least two words, from one border to the next, and no second part in it. */
@@ -245,29 +255,34 @@ function gaps(item, program) {
   return missing;
 }
 
-/** What a log says: the output of `node --test --test-reporter=tap` for one run, and a last line `exit <code>`.
- * Nothing for all other text. This form marks what a test prints itself, so that text cannot look like a result. */
+/** What a log of `run` says: the commit, the program, `fault` for a fault run, the output of `node --test --test-reporter=tap`,
+ * and a last line `exit <code>`. Nothing when the test output cannot be read.
+ * TAP marks what a test prints itself, so that text cannot look like a result. */
 export function readLog(value) {
   const lines = String(value ?? '').replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
   const exit = /^exit (\d+)$/.exec(lines.pop())?.[1];
+  const start = lines.indexOf('TAP version 13');
+  if (exit === undefined || start < 0) return undefined;
+  const top = lines.slice(0, start);
   const counts = {}, points = [];
-  let block, versions = 0;
-  for (const line of lines) {
+  let block;
+  for (const line of lines.slice(start + 1)) {
     if (block !== undefined) {
       if (line === `${block}...`) block = undefined;
-      else if (line === `${block}type: 'suite'`) points.pop();   // a group can be empty, so it proves nothing
+      else if (line === `${block}type: 'suite'`) points.at(-1).state = 'suite';   // a group can be empty, so it proves nothing
       continue;
     }
-    if (/^TAP version 1[34]$/.test(line)) versions++;
-    const start = /^( +)---$/.exec(line), count = /^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line), point = /^ *(not )?ok \d+ - (.*)$/.exec(line);
-    if (start) block = start[1];
+    if (line === 'TAP version 13') return undefined;   // two runs in one log
+    const open = /^( +)---$/.exec(line), count = /^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line), point = /^ *(not )?ok \d+ - (.*)$/.exec(line);
+    if (open) block = open[1];
     if (count) counts[count[1]] = count[1] in counts ? NaN : Number(count[2]);
-    if (point) points.push({ failed: Boolean(point[1]), name: point[2].replace(/ # (?:time|SKIP|TODO)\b.*$/, '').replace(/\\([\\#])/g, '$1') });
+    if (point) points.push({ state: / # (?:SKIP|TODO)\b/.test(point[2]) ? 'left out' : point[1] ? 'failed' : 'passed', name: point[2].replace(/ # (?:time|SKIP|TODO)\b.*$/, '').replace(/\\([\\#])/g, '$1') });
   }
   const { tests, pass, fail, cancelled, skipped, todo } = counts;
-  if (exit === undefined || versions !== 1 || tests !== points.length || tests !== pass + fail + cancelled + skipped + todo) return undefined;
-  const names = failed => points.filter(point => point.failed === failed).map(point => point.name);
-  return { exit: Number(exit), pass, fail, skipped: cancelled + skipped + todo, passed: names(false), failed: names(true) };
+  if (tests !== points.filter(point => point.state !== 'suite').length || tests !== pass + fail + cancelled + skipped + todo) return undefined;
+  const names = state => points.filter(point => point.state === state).map(point => point.name);
+  return { commit: /^commit ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(top[0])?.[1], program: /^program (.+)$/.exec(top[1])?.[1], fault: top[2] === 'fault',
+    exit: Number(exit), pass, fail, skipped: cancelled + skipped + todo, passed: names('passed'), failed: names('failed'), names: points.map(point => point.name) };
 }
 
 const numbers = ['exit', 'pass', 'fail', 'skipped'];
@@ -277,23 +292,30 @@ const isRed = run => run?.exit > 0 || run?.fail > 0 || run?.pass === 0;
 const said = run => `exit ${run?.exit}, ${run?.fail} failed, ${run?.pass} passed`;
 
 /** What the three runs of one machine item do not prove: the numbers, the logs, and the tests that the cases quote. */
-function runDoubts(item, log) {
+function runDoubts(item, log, changed) {
   const why = [];
   if ('redRun' in item) why.push(`an earlier run was red, so the test can be unstable: ${said(item.redRun)}`);
-  const logs = {};
+  const logs = {}, texts = new Set();
   for (const name of ['run', 'controlRun', 'faultRun']) {
     const run = runOf(item[name]);
     if (!run) { why.push(`${name} needs exit, pass, fail and skipped as whole numbers, and the log: ${JSON.stringify(item[name])}`); continue; }
     if (name === 'faultRun' ? !(run.exit > 0 && run.fail > 0) : isRed(run) || run.skipped > 0) why.push(`${name} is not ${name === 'faultRun' ? 'a run with a failed test' : 'clean'}: ${said(run)}, ${run.skipped} skipped`);
-    const seen = readLog(log(run.log));
+    const content = String(log(run.log) ?? '').replaceAll('\r', '').trim(), seen = readLog(content);
+    if (seen && texts.has(content)) why.push(`${name}: ${run.log} has the same content as the log of another run`);
+    texts.add(content);
     if (!seen) why.push(`${name}: ${run.log} cannot be read as one test run`);
     else if (numbers.some(key => seen[key] !== run[key])) why.push(`${name}: ${run.log} says ${said(seen)}, ${seen.skipped} skipped`);
     else logs[name] = seen;
+    if (!seen) continue;
+    if (seen.program !== item.program) why.push(`${name}: ${run.log} is a run of ${seen.program ?? 'no known program'}, not of ${item.program}`);
+    if (seen.fault !== (name === 'faultRun')) why.push(`${name}: ${run.log} is ${seen.fault ? 'a' : 'not a'} fault run`);
+    const old = seen.commit ? changed(seen.commit) : 'it names no commit';
+    if (old) why.push(`${name}: ${run.log} does not show the present code: ${old}`);
   }
-  if (new Set(['run', 'controlRun', 'faultRun'].map(name => item[name]?.log)).size < 3) why.push('each of the three runs needs a log of its own');
   for (const type of caseTypes) {
     const quote = quoted(item.cases[type]);
     if (!quote) continue;
+    for (const [name, { names }] of Object.entries(logs)) { const times = names.filter(other => other === quote).length; if (times > 1) why.push(`case ${type}: the name "${quote}" occurs ${times} times in ${item[name].log}`); }
     for (const name of ['run', 'controlRun']) if (logs[name] && !logs[name].passed.includes(quote)) why.push(`case ${type}: the test "${quote}" did not pass in ${item[name].log}`);
     if (type === 'normal' && logs.faultRun && !logs.faultRun.failed.includes(quote)) why.push(`case ${type}: the test "${quote}" did not fail in ${item.faultRun.log}`);
   }
@@ -320,8 +342,12 @@ function doubts(item, id, parts, program, source) {
   return why;
 }
 
-// The only tags and notes of a row that say nothing against closing it. The one note is the session that holds the ticket.
-const quietTags = /\[(?:(?:app|src|priority|priority-rule|owner|tester|by|session|working|work-history): [^[\]]*|verified: PASS \d{4}-\d\d-\d\d|progress: (?:[^[\]]* )?left: nothing)\]|\(@[\w.-]+(?::[\w.-]*)*\)/g;
+// The only tags and notes of a row that say nothing against closing it, each with the only form that its value may have.
+// All other text in a tag can be an objection. The one note is the session that holds the ticket.
+const session = '[a-z]{2}-[a-z0-9]{4,8}';
+const quietForms = { app: '[\\w.-]+(?:, [\\w.-]+)*', src: '(?:owner|[A-Z]{1,3}\\d+[a-z]?)', priority: 'P\\d', 'priority-rule': '(?:default|owner-request)', '(?:owner|tester|by)': '@[\\w.-]+',
+  '(?:session|working)': session, 'work-history': `${session}(?:, ${session})*`, verified: 'PASS \\d{4}-\\d\\d-\\d\\d', progress: 'left: nothing' };
+const quietTags = new RegExp(`\\[(?:${Object.entries(quietForms).map(([tag, form]) => `${tag}: ${form}`).join('|')})\\]|\\(@${session}(?::(?:-|[\\w.-]+):(?:direct|run|agent))?\\)`, 'g');
 
 /** The first tag or note of the row that can say something against closing it. */
 function rowDoubt({ head, promise, tags }) {
@@ -330,8 +356,9 @@ function rowDoubt({ head, promise, tags }) {
 }
 
 /** Decide one ticket. `close` is "auto" only when no rule asks for a person.
- * `program` gives the last result of a catalogue program (pass, fail or not run), and nothing for another file. `source` gives its text, and `log` the text of a log. */
-export function judge(ticket, rows, setting, program, source, log) {
+ * `program` gives the last result of a catalogue program (pass, fail or not run), and nothing for another file. `source` gives its text, `log` the text of a log,
+ * and `changed` why the code is not the code of a commit; empty when it is. */
+export function judge(ticket, rows, setting, program, source, log, changed) {
   const { id, items, noLive, background = [], replaced = [] } = ticket;
   const answer = (status, why = []) => ({ id, status, why, close: 'no' });
   if (rows.length !== 1) return answer('incomplete', ['it is not one [%] ticket on the board']);
@@ -360,7 +387,7 @@ export function judge(ticket, rows, setting, program, source, log) {
   }
   if (incomplete.length) return answer('incomplete', incomplete);
   // The exit code and the failed tests come first: a person reads the top of the list.
-  const why = items.filter(item => item.kind === 'machine').flatMap(item => runDoubts(item, log));
+  const why = items.filter(item => item.kind === 'machine').flatMap(item => runDoubts(item, log, changed));
   if (promise) for (const part of uncovered(head, quotes)) why.push(`no item for this text outside Done when: ${part}`);
   for (const part of replaced) why.push( `replaced by ${part.by}: ${part.from}`);
   for (const item of items) for (const [type, value] of Object.entries(item.cases ?? {})) if (/^open: /.test(value)) why.push(`not tested: ${item.text}: ${type}, ${value.slice(6)}`);
@@ -377,18 +404,52 @@ export function judge(ticket, rows, setting, program, source, log) {
   return { id, status: 'ready', why, close: setting === 'auto' && !why.length ? 'auto' : 'confirm', command: `tested ${id} pass --no-live ${noLive}` };
 }
 
-export function readyList(tickets, board, setting, program, source = () => '', log = () => undefined) {
+export function readyList(tickets, board, setting, program, source = () => '', log = () => undefined, changed = () => 'nobody compared the code') {
   if (!Array.isArray(tickets) || !tickets.length) throw new Error('The results file is a list of tickets: [{"id", "noLive", "items": [..]}]');
   const ids = tickets.map(ticket => ticket?.id);
   const bad = ids.find((id, i) => !/^[A-Z]{1,3}\d+[a-z]?$/.test(id ?? '') || ids.indexOf(id) !== i);
   if (bad !== undefined || ids.includes(undefined)) throw new Error(`Bad or repeated ticket ID: ${bad}`);
   const testing = selectTickets(board, 'analyse', ids).tickets.filter(row => row.state === 'Testing');
-  return tickets.map(ticket => judge(ticket, testing.filter(row => row.id === ticket.id), setting, program, source, log));
+  return tickets.map(ticket => judge(ticket, testing.filter(row => row.id === ticket.id), setting, program, source, log, changed));
 }
 
 // ---- output
 
 const line = value => String(value).replace(/\s+/g, ' ').trim();
+
+/** Says why the code on disk is not the code of a commit; empty when it is. */
+function codeCheck(repo) {
+  const other = uncommitted(repo), known = {};
+  return commit => {
+    if (other.length) return `in no commit: ${other.slice(0, 3).join(', ')}${other.length > 3 ? ` and ${other.length - 3} more` : ''}`;
+    try { return known[commit] ??= codeDiff(repo, commit) ? `the code changed after ${commit.slice(0, 8)}` : ''; }
+    catch { return `commit ${commit.slice(0, 8)} is not known here`; }
+  };
+}
+
+function runProgram(repo, args) {
+  const at = args.indexOf('--log'), log = at < 0 ? undefined : args.splice(at, 2)[1];
+  const fault = args.includes('--fault'), rest = args.filter(arg => arg !== '--fault'), [program] = rest;
+  if (!log || rest.length !== 1 || program.startsWith('-')) throw new Error(usage);
+  if (!git(repo, 'ls-files', '-z', ...codeOnly).split('\0').includes(program)) throw new Error(`${program} is not in the repo; give its path from the root of the repo, as in the catalogue`);
+  if (existsSync(log)) throw new Error(`${log} is there already; give a new name`);
+  const state = () => [git(repo, 'rev-parse', 'HEAD').trim(), codeDiff(repo, 'HEAD'), uncommitted(repo).join(', ')];
+  const before = state(), [commit, diff, other] = before;
+  if (other) throw new Error(`In no commit: ${other}. Commit these files, or run in a clean copy`);
+  if (!fault && diff) throw new Error('The code is changed. Commit it, run in a clean copy, or use --fault for a fault run');
+  if (fault && !diff) throw new Error('There is no fault: change a file of the product first');
+  if (fault && git(repo, 'diff', '--name-only', 'HEAD', '--', program)) throw new Error('The change is in the test. Put the fault in the product');
+  // A variable of the host must not change how the tests run.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^NODE_(?:OPTIONS|TEST_CONTEXT)$/i.test(key)));
+  const { status, stdout, error } = spawnSync(process.execPath, ['--test', '--test-reporter=tap', program], { cwd: repo, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  if (error || status === null) throw new Error(`The run did not end: ${error?.message ?? 'stopped by a signal'}`);
+  if (state().join('\0') !== before.join('\0')) throw new Error('The code changed during the run, so there is no log');
+  const content = `commit ${commit}\nprogram ${program}\n${fault ? 'fault\n' : ''}${stdout.trimEnd()}\nexit ${status}\n`;
+  writeFileSync(log, content, { flag: 'wx' });
+  const seen = readLog(content);
+  console.log(seen ? JSON.stringify({ exit: seen.exit, pass: seen.pass, fail: seen.fail, skipped: seen.skipped, log }) : `${log} cannot be read as one test run`);
+  process.exitCode = status;
+}
 
 function printReady(repo, file) {
   const files = repoFiles(repo);
@@ -405,7 +466,7 @@ function printReady(repo, file) {
   };
   const tickets = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   const results = readyList(tickets, readFileSync(join(repo, 'TICKETS.md'), 'utf8'), close, program, path => readFileSync(join(repo, path), 'utf8'),
-    path => { try { return readFileSync(resolve(dirname(file), path), 'utf8'); } catch { return undefined; } });   // a log that is gone is told as one that cannot be read
+    path => { try { return readFileSync(resolve(dirname(file), path), 'utf8'); } catch { return undefined; } }, codeCheck(repo));   // a log that is gone is told as one that cannot be read
   console.log(`close: ${close} (${note})`);
   const section = (title, rows, show) => {
     console.log(`\n${title}: ${rows.length}`);
@@ -448,6 +509,7 @@ function main([command, ...args]) {
     if (problems.length) process.exitCode = 1;
   } else if (command === 'tickets') printTickets(repo, args);
   else if (command === 'setting' && args.length < 2) { if (args.length) writeSetting(repo, args[0]); const { close, note } = closingSetting(repo); console.log(`close: ${close} (${note})`); }
+  else if (command === 'run') runProgram(repo, args);
   else if (command === 'ready' && args.length === 1) printReady(repo, args[0]);
   else throw new Error(usage);
 }
