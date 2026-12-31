@@ -25,7 +25,7 @@ Say what it does: a person comments the keyword and gets the link by private mes
 - **I answer by hand**: the keyword stays in the video, and the user sends each link
 - **No keyword**: the end asks for a follow or a save. Write `off`
 
-For "now", load `skillator:reply-studio-loki` and show its table "Choose the way". For ManyChat or Business Suite, follow its `references/ways.md` as far as it goes without a live post, and write `ready: <way>` when the account is connected and the way can do it.
+For "now", load `skillator:insta-reply-loki` and show its table "Choose the way". For ManyChat or Business Suite, follow its `references/ways.md` as far as it goes without a live post, and write `ready: <way>` when the account is connected and the way can do it.
 
 For the own program, follow its section "Setup, step by step". Ask first if the user already has a Meta app, because the steps are different. Give one step at a time and wait until it is done. The user stores the token in their own terminal. The token is never in `channel.md`, in this folder or in the chat.
 

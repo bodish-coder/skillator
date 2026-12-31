@@ -1,4 +1,4 @@
-# Instagram reply launcher (reply-studio-loki)
+# Instagram reply launcher (insta-reply-loki)
 #   powershell -NoProfile -ExecutionPolicy Bypass -File insta-reply.ps1 run --dry-run
 
 $ErrorActionPreference = 'Stop'

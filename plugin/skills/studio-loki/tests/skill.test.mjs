@@ -22,7 +22,7 @@ test('F330: one platform question, and the cases without it', () => {
 test('F330: each stage names its skills, what it takes and its own rule without them', () => {
   const wanted = {
     1: ['tube-scout-loki', 'insta-scout-loki'], 3: ['tube-write-loki', 'insta-write-loki'], 4: ['insta-draw-loki', 'reel-arwen'],
-    5: ['tube-cut-loki', 'insta-cut-loki'], 6: ['tube-write-loki', 'insta-write-loki', 'reply-studio-loki'], 7: ['tube-cut-loki', 'insta-cut-loki'],
+    5: ['tube-cut-loki', 'insta-cut-loki'], 6: ['tube-write-loki', 'insta-write-loki', 'insta-reply-loki'], 7: ['tube-cut-loki', 'insta-cut-loki'],
   }
   for (const [n, names] of Object.entries(wanted)) {
     const body = raw.split(/^## /m).find(s => s.startsWith(`Stage ${n}:`))
@@ -31,7 +31,7 @@ test('F330: each stage names its skills, what it takes and its own rule without 
       const cells = body.split('\n').find(l => l.startsWith(`| \`${name}\` |`))?.split('|').map(c => c.trim())
       assert.ok(cells?.[2] && cells?.[3], `stage ${n}: ${name} needs a row with both cells`)
     }
-    for (const name of names) if (name !== 'reply-studio-loki') assert.ok(existsSync(join(plugin, 'skills', name, 'SKILL.md')), name)
+    for (const name of names) if (name !== 'insta-reply-loki') assert.ok(existsSync(join(plugin, 'skills', name, 'SKILL.md')), name)
   }
   has(skill['How the special skills work here'], 'tell the user in one line which skill is missing')
 })
@@ -55,7 +55,7 @@ test('F330: each platform has its own end, and no empty keyword promise', () => 
   const p = ref('platforms')
   has(p, 'subscribe', 'the next video', 'in the description', 'Comment GUIDE', 'Different for each video', 'by accident')
   has(p, 'No promise without a sender', 'answer by hand', 'token')
-  has(stage(3), 'reply-studio-loki', 'before you write the Instagram end')
+  has(stage(3), 'insta-reply-loki', 'before you write the Instagram end')
 })
 
 test('F330: the PDF is made with the graphics and is public only after Decision 3', () => {
@@ -97,9 +97,9 @@ test('F332: the first run sets the Instagram account, the Meta app and the publi
   has(skill['First run: setup'], '[references/setup.md](references/setup.md)', 'Instagram account', 'Meta app', 'Where the give-away files are public', 'change my studio settings')
   const s = ref('setup')
   has(s, '`Instagram account`', '`Instagram reply`', '`Give-away place`', 'Set it up now', 'Later', 'I answer by hand', 'No keyword')
-  has(s, 'only for Instagram', 'one step at a time', 'skillator:reply-studio-loki', 'never in `channel.md`', 'their own terminal', 'without a login', 'business or creator')
+  has(s, 'only for Instagram', 'one step at a time', 'skillator:insta-reply-loki', 'never in `channel.md`', 'their own terminal', 'without a login', 'business or creator')
   has(skill['A folder from before studio-loki'], 'references/setup.md')
-  has(read('skills/reply-studio-loki/scripts/insta-reply.mjs'), "'none stored'")   // the words that setup.md looks for
+  has(read('skills/insta-reply-loki/scripts/insta-reply.mjs'), "'none stored'")   // the words that setup.md looks for
 })
 
 test('F330: each reference is named in SKILL.md', () => {
