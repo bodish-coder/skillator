@@ -887,6 +887,16 @@ test('A310: a new host process ignores the pause; a caller stopped during the st
   writeFileSync(pause, 'x\n')
   assert.equal(P.ensureKeepalive(ctx, fakeKa()), 'started')
 })
+test('A310: a pause file that cannot be written stops neither join nor post', async t => {
+  const { r } = repo(t)
+  mkdirSync(join(liveDir(r), 'cc-aaaa.pause'), { recursive: true })
+  for (const argv of [['join'], ['post', 'start', 'F1']]) for (const kpid of [0, 4242]) {
+    let err = ''
+    const code = await P.main(argv, { env: { ...A, CLAUDE_CODE_SESSION_ID: '' }, cwd: r, stdin: '', stdout: () => {}, stderr: s => { err += s } }, fakeKa({ spawnKa: () => kpid, alive: pid => pid !== 4242 }))
+    assert.equal(code, 0, `${argv}: ${err}`)
+  }
+  assert.deepEqual(readdirSync(liveDir(r)).filter(n => n.endsWith('.tmp')), [])
+})
 // A write-blocked peers dir (a Codex workspace-write sandbox): every write under it fails EACCES.
 // Windows ignores a read-only dir and a deny ACE did not hold here, so node's fs is patched instead.
 async function writeBlocked(dir, fn) {

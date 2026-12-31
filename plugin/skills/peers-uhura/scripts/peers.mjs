@@ -656,7 +656,9 @@ export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, aliv
   // waiters give up at 5 s). A lost race is self-healing: a keepalive whose nonce is no longer
   // in .ka exits on its first tick.
   const nonce = randomBytes(8).toString('hex')
-  const pause = () => writeAtomic(pausePath(ctx.dir, ctx.code), `${a.pid} ${host} ${new Date(ctx.now).toISOString()}\n`)
+  const pause = () => {
+    try { writeAtomic(pausePath(ctx.dir, ctx.code), `${a.pid} ${host} ${new Date(ctx.now).toISOString()}\n`) } catch { /* only an aid: no pause */ }
+  }
   const res = withLock(ctx.dir, () => {
     if (ok(readKa(ctx.dir, ctx.code))) return 'running'
     if (!a || !IMAGE_RE.test(String(a.name ?? '')) || !(a.pid > 0)) { rmKa(ctx.dir, ctx.code); return 'none' }
