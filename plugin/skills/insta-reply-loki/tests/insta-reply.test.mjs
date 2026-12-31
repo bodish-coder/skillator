@@ -364,8 +364,8 @@ test('no more than the hourly number of messages, and no call at the end of the 
   const got = await run(dir, stub);
   assert.deepEqual([stub.sent.length, got.waiting], [1, 2]);
   assert.match(got.notes.join(), /500 messages in an hour/);
-  // near the end of its time a run starts no call, because the cut would leave an unknown result
-  const { dir: other } = await armed(t), short = await run(other, stub, { passTime: 30_000 });
+  // near the end of its time a run starts no call, because the cut would leave an unknown result; 29 s, because with 30 s a fast computer is still at 0 ms
+  const { dir: other } = await armed(t), short = await run(other, stub, { passTime: 29_000 });
   assert.deepEqual([stub.sent.length, short.waiting, records(other)], [1, 3, ['ledger.json']]);
 });
 
