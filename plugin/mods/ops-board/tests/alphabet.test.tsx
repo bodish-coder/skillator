@@ -221,11 +221,11 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
 // F115: every visible button has a letter of its own, but for what the focus picks and Enter presses: tabs, view
 // switches, list rows, the choices of a field, and the filter row's parts that f, m, x and v (g for the grouping) act on.
 // ops/tests/letters.test.mts reads the same rule from the sources, for the states no fixture draws.
-const ROW = /^(tab|head|row|run|stage|entry|x[a-z]+|insight|panel|help:skill|log|notice|rule|rule:(field|option)|member|sect|git:view|recent|doc|orch:lead|orch:switch|peer-handover|runs:pick|sel|filter:option|priority:auto-(filter|option)|who|ses|rec|start:ticket|diag:close|connect:(pick|add)):|^(filter:(app|who|mine|done|reset)|key:group-(state|priority)|team:add-row|runs:pick-(previous|next))$/
+const ROW = /^(tab:|head:|row:|run:RUN-|stage:|entry:|x[bcdfhiosw][a-z]*:|insight:(?!recent$|testers:view$)|panel:|help:skill:|log:|notice:|rule:(\d|field:|option:)|member:|sect:|git:view:|recent:[A-Z]|doc:|orch:(lead|switch):|peer-handover:|runs:pick:|sel:|filter:option:|priority:auto-(filter|option):|who:@|ses:|rec:|start:ticket:|diag:close:\d|connect:(pick|add):)|^(filter:(app|who|mine|done|reset)|key:group-(state|priority)|team:add-row|runs:pick-(previous|next))$/
 const lettered = async (ui: Ui, label: string) => {
   const all = (await ui.findAll({ type: 'Button' })).map(b => ({ key: b.key ?? '', letter: b.props.hotkey as string | undefined }))
   const question = all.filter(b => /[-:](yes|no)$/.test(b.key))   // while one is open only its answers act by letter
-  expect((question.length ? question : all).filter(b => !b.letter && !(ROW.test(b.key) && !/^xa:/.test(b.key))).map(b => b.key), label).toEqual([])
+  expect((question.length ? question : all).filter(b => !b.letter && !ROW.test(b.key)).map(b => b.key), label).toEqual([])
   const taken = all.filter(b => b.letter).map(b => b.letter + ' ' + b.key)
   expect(taken.filter(x => taken.some(y => y !== x && y[0] === x[0])), label).toEqual([])
 }
