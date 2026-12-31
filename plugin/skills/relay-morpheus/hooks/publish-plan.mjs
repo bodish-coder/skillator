@@ -40,7 +40,8 @@ function git(cwd, args, { allowFail = false, input } = {}) {
 }
 
 const oneLine = r => (r.stderr.trim() || r.stdout.trim()).replace(/\s*\n\s*/g, ' ');
-const names = (root, ...args) => git(root, ['diff', '--name-only', '--no-renames', '-z', ...args], { allowFail: true }).stdout.split('\0').filter(Boolean);
+// A git call that fails stops the tool: an empty list would mean that nothing is staged.
+const names = (root, ...args) => git(root, ['diff', '--name-only', '--no-renames', '-z', ...args]).stdout.split('\0').filter(Boolean);
 const q = p => /^[\w./][\w./-]*$/.test(p) ? p : `'./${p.replaceAll("'", "'\\''")}'`;
 
 // A307: the one way TICKETS.md is written here - under the board lock, and only over the bytes that were read.
@@ -150,7 +151,7 @@ function leaveOpen(root, why, foreign) {
     gone.length && `staged, but not on the disk (git show :<file> gives the text): ${gone.join(', ')}`,
   ].filter(Boolean).join('; ');
   return `${why}. The merge is still open and nothing was pushed. It was not undone, because that deletes changes that are not from the merge: ${list}. `
-    + `Copy ${copy.join(', ')} to another folder${add.length ? ' (that is the text on the disk; a different staged text is not kept)' : ''}, then run: ${add.length ? `git add ${add.map(q).join(' ')} && ` : ''}git merge --abort ; then put the changes back, commit them, and ${again()}`;
+    + `Copy ${copy.join(', ')} to another folder${add.length ? ' (that is the text on the disk; a different staged text is not kept)' : ''}, then run: ${add.length ? `git --literal-pathspecs add ${add.map(q).join(' ')} && ` : ''}git merge --abort ; then put the changes back, commit them, and ${again()}`;
 }
 
 // A313: the first conflict marker at the start of a line in what goes out (the index, or a commit), as "<file> line <n>", or ''.
@@ -196,7 +197,7 @@ function undoMerge(root, why) {
   const copies = all.filter(name => existsSync(join(root, name))).map(name => [name, freeCopy(root, name)]);
   const cause = !lockHeld() ? 'Wait until no other program holds TICKETS.md.lock'
     : `Git did not undo it${others.length ? ` because of a change in ${others.join(', ')}` : ''}: ${refusal} - ${others.length ? 'save that change' : 'repair that'}`;
-  const steps = [...copies.map(pair => `cp ${pair.map(q).join(' ')}`), `git add ${all.map(q).join(' ')}`, 'git merge --abort'].join(' && ');
+  const steps = [...copies.map(pair => `cp ${pair.map(q).join(' ')}`), `git --literal-pathspecs add ${all.map(q).join(' ')}`, 'git merge --abort'].join(' && ');
   return `${why}. The merge is still open and nothing was pushed. ${cause}, then run: ${steps} ; then ${back([...saved, ...copies], others.length ? ` commit ${others.join(', ')},` : '')}`;
 }
 
