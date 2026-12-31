@@ -117,7 +117,7 @@ type World = {
   stageWrites: (readonly string[])[]      // relay-morpheus ... stage argv
   stageResult?: ProcessRunResult
   forEachRef?: string                     // F281: git for-each-ref stdout; unset => exit 1
-  revList?: Record<string, string>        // F281: git rev-list -n 2000 <ref> stdout per ref
+  revList?: Record<string, string>        // F281: git rev-list -n 20000 <ref> stdout per ref
 }
 const ran = (stdout: string, exitCode = 0, stderr = ''): ProcessRunResult =>
   ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
@@ -178,10 +178,11 @@ function world(on: On, env: Record<string, string> = {}): [World, MockClock] {
     const isGit = a[0] === 'git' || a[0]!.endsWith('/git.exe')
     if (isGit && w.gitDown) return { deny: w.gitDown }
     if (isGit && a[1] === 'for-each-ref') return { value: w.forEachRef !== undefined ? ran(w.forEachRef) : ran('', 1) }
-    if (isGit && a[1] === 'rev-list' && a[2] === '-n' && a[3] === '2000') {
+    if (isGit && a[1] === 'rev-list' && a[2] === '-n' && a[3] === '20000') {
       const ref = a[4] ?? ''
       return { value: w.revList?.[ref] !== undefined ? ran(w.revList[ref]!) : ran('', 1) }
     }
+    if (isGit && a[2] === '--ignore-missing') return { value: ran(a.filter(x => /^[0-9a-f]{4,40}$/.test(x)).join('\n')) }   // B62: known, and on no ref
     if (isGit && a[1] === 'rev-parse') return { value: w.branches[a[4]!] ? ran('9a9a\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === '--fork-point') return { value: w.fork ? ran(w.fork + '\n') : ran('', 1) }
     if (isGit && a[1] === 'merge-base' && a[2] === 'HEAD') return { value: w.base ? ran(w.base + '\n') : ran('', 1) }

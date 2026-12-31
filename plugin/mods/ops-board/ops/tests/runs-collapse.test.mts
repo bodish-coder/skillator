@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { extractRunGitMeta, parseRuns, resolveRunLifecycles } from '../../hooks/lib/runs'
 import type { LifecycleIO } from '../../hooks/lib/runs'
@@ -12,6 +13,7 @@ import { makeEngine } from '../engine'
 import type { Host } from '../nodehost'
 import { cells, screen } from '../draw'
 import { headKey, wrapDescription } from '../../hooks/lib/ticketsmodel'
+import { gitBin, tempRepo } from './gitrepo'
 
 const key = (name: string) => ({ name })
 
@@ -254,6 +256,74 @@ test('F281: parseChain captures branch (ignoring - prefix) and extractRunGitMeta
   assert.equal(parsed.branch, 'relay/run-0200')
 })
 
+// B62: the answer of `git rev-list --ignore-missing <ids> [^<ref>]` in a fixture: the known ids, less those on the ref
+const asked = (args: string[], known: string[], main: string, remote: string) => {
+  const off = args.includes('^refs/heads/main') ? main : args.includes('^refs/remotes/origin/main') ? remote : ''
+  return known.filter(k => args.some(a => k.startsWith(a)) && !off.includes(k)).join('\n')
+}
+
+test('B62: old, new, open and unknown commits get the state that git merge-base gives, and more runs start no more git', async () => {
+  const repo = await tempRepo()
+  try {
+    // main: 20100 commits after the first, so the oldest are not in the 20000 that are listed; origin/main is at 20050; side is open
+    const commit = (ref: string, mark: number, from: string) => `commit ${ref}\nmark :${mark}\ncommitter t <t@t> ${1700000000 + mark} +0000\ndata 1\n${mark % 10}\nfrom ${from}\n\n`
+    let text = ''
+    for (let i = 1; i <= 20100; i++) text += commit('refs/heads/main', i, i === 1 ? 'refs/heads/main^0' : ':' + (i - 1))
+    for (let i = 1; i <= 2; i++) text += commit('refs/heads/side', 30000 + i, i === 1 ? ':5' : ':30001')
+    text += 'reset refs/remotes/origin/main\nfrom :20050\n\nreset refs/heads/landed\nfrom :10\n\n'
+    const load = spawnSync(await gitBin(), ['fast-import', '--quiet', '--force'], { cwd: repo.dir, env: { ...process.env, ...repo.env }, input: text, encoding: 'utf8' })
+    assert.equal(load.status, 0, load.stderr)
+    const main = (await repo.ok('rev-list', '--reverse', 'main')).trim().split('\n'), side = (await repo.ok('rev-parse', 'side^')).trim()
+    const blob = (await repo.ok('rev-parse', 'main:README.md')).trim()
+    const short = (sha: string) => sha.slice(0, 12)
+    const kinds: [branch: string | null, shas: string[]][] = [
+      [null, [short(main[3]!)]], [null, [main[4]!, short(main[20080]!)]], [null, [short(side)]], [null, [main[3]!, side]],
+      [null, ['0123456789ab']], [null, [blob, short(main[20090]!)]], ['side', []], ['landed', []], [null, [short(main[1500]!)]], ['main', []], ['gone', []],
+    ]
+    const make = (n: number) => Array.from({ length: n }, (_, i): RunView => {
+      const [branch, shas] = kinds[i % kinds.length]!
+      return mkRun({ id: 'RUN-' + i, done: 2, branch, stages: shas.map((landed, k) => ({ n: k + 1, name: 's', state: 'x', landed }) as RunView['stages'][number]) })
+    })
+    const resolve = async (n: number) => {
+      const calls: string[] = []
+      const out = await resolveRunLifecycles(make(n), { repoRoot: repo.dir, git: async args => { calls.push(args[0]!); return repo.git(...args) } })
+      return { out, calls }
+    }
+    const one = await resolve(kinds.length), many = await resolve(kinds.length * 20)
+    // what one git merge-base per commit says
+    const on = async (sha: string, ref: string) => (await repo.git('merge-base', '--is-ancestor', sha, ref)).code
+    const pushed = async (shas: string[]) => { for (const x of shas) if (await on(x, 'origin/main')) return false; return true }
+    for (const [i, [branch, shas]] of kinds.entries()) {
+      const heads = branch && branch !== 'gone' ? [branch] : shas
+      const codes = await Promise.all(heads.map(x => on(x, 'main'))), there = heads.filter((_, k) => codes[k] === 0)
+      const want = codes.includes(1) ? 'complete' : await pushed(there.length ? there : ['main']) ? 'pushed' : 'merged'
+      for (const r of [i, i + kinds.length * 7]) assert.equal(many.out['RUN-' + r], want, `${branch} ${shas}`)
+      assert.equal(one.out['RUN-' + i], want)
+    }
+    assert.deepEqual(new Set(Object.values(one.out)), new Set(['complete', 'merged', 'pushed']))
+    assert.deepEqual(many.calls, one.calls)
+    assert.ok(one.calls.length <= 6, one.calls.join(' '))
+  } finally { await repo.cleanup() }
+})
+
+test('B62: the runs are on the board while git is still at work', async () => {
+  let go = () => {}
+  const wait = new Promise<void>(r => { go = r })
+  const host = {
+    repoRoot: '/repo', stat: async () => null, read: async () => { throw new Error('ENOENT') }, list: async () => [],
+    run: async (call: string) => ({ code: call === 'relay-list' ? 0 : 1, out: 'RUN-0032  complete one  2/2 done\n', err: '', argv: [] }),
+    git: async (args: string[]) => { if (args[0] === 'for-each-ref') await wait; return { code: 1, out: '', err: '', argv: args } },
+  } as unknown as Host
+  let drawn = () => {}
+  const shown = new Promise<void>(r => { drawn = r })
+  const eng = makeEngine({ host, state: { ...initial(100, 30, NOW), tab: 'runs' }, email: null, once: true, onChange: () => { if (eng.state.runs.length) drawn() }, onQuit: () => {} })
+  const all = eng.readAll()
+  const first = await Promise.race([shown.then(() => 'runs'), new Promise(r => setTimeout(r, 5000, 'nothing'))])
+  go()
+  await all
+  assert.equal(first, 'runs')
+})
+
 test('F281: resolveRunLifecycles handles zero finished runs, git unavailable, and all lifecycle cases', async () => {
   // Zero finished runs => 0 git calls
   let calls = 0
@@ -313,11 +383,7 @@ test('F281: resolveRunLifecycles handles zero finished runs, git unavailable, an
       if (args[0] === 'for-each-ref') return { code: 0, out: forEachRef }
       if (args[0] === 'rev-list' && args[3] === 'refs/heads/main') return { code: 0, out: mainRevList }
       if (args[0] === 'rev-list' && args[3] === 'refs/remotes/origin/main') return { code: 0, out: remRevList }
-      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
-        const [, , probe, target] = args
-        if (target === 'refs/heads/main') return { code: mainRevList.includes(probe!) ? 0 : 1, out: '' }
-        if (target === 'refs/remotes/origin/main') return { code: remRevList.includes(probe!) ? 0 : 1, out: '' }
-      }
+      if (args[1] === '--ignore-missing') return { code: 0, out: asked(args, [MAIN_SHA, UNMERGED_TIP, SHA_MERGED, SHA_UNMERGED, MERGED_TIP], mainRevList, remRevList) }
       return { code: 1, out: '' }
     },
     listDir: async dir => (dir === '/repo/.skillator' ? ['run-0013-merged.md', 'run-0014-pushed.md', 'run-0015-here.md'] : []),
@@ -403,11 +469,7 @@ test('F281: makeEngine readAll() on --tab runs populates all 4 lifecycles end-to
       if (args[0] === 'for-each-ref') return { code: 0, out: forEachRef, err: '', argv: args }
       if (args[0] === 'rev-list' && args[3] === 'refs/heads/main') return { code: 0, out: mainRevList, err: '', argv: args }
       if (args[0] === 'rev-list' && args[3] === 'refs/remotes/origin/main') return { code: 0, out: remRevList, err: '', argv: args }
-      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
-        const [, , probe, target] = args
-        const ok = target === 'refs/heads/main' ? mainRevList.includes(probe!) : remRevList.includes(probe!)
-        return { code: ok ? 0 : 1, out: '', err: '', argv: args }
-      }
+      if (args[1] === '--ignore-missing') return { code: 0, out: asked(args, [MAIN_SHA, UNMERGED_TIP, SHA_MERGED], mainRevList, remRevList), err: '', argv: args }
       return { code: 1, out: '', err: '', argv: args }
     },
   }

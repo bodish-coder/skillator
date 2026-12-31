@@ -446,6 +446,8 @@ export function makeEngine(o: EngineOpts): Engine {
     if (stopped) return
     let nextLifecycles: Record<string, RunLifecycle> = {}
     if (host.git) {
+      showRuns(r.out)   // B62: the runs do not wait for git
+      draw()
       // F273: the run files as they are now, not the texts kept since they were opened
       const preview = parseRuns(r.out, ...(host.list ? [{}] as const : textsOf(texts, r.out)))
       nextLifecycles = await resolveRunLifecycles(preview, {

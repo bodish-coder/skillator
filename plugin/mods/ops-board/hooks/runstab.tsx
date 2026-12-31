@@ -72,19 +72,23 @@ async function readRun($: EngineInterface, run: RunView, root: string): Promise<
   } finally { reading.delete(run.id) }
 }
 
+// The runs of the last list, each with the lifecycle it had.
+async function showRuns($: EngineInterface): Promise<void> {
+  await update($, runsA, rs => viewRuns(runList).map(r => {
+    const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
+    return lifecycle ? { ...r, lifecycle } : r
+  }))
+}
+
 // F273: the polls leave finished runs unread; opening one reads it, each time, without waiting for a poll. An open run's file is the poll's.
 export async function readOpenedRun($: EngineInterface, id: string): Promise<void> {
   const run = (await read($, runsA))?.find(r => r.id === id)
   if (!run || !(isSettled(run) || run.read === 'failed') || reading.has(id)) return
   if (!runList) return pollRuns($)   // the module came back after the runs were listed
-  const show = () => update($, runsA, rs => viewRuns(runList).map(r => {
-    const lifecycle = rs?.find(x => x.id === r.id)?.lifecycle
-    return lifecycle ? { ...r, lifecycle } : r
-  }))
   unread.delete(id)
-  await show()
+  await showRuns($)
   await readRun($, run, (await $.session.repo())?.root ?? '')
-  await show()
+  await showRuns($)
   if (unread.has(id) && (await read($, runsA))?.some(r => r.id === id && r.read === 'ok')) say($, keptText(id))
 }
 
@@ -105,14 +109,16 @@ export async function pollRuns($: EngineInterface): Promise<void> {
     }
     await Promise.all(Array.from({ length: Math.min(CHAIN_STATUS_AT_ONCE, open.length) }, worker))
     let runs = viewRuns(r.out)
+    runList = r.out
     if (runs.some(isFinished)) {
+      await showRuns($)   // B62: the runs do not wait for git
       const g = await gitAsker($)
       // F273: the run files as they are now, not the texts kept since they were opened
       const lifecycles = await resolveRunLifecycles(parseRuns(r.out, {}), {
         repoRoot: norm(root),
         git: async args => {
           const res = await g.ask(args)
-          return res ? { code: res.exitCode, out: res.stdout } : null
+          return res ? { code: res.isStdoutTruncated ? 1 : res.exitCode, out: res.stdout } : null   // a cut list would call a commit merged
         },
         listDir: async dir => (await $.fs.list(dir)).map(e => e.name),
         readFile: path => $.fs.read(path),
@@ -123,7 +129,6 @@ export async function pollRuns($: EngineInterface): Promise<void> {
         if (lc) run.lifecycle = lc
       }
     }
-    runList = r.out
     await update($, runsA, () => runs)
     const first = runs.find(x => x.done < x.total)
     const text = first ? `${first.id} ${first.done}/${first.total}` : null

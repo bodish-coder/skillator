@@ -361,27 +361,12 @@ export async function resolveRunLifecycles(
     else if (remoteRefs.has('refs/remotes/origin/' + mainName)) remoteRef = 'refs/remotes/origin/' + mainName
   }
 
-  // Calls 2 & 3: batch recent ancestry for mainRef and remoteRef.
-  const mainListRes = await io.git(['rev-list', '-n', '2000', mainRef])
+  // Calls 2 & 3: batch recent ancestry for mainRef and remoteRef. B62: 20000 ids are read in under a second,
+  // and git takes long to look up hundreds of short ids.
+  const mainListRes = await io.git(['rev-list', '-n', '20000', mainRef])
   const mainIndex = mainListRes && mainListRes.code === 0 ? buildShaIndex(mainListRes.out) : new Map<string, string[]>()
-  const remListRes = remoteRef ? await io.git(['rev-list', '-n', '2000', remoteRef]) : null
+  const remListRes = remoteRef ? await io.git(['rev-list', '-n', '20000', remoteRef]) : null
   const remoteIndex = remListRes && remListRes.code === 0 ? buildShaIndex(remListRes.out) : new Map<string, string[]>()
-
-  const ancestorCache = new Map<string, 'yes' | 'no' | 'unknown'>()
-  const isAncestor = async (probe: string, target: 'main' | 'remote'): Promise<'yes' | 'no' | 'unknown'> => {
-    if (!IS_SHA.test(probe)) return 'unknown'
-    if (target === 'main' && inShaIndex(mainIndex, probe)) return 'yes'
-    if (target === 'remote' && inShaIndex(remoteIndex, probe)) return 'yes'
-    const ref = target === 'main' ? mainRef : remoteRef
-    if (!ref) return 'no'
-    const key = probe.toLowerCase() + '->' + target
-    const cached = ancestorCache.get(key)
-    if (cached !== undefined) return cached
-    const res = await io.git(['merge-base', '--is-ancestor', probe, ref])
-    const verdict: 'yes' | 'no' | 'unknown' = !res ? 'unknown' : res.code === 0 ? 'yes' : res.code === 1 ? 'no' : 'unknown'
-    ancestorCache.set(key, verdict)
-    return verdict
-  }
 
   // Lazily list .skillator/ once only if at least one finished run needs file metadata.
   const skillatorDir = io.repoRoot.replace(/[\\/]+$/, '') + '/.skillator'
@@ -395,13 +380,7 @@ export async function resolveRunLifecycles(
 
   const out: Record<string, RunLifecycle> = {}
   const mainSha = mainName ? localBranches.get(mainName)?.sha ?? null : null
-  let mainPushed: boolean | null = null
-  const isMainPushed = async (): Promise<boolean> => {
-    if (mainPushed !== null) return mainPushed
-    mainPushed = !!(remoteRef && mainSha && (await isAncestor(mainSha, 'remote')) === 'yes')
-    return mainPushed
-  }
-
+  const metas: { id: string; tip: string | null; shas: string[] }[] = []
   for (const r of finished) {
     let branch: string | null = null
     let shas: string[] = []
@@ -430,12 +409,41 @@ export async function resolveRunLifecycles(
       }
     }
 
+    metas.push({ id: r.id, tip: branch ? localBranches.get(branch)?.sha ?? null : null, shas })
+  }
+
+  // B62: one question for all commits that the recent lists do not hold, never one git start per commit:
+  // which of them git knows, and which of those are not on main / not on its remote.
+  const old = [...new Set([...metas.flatMap(m => m.tip ? [m.tip] : m.shas), ...(mainSha ? [mainSha] : [])])]
+    .filter(p => IS_SHA.test(p) && !(inShaIndex(mainIndex, p) && (!remoteRef || inShaIndex(remoteIndex, p))))
+  const ask = async (flags: string[], not: string[]): Promise<Map<string, string[]> | null> => {
+    let text = ''
+    for (let i = 0; i < old.length; i += 500) {   // 500 full ids stay under Windows' 32k command line
+      const res = await io.git(['rev-list', '--ignore-missing', ...flags, ...old.slice(i, i + 500), ...not, '--'])
+      if (!res || res.code !== 0) return null
+      text += res.out + '\n'
+    }
+    return buildShaIndex(text)
+  }
+  const known = await ask(['--no-walk=unsorted'], [])
+  const offMain = known && await ask([], ['^' + mainRef])
+  const offRemote = known && remoteRef ? await ask([], ['^' + remoteRef]) : null
+  const isAncestor = (probe: string, target: 'main' | 'remote'): 'yes' | 'no' | 'unknown' => {
+    if (!IS_SHA.test(probe)) return 'unknown'
+    if (inShaIndex(target === 'main' ? mainIndex : remoteIndex, probe)) return 'yes'
+    if (target === 'remote' && !remoteRef) return 'no'
+    const off = target === 'main' ? offMain : offRemote
+    if (!known || !off || !inShaIndex(known, probe)) return 'unknown'
+    return inShaIndex(off, probe) ? 'no' : 'yes'
+  }
+  const isMainPushed = !!(remoteRef && mainSha && isAncestor(mainSha, 'remote') === 'yes')
+
+  for (const { id, tip, shas } of metas) {
     // Case A — Local run branch exists
-    if (branch && localBranches.has(branch)) {
-      const tip = localBranches.get(branch)!.sha
-      if ((await isAncestor(tip, 'main')) !== 'yes') out[r.id] = 'complete'
-      else if (remoteRef && (await isAncestor(tip, 'remote')) === 'yes') out[r.id] = 'pushed'
-      else out[r.id] = 'merged'
+    if (tip) {
+      if (isAncestor(tip, 'main') !== 'yes') out[id] = 'complete'
+      else if (remoteRef && isAncestor(tip, 'remote') === 'yes') out[id] = 'pushed'
+      else out[id] = 'merged'
       continue
     }
 
@@ -444,30 +452,30 @@ export async function resolveRunLifecycles(
       let hasUnmerged = false
       const validMain: string[] = []
       for (const sha of shas) {
-        const st = await isAncestor(sha, 'main')
+        const st = isAncestor(sha, 'main')
         if (st === 'no') { hasUnmerged = true; break }
         if (st === 'yes') validMain.push(sha)
       }
       if (hasUnmerged) {
-        out[r.id] = 'complete'
+        out[id] = 'complete'
         continue
       }
       if (validMain.length > 0) {
         if (!remoteRef) {
-          out[r.id] = 'merged'
+          out[id] = 'merged'
         } else {
           let allPushed = true
           for (const sha of validMain) {
-            if ((await isAncestor(sha, 'remote')) !== 'yes') { allPushed = false; break }
+            if (isAncestor(sha, 'remote') !== 'yes') { allPushed = false; break }
           }
-          out[r.id] = allPushed ? 'pushed' : 'merged'
+          out[id] = allPushed ? 'pushed' : 'merged'
         }
         continue
       }
     }
 
     // Case C — No local run branch and no resolvable SHAs
-    out[r.id] = (await isMainPushed()) ? 'pushed' : 'merged'
+    out[id] = isMainPushed ? 'pushed' : 'merged'
   }
 
   return out
