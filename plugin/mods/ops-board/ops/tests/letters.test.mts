@@ -6,9 +6,9 @@ import { CONNECT_KEYS, connectRows, freshConnect } from '../../hooks/lib/teamsco
 // F115: a button added to the plugin pane without a letter fails here, whatever state it is drawn in.
 // What the focus picks and Enter presses needs none: tabs, view switches, list rows and the choices of a field.
 const ROWS = ["'tab:'", "'panel:'", '"panel:peers"', "'insight:'", '"insight:tickets"', "'recent:'", "'notice:'", '"git:view:local"', '"git:view:incoming"',
-  "'filter:option:'", "'sel:'", '{p.key}', '"key:group-state"', '"key:group-priority"', "'doc:open:'", "'doc:complete:'",   // f, m, x, v and g act for the filter row
-  '{l.key}', '{head.key}', "'log:'", "'rule:'", "'rule:option:'", "'rule:field:'", '{elementKey}', "'priority:auto-option:'",
-  '"runs:pick:__new__"', "'runs:pick:'", '"runs:pick-previous"', '"runs:pick-next"', "'orch:switch:'", "'peer-handover:'",
+  "'filter:option:'", "'sel:'", '"key:group-state"', '"key:group-priority"', "'doc:open:'",   // f, m, x, v and g act for the filter row
+  "{'run:' + run.id}", "'log:'", "'rule:'", "'rule:option:'", "'rule:field:'", "'priority:auto-filter:'", "'priority:auto-option:'",
+  '"runs:pick:__new__"', "'runs:pick:'", "'orch:switch:'", "'peer-handover:'",
   '"team:add-row"',   // a: the add button below it
 ]
 test('F115: every button of the pane has a letter, or is a row the focus picks', () => {
@@ -22,7 +22,19 @@ test('F115: every button of the pane has a letter, or is a row the focus picks',
     }
   }
   assert.ok(seen > 150, String(seen))
-  assert.deepEqual(missing, [])
+  assert.deepEqual(missing, ['agentstab.tsx: key={l.key} plain'])   // named in the next test
+})
+
+test('F115: a button whose key or letter comes from a list is named here, so a new one in the list fails', () => {
+  const source = (file: string) => readFileSync(new URL('../../hooks/' + file, import.meta.url), 'utf8')
+  // Workflows: only the row of a workflow run is a button
+  const agents = source('agentstab.tsx')
+  assert.equal(agents.match(/press: true/g)?.length, 1)
+  assert.match(agents, /const key = 'wf:' \+ r\.key[^\n]*\n\s*lines\.push\(\{ key, press: true/)
+  // Tickets: the parts of the closed filter row that f, m, x and v act for
+  const parts = /const parts: .*\[\] = \[\n([\s\S]*?)\n    \]\n/.exec(source('pane.tsx'))![1]!
+  const bare = [...parts.matchAll(/\{ key: ([^,]+),((?:(?!\{ key: )[\s\S])*)/g)].filter(m => !/hotkey: '[a-z]'/.test(m[2]!)).map(m => m[1])
+  assert.deepEqual(bare, ["'filter:app'", "'filter:who'", "'filter:mine'", "'filter:done'", "'filter:reset'"])
 })
 
 test('F115: on every step of Connect Teams each action has a letter of its own, none the c of Cancel', () => {

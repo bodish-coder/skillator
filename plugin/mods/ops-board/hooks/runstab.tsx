@@ -630,8 +630,8 @@ export async function RunsTopBar($: EngineInterface, els: Els, v: RunsView, cols
           ))}
           {pages > 1 && (   // both on every page, going round: focus keeps its place in the row, so Enter on Next pages on
             <Box key="runs:pages" flexDirection="row" flexWrap="wrap" gap={2}>
-              <Button key="runs:pick-previous" plain onPress={() => turn(-1)}>{tint(Text, 'Previous')}</Button>
-              <Button key="runs:pick-next" plain onPress={() => turn(1)}>{tint(Text, 'Next')}</Button>
+              <Button key="runs:pick-previous" plain hotkey="u" onPress={() => turn(-1)}>{tint(Text, 'Previous')}</Button>
+              <Button key="runs:pick-next" plain hotkey="n" onPress={() => turn(1)}>{tint(Text, 'Next')}</Button>
               <Text dimColor>{`${page + 1}/${pages}`}</Text>
             </Box>
           )}
@@ -747,7 +747,7 @@ export async function RunsTab($: EngineInterface, els: Els, v: RunsView, a: Agen
     const open = openRunIds.includes(run.id)
     const head = runCollapseHead(run, open)
     out.push(
-      <Button key={head.key} plain onPress={() => { void toggleRunOpen($, run.id) }}>
+      <Button key={'run:' + run.id} plain onPress={() => { void toggleRunOpen($, run.id) }}>
         <Text wrap="truncate-end">{head.segs.map(s => <Text color={s.color} dimColor={s.dim}>{s.text}</Text>)}</Text>
       </Button>,
     )

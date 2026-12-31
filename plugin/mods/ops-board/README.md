@@ -111,7 +111,7 @@ member (press a member to select them); elsewhere, moving focus to another eligi
 row moves the shortcut. Where no row is selected, the first eligible row is current
 (Messages starts with the newest). Workflows uses `e` and `d` for
 one current run, `i` for the details of the stage under the focus and `x` for the run list
-(where it is no native Select). Its git buttons are `k` refresh, `f` fetch, `q` commit, `l` pull,
+(where it is no native Select; `u` and `n` turn its pages). In Docs `m` marks the ticket under the focus complete. Its git buttons are `k` refresh, `f` fetch, `q` commit, `l` pull,
 `h` push, `m` merge, `v` revert (on a selected commit), `b` switch and `t` auto-fetch
 (`y` enables it, `t` cancels); in a git conflict `j` hands off and `z` opens the abort
 confirm, as push and merge do: nothing is dropped before `y`. The Dashboard has `f` Force

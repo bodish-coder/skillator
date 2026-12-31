@@ -176,6 +176,7 @@ const sessionA = atom({ plugin: 'ops-board', key: 'session' } as const, null)   
 const runsOpenA = atom({ plugin: 'ops-board', key: 'runsOpen' } as const, ['runs', 'workflows', 'commits'])
 const runsA = atom({ plugin: 'ops-board', key: 'runs' } as const, null)
 const openRunIdsA = atom({ plugin: 'ops-board', key: 'openRunIds' } as const, [] as string[])
+const actionFocusA = atom({ plugin: 'ops-board', key: 'actionFocus' } as const, null as string | null)
 const autoPreviewA = atom({ plugin: 'ops-board', key: 'gitAutoPreview' } as const, false)
 
 export async function toggleUserGroup($: EngineInterface, sec: UserSection) {
@@ -1039,6 +1040,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
   if (tab === 'docs') {
     const board = await dashboardBoard($)
     const entries = documentationEntries(board)
+    // F115: m is on the ticket under the focus, else on the first that can be completed
+    const completable = entries.map(x => x.ticket).filter(t => !t.archived && canCompleteDocumentation(t)), docFocus = await read($, actionFocusA)
+    const marked = completable.find(t => docFocus === 'doc:complete:' + t.id || docFocus?.startsWith('doc:open:' + t.id + ':')) ?? completable[0]
     return (
       <Box flexDirection="column">
         {bar}
@@ -1054,8 +1058,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>): Pr
                 if (result.code !== 0) await say($, result.err.trim() || 'Could not open the document.')
               }}>{tint(Text, '  Open ' + artifact.label)}</Button>
             ))}
-            {!ticket.archived && canCompleteDocumentation(ticket) &&
-              <Button key={'doc:complete:' + ticket.id} plain onPress={() => openStatus($, ticket.id, els.canType)}>{tint(Text, 'Mark documentation complete')}</Button>}
+            {completable.includes(ticket) &&
+              <Button key={'doc:complete:' + ticket.id} plain hotkey={ticket === marked ? 'm' : undefined} onPress={() => openStatus($, ticket.id, els.canType)}>{tint(Text, 'Mark documentation complete')}</Button>}
           </Box>
         ))}
       </Box>

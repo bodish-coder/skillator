@@ -220,8 +220,9 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
 
 // F115: every visible button has a letter of its own, but for what the focus picks and Enter presses: tabs, view
 // switches, list rows, the choices of a field, and the filter row's parts that f, m, x and v (g for the grouping) act on.
+// Of the doc:complete buttons one has m, as o for rows; the Docs state checks which.
 // ops/tests/letters.test.mts reads the same rule from the sources, for the states no fixture draws.
-const ROW = /^(tab:|head:|row:|run:RUN-|stage:|entry:|x[bcdfhiosw][a-z]*:|insight:(?!recent$|testers:view$)|panel:|help:skill:|log:|notice:|rule:(\d|field:|option:)|member:|sect:|git:view:|recent:[A-Z]|doc:|orch:(lead|switch):|peer-handover:|runs:pick:|sel:|filter:option:|priority:auto-(filter|option):|who:@|ses:|rec:|start:ticket:|diag:close:\d|connect:(pick|add):)|^(filter:(app|who|mine|done|reset)|key:group-(state|priority)|team:add-row|runs:pick-(previous|next))$/
+const ROW = /^(tab:|head:|row:|run:RUN-|stage:|entry:|x[bcdfhiosw][a-z]*:|insight:(?!recent$|testers:view$)|panel:|help:skill:|log:|notice:|rule:(\d|field:|option:)|member:|sect:|git:view:|recent:[A-Z]|doc:(open|complete):|orch:(lead|switch):|peer-handover:|runs:pick:|sel:|filter:option:|priority:auto-(filter|option):|who:@|ses:|rec:|start:ticket:|diag:close:\d|connect:(pick|add):)|^(filter:(app|who|mine|done|reset)|key:group-(state|priority)|team:add-row)$/
 const lettered = async (ui: Ui, label: string) => {
   const all = (await ui.findAll({ type: 'Button' })).map(b => ({ key: b.key ?? '', letter: b.props.hotkey as string | undefined }))
   const question = all.filter(b => /[-:](yes|no)$/.test(b.key))   // while one is open only its answers act by letter
@@ -285,12 +286,12 @@ const STATES: [string, object, string?, string[]?][] = [
   ['Build rename', { tab: 'run', runFile: { path: '/r/x', error: null, entries: [entry] }, runForm: { mode: 'rename', id: 'one', name: 'one', result: null } }, 'run:save', ['run:name']],
   ['Log', { tab: 'log', log: [{ at: 1, text: 'x' }] }],
   ['Help', { tab: 'help' }, 'help:run', ['help:filter', 'help:args']],
-  ['Docs', { tab: 'docs' }],
+  ['Docs', { tab: 'docs' }, 'doc:open:D2:docs/b.md'],
   ['Peers', { tab: 'peers', peers: { trust: 'coord', live, msgs: [], now, me: null }, peersHandover: 'cc-abcd' }],
   ['Orchestrator', { tab: 'orchestrator' }],
 ]
 for (const [label, values, button, inputs] of STATES) test(`F115: every action has a letter of its own - ${label}`, WITH, async ($, on) => {
-  const many = Array.from({ length: 40 }, (_, i) => `- [ ] B${i + 10} — many [app: app${i}]`).join('\n')
+  const many = Array.from({ length: 40 }, (_, i) => `- [ ] B${i + 10} — many [app: app${i}]`).join('\n') + '\n- [ ] D1 — one [A](docs/a.md)\n- [ ] D2 — two [B](docs/b.md)'
   const [, clock] = world(on, { '/r/TICKETS.md': BOARD.replace('\n## Closed', many + '\n\n## Closed'), '/r/.skillator/team.md': TEAM })
   await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true }); await clock.settle()
   const ui = await $.ui.mount({ plugin: 'ops-board', surface: 'terminal', component: 'Pane', requestId: 'ops-board',
@@ -307,6 +308,11 @@ for (const [label, values, button, inputs] of STATES) test(`F115: every action h
   }
   await lettered(ui, label)
   if (button?.startsWith('stage:')) await bindings(ui, { [button]: 'i', 'key:commit': 'q' }, 120, label)
+  if (label === 'Docs') {   // m: the ticket under the focus, else the first
+    await bindings(ui, { 'doc:complete:D2': 'm' }, 120, label)
+    await focus($, undefined); await ui.redraw(); await bindings(ui, { 'doc:complete:D1': 'm' }, 120, label)
+  }
+  if (label.endsWith('the run list')) await bindings(ui, { 'runs:pick-previous': 'u', 'runs:pick-next': 'n' }, 120, label)
   await ui.unmount()
 })
 

@@ -332,7 +332,7 @@ export async function renderAutoPriority($: EngineInterface, e: RenderInput<'Pan
         return Select && optionsFor(key, values).length <= 64
           ? <Select key={elementKey} label={label} value={value} options={optionsFor(key, values).map(option => ({ value: option, label: option }))}
               onSelect={option => setFilter(key, option)} />
-          : <Button key={elementKey} plain onPress={() => setPicker({ key, page: 0 })}>{tint(Text, label + ' ' + value)}</Button>
+          : <Button key={'priority:auto-filter:' + key} plain onPress={() => setPicker({ key, page: 0 })}>{tint(Text, label + ' ' + value)}</Button>
       })}
       {draft.busy && <Text dimColor>Working…</Text>}
       {draft.error && <Box key="priority:auto-error"><Text color="error" wrap="wrap">{draft.error}</Text></Box>}
