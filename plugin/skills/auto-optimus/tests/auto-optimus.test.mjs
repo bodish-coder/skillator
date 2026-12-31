@@ -592,7 +592,8 @@ const broken = 'export const total = (p, d) => p * (1 - d / 100);\n';
 
 test('run makes the three logs, and ready closes only while the code is the same', () => {
   const root = repo({ 'TICKETS.md': board, '.skillator/test-catalogue.md': head + good, [settingFile]: 'close: auto' }, shop);
-  const copy = repo({}, shop);
+  const copy = join(tmp, 'worktree');
+  git(root, 'worktree', 'add', '-q', '--detach', copy);
   const place = join(tmp, 'logs');
   mkdirSync(place);
   const run = (cwd, log, ...more) => cli(cwd, 'run', 'test/a.test.mjs', '--log', join(place, log), ...more);
@@ -607,25 +608,41 @@ test('run makes the three logs, and ready closes only while the code is the same
   const file = join(place, 'results.json');
   const at = new Date(Date.now() + 60_000);
   const write = extra => { writeFileSync(file, JSON.stringify([{ id: 'F1', noLive: 'not-possible', items: [machine(extra)] }])); utimesSync(file, at, at); };
-  const ready = () => cli(root, 'ready', file).stdout;
+  const ready = (cwd = root) => cli(cwd, 'ready', file).stdout;
   write();
   assert.match(ready(), /Close now: 1\n/);
   write({ controlRun: { ...control, log: './run.log' } });
   assert.match(ready(), /Close now: 0\n[^]*same content/);
   write();
+  // A worktree closes the ticket on the board of the main checkout, so the code of the main checkout decides too.
+  for (const path of ['TICKETS.md', '.skillator/test-catalogue.md', settingFile]) { mkdirSync(dirname(join(copy, path)), { recursive: true }); copyFileSync(join(root, path), join(copy, path)); }
+  assert.match(ready(copy), /Close now: 0\n[^]*code changed/, 'the fault is still in the worktree');
+  writeFileSync(join(copy, 'src/cart.mjs'), cart['src/cart.mjs']);
+  assert.match(ready(copy), /Close now: 1\n/, 'a worktree with the code of the main checkout');
   // changes that are not code
   writeFileSync(join(root, 'TICKETS.md'), `${board}\n`); writeFileSync(join(root, '.skillator/note.txt'), 'x'); mkdirSync(join(root, '.claude/worktrees'), { recursive: true }); writeFileSync(join(root, '.claude/worktrees/x'), 'x');
   assert.match(ready(), /Close now: 1\n/);
   writeFileSync(join(root, 'src/new.mjs'), '');
   assert.match(ready(), /Close now: 0\n[^]*src\/new\.mjs/, 'a file that is in no commit');
+  assert.match(ready(copy), /Close now: 0\n[^]*main checkout[^\n]*src\/new\.mjs/, 'a file that is in no commit, in the main checkout');
   rmSync(join(root, 'src/new.mjs'));
   assert.match(ready(), /Close now: 1\n/);
   writeFileSync(join(root, 'src/cart.mjs'), broken);
   assert.match(ready(), /Close now: 0\n[^]*code changed/, 'not committed');
+  assert.match(ready(copy), /Close now: 0\n[^]*main checkout/, 'not committed, in the main checkout');
+  for (const [flag, place] of [['assume-unchanged', root], ['skip-worktree', copy]]) {
+    git(place, 'update-index', `--${flag}`, 'src/cart.mjs');
+    assert.match(ready(copy), /Close now: 0\n[^]*hides[^\n]*src\/cart\.mjs/, `${flag}, in ${place}`);
+    git(place, 'update-index', `--no-${flag}`, 'src/cart.mjs');
+  }
   git(root, 'commit', '-qam', 'break the product');
   assert.match(ready(), /Close now: 0\n[^]*code changed/, 'committed');
+  assert.match(ready(copy), /Close now: 0\n[^]*main checkout/, 'the main checkout is broken and the worktree is on the old, good commit');
   writeFileSync(join(root, 'src/cart.mjs'), cart['src/cart.mjs']); git(root, 'commit', '-qam', 'repair it');
-  assert.match(ready(), /Close now: 1\n/, 'the same code in another commit');
+  for (const cwd of [root, copy]) assert.match(ready(cwd), /Close now: 1\n/, 'the same code in another commit');
+  git(root, 'config', 'core.bare', 'true');
+  assert.match(ready(copy), /Close now: 0\n[^]*main checkout cannot be compared/, 'no main checkout');
+  git(root, 'config', 'core.bare', 'false');
   writeFileSync(join(place, 'run.log'), readFileSync(join(place, 'run.log'), 'utf8').replace(/^commit \w+/, `commit ${'a'.repeat(40)}`));
   assert.match(ready(), /Close now: 0\n[^]*not known/);
   rmSync(join(place, 'run.log'));
@@ -651,7 +668,15 @@ test('run refuses to start when the log would not show the code of the commit', 
   refused('a staged change', test1, /changed/);
   writeFileSync(join(root, 'test/a.test.mjs'), "throw new Error('x');\n");
   refused('the fault is in the test', [...test1, '--fault'], /in the test/);
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git(root, 'reset', '-q', '--hard');
+    git(root, 'update-index', `--${flag}`, 'src/cart.mjs');
+    writeFileSync(join(root, 'src/cart.mjs'), broken);
+    refused(flag, test1, /hides[^\n]*src\/cart\.mjs/);
+    git(root, 'update-index', `--no-${flag}`, 'src/cart.mjs');
+  }
   git(root, 'reset', '-q', '--hard');
+  for (const sign of '*?[]{}') refused(sign, [`test/${sign}.test.mjs`, '--log', log], /more than one file/);
   for (const args of [[], ['test/a.test.mjs'], ['--log', log], [...test1, 'src/cart.mjs'], [...test1, '--fast']]) refused(args.join(' '), args, /usage/);
   refused('no such program', ['test/none.test.mjs', '--log', log], /not in the repo/);
   mkdirSync(join(root, '.skillator')); writeFileSync(join(root, '.skillator/x.test.mjs'), '');

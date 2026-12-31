@@ -118,15 +118,17 @@ itself, put at least one fault in for each promise, and look for a fault that th
 If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
-Commit the test first. Then make each of the three logs with `run`, beside the results file and outside the repo:
+Commit the test first. Then make each of the three logs with `run`, beside the results file and outside the repo.
+Make the control and the fault run in a separate worktree of the same commit, never in the repo itself:
 
 | Log | Where | Command |
 |---|---|---|
 | run | the repo | `run <program> --log <folder>/run.log` |
-| control | a copy of the same commit, for example a git worktree | `run <program> --log <folder>/control.log` |
-| fault | the copy with the fault in the product, not in the test | `run <program> --log <folder>/fault.log --fault` |
+| control | the separate worktree, with no change | `run <program> --log <folder>/control.log` |
+| fault | the separate worktree, with the fault in the product and not in the test | `run <program> --log <folder>/fault.log --fault` |
 
-`run` refuses changed code, files that are in no commit, and a fault run with no change. A log counts only for the code of its
+`run` refuses changed code, files that are in no commit, files whose changes git hides, a path with `* ? [ ] { }`, and a fault
+run with no change. It does not check files that git ignores, such as `node_modules`: install them the same in both places. A log counts only for the code of its
 commit and for its own program: when the code changes, make the logs again. Never write or change a log yourself.
 For a program that is not `node:test`, or that needs options, keep its output and name it as the log: a person then decides.
 
@@ -245,6 +247,8 @@ a doubt. All of this must be true, or the ticket waits for a person, and `ready`
   and there is no `redRun`;
 - each log is of the program of the item and of the present code: no code changed after its commit, and no code file is in no
   commit. `TICKETS.md`, its archive, `.skillator` and `.claude/worktrees` do not count as code;
+- the code is the same as the last commit of the main checkout, and the main checkout has no changed or new code file: the
+  ticket closes on its board. Work in a worktree that is not merged yet waits for a person;
 - each case is a `pass` with the name of a test in the program that passed in the logs of `run` and `controlRun`, or an `n/a`
   with a reason from the table. The test in `normal` failed in the log of `faultRun`;
 - there is a "Done when" label. Items quote all the text of the row, also the title and the text outside "Done when". Each `from` is

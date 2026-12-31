@@ -47,6 +47,10 @@ const codeOnly = ['--', '.', ...notCode.map(path => `:(exclude)${path}`)];
 const codeDiff = (repo, commit) => git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--binary', commit, ...codeOnly);
 /** The code files that are in no commit and that git does not ignore. */
 const uncommitted = repo => git(repo, 'ls-files', '-z', '--others', '--exclude-standard', ...codeOnly).split('\0').filter(Boolean);
+/** The code files in the index, each with its tag. A small letter or S means that `git diff` does not show a change in the file. */
+const tracked = repo => git(repo, 'ls-files', '-v', '-z', ...codeOnly).split('\0').filter(Boolean).map(entry => ({ hidden: /^[a-zS]/.test(entry), path: entry.slice(2) }));
+const few = paths => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
+const hiddenDoubt = files => { const hidden = files.filter(file => file.hidden).map(file => file.path); return hidden.length ? `git hides changes in ${few(hidden)}: undo assume-unchanged or skip-worktree` : ''; };
 
 // ---- discover
 
@@ -417,13 +421,28 @@ export function readyList(tickets, board, setting, program, source = () => '', l
 
 const line = value => String(value).replace(/\s+/g, ' ').trim();
 
-/** Says why the code on disk is not the code of a commit; empty when it is. */
+/** Why the code here is not the clean, committed code of the main checkout; empty when it is.
+ * ticket-meta closes a ticket on the board of the main checkout, also when it starts in a worktree. */
+function mainDoubt(repo) {
+  try {
+    const [, main, head] = /^worktree (.+)\nHEAD ([0-9a-f]+)\n/.exec(git(repo, 'worktree', 'list', '--porcelain'));
+    const other = uncommitted(main);
+    if (other.length) return `the main checkout has files in no commit: ${few(other)}`;
+    for (const place of new Set([main, repo])) { const doubt = hiddenDoubt(tracked(place)); if (doubt) return doubt; }
+    if (codeDiff(main, head)) return 'the main checkout has changed code that is not committed';
+    return main !== repo && codeDiff(repo, head) ? 'the code here is not the code of the main checkout' : '';
+  } catch { return 'the main checkout cannot be compared'; }
+}
+
+/** Says why the code on disk is not the code of a commit and of the main checkout; empty when it is. */
 function codeCheck(repo) {
   const other = uncommitted(repo), known = {};
+  let main;
   return commit => {
-    if (other.length) return `in no commit: ${other.slice(0, 3).join(', ')}${other.length > 3 ? ` and ${other.length - 3} more` : ''}`;
-    try { return known[commit] ??= codeDiff(repo, commit) ? `the code changed after ${commit.slice(0, 8)}` : ''; }
+    if (other.length) return `in no commit: ${few(other)}`;
+    try { known[commit] ??= codeDiff(repo, commit) ? `the code changed after ${commit.slice(0, 8)}` : ''; }
     catch { return `commit ${commit.slice(0, 8)} is not known here`; }
+    return known[commit] || (main ??= mainDoubt(repo));
   };
 }
 
@@ -431,7 +450,11 @@ function runProgram(repo, args) {
   const at = args.indexOf('--log'), log = at < 0 ? undefined : args.splice(at, 2)[1];
   const fault = args.includes('--fault'), rest = args.filter(arg => arg !== '--fault'), [program] = rest;
   if (!log || rest.length !== 1 || program.startsWith('-')) throw new Error(usage);
-  if (!git(repo, 'ls-files', '-z', ...codeOnly).split('\0').includes(program)) throw new Error(`${program} is not in the repo; give its path from the root of the repo, as in the catalogue`);
+  // node --test reads these signs as a pattern, so the log could show other files.
+  if (/[*?[\]{}]/.test(program)) throw new Error(`${program} can mean more than one file; give a path without * ? [ ] { }`);
+  const files = tracked(repo), hides = hiddenDoubt(files);
+  if (hides) throw new Error(hides);
+  if (!files.some(file => file.path === program)) throw new Error(`${program} is not in the repo; give its path from the root of the repo, as in the catalogue`);
   if (existsSync(log)) throw new Error(`${log} is there already; give a new name`);
   const state = () => [git(repo, 'rev-parse', 'HEAD').trim(), codeDiff(repo, 'HEAD'), uncommitted(repo).join(', ')];
   const before = state(), [commit, diff, other] = before;
