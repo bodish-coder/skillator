@@ -12,7 +12,7 @@ here are new; no upstream file is vendored.
 
 ## Meta's pages
 
-All read 2026-12-27. Read them again before you change a field, metric or limit.
+Read 2026-12-27; the rows for Unified Login 2026-12-31. Read them again before you change a field, metric or limit.
 
 | Page | Used for |
 |---|---|
@@ -22,12 +22,18 @@ All read 2026-12-27. Read them again before you change a field, metric or limit.
 | [Create an app](https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app) | dashboard steps, default permissions |
 | [Media](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media) | fields; `caption` and `media_product_type` are marked Facebook Login only |
 | [Media insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) | metrics for each kind, 24-hour Stories, 48-hour delay, code 10 |
+| [Migration guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/migration-guide) | "Newly created apps can't set up the Instagram API with Instagram Login." Existing ones go on, with no end date yet. The account ID is the same in both logins |
+| [Unified Login: get started](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started), [tokens](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/authentication) | setup of a new app, `graph.facebook.com`, `/me/assigned_instagram_accounts`, `/me` is not the account, the end date |
+| [Create an app](https://developers.facebook.com/documentation/development/create-an-app) | the steps to the dashboard of a new app |
 | [Content publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing) | the `Authorization: Bearer` header |
 | [Refresh](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token) | token in the query only |
 | [Graph API results](https://developers.facebook.com/docs/graph-api/results), [errors](https://developers.facebook.com/docs/graph-api/guides/error-handling) | cursors, codes 190, 10, 200-299, 4, 17, 341, 368 |
 
 Not confirmed by a page; the owner's first live run shows them:
 
+- What a host answers to a token of the other login. `setup` expects code 190 with none
+  of the subcodes that Meta's error page lists for a known token.
+- **Generate token** for Unified Login without a redirect URL, and how long that token lasts.
 - The header on `graph.instagram.com`: the page shows it with a placeholder host.
 - `/me/stories` with this login: the page names Facebook Login only. A refusal is
   reported in `skipped`, and posts and Reels still work.

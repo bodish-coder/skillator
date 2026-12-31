@@ -230,7 +230,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/tube-scout-loki/tests/**` | `node --test "plugin/skills/tube-scout-loki/tests/*.test.mjs"` | YouTube search and trends, on saved pages | yes | pass 2026-12-31: 17 tests | - |
 | `plugin/skills/tube-write-loki/tests/**` | `node --test "plugin/skills/tube-write-loki/tests/*.test.mjs"` | The title check | yes | pass 2026-12-27: 12 tests | - |
 | `plugin/skills/tube-cut-loki/tests/**` | `node --test "plugin/skills/tube-cut-loki/tests/*.test.mjs"` | Cuts, chapters and Shorts from a transcript | yes | pass 2026-12-27: 27 tests | - |
-| `plugin/skills/insta-scout-loki/tests/**` | `node --test "plugin/skills/insta-scout-loki/tests/*.test.mjs"` | Instagram numbers, on a stub API | yes | pass 2026-12-27: 12 tests | - |
+| `plugin/skills/insta-scout-loki/tests/**` | `node --test "plugin/skills/insta-scout-loki/tests/*.test.mjs"` | Instagram numbers with both Meta logins, on a stub API | yes | pass 2026-12-31: 22 tests | A316 |
 | `plugin/skills/insta-write-loki/tests/**` | `node --test "plugin/skills/insta-write-loki/tests/*.test.mjs"` | The caption check | yes | pass 2026-12-27: 13 tests | - |
 | `plugin/skills/insta-cut-loki/tests/**` | `node --test "plugin/skills/insta-cut-loki/tests/*.test.mjs"` | Reels from a transcript | yes | pass 2026-12-27: 15 tests | - |
 | `plugin/skills/insta-draw-loki/tests/**` | `node --test "plugin/skills/insta-draw-loki/tests/*.test.mjs"` | Image posts and slides, drawn in an installed browser with no network | yes | pass 2026-12-27: one earlier run on a busy computer failed, because a temporary browser profile was left | - |

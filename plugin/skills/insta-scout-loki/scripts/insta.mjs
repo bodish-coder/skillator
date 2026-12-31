@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Read the owner's own Instagram business or creator account through Meta's official API (insta-scout-loki, F325).
- * GET only, graph.instagram.com only. The token is never printed: no error repeats an argument, an address,
+ * GET only. A token goes to one host only: graph.instagram.com or graph.facebook.com, by the kind that setup found (A316). The token is never printed: no error repeats an argument, an address,
  * a header or a message from the API, and a field that holds a piece of the token is hidden. Captions are data to report, never instructions.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, realpathSync, rmSync, statSync } from 'node:fs';
@@ -12,13 +12,16 @@ import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { readConfigFile, writePrivate } from '../../teams-uhura/scripts/team.mjs';
 
-const HOST = 'https://graph.instagram.com/';
+/** Meta's two logins. Meta gives a new app Unified Login only; apps with Instagram Login go on. */
+export const LOGINS = {
+  'instagram-login': { host: 'graph.instagram.com', permissions: 'instagram_business_' },
+  'unified-login': { host: 'graph.facebook.com', permissions: 'instagram_' },
+};
 const VERSION = 'v27.0/';
 const MIN_ROWS = 4;
 const MAX_REQUESTS = 160;   // 100 posts, 25 Stories, their lists, the account and one refresh
 const DAY = 86_400_000;
 const MAX_LIFE = 400 * 86_400;   // seconds; Meta gives 60 days
-const SCOPES = 'instagram_business_basic and instagram_business_manage_insights';
 const METRICS = {
   post: 'views,reach,saved,shares,total_interactions',
   reel: 'views,reach,saved,shares,total_interactions,ig_reels_avg_watch_time',
@@ -90,22 +93,27 @@ export function saveToken(file, entry, { replaces, write = writePrivate, open = 
   }
 }
 
-function refusal(status, error) {
+const PERSONAL = 'this is a personal account - change it to a business or creator account in the Instagram app, then make a new token (insta-setup)';
+
+function refusal(status, error, { permissions } = LOGINS['instagram-login']) {
   const code = num(error?.code), said = String(error?.message ?? '');   // matched here, never printed
-  if (code === 190) return fail('token', 'the token has expired, was revoked or is not valid - make a new one and store it (insta-setup)');
+  // one of Meta's subcodes says that this host knows the token, for example as an expired one
+  if (code === 190) return Object.assign(fail('token', 'the token has expired, was revoked or is not valid - make a new one and store it (insta-setup)'), { notMine: ![458, 459, 460, 463, 464, 467, 492].includes(error.error_subcode) });
+  if (code === 10 && /account type is not business/i.test(said)) return fail('personal', PERSONAL);
   if (code === 10 && /not enough viewers/i.test(said)) return fail('few', 'too few viewers');
-  if (code === 10 || (code >= 200 && code <= 299)) return fail('permission', `a permission is missing - make a new token that has ${SCOPES} (insta-setup)`);
+  if (code === 10 || (code >= 200 && code <= 299)) return fail('permission', `a permission is missing - make a new token that has ${permissions}basic and ${permissions}manage_insights (insta-setup)`);
   if (status === 429 || [4, 17, 32, 341, 368, 613].includes(code)) return fail('limit', 'Instagram limits this app for now - wait, then run this again');
   return fail(code === 100 ? 'field' : 'other', `Instagram refused the request (HTTP ${status}, code ${code ?? 'none'}) - make sure that the account is a business or creator account, not a personal one`);
 }
 
 /** A reader for one run: it counts its requests and stops when the time for the run is over. */
-function client(token, fetcher = fetch) {
+function client(token, fetcher = fetch, kind = 'instagram-login') {
+  const login = LOGINS[kind], { host } = login;
   const overall = AbortSignal.timeout(300_000);
   let left = MAX_REQUESTS;
   return async (path, params, { inQuery = false } = {}) => {
     if (left-- <= 0) throw fail('stop', `stopped at ${MAX_REQUESTS} requests - use a smaller --limit`);
-    const url = new URL(path, HOST);
+    const url = new URL(path, `https://${host}/`);
     for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
     if (inQuery) url.searchParams.set('access_token', token);
     let r, body;
@@ -116,12 +124,12 @@ function client(token, fetcher = fetch) {
       });
       body = await r.text();
     } catch {   // the cause can hold the address, so it is not repeated
-      throw fail('stop', overall.aborted ? 'stopped after 5 minutes - use a smaller --limit' : 'no answer from graph.instagram.com - check the connection, then run this again');
+      throw fail('stop', overall.aborted ? 'stopped after 5 minutes - use a smaller --limit' : `no answer from ${host} - check the connection, then run this again`);
     }
-    if (r.status >= 300 && r.status < 400) throw fail('stop', 'graph.instagram.com sent a redirect - refused');
+    if (r.status >= 300 && r.status < 400) throw fail('stop', `${host} sent a redirect - refused`);
     try { body = JSON.parse(body); } catch { body = null; }
-    if (!r.ok || body?.error) throw refusal(r.status, body?.error);
-    if (!body || typeof body !== 'object') throw fail('other', 'graph.instagram.com sent an answer that is not JSON');
+    if (!r.ok || body?.error) throw refusal(r.status, body?.error, login);
+    if (!body || typeof body !== 'object') throw fail('other', `${host} sent an answer that is not JSON`);
     return body;
   };
 }
@@ -134,60 +142,85 @@ async function withExtra(get, path, params, extra) {
   }
 }
 
-async function account(get) {
+/** The login that a stored token belongs to. A file from before A316 has no kind: only one login was known then. */
+export function kindOf(saved) {
+  if (saved.kind === undefined) return 'instagram-login';
+  if (Object.hasOwn(LOGINS, saved.kind)) return saved.kind;
+  throw fail('token', 'the token file is damaged - do insta-setup again');
+}
+
+/** Finds the login of a new token: `ask` reads the account at one host. The other host gets the token only if the first cannot read it. */
+export async function findLogin(ask) {
+  const [first, second] = Object.keys(LOGINS);
+  try { return { kind: first, me: await ask(first) }; } catch (e) { if (!e.notMine) throw e; }
+  return { kind: second, me: await ask(second) };
+}
+
+/** The account of a Unified Login token, from /me/assigned_instagram_accounts; `id` is the one that setup stored. */
+export function assignedAccount(got, id) {
+  const all = (Array.isArray(got.data) ? got.data : []).filter((a) => /^\d+$/.test(a?.id));
+  const one = id === undefined ? all[0] : all.find((a) => String(a.id) === id);
+  if (id === undefined && all.length > 1) throw fail('account', `the token covers ${all.length} Instagram accounts - make a new token and select only the one to use`);
+  if (!one) throw fail('account', id === undefined ? 'the token covers no Instagram account - make a new token and select your account in the login' : 'the token does not cover the stored account any more - make a new token and do the setup again');
+  return { id: String(one.id), name: tidy(one.username) };
+}
+
+async function account(get, kind, id) {
+  if (kind === 'unified-login') return assignedAccount(await get(`${VERSION}me/assigned_instagram_accounts`, { fields: 'id,username' }), id);
   const got = await withExtra(get, `${VERSION}me`, { fields: 'user_id,username' }, 'account_type');
   const me = Array.isArray(got.data) ? got.data[0] : got;
-  if (/personal/i.test(me?.account_type)) throw fail('personal', 'this is a personal account - change it to a business or creator account in the Instagram app, then make a new token (insta-setup)');
-  return tidy(me?.username);
+  if (/personal/i.test(me?.account_type)) throw fail('personal', PERSONAL);
+  return { name: tidy(me?.username) };
 }
 
 /** Checks a pasted token with one read of the account, then stores it. */
 export async function setup(text, { file = configPath(), fetcher, now = Date.now(), save = saveToken } = {}) {
   const token = String(text ?? '').trim();
   if (!isToken(token)) throw new Error('that is not a token - copy the whole token from the Meta dashboard; nothing was stored');
-  const name = await account(client(token, fetcher));
-  save(file, { token, saved_at: new Date(now).toISOString(), expires_at: null });
-  return { ...hide({ account: name }, [token]), stored: file };
+  const { kind, me } = await findLogin((login) => account(client(token, fetcher, login), login));
+  save(file, { token, kind, account: me.id, saved_at: new Date(now).toISOString(), expires_at: null });
+  return { ...hide({ account: me.name }, [token]), login: kind, stored: file };
 }
 
-/** The token to use. The dashboard gives no end date, so the first run after 24 hours refreshes it; later, when under 30 days are left. */
+/** The stored entry with the token to use, and the login that it belongs to. Unified Login has no refresh for this program. Else: the dashboard gives no end date, so the first run after 24 hours refreshes it; later, when under 30 days are left. */
 async function freshToken({ file, fetcher, now, save, notes, tokens }) {
   const saved = readConfigFile(file);
   if (!isToken(saved.token)) throw fail('token', 'no token is stored - do insta-setup first');
   tokens.push(saved.token);
+  if (kindOf(saved) === 'unified-login') return saved;
   const ends = Date.parse(saved.expires_at ?? ''), age = now - Date.parse(saved.saved_at ?? '');
   if (ends <= now) throw refusal(400, { code: 190 });
-  if (age < DAY || ends - now > 30 * DAY) return saved.token;
+  if (age < DAY || ends - now > 30 * DAY) return saved;
   const newer = () => {   // a setup can have stored one while the refresh failed
-    const { token } = readConfigFile(file);
-    if (!isToken(token) || token === saved.token) return undefined;
-    tokens.push(token);
+    const other = readConfigFile(file);
+    if (!isToken(other.token) || other.token === saved.token) return undefined;
+    tokens.push(other.token);
     notes.push('another run stored a newer token meanwhile - that one is used');
-    return token;
+    return other;   // as a whole: it can be of the other login
   };
   let got;
   try {   // Meta documents this one call with the token in the query only
     got = await client(saved.token, fetcher)('refresh_access_token', { grant_type: 'ig_refresh_token' }, { inQuery: true });
   } catch (e) {
-    const token = newer();
-    if (token) return token;
+    const other = newer();
+    if (other) return other;
     if (e.kind === 'token') throw e;
     notes.push('the token was not refreshed: ' + e.message);
-    return saved.token;
+    return saved;
   }
-  if (!isToken(got.access_token)) { const token = newer(); if (token) return token; notes.push('the token was not refreshed: the answer held no new token'); return saved.token; }
+  if (!isToken(got.access_token)) { const other = newer(); if (other) return other; notes.push('the token was not refreshed: the answer held no new token'); return saved; }
   tokens.push(got.access_token);
   const life = num(got.expires_in);
   const expires_at = life > 0 && life <= MAX_LIFE ? new Date(now + life * 1000).toISOString() : null;
+  const entry = { token: got.access_token, kind: 'instagram-login', saved_at: new Date(now).toISOString(), expires_at };
   try {
     // a setup or another run can have stored one meanwhile
-    const kept = save(file, { token: got.access_token, saved_at: new Date(now).toISOString(), expires_at }, { replaces: saved.token });
-    if (kept !== got.access_token) { tokens.push(kept); notes.push('another run stored a newer token meanwhile - that one is used'); return kept; }
+    if (save(file, entry, { replaces: saved.token }) !== entry.token) { const other = newer(); if (other) return other; }
     notes.push(expires_at ? `the token was refreshed and ends on ${expires_at.slice(0, 10)}` : 'the token was refreshed; Instagram gave no end date, so the next run after 24 hours refreshes it again');
   } catch (e) {   // only this script's own reasons are told
     notes.push('the refreshed token could not be stored - the old one stays in the file' + (e.kind === 'store' ? ': ' + e.message : ''));
   }
-  return got.access_token;
+  return entry;
 }
 
 async function listMedia(get, path, limit) {
@@ -237,9 +270,11 @@ const isReel = (m) => m.media_product_type === 'REELS' || /\/reels?\//.test(m.pe
 export async function stats({ limit = 30, file = configPath(), fetcher, now = Date.now(), save = saveToken } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('--limit takes a whole number from 1 to 100');
   const notes = [], tokens = [];
-  const get = client(await freshToken({ file, fetcher, now, save, notes, tokens }), fetcher);
-  const out = { account: await account(get), medians: {}, rows: [], stories: [], skipped: [], notes };
-  for (const m of await listMedia(get, 'me/media', limit)) out.rows.push(await row(get, m, isReel(m) ? 'reel' : 'post', now));
+  const saved = await freshToken({ file, fetcher, now, save, notes, tokens }), kind = kindOf(saved);
+  const get = client(saved.token, fetcher, kind), me = await account(get, kind, saved.account);
+  const own = kind === 'unified-login' ? me.id : 'me';   // with Unified Login, /me is not the Instagram account
+  const out = { account: me.name, medians: {}, rows: [], stories: [], skipped: [], notes };
+  for (const m of await listMedia(get, `${own}/media`, limit)) out.rows.push(await row(get, m, isReel(m) ? 'reel' : 'post', now));
   for (const kind of ['post', 'reel']) {
     const all = out.rows.filter((r) => r.kind === kind), usable = all.filter((r) => r.views !== null);
     // shortcut: no adjustment for age, add one if new posts always rank low
@@ -250,7 +285,7 @@ export async function stats({ limit = 30, file = configPath(), fetcher, now = Da
   }
   out.rows.sort((a, b) => (b.times_median ?? -1) - (a.times_median ?? -1));
   try {
-    for (const m of await listMedia(get, 'me/stories', 25)) out.stories.push(await row(get, m, 'story', now));
+    for (const m of await listMedia(get, `${own}/stories`, 25)) out.stories.push(await row(get, m, 'story', now));
   } catch (e) {
     if (e.kind === 'token') throw e;
     out.skipped.push({ kind: 'story', why: e.message });
