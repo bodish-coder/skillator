@@ -97,7 +97,7 @@ function readRules(dir) {
 /** One change of the rules at a time: a yes or a removal is never overwritten by another program. */
 function changeRules(dir, change, after = (x) => x) {
   const lock = join(dir, 'rules.lock');
-  const release = lockFile(lock, { wait: 10_000 });
+  const release = lockFile(lock, { wait: 10_000, stale: 60_000 });   // a change takes far less than a minute
   if (!release) throw fail('store', `another program is changing the rules - if none is running, delete ${lock}, then do this again`);
   try {
     const all = readRules(dir), result = change(all), tmp = join(dir, `rules.${process.pid}.tmp`);
@@ -105,6 +105,15 @@ function changeRules(dir, change, after = (x) => x) {
     renameSync(tmp, join(dir, 'rules.json'));
     return after(result);
   } finally { release(); }
+}
+
+const NO_TOKEN = 'no token is stored - do setup first';
+/** Why no run can send, whatever the rules say; null when nothing is wrong. `run` and `status` both ask this (A317). */
+function whyBlocked(ledger, saved) {
+  if (!Number.isFinite(ledger.since)) return 'the record of sent messages is gone or damaged, so nothing is sent - delete the folder "sent" if it is there, do a dry run and give your yes again; then only new comments get a message';
+  if (!isToken(saved.token)) return NO_TOKEN;
+  if (ledger.kind !== kindOf(saved)) return "the token is of Meta's other login now, and its IDs can be different, so nothing is sent - do a dry run and give your yes again; then only new comments get a message";
+  return null;
 }
 
 const isOff = (dir) => existsSync(join(dir, 'OFF'));
@@ -143,7 +152,7 @@ export function approve(id, code, { dir = homeDir(), now = Date.now() } = {}) {
     if (r.dry !== printOf(r)) throw fail('use', 'do a dry run first: run --dry-run shows the exact message and its code');
     if (code !== printOf(r).slice(0, 8)) throw fail('use', 'this is not the code of the message as it is now - do a dry run again and look at the message');
     if (isOff(at)) for (const x of all.rules) delete x.yes;   // off took back every yes
-    if (!isToken(saved.token)) throw fail('token', 'no token is stored - do setup first');
+    if (!isToken(saved.token)) throw fail('token', NO_TOKEN);
     const kind = kindOf(saved), had = readJson(marker);
     if (!Number.isFinite(had.since) || had.kind !== kind) {
       // The record was lost, or Meta's other login can give other IDs: who got a message is not known, so only comments from now on count.
@@ -263,7 +272,7 @@ const readJson = (path) => { try { const j = JSON.parse(readFileSync(path, 'utf8
 /** The stored entry: the token with its login. With Instagram Login it is refreshed after 24 hours, then when under 30 days are left; Unified Login has no refresh without the secret of the app. */
 async function freshToken({ dir, fetcher, now, tokens, notes }) {
   const file = join(dir, 'token.json'), saved = readJson(file);
-  if (!isToken(saved.token)) throw fail('token', 'no token is stored - do setup first');
+  if (!isToken(saved.token)) throw fail('token', NO_TOKEN);
   tokens.push(saved.token);
   saved.kind = kindOf(saved);
   if (saved.kind === 'unified-login') return saved;
@@ -303,7 +312,8 @@ export async function add({ post, keyword, text, link }, { dir = homeDir(), fetc
     if (!found) throw fail('use', 'this is not one of the newest 500 posts of your account - check the link');
   }
   if (!/^\d+$/.test(found.id)) throw fail('other', 'Instagram gave no ID for this post');
-  Object.assign(r, { media: String(found.id), post: /^https:\/\/www\.instagram\.com\/[\w./-]+/.exec(found.permalink ?? '')?.[0] ?? null });
+  const shown = /^https:\/\/www\.instagram\.com\/[\w./-]+/.exec(found.permalink ?? '')?.[0];
+  Object.assign(r, { media: String(found.id), post: shown && !tokens.some((x) => shown.includes(x)) ? shown : null });
   r.id = ruleId(r.media, r.keyword);
   return hide(changeRules(at, (all) => {
     const i = all.rules.findIndex((x) => x.id === r.id);
@@ -338,14 +348,13 @@ export async function pass({ dir = homeDir(), dry = false, fetcher, now = Date.n
   if (!dry && isOff(at)) return halt('off', 'sending is off - to start again, do a dry run and give your yes');
   if (!rules.length) return halt('no-rule', dry ? 'there is no rule yet - add one' : 'no rule has a yes, so nothing is sent - do a dry run, then give your yes');
   const ledger = dry ? { since: 0 } : readJson(join(sentDir, 'ledger.json')), { since } = ledger;
-  if (!dry) {
-    if (!Number.isFinite(since)) throw fail('store', 'the record of sent messages is gone or damaged, so nothing is sent - delete the folder "sent" if it is there, do a dry run and give your yes again; then only new comments get a message');
-  }
   const release = dry ? () => {} : lock(join(at, 'run.lock'), { stale: 3 * PASS_TIME });
   if (!release) { notes.push('another run is active, so this one did nothing'); return out; }
   try {
+    if (!dry && !Number.isFinite(since)) throw fail('store', whyBlocked(ledger, {}));   // before any call
     const saved = await freshToken({ dir: at, fetcher, now, tokens, notes }), call = client(saved, fetcher);
-    if (!dry && ledger.kind !== saved.kind) throw fail('store', "the token is of Meta's other login now, and its IDs can be different, so nothing is sent - do a dry run and give your yes again; then only new comments get a message");
+    const blocked = !dry && whyBlocked(ledger, saved);
+    if (blocked) throw fail('store', blocked);
     const me = await account(call, saved);
     const todo = new Map(), read = new Set();
     for (const media of new Set(rules.map((r) => r.media))) {
@@ -432,8 +441,9 @@ export async function pass({ dir = homeDir(), dry = false, fetcher, now = Date.n
     }
     return hide(out, tokens);
   } catch (e) {
-    if (!e.kind || e.kind === 'store') throw e;
-    return halt(e.kind, e.message);
+    if (e.kind && e.kind !== 'store') return halt(e.kind, e.message);
+    out.stop = { kind: e.kind ?? 'other', do: e.kind ? hide(e.message, tokens) : 'this program failed - do a run and look at its message' };   // for status
+    throw e;
   } finally {
     release();
     if (!dry) try { writeFileSync(join(at, 'last.json'), JSON.stringify({ at: out.at, stop: out.stop })); } catch { /* only for status */ }
@@ -458,7 +468,10 @@ export async function watch({ every = 5, print = (x) => console.log(JSON.stringi
 export function status({ dir = homeDir(), now = Date.now() } = {}) {
   const at = home(dir), sentDir = join(at, 'sent'), saved = readJson(join(at, 'token.json')), last = readJson(join(at, 'last.json'));
   let rules, problem;
-  try { rules = readRules(at).rules; } catch (e) { rules = []; problem = e.message; }
+  try {
+    rules = readRules(at).rules;
+    if (rules.some(hasYes)) problem = whyBlocked(readJson(join(sentDir, 'ledger.json')), saved) ?? undefined;
+  } catch (e) { rules ??= []; problem = e.message; }
   const count = { sent: 0, refused: 0, unknown: 0 }, look_at = [];
   for (const f of existsSync(sentDir) ? readdirSync(sentDir) : []) {
     const comment = /^c-(\d+)\.json$/.exec(f)?.[1];

@@ -502,3 +502,53 @@ test('the command line: the token is in no output, and a wrong command shows the
   assert.deepEqual([typed.code, wrong.code, debug.code, listed.code], [2, 2, 2, 0]);
   for (const r of [typed, wrong, debug, listed]) assert.ok(!r.out.includes(TOKEN));
 });
+
+// --- A317: from the deep check of F331 ---
+
+both('A317: status says when each run refuses, before and after a run', async (t) => {
+  const stub = api({ comments: [say(1)] });
+  const { dir } = await armed(t);
+  assert.deepEqual([status({ dir }).sending, status({ dir }).problem], [true, undefined]);
+  const file = join(dir, 'token.json'), token = readFileSync(file, 'utf8');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(token), kind: login === 'unified-login' ? 'instagram-login' : 'unified-login', account: '700' }));
+  assert.deepEqual([status({ dir }).sending, /other login/.test(status({ dir }).problem)], [false, true]);
+  await assert.rejects(run(dir, stub), /other login/);
+  assert.match(status({ dir }).last_stop, /other login/);
+  rmSync(file);
+  assert.deepEqual([status({ dir }).sending, /no token/.test(status({ dir }).problem)], [false, true]);
+  writeFileSync(file, token);
+  rmSync(join(dir, 'sent'), { recursive: true });
+  assert.deepEqual([status({ dir }).sending, /record of sent messages/.test(status({ dir }).problem)], [false, true]);
+  await assert.rejects(run(dir, stub), /record of sent messages/);
+  assert.match(status({ dir }).last_stop, /record of sent messages/);
+  assert.equal(stub.sent.length, 0);
+});
+
+test('A317: a permalink that holds the token is not stored', async (t) => {
+  const dir = folder(t), stub = api({ routes: { '/555': () => ({ id: '555', permalink: `https://www.instagram.com/reel/${TOKEN}/` }) } });
+  const got = await add({ post: '555', keyword: 'GUIDE', text: 'Hi', link: LINK }, { dir, fetcher: stub.fetcher });
+  assert.equal(got.post, null);
+  assert.ok(!(JSON.stringify([got, list({ dir })]) + readFileSync(join(dir, 'rules.json'), 'utf8')).includes(TOKEN));
+});
+
+test('A317: a rules.lock that a killed program left does not stop the next change, one of a running program does', async (t) => {
+  const { dir, id } = await armed(t), lock = join(dir, 'rules.lock');
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  writeFileSync(lock, JSON.stringify({ pid: gone, me: 'x' }));
+  assert.deepEqual(remove(id, { dir }), { removed: id });
+  assert.ok(!existsSync(lock));
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, me: 'x' }));
+  assert.throws(() => remove(id, { dir }), /another program is changing the rules/);
+});
+
+test('A317: the PowerShell launcher keeps quotes, spaces and a last backslash, and the exit code', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = folder(t), ps1 = fileURLToPath(new URL('../scripts/insta-reply.ps1', import.meta.url));
+  const go = (...a) => spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, ...a],
+    { encoding: 'utf8', env: { ...process.env, NODE_DEBUG: '', NODE_OPTIONS: `--import ${STUB}`, SKILLATOR_INSTA_REPLY_DIR: dir } });
+  for (const text of ['Say "hi there" now', '"Hi" you', 'ends with \\']) {
+    const got = go('add', '--post', '555', '--keyword', 'GUIDE', '--text', text, '--link', LINK);
+    assert.equal(got.status, 0, got.stderr);
+    assert.equal(JSON.parse(got.stdout).message, `${text}\n${LINK}`);
+  }
+  assert.equal(go('nonsense').status, 2);
+});

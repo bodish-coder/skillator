@@ -16,5 +16,6 @@ globalThis.fetch = async (href, init) => {
     await new Promise((yes) => setTimeout(yes, 1500));   // two programs meet here
     return Response.json({ data: ['31', '32'].map((id) => ({ id, text: `GUIDE please, private words ${token}`, timestamp: at, username: `person${id}` })) });
   }
+  if (/\/\d+$/.test(pathname)) return Response.json({ id: pathname.split('/').pop(), permalink: 'https://www.instagram.com/reel/Abc_1/' });
   return Response.json(unified ? { data: [{ id: '700', username: 'crane.yard' }] } : { user_id: '700', username: 'crane.yard' });
 };
