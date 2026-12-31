@@ -44,6 +44,8 @@ node <skill dir>/scripts/insta-reply.mjs setup           the owner runs this in 
    `would_send`. Ask. Run `yes` only after the owner says yes to it in this chat.
    A yes to the plan, the video or an earlier text is not this yes. A changed text or
    link needs a new dry run and a new yes.
+   Exception: `studio-loki` Decision 3, when it showed this exact message and link, and
+   the dry run is the same word for word.
 2. **The token never enters this chat.** Do not ask for it, open its file, or put
    it in a command. If it is pasted here, do not repeat it: the owner makes a new
    one and stores it with `setup` in their own terminal.
@@ -58,26 +60,47 @@ node <skill dir>/scripts/insta-reply.mjs setup           the owner runs this in 
 ## Setup, step by step
 
 Meta's pages were read on 2026-12-31; the dashboard can look different. The owner
-does each step.
+does each step. The Instagram account must be a business or creator account, and public.
 
-1. The Instagram account is a business or creator account, and public.
-2. Open the [Meta App Dashboard](https://developers.facebook.com/apps/) and the app
-   that you already use for this account, for example from `/insta-setup`. It must
-   show **API setup with Instagram login**.
-   **Stop here if you have no such app.** Meta says that new apps cannot get this
-   setup any more, and this program does not know the new one yet. Tell the owner
-   that; do not look for a way around it.
-3. In **Instagram > API setup with Instagram login**, select **Generate token** next
-   to your account and log in. Permit reading the account, comments and messages.
-4. Copy the token. In your own terminal, run the `setup` command above with the full
-   path, and paste the token at the hidden prompt. It is stored for your Windows or
-   Mac user only.
-5. In the Instagram app, in the settings for messages, turn on **Allow access to
+**A new app** (Unified Login). Meta gives new apps no other login for this.
+
+1. Open [Create an app](https://developers.facebook.com/apps/creation/), and register as
+   a developer if Meta asks. Give a name and an email.
+2. At **Use cases**, select **Manage messaging & content on Instagram**.
+3. At **Business**, select your business portfolio or create one. Without one, the setup
+   in step 4 does not show. Go on to the dashboard.
+4. Select **Use cases > Manage messaging & content on Instagram > Customize > API setup
+   with Unified login**.
+5. In **Configure your app**, select **Create new configuration**. Leave
+   `instagram_basic`, `instagram_manage_messages` and `instagram_manage_comments` in it;
+   with **Edit permissions** you can take out the others. Then select **Use this
+   configuration**.
+6. In **Generate access tokens**, select **Add account** and invite your account as an
+   **Instagram Tester**. Accept it on instagram.com: **Settings > Website permissions >
+   Apps and websites > Tester Invites**.
+7. Select **Generate token**, log in, and select only this one Instagram account. Copy
+   the token: Meta shows it one time.
+
+**You already have an app with "API setup with Instagram login"**, for example from an
+earlier `/insta-setup`. It continues to work. In **Instagram > API setup with Instagram
+login**, select **Generate token** next to your account, log in, permit comments and
+messages, and copy the token.
+
+**Then, with both:**
+
+8. In your own terminal, run the `setup` command above with the full path, and paste the
+   token at the hidden prompt. It is stored for your user only. `setup` finds which login
+   the token has; from then on the token goes to that Meta host only.
+9. In the Instagram app, in the settings for messages, turn on **Allow access to
    messages**.
-6. Make the rule with `add`, do the dry run, and give your yes.
-7. **Test it:** comment the keyword from a second account that has no role in the
-   Meta app, then do `run`. Meta's pages do not agree if an app that is not Live sees
-   comments of other people. If that account gets nothing, see the table below.
+10. Make the rule with `add`, do the dry run, and give your yes.
+11. **Test it:** comment the keyword from a second account that has no role in the Meta
+    app, then do `run`. Meta says that Standard Access is enough for your own account, but
+    only this live test proves it. If that account gets nothing, see the table below.
+
+Meta's page also lists a redirect URL and a webhook server. They are for a login button
+and live events, which this skill does not have. If the dashboard does not go on without
+a redirect URL, give an https address of your own.
 
 The keyword is one word that people do not write by accident, different for each post.
 Letter case does not matter. The text and link have 1000 bytes at most; Instagram
@@ -104,8 +127,9 @@ the shortcut again.
 
 | `stop.kind` | Do |
 |---|---|
-| `token` | Setup steps 3 and 4. A token lasts 60 days, and each run renews it in time. |
-| `permission` | Setup step 5, then 3 and 4. If it stays, the app needs to be Live or to have Advanced Access: [references/meta-facts.md](references/meta-facts.md). |
+| `token` | Make a new token (**Generate token** above), then step 8. With Instagram Login a token lasts 60 days, and each run renews it in time. With Unified Login, the configuration in the dashboard shows if it ends; this program cannot renew it. |
+| `account` | Step 7 again, with only the one account selected, then step 8. |
+| `permission` | Step 9, then a new token with the permissions that the message names. If it stays, the app needs to be Live or to have Advanced Access: [references/meta-facts.md](references/meta-facts.md). |
 | `limit` | Wait some hours. Do not repeat the command. |
 | `blocked` | Look at Account Status in the Instagram app. Do not start again before it is clear. |
 | `net` | Nothing is lost. `watch` tries again by itself. |
@@ -114,7 +138,11 @@ the shortcut again.
 
 The folder is `~/.skillator/insta-reply`; `SKILLATOR_INSTA_REPLY_DIR` names another one,
 never in a git repo. It holds the token, the rules and the record of sent messages,
-with IDs and no comment text. Do not delete it: the record prevents second messages.
+with IDs and no comment text. **Do not delete it, or the file `insta-reply.mark` beside
+it:** the record prevents second messages. If the folder is lost, sending stops until a
+new yes, and then only new comments get a message. If the file is lost too, the program
+cannot know that it sent before. A token of the other login also needs a new dry run and
+a new yes, for the same reason.
 
 ## Related
 

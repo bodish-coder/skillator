@@ -4,7 +4,8 @@ import { appendFileSync } from 'node:fs';
 
 const at = new Date(Date.now() - 3_600_000).toISOString();
 globalThis.fetch = async (href, init) => {
-  const { pathname } = new URL(href), token = init.headers.authorization?.slice(7);
+  const { pathname, origin } = new URL(href), token = init.headers.authorization?.slice(7), unified = process.env.STUB_LOGIN === 'unified-login';
+  if (origin !== (unified ? 'https://graph.facebook.com' : 'https://graph.instagram.com')) process.exit(8);
   if (init.method === 'POST') {
     if (process.env.STUB === 'die-before') process.exit(9);
     appendFileSync(process.env.STUB_LOG, init.body + '\n');
@@ -15,5 +16,5 @@ globalThis.fetch = async (href, init) => {
     await new Promise((yes) => setTimeout(yes, 1500));   // two programs meet here
     return Response.json({ data: ['31', '32'].map((id) => ({ id, text: `GUIDE please, private words ${token}`, timestamp: at, username: `person${id}` })) });
   }
-  return Response.json({ user_id: '700', username: 'crane.yard' });
+  return Response.json(unified ? { data: [{ id: '700', username: 'crane.yard' }] } : { user_id: '700', username: 'crane.yard' });
 };

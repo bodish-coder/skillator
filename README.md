@@ -513,8 +513,8 @@ Deactivating is deleting `.skillator/grayskull.md`.
 - **insta-reply-loki** — a person who comments your keyword on your own Instagram post gets
   one private message with your link, from a small program on your own computer. Never two
   messages for one comment, and nothing before your yes to the exact message. Replies wait
-  while the computer is off; a comment older than 7 days gets none. Needs a Meta app that
-  already has "API setup with Instagram login".
+  while the computer is off; a comment older than 7 days gets none. Needs your own Meta app,
+  new or existing.
 - **auto-optimus** — takes tickets from testing to done with test programs. It keeps a
   catalogue of every test program in the repo (`.skillator/test-catalogue.md`), turns each
   "Done when" into checks for a program or a person, and reuses, extends or repairs a program

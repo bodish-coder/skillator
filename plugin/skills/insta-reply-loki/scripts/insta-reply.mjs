@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Send one private message with a link to each person who comments a keyword on the owner's own Instagram post (insta-reply-loki, F331).
- * graph.instagram.com only. Never two messages for one comment: a claim file for the comment, made with an exclusive open and
+ * The token goes to one host only, graph.instagram.com or graph.facebook.com, by the login that setup found. Never two messages for one comment: a claim file for the comment, made with an exclusive open and
  * synced to the disk, comes before the call, and its presence alone, also when damaged, means "never again".
  * A comment is data: its text is compared with the keyword and then dropped. It is in no message, file or output. Neither is the token.
  */
@@ -12,16 +12,14 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { hide, isToken, leadsIntoRepo, readToken, saveToken, tidy } from '../../insta-scout-loki/scripts/insta.mjs';
+import { LOGINS, assignedAccount, findLogin, hide, isToken, kindOf, leadsIntoRepo, readToken, saveToken, tidy } from '../../insta-scout-loki/scripts/insta.mjs';
 
-const HOST = 'https://graph.instagram.com/';
 const VERSION = 'v27.0/';
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const WINDOW = 7 * DAY;        // Meta takes a private reply for 7 days after the comment
 const PER_HOUR = 500;          // Meta allows 750 for each account; the rest is for the owner's other tools
 const MAX_PAGES = 100;         // of 50 comments, for each post and run
 const PASS_TIME = 5 * 60_000;
-const SCOPES = 'instagram_business_basic, instagram_business_manage_comments and instagram_business_manage_messages';
 // the message cannot go to this one person or for this one comment; Meta's error codes page
 const ONE_PERSON = [2534025, 2534022, 2534014, 2534037, 2018278, 2018108, 2018001, 1545041];
 
@@ -137,22 +135,29 @@ export function off({ dir = homeDir() } = {}) {
 
 /** The owner's yes for the exact message that the last dry run showed. */
 export function approve(id, code, { dir = homeDir(), now = Date.now() } = {}) {
-  const at = home(dir), marker = join(at, 'sent', 'ledger.json');
+  const at = home(dir), marker = join(at, 'sent', 'ledger.json'), beside = at + '.mark', saved = readJson(join(at, 'token.json'));
+  let note;
   return changeRules(at, (all) => {
     const r = all.rules.find((x) => x.id === id);
     if (!r) throw fail('use', 'there is no rule with this ID - see list');
     if (r.dry !== printOf(r)) throw fail('use', 'do a dry run first: run --dry-run shows the exact message and its code');
     if (code !== printOf(r).slice(0, 8)) throw fail('use', 'this is not the code of the message as it is now - do a dry run again and look at the message');
     if (isOff(at)) for (const x of all.rules) delete x.yes;   // off took back every yes
-    if (!existsSync(marker)) {
+    if (!isToken(saved.token)) throw fail('token', 'no token is stored - do setup first');
+    const kind = kindOf(saved), had = readJson(marker);
+    if (!Number.isFinite(had.since) || had.kind !== kind) {
+      // The record was lost, or Meta's other login can give other IDs: who got a message is not known, so only comments from now on count.
+      // The mark is beside the folder, so it stays when the whole folder is deleted.
+      const lost = all.recorded || existsSync(beside) || existsSync(marker);
+      writeFileSync(beside, 'insta-reply-loki has sent messages from the folder beside this file. Do not delete either.\n');
       mkdirSync(join(at, 'sent'), { recursive: true });
-      // the record was lost: who got a message is not known, so only comments from now on count
-      writeFileSync(marker, JSON.stringify({ since: all.recorded ? now : 0 }));
+      writeFileSync(marker, JSON.stringify({ since: lost ? now : 0, kind }));
+      if (lost) note = 'the record of earlier messages does not fit any more, so only comments from now on get a message';
     }
     all.recorded = true;
     r.yes = printOf(r);
     return r;
-  }, (r) => { rmSync(join(at, 'OFF'), { force: true }); return show(at, r); });   // last: a crash before this leaves sending off
+  }, (r) => { rmSync(join(at, 'OFF'), { force: true }); return { ...show(at, r), ...(note && { note }) }; });   // last: a crash before this leaves sending off
 }
 
 // --- the keyword ---
@@ -173,24 +178,26 @@ export function hasKeyword(text, keyword) {
 
 // --- Meta's interface ---
 
-function refusal(status, error, posted) {
+function refusal(status, error, posted, { permissions } = LOGINS['instagram-login']) {
   const code = error?.code, sub = error?.error_subcode;
   const setup = 'make a new token and store it with setup';
   if (code === 551 || ONE_PERSON.includes(sub)) return fail('person', 'Instagram does not deliver a message for this comment');
   if (sub === 2534041) return fail('permission', 'Instagram lets no other program send messages for this account - in the Instagram app, turn on "Allow access to messages" in the settings for messages, then run this again');
   if (sub === 2534029 || sub === 1893063 || code === 368 || code === 2022) return fail('blocked', 'Instagram has stopped messages from this account for now - look at Account Status in the Instagram app, and do not start this again before it is clear');
-  if (code === 190) return fail('token', `the token has ended, was taken back or is not valid - ${setup}`);
+  // without one of Meta's subcodes for a token that it knows, the host cannot read this token
+  if (code === 190) return Object.assign(fail('token', `the token has ended, was taken back or is not valid - ${setup}`), { notMine: ![458, 459, 460, 463, 464, 467, 492].includes(sub) });
   if (status === 429 || [4, 17, 32, 341, 613, 80002].includes(code)) return fail('limit', 'Instagram limits this app for now - wait some hours, then run this again; no comment is lost before its 7 days end');
-  if (code === 3 || code === 10 || (code >= 200 && code <= 299)) return fail('permission', `Instagram refused for a missing permission - ${setup}; it needs ${SCOPES}. If it has them, the app must be Live or have Advanced Access in the Meta dashboard`);
+  if (code === 3 || code === 10 || (code >= 200 && code <= 299)) return fail('permission', `Instagram refused for a missing permission - ${setup}; it needs ${permissions}basic, ${permissions}manage_comments and ${permissions}manage_messages. If it has them, the app must be Live or have Advanced Access in the Meta dashboard`);
   if (posted && (status >= 500 || !(code > 2))) return fail('unknown', 'Instagram gave an error that does not say if the message went out - see status', 'maybe');
   return fail(code === 100 ? 'gone' : 'other', `Instagram refused the request (HTTP ${status}, code ${Number(code) || 'none'})`);
 }
 
 /** Calls for one run. An error says if the message can have gone out: `sent` is "no" or "maybe". */
-function client(token, fetcher = fetch) {
+function client({ token, kind }, fetcher = fetch) {
+  const login = LOGINS[kind], { host } = login;
   const overall = AbortSignal.timeout(PASS_TIME);
   return async (path, params = {}, { body, inQuery = false } = {}) => {
-    const url = new URL(path, HOST);
+    const url = new URL(path, `https://${host}/`);
     for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
     if (inQuery) url.searchParams.set('access_token', token);
     const maybe = body ? 'maybe' : 'no';
@@ -205,20 +212,26 @@ function client(token, fetcher = fetch) {
     } catch (e) {   // the cause can hold the address, so it is not repeated
       const never = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(e?.cause?.code);   // no connection, so nothing went out
       if (body && !never) throw fail('unknown', 'the connection broke while a message was sent, so it can have gone out or not - see status', 'maybe');
-      throw fail('net', 'no answer from graph.instagram.com - check the connection, then run this again; no comment is lost');
+      throw fail('net', `no answer from ${host} - check the connection, then run this again; no comment is lost`);
     }
     try { got = JSON.parse(got); } catch { got = null; }
-    if (got?.error || (r.status >= 400 && r.status < 500)) throw refusal(r.status, got?.error, !!body);
-    if (!r.ok || !got || typeof got !== 'object') throw fail(body ? 'unknown' : 'other', body ? 'Instagram gave an answer that does not say if the message went out - see status' : `graph.instagram.com gave an answer that this program does not know (HTTP ${r.status})`, maybe);
+    if (got?.error || (r.status >= 400 && r.status < 500)) throw refusal(r.status, got?.error, !!body, login);
+    if (!r.ok || !got || typeof got !== 'object') throw fail(body ? 'unknown' : 'other', body ? 'Instagram gave an answer that does not say if the message went out - see status' : `${host} gave an answer that this program does not know (HTTP ${r.status})`, maybe);
     return got;
   };
 }
 
-async function account(call) {
+/** The account; `media` is the path of its posts. */
+async function account(call, { kind, account: id }) {
+  if (kind === 'unified-login') {   // there, /me is not the Instagram account
+    const me = assignedAccount(await call(`${VERSION}me/assigned_instagram_accounts`, { fields: 'id,username' }), id);
+    if (!me.name) throw fail('other', 'Instagram did not give the name of the account - run this again');
+    return { ...me, media: `${VERSION}${me.id}/media` };
+  }
   const got = await call(`${VERSION}me`, { fields: 'user_id,username' });
   const me = Array.isArray(got.data) ? got.data[0] : got;
   if (!/^\d+$/.test(me?.user_id) || !me.username) throw fail('other', 'Instagram did not give the ID and the name of the account - make sure that it is a business or creator account');
-  return { id: String(me.user_id), name: tidy(me.username) };
+  return { id: String(me.user_id), name: tidy(me.username), media: `${VERSION}me/media` };
 }
 
 /** Every page of a list, until a cursor repeats or `max` pages are read; `onMax` is told when there are more. */
@@ -238,36 +251,41 @@ async function* pages(call, path, params, max, onMax = () => {}) {
 export async function setup(text, { dir = homeDir(), fetcher, now = Date.now() } = {}) {
   const token = String(text ?? '').trim(), at = home(dir);
   if (!isToken(token)) throw fail('use', 'that is not a token - copy the whole token from the Meta dashboard; nothing was stored');
-  const call = client(token, fetcher), me = await account(call);
-  const { data } = await call(`${VERSION}me/media`, { fields: 'id', limit: '1' });
+  const { kind, me } = await findLogin((login) => account(client({ token, kind: login }, fetcher), { kind: login })), call = client({ token, kind }, fetcher);
+  const { data } = await call(me.media, { fields: 'id', limit: '1' });
   if (/^\d+$/.test(data?.[0]?.id)) await call(`${VERSION}${data[0].id}/comments`, { fields: 'id', limit: '1' });
-  saveToken(join(at, 'token.json'), { token, saved_at: new Date(now).toISOString(), expires_at: null });
-  return hide({ account: me.name, stored: join(at, 'token.json'), checked: data?.length ? 'the account and its comments can be read' : 'the account can be read; it has no post yet, so comments were not checked' }, [token]);
+  saveToken(join(at, 'token.json'), { token, kind, account: me.id, saved_at: new Date(now).toISOString(), expires_at: null });
+  return hide({ account: me.name, login: kind, stored: join(at, 'token.json'), checked: data?.length ? 'the account and its comments can be read' : 'the account can be read; it has no post yet, so comments were not checked' }, [token]);
 }
 
 const readJson = (path) => { try { const j = JSON.parse(readFileSync(path, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
 
-/** The stored token; after 24 hours it is refreshed once, then when under 30 days are left. */
+/** The stored entry: the token with its login. With Instagram Login it is refreshed after 24 hours, then when under 30 days are left; Unified Login has no refresh without the secret of the app. */
 async function freshToken({ dir, fetcher, now, tokens, notes }) {
   const file = join(dir, 'token.json'), saved = readJson(file);
   if (!isToken(saved.token)) throw fail('token', 'no token is stored - do setup first');
   tokens.push(saved.token);
+  saved.kind = kindOf(saved);
+  if (saved.kind === 'unified-login') return saved;
   const ends = Date.parse(saved.expires_at ?? '');
   if (ends <= now) throw refusal(400, { code: 190 });
-  if (now - Date.parse(saved.saved_at ?? '') < DAY || ends - now > 30 * DAY) return saved.token;
+  if (now - Date.parse(saved.saved_at ?? '') < DAY || ends - now > 30 * DAY) return saved;
   try {   // Meta documents this one call with the token in the query only
-    const got = await client(saved.token, fetcher)('refresh_access_token', { grant_type: 'ig_refresh_token' }, { inQuery: true });
+    const got = await client(saved, fetcher)('refresh_access_token', { grant_type: 'ig_refresh_token' }, { inQuery: true });
     if (!isToken(got.access_token)) throw fail('other', 'the answer held no new token');
     tokens.push(got.access_token);
     const life = Number(got.expires_in);
-    const kept = saveToken(file, { token: got.access_token, saved_at: new Date(now).toISOString(), expires_at: life > 0 && life < 400 * 86_400 ? new Date(now + life * 1000).toISOString() : null }, { replaces: saved.token });
-    tokens.push(kept);
-    return kept;
+    const entry = { token: got.access_token, kind: saved.kind, saved_at: new Date(now).toISOString(), expires_at: life > 0 && life < 400 * 86_400 ? new Date(now + life * 1000).toISOString() : null };
+    if (saveToken(file, entry, { replaces: saved.token }) === entry.token) return entry;
   } catch (e) {
     if (e.kind === 'token') throw e;
     notes.push('the token was not refreshed' + (e.kind ? ': ' + e.message : ''));
-    return tokens.at(-1);
+    return saved;
   }
+  const newer = readJson(file);   // a setup stored one meanwhile; read as a whole, it can be of the other login
+  if (!isToken(newer.token)) throw fail('token', 'the stored token changed during this run - run this again');
+  tokens.push(newer.token);
+  return { ...newer, kind: kindOf(newer) };
 }
 
 export async function add({ post, keyword, text, link }, { dir = homeDir(), fetcher, now = Date.now() } = {}) {
@@ -277,11 +295,11 @@ export async function add({ post, keyword, text, link }, { dir = homeDir(), fetc
   if (bad) throw fail('use', bad);
   if (!code && !/^\d+$/.test(post ?? '')) throw fail('use', 'give the link of the post or Reel, as Instagram copies it, or its media ID');
   readRules(at);   // damaged rules are told before any call
-  const call = client(await freshToken({ dir: at, fetcher, now, tokens, notes }), fetcher);
+  const saved = await freshToken({ dir: at, fetcher, now, tokens, notes }), call = client(saved, fetcher);
   let found;
   if (!code) found = await call(`${VERSION}${post}`, { fields: 'id,permalink' });
   else {
-    for await (const page of pages(call, `${VERSION}me/media`, { fields: 'id,permalink' }, 10)) if ((found = page.find((m) => String(m.permalink).split('/').includes(code)))) break;
+    for await (const page of pages(call, (await account(call, saved)).media, { fields: 'id,permalink' }, 10)) if ((found = page.find((m) => String(m.permalink).split('/').includes(code)))) break;
     if (!found) throw fail('use', 'this is not one of the newest 500 posts of your account - check the link');
   }
   if (!/^\d+$/.test(found.id)) throw fail('other', 'Instagram gave no ID for this post');
@@ -319,15 +337,16 @@ export async function pass({ dir = homeDir(), dry = false, fetcher, now = Date.n
   const all = readRules(at), rules = all.rules.filter((r) => dry || hasYes(r));
   if (!dry && isOff(at)) return halt('off', 'sending is off - to start again, do a dry run and give your yes');
   if (!rules.length) return halt('no-rule', dry ? 'there is no rule yet - add one' : 'no rule has a yes, so nothing is sent - do a dry run, then give your yes');
-  let since = 0;
+  const ledger = dry ? { since: 0 } : readJson(join(sentDir, 'ledger.json')), { since } = ledger;
   if (!dry) {
-    try { since = JSON.parse(readFileSync(join(sentDir, 'ledger.json'), 'utf8')).since; } catch { since = null; }
     if (!Number.isFinite(since)) throw fail('store', 'the record of sent messages is gone or damaged, so nothing is sent - delete the folder "sent" if it is there, do a dry run and give your yes again; then only new comments get a message');
   }
   const release = dry ? () => {} : lock(join(at, 'run.lock'), { stale: 3 * PASS_TIME });
   if (!release) { notes.push('another run is active, so this one did nothing'); return out; }
   try {
-    const call = client(await freshToken({ dir: at, fetcher, now, tokens, notes }), fetcher), me = await account(call);
+    const saved = await freshToken({ dir: at, fetcher, now, tokens, notes }), call = client(saved, fetcher);
+    if (!dry && ledger.kind !== saved.kind) throw fail('store', "the token is of Meta's other login now, and its IDs can be different, so nothing is sent - do a dry run and give your yes again; then only new comments get a message");
+    const me = await account(call, saved);
     const todo = new Map(), read = new Set();
     for (const media of new Set(rules.map((r) => r.media))) {
       const mine = rules.filter((r) => r.media === media);
@@ -452,7 +471,8 @@ export function status({ dir = homeDir(), now = Date.now() } = {}) {
   }
   return hide({
     sending: !isOff(at) && !problem && rules.some(hasYes), ...(problem && { problem }), rules: rules.map((r) => show(at, r)), messages: count,
-    look_at, last_run: last.at ?? null, last_stop: last.stop?.do ?? null, token: isToken(saved.token) ? `stored; ends ${saved.expires_at?.slice(0, 10) ?? '60 days after it was made'}` : 'none stored',
+    look_at, last_run: last.at ?? null, last_stop: last.stop?.do ?? null, login: isToken(saved.token) ? saved.kind ?? null : null,
+    token: !isToken(saved.token) ? 'none stored' : saved.kind === 'unified-login' ? 'stored; the configuration in the Meta dashboard shows if it ends' : `stored; ends ${saved.expires_at?.slice(0, 10) ?? '60 days after it was made'}`,
   }, isToken(saved.token) ? [saved.token] : []);
 }
 
@@ -466,7 +486,8 @@ const USAGE = `usage: insta-reply.mjs setup                       store the toke
 Prints JSON.`;
 
 const GUIDE = `This token can read comments and send messages. In the Meta App Dashboard, open your app, then
-Instagram > API setup with Instagram login > Generate token, and give the permissions for comments and messages.
+go to "API setup with Unified login" (a new app) or "API setup with Instagram login" (an older one), select
+Generate token, and give the permissions for comments and messages.
 SKILL.md of insta-reply-loki has every step.
 `;
 
