@@ -738,10 +738,11 @@ export async function ActionConfirm($: EngineInterface, els: Els, a: Action): Pr
   ]
 }
 
+// F115: the letters on Workflows, free beside its other keys (s e d p r w g o) and the quick row's (n c u s a)
 export const ACTION_KEYS: [ActionKind, string, string][] = [
-  ['commit', 'c', 'commit'],
-  ['pull', 'p', 'pull/sync'],
-  ['push', 'u', 'push'],
+  ['commit', 'i', 'commit'],
+  ['pull', 'l', 'pull/sync'],
+  ['push', 'h', 'push'],
   ['merge', 'm', 'merge'],
   ['switch', 'b', 'switch'],
   ['fetch', 'f', 'fetch'],
@@ -755,8 +756,8 @@ export function ConflictBanner($: EngineInterface, els: Els): RenderElement[] {
     out.push(
       <Box key="xa:conflict_banner" flexDirection="row" flexWrap="wrap" gap={2}>
         <Text color="error">{clean(`Conflict in git ${conflictPlan.kind}:`)}</Text>
-        <Button key="xa:merge_smith" plain onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[m hand off to /skillator:merge-smith]')}</Button>
-        <Button key="xa:abort" plain onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, '[a abort]')}</Button>
+        <Button key="xa:merge_smith" plain hotkey="j" onPress={() => { void once($, 'conflict', 'Handing the conflict off…', () => handoffConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'hand off to /skillator:merge-smith')}</Button>
+        <Button key="xa:abort" plain hotkey="z" onPress={() => { void once($, 'conflict', 'Aborting…', () => abortConflict($)).catch(e => { say($, '■ ' + errText(e)) }) }}>{tint(Text, 'abort')}</Button>
       </Box>,
     )
   }

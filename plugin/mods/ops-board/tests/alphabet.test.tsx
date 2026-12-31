@@ -173,6 +173,8 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await seed($,ui,{tab:'runs',runs:[run('RUN-1'),run('RUN-2'),run('RUN-3',true)]})
   await bindings(ui, {'sect:runs':'r','sect:workflows':'w','sect:agents':'g'}, cols,'Workflows')
   expect(await ui.find({key:'sect:commits'})).toBeDefined()
+  await bindings(ui, {'git:refresh':'k','key:fetch':'f','key:commit':'i','key:pull':'l','key:push':'h','key:merge':'m','key:switch':'b','git:auto':'t'}, cols,'Workflows git')
+  await ui.press({key:'git:auto'}); await bindings(ui, {'git:auto:confirm':'y','git:auto:cancel':'x'}, cols,'Auto-fetch'); await ui.press({key:'git:auto:cancel'})
   // F275: one key row acting on the focused run, as Log and Messages
   await focus($,'run:RUN-1'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows first')
   await focus($,'run:RUN-2'); await bindings(ui, {'key:start-run':'s','key:engage':'e','key:diagnose':'d'},cols,'Workflows second')
@@ -185,7 +187,7 @@ for (const cols of [40, 60, 80, 120]) test(`F115 alphabet contexts and mounted f
   await focus($,'diag:close:2'); await bindings(ui, {'diag:close:2':'o'},cols,'Diagnose second'); await ui.press({key:'diag:close:2'})
   await bindings(ui, {'diag:close:go':'y','diag:close:cancel':'n','diag:back':'b'},cols,'Close stage')
   await ui.press({key:'diag:back'}); await seed($,ui,{tab:'health'})
-  await bindings(ui, {'key:health-refresh':'r','key:resume':'u','key:resume-cli':'c','key:force':'f'},cols,'Health')
+  await bindings(ui, {'key:health-refresh':'r','key:resume':'u','key:resume-cli':'c','key:force':'f','update:run':'d'},cols,'Health')
   await seed($,ui,{tab:'messages',messages:[{id:'m1',ts:'2026-10-27',from:'@a',email:'a@x',text:'first message'},{id:'m2',ts:'2026-10-27',from:'@b',email:'b@x',text:'second message'}]})
   await bindings(ui, {'row:m2':'o','key:markread':'m'},cols,'Messages')
   await focus($,'row:m1'); await bindings(ui, {'row:m1':'o'},cols,'Messages first'); await ui.press({key:'row:m1'})

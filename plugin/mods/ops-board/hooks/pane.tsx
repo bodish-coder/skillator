@@ -591,16 +591,16 @@ async function CommitsTab($: EngineInterface, els: Els, cols: number): Promise<R
       }}>{body}</Button>
         : <Box key={l.key}>{body}</Box>
     }),
-    <Button key="git:refresh" plain onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh checkout')}</Button>,
+    <Button key="git:refresh" plain hotkey="k" onPress={() => { void once($, 'git-refresh', 'Reading git…', () => pollGitActivity($)) }}>{tint(Text, 'Refresh checkout')}</Button>,
     ...(['fetch', 'commit', 'pull', 'push', 'merge', 'revert', 'switch'] as const)
-      .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind =>
-        <Button key={'key:' + kind} plain onPress={() => { void once($, 'git-action', `Reading git for ${kind}…`, () => openAction($, kind)).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, ACTION_KEYS.find(([name]) => name === kind)![2])}</Button>),
+      .filter(kind => kind !== 'revert' || selected.startsWith('xc:')).map(kind => ACTION_KEYS.find(([name]) => name === kind)!).map(([kind, hotkey, label]) =>
+        <Button key={'key:' + kind} plain hotkey={hotkey} onPress={() => { void once($, 'git-action', `Reading git for ${kind}…`, () => openAction($, kind)).catch(e => { say($, '■ ' + (e instanceof Error ? e.message : String(e))) }) }}>{tint(Text, label)}</Button>),
     ...(x.worktree?.some(f => f.staged !== null) ? [] : [<Text key="git:stage" dimColor>Stage files in Explorer before Commit</Text>]),
-    <Button key="git:auto" plain onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>,
+    <Button key="git:auto" plain hotkey="t" onPress={() => { if (a.autoFetch) void setAutoFetch($, false); else void update($, autoPreviewA, () => true) }}>{tint(Text, `Auto-fetch ${a.autoFetch ? 'on' : 'off'}`, { active: a.autoFetch })}</Button>,
     ...(preview ? [
       <Text key="git:auto:preview" wrap="wrap">{`Fetch only · git fetch --prune · ${x.upstream && x.upstream !== 'none' ? x.upstream.name : 'remote not checked'} · every 5 min. No pull.`}</Text>,
-      <Button key="git:auto:confirm" plain onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>{tint(Text, 'Enable auto-fetch', { active: true })}</Button>,
-      <Button key="git:auto:cancel" plain onPress={() => { void update($, autoPreviewA, () => false) }}>{tint(Text, 'Cancel')}</Button>,
+      <Button key="git:auto:confirm" plain hotkey="y" onPress={() => { void setAutoFetch($, true).then(() => update($, autoPreviewA, () => false)) }}>{tint(Text, 'Enable auto-fetch', { active: true })}</Button>,
+      <Button key="git:auto:cancel" plain hotkey="x" onPress={() => { void update($, autoPreviewA, () => false) }}>{tint(Text, 'Cancel')}</Button>,
     ] : []),
   ]
   return out

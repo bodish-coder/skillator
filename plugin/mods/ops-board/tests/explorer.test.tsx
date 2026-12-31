@@ -1153,7 +1153,10 @@ test('A303 the pane: an abort does not run beside a stage, and no stage starts b
   p.w.dirty = dirty
   await tab('tab:explorer'); await tab('key:reload')
   await p.press('a.txt', 'b.txt')
-  await tab('tab:runs'); await tab('xa:abort')
+  await tab('tab:runs')
+  const keys = (await p.ui.findAll({ type: 'Button' })).map(b => b.props.hotkey).filter(Boolean)   // F115: beside m merge
+  expect([keys.includes('j'), keys.includes('z'), new Set(keys).size]).toEqual([true, true, keys.length])
+  await tab('xa:abort')
   expect(p.w.actions.map(a => a.join(' '))).toEqual(['merge --no-edit -- feature/x'])
   expect(p.w.toasts.at(-1)).toContain('stage/unstage is still running')
   await p.go(); await p.go()

@@ -110,7 +110,11 @@ Page and form buttons show their alphabet shortcut (for example `a: Accept all`,
 member (press a member to select them); elsewhere, moving focus to another eligible
 row moves the shortcut. Where no row is selected, the first eligible row is current
 (Messages starts with the newest). Workflows uses `e` and `d` for
-one current run. Existing Tickets and page keys, Tab, Enter and Esc stay available.
+one current run. Its git buttons are `k` refresh, `f` fetch, `i` commit, `l` pull,
+`h` push, `m` merge, `v` revert (on a selected commit), `b` switch and `t` auto-fetch
+(`y` enables it, `x` cancels); in a git conflict `j` hands off and `z` aborts. Health has
+`d` for Update. The terminal board keeps its own git letters, printed on its buttons; they act
+while the cursor is in Commits. Existing Tickets and page keys, Tab, Enter and Esc stay available.
 
 Connect Teams (F245): sign in, pick the team and channel, modes, link, first pull - teams-uhura references/setup.md 0a.
 On Messages, `f` shows only the messages that mention you and `e` turns every-minute pulls on or off (Graph inbound).
