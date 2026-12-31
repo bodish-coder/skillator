@@ -1401,7 +1401,7 @@ for (const surface of SURFACES) {
   })
 }
 
-test('B62: a finished run is grey until git answers, and keeps its colour when git fails later', async ($, on) => {
+test('B75: a finished run is grey until git answers, when git fails later, and when a stage was added', async ($, on) => {
   const [w, clock] = world(on)
   w.list = [row('0022', 'merged unpushed', 2, 2), ''].join('\n')
   await start($, clock)
@@ -1414,9 +1414,20 @@ test('B62: a finished run is grey until git answers, and keeps its colour when g
   w.revList = { 'refs/heads/main': sha }
   await clock.advance(60_000)
   expect(await dot()).toBe(HEX.green)
-  w.forEachRef = undefined
+  await ui.press({ key: 'run:RUN-0022' }); await clock.settle()   // opened: the same run, the same colour
+  expect(await dot()).toBe(HEX.green)
+  await ui.press({ key: 'run:RUN-0022' })
+  const refs = w.forEachRef
+  w.forEachRef = undefined                 // its branch can have moved: nobody can say
+  await clock.advance(60_000)
+  expect(await dot()).toBe('inactive')
+  w.forEachRef = refs
   await clock.advance(60_000)
   expect(await dot()).toBe(HEX.green)
+  w.list = [row('0022', 'merged unpushed', 3, 3), ''].join('\n')
+  w.forEachRef = undefined
+  await clock.advance(60_000)
+  expect(await dot()).toBe('inactive')
   await ui.unmount()
 })
 

@@ -24,7 +24,7 @@ import { orderedRules, parseRulesList, parseRulesPreview, ruleArgs, ruleOptions,
 import type { Rule } from '../hooks/lib/rules'
 import { sameHandle } from '../hooks/lib/team'
 import { classify, levelLine, releaseDue, MUTE_FILE, MUTED_HOW, mutedWords, muteText, parseMachine, unmuteDue, usageFromLevel } from '../hooks/lib/facts'
-import { isSettled, parseRuns } from '../hooks/lib/runs'
+import { isSettled, parseRuns, withLifecycle } from '../hooks/lib/runs'
 import { continuePrompt, engageOf, isFinished, orderRuns, parseFollowupOut, RUNS_SECTIONS, stageTickets, startRunCmd } from '../hooks/lib/runlines'
 export { parseFollowupOut, startRunCmd }
 import type { RunsSection } from '../hooks/lib/runlines'
@@ -1272,12 +1272,8 @@ export function onUsage(s: State, levelOut: string, now: number): Step {
 
 // --- runs ---
 
-export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}, lifecycles?: Record<string, RunLifecycle>): State {
-  const prevById = new Map(s.runs.map(r => [r.id, r]))
-  const parsed = parseRuns(list, chains, scripts).map(r => {
-    const lc = lifecycles?.[r.id] ?? prevById.get(r.id)?.lifecycle
-    return lc ? { ...r, lifecycle: lc } : r
-  })
+export function onRuns(s: State, list: string, chains: Record<string, string>, scripts: Record<string, string> = {}, lifecycles?: Record<string, RunLifecycle>, landed?: Record<string, string>): State {
+  const parsed = parseRuns(list, chains, scripts).map(r => withLifecycle(r, s.runs, lifecycles, landed))
   const runs = orderRuns(parsed)   // F99: finished runs after the active ones
   const first = runs.find(x => x.done < x.total)
   const openRunIds = s.openRunIds.filter(id => runs.some(r => r.id === id))

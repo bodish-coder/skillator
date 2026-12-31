@@ -59,7 +59,8 @@ export type RunView = { id: string; title: string; done: number; total: number; 
                         flights: Flight[]                     // the In-flight blocks
                         phases: PlanItem[][] | null           // the script's PLAN phases (read as data, never run); null: no script
                         branch?: string | null                // F281: `branch: <name>` header from the run file
-                        lifecycle?: RunLifecycle }            // F281: git-derived lifecycle for finished runs
+                        lifecycle?: RunLifecycle              // F281: git-derived lifecycle for finished runs
+                        landedIds?: string }                  // B75: the landed commits that lifecycle stands on
 export type Flight = { n: number; by: string | null; run: string | null }   // its dispatcher's tag, its `run:` id
 export type PlanItem = { n: number; ticket: string }
 // F85: the engage confirm in the pane - what goes, and whether relay queue-run add goes first.

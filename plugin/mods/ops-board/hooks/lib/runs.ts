@@ -242,8 +242,28 @@ export const noStagesText = (r: RunView) => r.read === 'ok' ? 'no stages in its 
   : r.read === 'failed' ? 'stages not read - r tries again' : 'reading its stages…'
 
 // F281: git-derived lifecycle for finished runs ('complete' | 'merged' | 'pushed'). B62: a run that a failed
-// git call leaves open has no entry: the caller keeps the state it had, else shows it as not known.
+// git call leaves open has no entry: withLifecycle says what it shows then.
 const IS_SHA = /^[0-9a-f]{4,40}$/i
+const landedKey = (shas: readonly string[]) => shas.map(x => x.toLowerCase()).sort().join(' ')
+const landedShas = (stages: RunView['stages']) => {
+  const seen = new Map(stages.map(s => s.landed?.trim() ?? '').filter(x => IS_SHA.test(x)).map(x => [x.toLowerCase(), x]))
+  return [...seen.values()]
+}
+// B75: the run with the state git gives it (`answers` and `landed`, both of one resolveRunLifecycles; none: git is not asked
+// yet). Merged and pushed stay from the list before only until git answers, and only for the same finished run: the
+// same count and, once its file is read, the same landed commits. When git did not answer they are not known.
+export function withLifecycle(now: RunView, before: readonly RunView[], answers?: Record<string, RunLifecycle>, landed?: Record<string, string>): RunView {
+  const said = answers?.[now.id]
+  if (said) return { ...now, lifecycle: said, landedIds: landed?.[now.id] }
+  const same = before.filter(r => r.id === now.id)   // two run files can share an id (B63)
+  const old = same.find(r => runAt(r) === runAt(now)) ?? same[0]
+  if (!old?.lifecycle || old.done < old.total) return now
+  const kept = { ...now, lifecycle: old.lifecycle, landedIds: old.landedIds }
+  if (old.lifecycle !== 'merged' && old.lifecycle !== 'pushed') return kept
+  if (answers || runAt(old) !== runAt(now)) return now
+  const ids = old.landedIds ?? (old.read === 'ok' ? landedKey(landedShas(old.stages)) : null)
+  return now.read !== 'ok' || ids === landedKey(landedShas(now.stages)) ? kept : now
+}
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export function extractRunGitMeta(text: string): { branch: string | null; shas: string[] } {
@@ -278,6 +298,7 @@ export type LifecycleIO = {
   git(args: string[]): Promise<{ code: number; out: string } | null>
   listDir?(dir: string): Promise<string[]>
   readFile?(path: string): Promise<string>
+  landed?: Record<string, string>   // B75: filled with the landed commits each answer stands on, by run id
 }
 
 function buildShaIndex(out: string): Map<string, string[]> {
@@ -307,13 +328,11 @@ export async function resolveRunLifecycles(
   if (!finished.length) return {}
 
   // Call 1: read all local and remote refs, and the commit of each annotated tag, in a single git invocation.
-  const refRes = await io.git([
-    'for-each-ref',
-    '--format=%(refname)%09%(objectname)%09%(upstream)%09%(symref)%09%(*objectname)',
-    'refs/heads',
-    'refs/remotes',
-    'refs/tags',
-  ])
+  const refs = '--format=%(refname)%09%(objectname)%09%(upstream)%09%(symref)'
+  let refRes = await io.git(['for-each-ref', refs + '%09%(*objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'])
+  // B75: one ref whose object is lost fails the whole call; without the tags git reads no object
+  const tagsRead = refRes?.code === 0
+  if (!tagsRead) refRes = await io.git(['for-each-ref', refs, 'refs/heads', 'refs/remotes'])
   if (!refRes || refRes.code !== 0) return {}
 
   const localBranches = new Map<string, { sha: string; upstream: string }>()
@@ -390,14 +409,7 @@ export async function resolveRunLifecycles(
     let shas: string[] = []
     if (r.branch !== undefined || r.stages.length > 0) {
       branch = r.branch && !r.branch.startsWith('-') ? r.branch : null
-      const seen = new Set<string>()
-      for (const s of r.stages) {
-        const la = s.landed?.trim() ?? ''
-        if (IS_SHA.test(la) && !seen.has(la.toLowerCase())) {
-          seen.add(la.toLowerCase())
-          shas.push(la)
-        }
-      }
+      shas = landedShas(r.stages)
     } else if (io.listDir && io.readFile) {
       const entries = await getDirEntries()
       const num = r.id.startsWith('RUN-') ? r.id.slice(4) : r.id
@@ -413,6 +425,7 @@ export async function resolveRunLifecycles(
       }
     }
 
+    if (io.landed) io.landed[r.id] = landedKey(shas)
     shas = shas.map(x => tagged.find(([tag]) => tag.startsWith(x.toLowerCase()))?.[1] ?? x)
     metas.push({ id: r.id, tip: branch ? localBranches.get(branch)?.sha ?? null : null, shas })
   }
@@ -433,14 +446,14 @@ export async function resolveRunLifecycles(
   const known = await ask(['--no-walk=unsorted'], [])
   const offMain = known && await ask([], ['^' + mainRef])
   const offRemote = known && remoteRef ? await ask([], ['^' + remoteRef]) : null
-  // 'unknown': git does not know the id. 'failed': git did not answer.
+  // 'unknown': git does not know the id. 'failed': git did not answer, or the id can be a tag's and the tags were not read.
   const isAncestor = (probe: string, target: 'main' | 'remote'): 'yes' | 'no' | 'unknown' | 'failed' => {
     if (!IS_SHA.test(probe)) return 'unknown'
     if (inShaIndex(target === 'main' ? mainIndex : remoteIndex, probe)) return 'yes'
     if (target === 'remote' && !remoteRef) return 'no'
     const off = target === 'main' ? offMain : offRemote
     if (!known) return 'failed'
-    if (!inShaIndex(known, probe)) return 'unknown'
+    if (!inShaIndex(known, probe)) return tagsRead ? 'unknown' : 'failed'
     if (!off) return 'failed'
     return inShaIndex(off, probe) ? 'no' : 'yes'
   }
