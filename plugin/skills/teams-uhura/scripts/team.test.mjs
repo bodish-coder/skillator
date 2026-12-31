@@ -11,7 +11,7 @@ import { tmpdir, homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { verifyHmac, cleanText, senderOf, parseTeam, startListener, cardPayload, mentions, say, statusText, loadConfig, BODY_MAX,
-  configPath, validateConfig, saveConfig, clearConfig, sidOfWhoami, aceSids, aclSids } from './team.mjs'
+  configPath, validateConfig, saveConfig, clearConfig, sidOfWhoami, aceSids, aclSids, ownEntry } from './team.mjs'
 import { mainRoot, parseInbox, after, INBOX, READ, DELIVERED, frameMessages, inboxDir, cleanRecord } from './inbox.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -736,13 +736,18 @@ test('userOnly reads SIDs, not names: whoami /user and the SDDL icacls /save wri
   assert.equal(sidOfWhoami('garbage'), null)
   assert.deepEqual(aceSids('D:PAI(A;;FA;;;S-1-5-21-111-222-333-1001)(A;OICI;0x1200a9;;;S-1-5-21-5-5-5-1003)(A;;FA;;;SY)(D;;FA;;;BA)'),
     ['S-1-5-21-111-222-333-1001', 'S-1-5-21-5-5-5-1003', 'SY', 'BA'])
+  // Windows writes the built-in administrator of the computer as LA: that is us only when our own SID ends in -500 and is not there
+  const admin = 'S-1-5-21-1-2-3-500', user = 'S-1-5-21-1-2-3-1001'
+  assert.equal(ownEntry(['BA', 'LA'], admin), 'LA')
+  assert.equal(ownEntry([admin, 'LA'], admin), admin, 'an administrator of a domain: LA is another account')
+  assert.equal(ownEntry(['LA'], user), user)
   assert.deepEqual(aceSids('D:PAI(A;;FA;;;S-1-5-21-1-2-3-4)S:AI(AU;FA;;;;WD)'), ['S-1-5-21-1-2-3-4'])   // the SACL is not the DACL
   if (process.platform === 'win32') {
     const me = sidOfWhoami(spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)
     assert.ok(me)
     const f = join(mkdtempSync(join(tmpdir(), 'uhura-acl-')), 'teams.json')
     saveConfig(f, { token: TOKEN, workflowUrl: '', port: 4000, statusPosts: false }, null)
-    assert.deepEqual(aclSids(f), [me])
+    assert.deepEqual(aclSids(f), [ownEntry(aclSids(f), me)])
   }
 })
 
