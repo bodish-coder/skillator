@@ -5,7 +5,7 @@ description: >-
   give-away PDF. Use for "make this week's video", "suggest video topics",
   "storyboard this video", "a long video and a Reel", or an explainer, lecture or
   short clip made with HeyGen, Higgsfield or Gemini. NOT for one title, caption or
-  cut list (tube- and insta- skills), automatic replies (reply-studio-loki), a
+  cut list (tube- and insta- skills), automatic replies (insta-reply-loki), a
   code-only Remotion piece (reel-arwen) or an interactive lesson (tutorial-merlin).
 user-invocable: true
 argument-hint: "[this week's video | topic, paper or recording | stage] [youtube | instagram | both]"
@@ -47,7 +47,7 @@ Load the skill that a stage names, at that stage, and follow it. Its rules are n
 - **Its questions.** Where it says that the user picks a hook, title or picture, choose yourself, and show the choice and the runners-up at the next decision. "Use it or change it?" is also part of that decision.
 - **Its sources.** It wants a source from the user for each figure. `research.md` is that source.
 - **Its folder.** Save in the episode folder, not in `docs/copy/`. With no `voice.md`, use the look and language in `channel.md`.
-- **It never posts** and never logs in. That stays true: this skill publishes in Stage 6, after Decision 3. Only `reply-studio-loki` sends messages, and only as that stage says.
+- **It never posts** and never logs in. That stays true: this skill publishes in Stage 6, after Decision 3. Only `insta-reply-loki` sends messages, and only as that stage says.
 - **It never changes media.** It gives times. This skill cuts a recording with ffmpeg in Stage 5, only at times that the script printed.
 - **Lengths.** Its 20 to 55 seconds is where to start when you look for a part of a long video. A Reel made here has 20 to 90 seconds. The 60 seconds of `reel-arwen` is a default; the storyboard sets the length.
 - **Running time.** Before the voice exists, a time is an estimate. Mark it so. Stage 4 measures it.
@@ -145,7 +145,7 @@ Read [references/platforms.md](references/platforms.md): lengths, frames, both v
 | `tube-write-loki` | The long script (`/tube-script`) and checked title and thumbnail pairs (`/tube-title`) | Open with the result or question. One idea in each beat. One request at the end |
 | `insta-write-loki` | The Reel script with its hook and screen text (`/insta-reel-script`) | The first two seconds work with the sound off. One idea, then one request |
 
-**Plan:** the viewer, the one takeaway, the hook, the outline. Look if `reply-studio-loki` is ready before you write the Instagram end: the row `Instagram reply` in `channel.md`, then its `status` for the own program. Only `ready` and `by hand` permit a keyword promise.
+**Plan:** the viewer, the one takeaway, the hook, the outline. Look if `insta-reply-loki` is ready before you write the Instagram end: the row `Instagram reply` in `channel.md`, then its `status` for the own program. Only `ready` and `by hand` permit a keyword promise.
 
 **Script:** short sentences for the ear, about 140 spoken words a minute, 120 for dense material. Tie each factual line to its entry in `research.md`.
 
@@ -206,7 +206,7 @@ Read [references/publish.md](references/publish.md): the upload, the order after
 |---|---|---|
 | `tube-write-loki` | Description and tags (`/tube-description`), with the chapters of Stage 5 | Two lines on what the viewer gets, the give-away link, chapters, source links |
 | `insta-write-loki` | Checked caption and hashtags (`/insta-caption`) | One point in the first line, the request, a few fitting hashtags; under 2200 characters |
-| `reply-studio-loki` | The rule that answers the keyword with a private message | No keyword promise, or the user answers by hand |
+| `insta-reply-loki` | The rule that answers the keyword with a private message | No keyword promise, or the user answers by hand |
 
 Where the platform asks about altered or synthetic content, answer truthfully: an AI avatar or realistic AI footage usually needs the label.
 

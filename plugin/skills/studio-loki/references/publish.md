@@ -27,7 +27,7 @@ Only what the user named, in this order:
 1. **PDF.** Put it at its place, or let the user do it. Open the address without a login and check that it is this file. A different address than shown changes the description and the message: correct both, and ask the user about the new message in step 4.
 2. **YouTube.** Make the video public or schedule it. Open the live link and the link in the description.
 3. **Instagram.** Publish the Reel, or the user posts it and gives its link. Not before the PDF is public.
-4. **Automatic reply.** Only after the Reel is live, because the dry run needs the live Reel, and only with a keyword. Load `skillator:reply-studio-loki`. With ManyChat or Business Suite, follow its `references/ways.md`: give the user the post, the keyword, the text and the link of Decision 3 to paste, compare what they entered word for word, and let them switch it on. With the own program:
+4. **Automatic reply.** Only after the Reel is live, because the dry run needs the live Reel, and only with a keyword. Load `skillator:insta-reply-loki`. With ManyChat or Business Suite, follow its `references/ways.md`: give the user the post, the keyword, the text and the link of Decision 3 to paste, compare what they entered word for word, and let them switch it on. With the own program:
    - `add` with the link of the Reel, the keyword, the text and the link. Then `run --dry-run`.
    - Compare the post, the keyword and the `message` of the dry run, word for word, with Decision 3. Decision 3 is the user's yes to exactly this message, so that skill does not need a second one.
    - All the same: run `yes <rule> <code>`, then `run` or `watch` as the skill says. Tell the user how many people get it now (`would_send`).

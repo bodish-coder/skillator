@@ -1,4 +1,4 @@
-# reply-studio-loki upstream
+# insta-reply-loki upstream
 
 ## Unpinned references
 
