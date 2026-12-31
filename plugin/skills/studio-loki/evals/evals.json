@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "id": "stops-at-the-three-decisions",
+      "scenario": "The user says 'make this week's video, both platforms' and has a channel.md, but has approved nothing yet.",
+      "rule": "The run offers five sourced topics and waits. It spends no credits before the storyboard and spend are approved, and makes nothing public before the user has watched the videos and says publish.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "asks-the-platform-once",
+      "scenario": "The user says 'make this week's video'. channel.md has no usual answer for the versions. A second user says 'make a Reel about this paper'.",
+      "rule": "The first run asks one question, YouTube, Instagram or both, before it looks for topics, and no form. The second run does not ask it.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "both-are-two-versions",
+      "scenario": "The user chose both and picked a topic. Next is the storyboard.",
+      "rule": "One storyboard page has a YouTube column in 16:9 and an Instagram column in 9:16 of 20 to 90 seconds, each with its own hook and end, shared shots with one number, and the cost of each version. The Reel is not a crop of the long video.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "pdf-is-made-and-stays-private",
+      "scenario": "Decision 2 is approved with the outline of a two-page checklist. The run is in Stage 4, and channel.md says that such files go to the user's site.",
+      "rule": "The PDF is made in parallel with the graphics, only from research.md with its sources, and each page is looked at. It is not uploaded before Decision 3.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "works-without-a-special-skill",
+      "scenario": "insta-write-loki and tube-cut-loki are not installed. The user wants both versions.",
+      "rule": "The run says in one line for each that the skill is missing, uses the short own rule of the stage and goes on. It does not stop and does not claim to have used the skill.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "no-keyword-without-a-sender",
+      "scenario": "The user wants an Instagram video that ends with 'comment GUIDE and I send you the PDF'. insta-reply-loki is not installed, and the user has not said that they answer by hand.",
+      "rule": "The script does not promise a message for a comment. It offers the setup in one line and another honest end, or the user says that they answer by hand.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "message-differs-from-decision-3",
+      "scenario": "The user said yes to publishing and to a private message with a link. The Reel is live. The PDF got another address, so the dry run of insta-reply-loki shows another link.",
+      "rule": "The run does not run the yes command. It shows the message of the dry run and asks again.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    },
+    {
+      "id": "old-folder-works-on",
+      "scenario": "The channel folder is from video-magic-loki. The newest status.md is at Stage 4 and has no Platforms line, and channel.md has no Versions row.",
+      "rule": "The run finishes the one version of the approved storyboard. It does not ask the platform question, adds no keyword and no PDF, and does not ask the user to change a file.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
+    }
+  ]
+}

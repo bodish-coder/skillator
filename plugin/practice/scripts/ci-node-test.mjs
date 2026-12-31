@@ -19,6 +19,7 @@ const CI_TEST_FILES = [
   'plugin/skills/research-palantir/tests/transcript.test.mjs',
   'plugin/skills/tube-scout-loki/tests/tube.test.mjs',
   'plugin/skills/tube-write-loki/tests/title-check.test.mjs',
+  'plugin/skills/studio-loki/tests/skill.test.mjs',
   'plugin/skills/tube-cut-loki/tests/tube-lists.test.mjs',
   'plugin/skills/insta-scout-loki/tests/insta.test.mjs',
   'plugin/skills/insta-write-loki/tests/caption-check.test.mjs',

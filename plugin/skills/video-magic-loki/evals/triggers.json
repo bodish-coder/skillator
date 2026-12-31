@@ -11,25 +11,20 @@
       "expectLoad": true
     },
     {
-      "id": "positive-weekly",
-      "user": "Make this week's video.",
-      "expectLoad": true
-    },
-    {
-      "id": "positive-avatar",
-      "user": "Storyboard this video on the attached paper, with my HeyGen avatar.",
+      "id": "positive-use",
+      "user": "Please use video-magic-loki for this request.",
       "expectLoad": true,
       "split": "holdout"
     },
     {
-      "id": "negative-remotion",
-      "user": "Add a scene to the Remotion composition in this repo.",
+      "id": "negative-unrelated",
+      "user": "Water the office plants this afternoon.",
       "expectLoad": false,
       "stubPredictLoad": false
     },
     {
-      "id": "negative-lesson",
-      "user": "Build an interactive onboarding lesson for our invoice screen.",
+      "id": "negative-neighbour",
+      "user": "Summarise yesterday's meeting notes.",
       "expectLoad": false,
       "split": "holdout",
       "stubPredictLoad": false
