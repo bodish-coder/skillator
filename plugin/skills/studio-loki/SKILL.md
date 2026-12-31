@@ -20,9 +20,9 @@ Run a video channel from one command. "Make this week's video" starts at the fir
 2. **Storyboard** - approves the scripts, storyboard and spend
 3. **Publish** - watches the finished videos and says publish
 
-Between those points, work without stopping. Settle small choices yourself, note them, and carry on. Stop early only if the spend would pass the approved limit, a needed login or file is missing, or research shows that the approved script is wrong.
+Between those points, work without stopping. Settle small choices yourself, note them, and carry on. Stop early only if the spend would pass the approved limit, a needed login or file is missing, or research shows that the approved script is wrong. The approved limit is the bill of Decision 2, not the larger limit in `channel.md`.
 
-If the user asks for only one stage (topics, a script, a shot prompt, captions), do that stage and stop. If the user brings a topic, paper or recording, skip Stage 1.
+If the user asks for only one stage (topics, a script, a shot prompt, captions), do that stage and stop. One stage alone changes no rule: no paid job without an approved bill, and nothing is published without Decision 3. If the user brings a topic, paper or recording, skip Stage 1.
 
 This works in Claude, Codex and Gemini's command-line agents. Use whatever tools the session has for each job, and go by the tool names it lists, since names change. The project folder is what lets one agent continue another's work.
 

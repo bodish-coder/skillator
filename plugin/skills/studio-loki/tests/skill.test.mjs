@@ -102,6 +102,20 @@ test('F332: the first run sets the Instagram account, the Meta app and the publi
   has(read('skills/insta-reply-loki/scripts/insta-reply.mjs'), "'none stored'")   // the words that setup.md looks for
 })
 
+test('A318: nothing is public before the yes, nothing goes out two times, and no empty promise goes live', () => {
+  const p = ref('publish')
+  has(p, 'Upload as private only', 'An unlisted link is already publishing')
+  assert.doesNotMatch(p, /private or unlisted|publish without the rule/)
+  has(p, 'hold the Reel', 'or change its end')
+  has(p, 'Before each step, read `status.md`', 'Write each link to `status.md` at once', 'never publish it again', 'look at the account first')
+})
+
+test('A318: what was approved is a number, also for one stage, and other platforms have a step', () => {
+  has(flat(raw), 'The approved limit is the bill of Decision 2', 'not the larger limit in `channel.md`')
+  has(flat(raw), 'One stage alone changes no rule', 'no paid job without an approved bill', 'nothing is published without Decision 3')
+  has(ref('publish'), '**Another platform**', 'LinkedIn')
+})
+
 test('F330: each reference is named in SKILL.md', () => {
   for (const file of ['platforms', 'give-away', 'services', 'publish', 'setup']) has(raw, `(references/${file}.md)`)
 })
