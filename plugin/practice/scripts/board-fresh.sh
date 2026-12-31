@@ -132,6 +132,7 @@ guard() {
         else
           say "$prog: fast-forwarded $br to $up (was $behind behind)"
         fi
+        printf '%s\n' "$out" | grep '^renumber-tickets\.sh: ' >&2   # A313: its post-merge hook names a duplicate ID
         state ff "$behind" -
         return 0
       fi

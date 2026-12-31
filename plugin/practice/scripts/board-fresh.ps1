@@ -137,6 +137,7 @@ function Guard([string]$d) {
       if ($m[0] -eq 0) {
         if ($bd) { Say "${prog}: fast-forwarded $br to $up (was $behind behind), the $B edits kept" }
         else { Say "${prog}: fast-forwarded $br to $up (was $behind behind)" }
+        foreach ($l in $m[1]) { if ($l -cmatch '^renumber-tickets\.sh: ') { Say $l } }   # A313: its post-merge hook names a duplicate ID
         State 'ff' $behind '-'
         return 0
       }

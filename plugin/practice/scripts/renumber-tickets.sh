@@ -47,6 +47,7 @@
 # --no-verify; a clone that never ran --install - check-tickets.sh fails on
 # the duplicate there, and renumber-tickets.sh is the fix. A fast-forward onto
 # such a merge only gets a warning with the --merged command: it is published.
+# A row that was edited after that merge is known by its twin; both edited: by hand.
 # Limit (A307): an editor does not take the board lock. Each file is compared with
 # the text that was read immediately before it is written; a save between those two
 # commands is not seen. SIGKILL between two files leaves the later ones as they were.
@@ -145,7 +146,7 @@ renumber() {
   # still need moving, which makes a second run a no-op.
   warch=${board%.md}-archive.md
   { cat "$t/board"; [ "$warch" != "$board-archive.md" ] && [ -f "$warch" ] && cat "$warch"; } |
-    ids | sort | uniq -d > "$t/W.dups" || :
+    tee "$t/W" | ids | sort | uniq -d > "$t/W.dups" || :
 
   # Colliding IDs, in source-board order.
   : > "$t/coll"
@@ -157,6 +158,34 @@ renumber() {
     echo "$id" >> "$t/coll"
   done
   if [ ! -s "$t/coll" ]; then echo "no colliding ticket IDs"; return 0; fi
+  # A313: a row can be edited after a merge that exists already. The row of the other side, unchanged,
+  # tells whose it is: the source's row moves, the destination's stays.
+  : > "$t/theirs"; : > "$t/ours"
+  if [ "$made" != 0 ]; then
+    both=$(awk -v t="$t" '
+      FILENAME == t "/M.ids" { M[$1] = 1; next }
+      FILENAME == t "/coll" { C[$1] = 1; next }
+      !match($0, /^[ \t]*- \[.\][ \t]*[A-Z]+[0-9]+[a-z]*/) { next }
+      { id = substr($0, 1, RLENGTH); sub(/^[ \t]*- \[.\][ \t]*/, "", id); par = id; sub(/[a-z]+$/, "", par)
+        l = $0; sub(/\r$/, "", l) }
+      (id in M) || !((id in C) || (par in C)) { next }
+      FILENAME == t "/S.board" { S[id] = l; next }
+      FILENAME == t "/D.board" { D[id] = l; next }
+      { raw[++n] = $0; row[n] = l; of[n] = id
+        if ((id in D) && l == D[id]) seenD[id] = 1; else if ((id in S) && l == S[id]) seenS[id] = 1 }
+      END { for (i = 1; i <= n; i++) {
+        id = of[i]; noS = (id in S) && !(id in seenS); noD = (id in D) && !(id in seenD)
+        if ((id in D) && row[i] == D[id]) print raw[i] > (t "/ours")
+        else if ((id in S) && row[i] == S[id]) print raw[i] > (t "/theirs")
+        else if (noS && noD) { if (!said[id]++) print id }
+        else if (noS) print raw[i] > (t "/theirs")
+        else if (noD) print raw[i] > (t "/ours") } }
+    ' "$t/M.ids" "$t/coll" "$t/S.board" "$t/D.board" "$t/W" | paste -sd' ' -)
+    [ -z "$both" ] || die "both rows of $both were edited after the merge; nothing was written - give one of the two a new number by hand, sh '$here/next-id.sh' <letter>"
+    # A314: a row can also be archived after it, so each line that the source added counts in both files
+    cat "$t/M.board" "$t/D.board" > "$t/old"
+    awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/S.board" >> "$t/theirs"
+  fi
   if [ "$dry" != 1 ]; then
     hold_board "$board"
     board_was "$t/board" || :
@@ -203,13 +232,16 @@ renumber() {
       "$REWRITE" "$t/map" "$t/add.$1" "$t/in.$1" > "$t/out.$1"
   }
   : > "$t/w.board"; : > "$t/w.rest"; n=0
-  git diff --numstat --no-renames "$M" "$S" | while IFS=$(printf '\t') read -r a b p; do
+  git diff --name-only --no-renames "$M" "$S" > "$t/paths"
+  late=; [ "$made" != 0 ] && [ -f "$arch" ] && ! grep -qxF -- "$arch" "$t/paths" && late=$arch   # A314: the source did not have it
+  { git diff --numstat --no-renames "$M" "$S"; [ -z "$late" ] || printf '0\t0\t%s\n' "$late"; } | while IFS=$(printf '\t') read -r a b p; do
     [ "$a" = - ] && continue                        # binary
     [ -f "$p" ] || continue                         # deleted in the merge
-    git show "$S:$p" > "$t/s" 2>/dev/null || continue
+    git show "$S:$p" > "$t/s" 2>/dev/null || [ "$p" = "$late" ] || continue
     { git show "$M:$p" 2>/dev/null; git show "$D:$p" 2>/dev/null; } > "$t/old" || true
     n=$((n + 1)); isb=0; { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; } && isb=1
     awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/s" > "$t/add.$n"
+    [ "$isb" = 0 ] || cat "$t/theirs" >> "$t/add.$n"
     rewrite "$n" "$p"
     if [ -s "$t/rows.$n" ]; then
       if [ "$p" = "$rel" ]; then echo "$n $isb $p" >> "$t/w.board"; else echo "$n $isb $p" >> "$t/w.rest"; fi
@@ -237,10 +269,12 @@ renumber() {
   # Every old ID still standing on a line HEAD does not have is a miss.
   cut -d' ' -f1 "$t/map" > "$t/old.ids"
   bad=0
-  git diff --name-only --no-renames "$M" "$S" > "$t/paths"
+  [ -z "$late" ] || echo "$late" >> "$t/paths"
   while IFS= read -r p; do
     [ -f "$p" ] || continue
     git show "$D:$p" > "$t/d" 2>/dev/null || : > "$t/d"
+    cat "$t/ours" >> "$t/d"
+    if [ "$made" != 0 ] && { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; }; then cat "$t/D.board" >> "$t/d"; fi
     awk -v idf="$t/old.ids" -v p="$p" '
       FILENAME==idf {O[$1]=1; next}
       FILENAME==ARGV[2] {d[$0]=1; next}
