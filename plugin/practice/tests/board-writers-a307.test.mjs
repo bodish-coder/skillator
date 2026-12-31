@@ -304,6 +304,31 @@ for (const [who, edit] of [['ours', [['[ ] F2 - ours', '[x] F2 - ours']]], ['the
   });
 }
 
+// A314: a row archived after the published merge; an archived row is closed first, so it is edited too
+for (const [who, id, closed] of [['theirs', 'F3 (was F2)', true], ['theirs', 'F3 (was F2)', false], ['ours', 'F2', true]]) {
+  test(`renumber-tickets: --merged with the row of ${who} in the archive${closed ? ', closed first' : ''} leaves no double ID and no wrong reference`, t => {
+    const f = mergeFixture(t), row = `- [ ] F2 - ${who}\n`, archived = closed ? row.replace('[ ]', '[x]') : row;
+    f.git('merge', '-q', '--no-edit', 'feat');
+    const merge = f.git('rev-parse', 'HEAD');
+    const board = f.read('TICKETS.md').replace(row, '');
+    writeFileSync(f.file('TICKETS.md'), board);
+    writeFileSync(f.file('TICKETS-archive.md'), `# Archive\n\n${archived}- [x] B9 - see F2\n`);
+    f.git('add', '-A'); f.git('commit', '-qm', 'archived');
+    const r = f.run('sh', [script('renumber-tickets.sh'), '--merged', merge]);
+    if (who === 'theirs') {
+      // "B9 - see F2" is of neither side: named for a person, and all else is done
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.deepEqual(r.stdout.split('\n').filter(l => /^unresolved/.test(l)), ['unresolved: TICKETS-archive.md:4: - [x] B9 - see F2']);
+      assert.equal(f.read('TICKETS.md'), board);
+      assert.equal(f.read('TICKETS-archive.md'), `# Archive\n\n${archived.replace('F2', id)}- [x] B9 - see F2\n`);
+    } else {
+      assert.equal(f.read('TICKETS.md'), board.replace('F2 - theirs', 'F3 (was F2) - theirs'));
+      assert.match(f.read('TICKETS-archive.md'), /^- \[x\] F2 - ours$/m);
+    }
+    for (const n of ['0-notes.md', 'a-notes.md']) assert.match(f.read(n), /^F3 is theirs$/m);
+  });
+}
+
 // ---- board-fresh, the two twins
 for (const twin of ['sh', ...(process.platform === 'win32' ? ['ps1'] : [])]) test(`board-fresh.${twin}: shows the warning for a duplicate ID after its fast-forward`, t => {
   const f = mergeFixture(t);

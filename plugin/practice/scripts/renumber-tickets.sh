@@ -182,6 +182,9 @@ renumber() {
         else if (noD) print raw[i] > (t "/ours") } }
     ' "$t/M.ids" "$t/coll" "$t/S.board" "$t/D.board" "$t/W" | paste -sd' ' -)
     [ -z "$both" ] || die "both rows of $both were edited after the merge; nothing was written - give one of the two a new number by hand, sh '$here/next-id.sh' <letter>"
+    # A314: a row can also be archived after it, so each line that the source added counts in both files
+    cat "$t/M.board" "$t/D.board" > "$t/old"
+    awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/S.board" >> "$t/theirs"
   fi
   if [ "$dry" != 1 ]; then
     hold_board "$board"
@@ -229,10 +232,12 @@ renumber() {
       "$REWRITE" "$t/map" "$t/add.$1" "$t/in.$1" > "$t/out.$1"
   }
   : > "$t/w.board"; : > "$t/w.rest"; n=0
-  git diff --numstat --no-renames "$M" "$S" | while IFS=$(printf '\t') read -r a b p; do
+  git diff --name-only --no-renames "$M" "$S" > "$t/paths"
+  late=; [ "$made" != 0 ] && [ -f "$arch" ] && ! grep -qxF -- "$arch" "$t/paths" && late=$arch   # A314: the source did not have it
+  { git diff --numstat --no-renames "$M" "$S"; [ -z "$late" ] || printf '0\t0\t%s\n' "$late"; } | while IFS=$(printf '\t') read -r a b p; do
     [ "$a" = - ] && continue                        # binary
     [ -f "$p" ] || continue                         # deleted in the merge
-    git show "$S:$p" > "$t/s" 2>/dev/null || continue
+    git show "$S:$p" > "$t/s" 2>/dev/null || [ "$p" = "$late" ] || continue
     { git show "$M:$p" 2>/dev/null; git show "$D:$p" 2>/dev/null; } > "$t/old" || true
     n=$((n + 1)); isb=0; { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; } && isb=1
     awk 'FILENAME==ARGV[1]{o[$0]=1;next} !($0 in o)' "$t/old" "$t/s" > "$t/add.$n"
@@ -264,11 +269,12 @@ renumber() {
   # Every old ID still standing on a line HEAD does not have is a miss.
   cut -d' ' -f1 "$t/map" > "$t/old.ids"
   bad=0
-  git diff --name-only --no-renames "$M" "$S" > "$t/paths"
+  [ -z "$late" ] || echo "$late" >> "$t/paths"
   while IFS= read -r p; do
     [ -f "$p" ] || continue
     git show "$D:$p" > "$t/d" 2>/dev/null || : > "$t/d"
     cat "$t/ours" >> "$t/d"
+    if [ "$made" != 0 ] && { [ "$p" = "$rel" ] || [ "$p" = "$arch" ]; }; then cat "$t/D.board" >> "$t/d"; fi
     awk -v idf="$t/old.ids" -v p="$p" '
       FILENAME==idf {O[$1]=1; next}
       FILENAME==ARGV[2] {d[$0]=1; next}
