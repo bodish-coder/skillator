@@ -21,6 +21,7 @@ const CI_TEST_FILES = [
   'plugin/skills/tube-write-loki/tests/title-check.test.mjs',
   'plugin/skills/tube-cut-loki/tests/tube-lists.test.mjs',
   'plugin/skills/insta-scout-loki/tests/insta.test.mjs',
+  'plugin/skills/insta-reply-loki/tests/insta-reply.test.mjs',
   'plugin/skills/insta-write-loki/tests/caption-check.test.mjs',
   'plugin/skills/insta-cut-loki/tests/insta-clips.test.mjs',
   'plugin/skills/auto-optimus/tests/auto-optimus.test.mjs',

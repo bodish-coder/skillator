@@ -233,6 +233,7 @@ says otherwise. "Not run" is not a pass. Recorded answers of past skill runs, in
 | `plugin/skills/insta-write-loki/tests/**` | `node --test "plugin/skills/insta-write-loki/tests/*.test.mjs"` | The caption check | yes | pass 2026-12-27: 13 tests | - |
 | `plugin/skills/insta-cut-loki/tests/**` | `node --test "plugin/skills/insta-cut-loki/tests/*.test.mjs"` | Reels from a transcript | yes | pass 2026-12-27: 15 tests | - |
 | `plugin/skills/insta-draw-loki/tests/**` | `node --test "plugin/skills/insta-draw-loki/tests/*.test.mjs"` | Image posts and slides, drawn in an installed browser with no network | yes | pass 2026-12-27: one earlier run on a busy computer failed, because a temporary browser profile was left | - |
+| `plugin/skills/insta-reply-loki/tests/**` | `node --test "plugin/skills/insta-reply-loki/tests/*.test.mjs"` | One private message for each comment with the keyword, also after a crash; nothing before the yes. On a stub of the Meta interface | yes | pass 2026-12-31: 24 tests | F331 |
 
 ## Files that only look like tests
 

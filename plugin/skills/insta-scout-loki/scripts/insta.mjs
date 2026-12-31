@@ -27,13 +27,13 @@ const METRICS = {
 const FIELDS = 'id,media_type,permalink,timestamp,like_count,comments_count';
 
 // U+200C and U+200D stay: Persian and Indic words, and joined emoji, are written with them
-const tidy = (s) => String(s ?? '').replace(/\p{Cc}/gu, ' ').replace(/(?![\u200C\u200D])\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+export const tidy = (s) => String(s ?? '').replace(/\p{Cc}/gu, ' ').replace(/(?![\u200C\u200D])\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
 const num = (n) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
 const fail = (kind, message) => Object.assign(new Error(message), { kind });
-const isToken = (t) => typeof t === 'string' && /^[\w.~+/=|-]{20,2000}$/.test(t);
+export const isToken = (t) => typeof t === 'string' && /^[\w.~+/=|-]{20,2000}$/.test(t);
 
 /** The result without the tokens: a text that holds 16 characters of one in a row, also %-encoded or in other letter case, is replaced as a whole. */
-function hide(value, tokens) {
+export function hide(value, tokens) {
   if (Array.isArray(value)) return value.map((v) => hide(v, tokens));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, hide(v, tokens)]));
   if (typeof value !== 'string') return value;
@@ -45,14 +45,20 @@ function hide(value, tokens) {
 
 export const configPath = (env = process.env) => env.SKILLATOR_INSTAGRAM_CONFIG || join(homedir(), '.skillator', 'instagram.json');
 
-/** Writes the token to a file that only this user can read; never inside a git repo. One run writes at a time.
- * With `replaces`, a file that holds another token by now stays as it is. Returns the token that the file holds. */
-export function saveToken(file, entry, { replaces, write = writePrivate, open = openSync, remove = rmSync, wait = 10_000 } = {}) {
+/** True when the path is in a git repo, also through a link or a subst drive. */
+export function leadsIntoRepo(file) {
   const inRepo = (path) => existsSync(join(path, '.git')) || (path !== dirname(path) && inRepo(dirname(path)));
   // where the file really is: the nearest part of the path that exists, with its links and subst drives followed
   const real = (path) => { try { return realpathSync.native(path); } catch { return path === dirname(path) ? path : real(dirname(path)); } };
   const path = resolve(file);
-  if (inRepo(dirname(path)) || inRepo(real(dirname(path))) || inRepo(real(path))) throw fail('store', 'refused: the token file would be inside a git repo - set SKILLATOR_INSTAGRAM_CONFIG to a path outside every repo');
+  return inRepo(dirname(path)) || inRepo(real(dirname(path))) || inRepo(real(path));
+}
+
+/** Writes the token to a file that only this user can read; never inside a git repo. One run writes at a time.
+ * With `replaces`, a file that holds another token by now stays as it is. Returns the token that the file holds. */
+export function saveToken(file, entry, { replaces, write = writePrivate, open = openSync, remove = rmSync, wait = 10_000 } = {}) {
+  const path = resolve(file);
+  if (leadsIntoRepo(path)) throw fail('store', 'refused: the token file would be inside a git repo - set SKILLATOR_INSTAGRAM_CONFIG to a path outside every repo');
   try { mkdirSync(dirname(path), { recursive: true }); } catch { throw fail('store', `the folder ${dirname(path)} cannot be made - if it is a link, see that its target exists`); }
   const lock = path + '.lock';
   const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -255,7 +261,7 @@ export async function stats({ limit = 30, file = configPath(), fetcher, now = Da
   return safe;
 }
 
-async function readToken() {
+export async function readToken() {
   if (!process.stdin.isTTY) {
     let s = '';
     for await (const d of process.stdin.setEncoding('utf8')) s += d;

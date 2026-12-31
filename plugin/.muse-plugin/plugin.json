@@ -227,6 +227,10 @@
         "path": "skills/insta-draw-loki/SKILL.md"
       },
       {
+        "id": "insta-reply-loki",
+        "path": "skills/insta-reply-loki/SKILL.md"
+      },
+      {
         "id": "canvas-arwen",
         "path": "skills/canvas-arwen/SKILL.md"
       }
