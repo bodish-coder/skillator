@@ -94,6 +94,28 @@ for (const cols of [80, 120]) {
   })
 }
 
+test('B32: with many profiles at 80x24 the own profile leads, then those near a limit, and the rest is counted', () => {
+  const many = 'profile  5h used  7d used\n' + Array.from({ length: 12 }, (_, i) => `claude-${i}  ${i === 9 ? 91 : 4}%  10%\n  Opus  -  3%\n`).join('') + 'agy  5%  20%\n  Gemini  -  20%\n'
+  const s: State = { ...agyState(80, 24), profiles: many }
+  const f = frame(s, { color: false, ascii: false, plain: true }), text = f.join('\n')
+  assert.equal(f.length, 24)
+  assert.match(text, /profile +5h used +7d used\s+agy +5% +20%\s+Gemini +- +20%\s+claude-9 +91%/, text)
+  assert.match(text, /\+\d+ more · ops --status lists every row/)
+  assert.match(text, /Stale locks/)
+  const other = frame({ ...s, profile: 'claude-3' }, { color: false, ascii: false, plain: true }).join('\n')
+  assert.match(other, /7d used\s+claude-3 +4%/, 'the named profile is the own one, not the CLI of the reading')
+  const wide = frame({ ...s, rows: 60 }, { color: false, ascii: false, plain: true }).join('\n')
+  assert.ok(wide.indexOf('claude-0') < wide.indexOf('agy  '), 'a table that fits keeps the order of ops --status')
+})
+
+test('B32: at 80x24 the own model rows go before the update commands, also with a toast', () => {
+  const s: State = { ...agyState(80, 24), profile: 'agy', versions: 'skillator 5.3.0', sessionId: 'f0f138f5-18e9-47c0-92dd-d96adcaa6098', profiles: PROFILES + '  Claude  -  20%\n  GPT  -  2%\n' }
+  const text = (x: State) => frame(x, { color: false, ascii: false, plain: true }).join('\n')
+  for (const row of [/agy +5% +20%/, /Gemini +- +20%/, /Claude +- +20%/, /GPT +- +2%/, /Stale locks/]) assert.match(text(s), row)
+  for (const row of [/agy +5% +20%/, /Gemini +- +20%/, /Stale locks/]) assert.match(text({ ...s, toast: '↻ profiles read' }), row)
+  assert.match(text({ ...s, profiles: 'profile  5h used  7d used\nagy  5%  20%\n' }), /skillator-update-all/)
+})
+
 test('B32: p on Health reads the status again', () => {
   const s = agyState(80, 24)
   const step = reduce(s, { name: 'p', sequence: 'p' })

@@ -1258,7 +1258,7 @@ export function onUsage(s: State, levelOut: string, now: number): Step {
   const line = levelOut.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? ''
   const u = usageFromLevel(line, now)
   const prev = s.usage
-  const usage: Usage = { ...u, five: u.five ?? prev?.five ?? null, seven: u.seven ?? prev?.seven ?? null, decision: prev?.decision ?? null }
+  const usage: Usage = { ...u, five: u.five ?? prev?.five ?? null, seven: u.seven ?? prev?.seven ?? null, decision: prev?.decision ?? null, src: /\bsrc=(\S+)/.exec(line)?.[1] }
   const ask = levelLine(usage, now)
   if (ask === s.decidedLine) return { state: { ...s, usage }, effects: [] }
   const then: Then = r => x => {

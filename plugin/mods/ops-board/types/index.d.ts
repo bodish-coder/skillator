@@ -39,7 +39,8 @@ export type Machine = { at: number; drive: string; diskFree: number | null; disk
 export type BoardFresh = { state: 'stale' | 'refused'; behind: number; up: string; reason: string }
 export type Window = { pct: number; resetsAt: string | null; source: 'host' | 'watch-cortana'; at: number }
 export type Usage = { five: Window | null; seven: Window | null; spendLimitPct: number | null;
-                      costUsd: number | null; decision: string | null }   // decision = relay `chain decide` line
+                      costUsd: number | null; decision: string | null    // decision = relay `chain decide` line
+                      src?: string }                                     // B32: the CLI whose reading it is, as usage-watch names it
 export type Level = 'green' | 'amber' | 'red'
 export type Watch = { level: Level; reasons: string[] }
 export type SeatUsage = { id: string; seat: string; elapsedMs: number | null; usd?: number; tokens?: number }
