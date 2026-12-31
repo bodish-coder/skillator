@@ -67,8 +67,9 @@ result yet. Write only a result that you saw.
 
 **3. Split each ticket.** Run `tickets`. Turn every part of "Done when" into one item.
 Do not drop, join or weaken a part. Write down every promise of the row, also those outside
-"Done when", before you look at a program: a list made from the tests that exist misses the others. Put the exact words of that part in `from`; `ready`
-refuses a ticket with words that no item quotes. Text that promises nothing goes in the
+"Done when", before you look at a program: a list made from the tests that exist misses the others. Put the exact words of that part in `from`, from any
+place in the row but not from a tag. `ready` refuses a ticket when "Done when" has words that no item quotes, and sends it to a
+person when the text outside "Done when" has them. Text that promises nothing goes in the
 `background` list of the ticket, and a person then confirms it. No "Done when": use what the
 ticket promises, and say so. Read [references/proof.md](references/proof.md) now: it has the rules for
 a promise in another document, a replaced promise and a check that cannot run here.
@@ -115,6 +116,14 @@ itself, put at least one fault in for each promise, and look for a fault that th
 If it passes, it proves nothing: extend it. Then run it on the current code. A test that already fails there needs the opposite proof: in the copy, put the
 correct behaviour in and see it pass, so that you know that the product is wrong and not the test.
 
+Keep one log for each of the three runs, beside the results file, with the exit code as its last line:
+`node --test --test-reporter=tap <file> > run.log 2>&1; echo "exit $?" >> run.log` (PowerShell: `"exit $LASTEXITCODE"`, and UTF-8).
+`ready` reads only this form. For another runner, name its log too: a person then decides.
+
+**A red run is not a pass**, also on a busy computer. Run the red files again alone and log that run too. A file that is
+red again has failed. A file that is now green is unstable: write the first run in `redRun`, and a person decides.
+Never write "load" as the reason.
+
 Add the new or changed program to the catalogue now; `ready` accepts only programs that are in it.
 
 **7. Write the results file** in the temporary folder of the host, and run `ready` on it.
@@ -124,11 +133,11 @@ Add the new or changed program to the catalogue now; `ready` accepts only progra
   { "text": "a discount over 100 gives 0", "from": "a discount over 100 % makes the total 0",
     "kind": "machine", "result": "pass",
     "program": "test/cart.test.mjs", "command": "node --test test/cart.test.mjs",
-    "evidence": "2026-12-27: 6 pass, 0 fail", "run": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
-    "control": "the same copy with the limit: 6 pass", "controlRun": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0 },
-    "fault": "removed the limit: 150 gave -50", "faultRun": { "exit": 1, "pass": 5, "fail": 1, "skipped": 0 },
+    "evidence": "2026-12-27: 6 pass, 0 fail", "run": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0, "log": "run.log" },
+    "control": "the same copy with the limit: 6 pass", "controlRun": { "exit": 0, "pass": 6, "fail": 0, "skipped": 0, "log": "control.log" },
+    "fault": "removed the limit: 150 gave -50", "faultRun": { "exit": 1, "pass": 5, "fail": 1, "skipped": 0, "log": "fault.log" },
     "choice": "extend: the file tests total() but not the limit",
-    "cases": { "normal": "pass: \"takes 10 percent off\"", "empty": "pass: \"no prices gives 0\"", "boundary": "pass: \"100 and 101 percent\"",
+    "cases": { "normal": "pass: \"a discount over 100 gives 0\"", "empty": "pass: \"no prices gives 0\"", "boundary": "pass: \"100 and 101 percent\"",
       "invalid": "n/a: the caller checks the type", "error": "n/a: no outside call", "repeated": "n/a: no state", "order": "n/a: no events",
       "permissions": "n/a: no permission involved", "platform": "n/a: one platform", "original-bug": "n/a: not a bug ticket" } },
   { "text": "the message looks right on a phone", "from": "the message looks right on a phone", "kind": "person" } ] }]
@@ -146,8 +155,9 @@ Each of the ten cases starts with one of these words, in exactly this form, and 
 | `open-central: ` | The same, and the promise is not true without it. The ticket then needs a person. An open `original-bug` always counts as central |
 
 `run`, `controlRun` and `faultRun` are the numbers that you saw for the current code, the control and the
-fault. Copy them from the output; never fill in a number that the program did not give. Count cancelled
-and todo tests as skipped. For a `pass`, quote the name of the test exactly as the program file has it.
+fault. Copy them from the logs; never fill in a number that the program did not give. Count cancelled
+and todo tests as skipped. For a `pass`, quote the name of the test exactly as the log has it. The test in
+`normal` is the one that fails in the fault run. A failed item needs no `faultRun`; never use its red run as one.
 These reasons for `n/a` need no person; another reason can be right, but a person must judge it:
 
 | Case | Reason |
@@ -221,9 +231,12 @@ change the setting later: when they ask for it, run `setting` with their choice.
 a doubt. All of this must be true, or the ticket waits for a person, and `ready` prints why:
 
 - `run` and `controlRun` have exit 0, 1 pass or more, 0 fail and 0 skipped. `faultRun` has another exit
-  or a fail. All are whole numbers;
-- each case is a `pass` with the name of a test in the program, or an `n/a` with a reason from the table;
-- there is a "Done when" label. Each `from` is one whole part of it, and nothing is `background` or `replaced`;
+  and a failed test: with 0 pass and 0 fail it is a crash, and proves nothing. Each has a log of its own that says the same,
+  and there is no `redRun`;
+- each case is a `pass` with the name of a test in the program that passed in the logs of `run` and `controlRun`, or an `n/a`
+  with a reason from the table. The test in `normal` failed in the log of `faultRun`;
+- there is a "Done when" label. Items quote all the text of the row, also the title and the text outside "Done when". Each `from` is
+  one whole part, and nothing is `background` or `replaced`;
 - the last result of each program in the catalogue is a pass, and `check` has no problem;
 - the row has only these tags: `app`, `src`, `priority`, `priority-rule`, `owner`, `tester`, `by`, `session`,
   `working`, `work-history`, `verified: PASS <date>` and a `progress` that ends with `left: nothing`. The only

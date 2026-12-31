@@ -10,6 +10,7 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
 - "Done when" can name another document, such as a design or a mock. Read it, and make one item for
   each line that promises something. `ready` cannot see these lines, so say which document you used.
 - A mock is a promise that a machine can check: what is open at the start, what one press does.
+- A word for speed without a limit, such as "fast" or "at once", is a person item. Do not choose the limit yourself.
 - Text after "Done when" that tells the history or the limits of old evidence is `background`.
 - For a promise that a newer ticket changed, use `replaced`. Never write a pass for the old words.
 - An item that a machine can decide, but not on this computer, has no result. The ticket is then
@@ -57,4 +58,8 @@ Read it at step 3. Each rule comes from a wrong or weak result in a true trial.
   the other tickets of that row can still pass on their own files.
 - For a program that runs longer than 10 minutes, use the part for your item, if it has one. Say that
   it was a part. Do not write a pass for a suite that did not run to its end.
-- When a test fails on a busy computer, run its file alone, and report both results.
+- When a test fails on a busy computer, run its file alone, and record both runs, as step 6 says. In the trial, a run with
+  15 failed tests was written as a pass, because "the computer was busy".
+- A row of the catalogue for many files needs a run of each file before you write its result.
+- When you raise a time limit to get a clean run, name the old and the new limit in the evidence. If the limit is itself the
+  promise, do not raise it.
