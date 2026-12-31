@@ -590,7 +590,18 @@ const NONCE_RE = /^[0-9a-f]{16}$/, HOSTNAME_RE = /^[A-Za-z0-9._-]{1,253}$/, IMAG
 const kaPath = (dir, code) => join(dir, 'live', code + '.ka')
 const beatPath = (dir, code) => join(dir, 'live', code + '.beat')
 const rmQuiet = p => { try { unlinkSync(p) } catch { /* gone */ } }
-const rmKa = (dir, code) => { rmQuiet(kaPath(dir, code)); rmQuiet(beatPath(dir, code)) }
+// A310: live/<code>.pause, "<hostPid> <hostname> <ISO>": a start for this host process failed or did not
+// return. For KA_PAUSE_S no command starts the slow launcher for it again. Written before each start,
+// so a caller that is stopped leaves it too; gone after a start that worked and with the .ka.
+export const KA_PAUSE_S = 300
+const pausePath = (dir, code) => join(dir, 'live', code + '.pause')
+function paused(dir, code, hostPid, host, now) {
+  try {
+    const [p, h, at] = readFileSync(pausePath(dir, code), 'utf8').trim().split(' '), age = now - Date.parse(at)
+    return Number(p) === hostPid && h === host && age >= 0 && age < KA_PAUSE_S * 1000
+  } catch { return false }
+}
+const rmKa = (dir, code) => { for (const p of [kaPath, beatPath, pausePath]) rmQuiet(p(dir, code)) }
 export function readKa(dir, code) {
   try {
     const [n, l2] = readFileSync(kaPath(dir, code), 'utf8').split('\n')
@@ -628,7 +639,8 @@ export function reapIfDead(dir, code, { nonce = null, main = null, alive = pidAl
 }
 
 // 'off' (no spawner: tests, SKILLATOR_PEERS_KEEPALIVE=off), 'running' (idempotent re-join),
-// 'started', or 'none' (no host process found: the stale rule applies as before).
+// 'started', 'paused' (A310: a start failed a short time ago), or 'none' (no host process found, or
+// the start failed: the stale rule applies as before).
 export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, alive = pidAlive, walk = true, host = osHostname() } = {}) {
   if (!spawnKa || !ctx.dir || !ctx.code || !HOSTNAME_RE.test(host)) return 'off'
   const ok = k => k && k.hostname === host && alive(k.kpid) && alive(k.hostPid)
@@ -638,16 +650,21 @@ export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, aliv
   let a = cur && cur.hostname === host && alive(cur.hostPid) ? { pid: cur.hostPid, name: cur.image, start: '-' } : null
   if (!a && !walk) return 'none'
   if (!a) { try { a = anchor() } catch { a = null } }
+  if (a && paused(ctx.dir, ctx.code, a.pid, host, ctx.now)) return 'paused'
   // Under the lock: reserve the nonce (.ka, kpid 0) and un-keep any other code on this same host
   // pid. The spawn runs after the lock is released (the PowerShell launcher takes up to 30 s;
   // waiters give up at 5 s). A lost race is self-healing: a keepalive whose nonce is no longer
   // in .ka exits on its first tick.
   const nonce = randomBytes(8).toString('hex')
+  const pause = () => {
+    try { writeAtomic(pausePath(ctx.dir, ctx.code), `${a.pid} ${host} ${new Date(ctx.now).toISOString()}\n`) } catch { /* only an aid: no pause */ }
+  }
   const res = withLock(ctx.dir, () => {
     if (ok(readKa(ctx.dir, ctx.code))) return 'running'
     if (!a || !IMAGE_RE.test(String(a.name ?? '')) || !(a.pid > 0)) { rmKa(ctx.dir, ctx.code); return 'none' }
     supersede(ctx.dir, ctx.code, host, a.pid)
     writeAtomic(kaPath(ctx.dir, ctx.code), kaText(nonce, 0, a.pid, host, ctx.now, a.name))
+    pause()
     return 'reserved'
   })
   if (res !== 'reserved') return res
@@ -655,7 +672,8 @@ export function ensureKeepalive(ctx, { spawnKa = null, anchor = findAnchor, aliv
   try { kpid = spawnKa({ dir: ctx.dir, code: ctx.code, nonce, hostPid: a.pid, image: a.name, start: String(a.start ?? '-'), top: ctx.top }) } catch { kpid = 0 }
   return withLock(ctx.dir, () => {
     if (readKa(ctx.dir, ctx.code)?.nonce !== nonce) return kpid > 0 ? 'started' : 'none'   // superseded meanwhile
-    if (!(kpid > 0)) { rmKa(ctx.dir, ctx.code); return 'none' }
+    if (!(kpid > 0)) { rmKa(ctx.dir, ctx.code); pause(); return 'none' }
+    rmQuiet(pausePath(ctx.dir, ctx.code))
     writeAtomic(kaPath(ctx.dir, ctx.code), kaText(nonce, kpid, a.pid, host, ctx.now, a.name))
     return 'started'
   })

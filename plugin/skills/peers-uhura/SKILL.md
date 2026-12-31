@@ -148,7 +148,7 @@ after the holder commits it, the warning is gone.
 
 `<git common dir>/skillator/peers/`: `bus.jsonl` (messages), `bus.lock`, `read/<code>`
 (your read marker), `read/<code>.due` (the `--if-due` clock), `live/<code>.json` (presence and
-leases, and `profile_dir` - the session's profile dir, used by shift-cortana only after it matches a discovered profile), `live/<code>.ka` and `live/<code>.beat` (the keepalive's pidfile and heartbeat), `config.json` (trust,
+leases, and `profile_dir` - the session's profile dir, used by shift-cortana only after it matches a discovered profile), `live/<code>.ka` and `live/<code>.beat` (the keepalive's pidfile and heartbeat), `live/<code>.pause` (its start failed: no new try for 5 minutes for the same host process), `config.json` (trust,
 `stale_after_s`). Inside the git dir, so no commit or pull carries a peer file. Record
 schemas: `docs/sessions/session-2026-12-13-f276-peer-channel.md` DESIGN sections 1 and 3.
 
