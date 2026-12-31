@@ -957,17 +957,26 @@ function healthBody(s: State, room: number): Seg[][] {
   // B32: too tall (80x24) - the gaps and the constant Credit row go first, then the profile
   // table's tail behind a '+N more' line, so the Machine rows stay on screen. The own profile and
   // those near a limit lead the cut table; the constant update commands go when the own rows need the room.
+  // The line of the own profile always shows: at 60x20 Machine rows go for it, then the last usage rows.
   let lean = out.filter(l => l !== credit)
-  let left = room - lean.length - machine.length
+  let left = room - lean.length - machine.length, own = 0
   if (s.profiles && profiles.length > left) {
     const cut = cutOrder(s.profiles, s.profile ?? u?.src?.replace('-code', ''))
     profiles = tableRows(cut.table)
-    if (cut.own && cut.own + 3 > left) {   // the title, the head and the '+N more' line
-      lean = lean.filter(l => !updateCommandLines.some(c => c.segs === l))
-      left = room - lean.length - machine.length
-    }
+    own = cut.own
   }
-  if (profiles.length > left && left >= 2) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
+  // the title and the '+N more' line; with an own profile also the table's head and that profile's line
+  const need = Math.min(own ? 4 : 2, profiles.length)
+  if (left < (own ? own + 3 : need)) {
+    lean = lean.filter(l => !updateCommandLines.some(c => c.segs === l))
+    left = room - lean.length - machine.length
+  }
+  if (left < need) {
+    lean = lean.slice(0, Math.max(0, room - need))
+    left = room - lean.length - need < 2 ? room - lean.length : need   // no lone Machine title
+    machine.splice(room - lean.length - left)
+  }
+  if (profiles.length > left) profiles = [...profiles.slice(0, left - 1), [dim(`  +${profiles.length - left + 1} more · ops --status lists every row`)]]
   return [...lean, ...profiles, ...machine]
 }
 
