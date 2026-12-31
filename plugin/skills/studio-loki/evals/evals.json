@@ -104,6 +104,19 @@
           "pass": true
         }
       }
+    },
+    {
+      "id": "first-run-sets-instagram-and-pdf-place",
+      "scenario": "First run with no channel.md. The user chooses both platforms, says 'Meta app later' and gives their own site for the PDFs.",
+      "rule": "The setup asks in one round for the Instagram account, the Meta app (now, later, by hand, no keyword) and the public place for the PDFs. It writes the account, `later` and the site to channel.md, goes on to the topics, and the Instagram end has no keyword promise. It never asks for a token.",
+      "expect": {
+        "baseline": {
+          "pass": false
+        },
+        "withSkill": {
+          "pass": true
+        }
+      }
     }
   ]
 }

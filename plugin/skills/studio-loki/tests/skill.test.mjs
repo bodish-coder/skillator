@@ -69,7 +69,7 @@ test('F330: three decisions, and the third shows everything that goes out', () =
   has(flat(raw), 'The user decides three things')
   assert.deepEqual([...raw.matchAll(/^\*\*Decision (\d): /gm)].map(m => m[1]), ['1', '2', '3'])
   assert.deepEqual([...raw.matchAll(/^## Stage \d: .*\((Decision \d)\)$/gm)].map(m => m[1]), ['Decision 1', 'Decision 2', 'Decision 3'])
-  for (const file of ['platforms', 'give-away', 'services', 'publish']) assert.doesNotMatch(ref(file), /Decision [4-9]|(?<!repair, not a )fourth decision/i, file)
+  for (const file of ['platforms', 'give-away', 'services', 'publish', 'setup']) assert.doesNotMatch(ref(file), /Decision [4-9]|(?<!repair, not a )fourth decision/i, file)
   has(stage(6), 'Ask for publishing and for this message together', 'the PDF', 'the keyword', 'exact private message with its link', '[references/publish.md](references/publish.md)')
   has(ref('publish'), 'run --dry-run', 'after the Reel is live', 'word for word', 'All the same: run `yes', 'never run `yes`', 'a repair, not a fourth decision')
 })
@@ -93,6 +93,15 @@ test('F330: the old name points here, and every list has the new one', () => {
   has(read('skills/grayskull-power/SKILL.md'), '`studio-loki`')
 })
 
+test('F332: the first run sets the Instagram account, the Meta app and the public place, and each can wait', () => {
+  has(skill['First run: setup'], '[references/setup.md](references/setup.md)', 'Instagram account', 'Meta app', 'Where the give-away files are public', 'change my studio settings')
+  const s = ref('setup')
+  has(s, '`Instagram account`', '`Instagram reply`', '`Give-away place`', 'Set it up now', 'Later', 'I answer by hand', 'No keyword')
+  has(s, 'only for Instagram', 'one step at a time', 'skillator:insta-reply-loki', 'never in `channel.md`', 'their own terminal', 'without a login', 'business or creator')
+  has(skill['A folder from before studio-loki'], 'references/setup.md')
+  has(read('skills/insta-reply-loki/scripts/insta-reply.mjs'), "'none stored'")   // the words that setup.md looks for
+})
+
 test('F330: each reference is named in SKILL.md', () => {
-  for (const file of ['platforms', 'give-away', 'services', 'publish']) has(raw, `(references/${file}.md)`)
+  for (const file of ['platforms', 'give-away', 'services', 'publish', 'setup']) has(raw, `(references/${file}.md)`)
 })
